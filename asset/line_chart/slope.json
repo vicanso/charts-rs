@@ -1,0 +1,18 @@
+{
+    "width": 620,
+    "height": 400,
+    "title_text": "Cloud Database Share: 2023 vs 2025",
+    "legend_show": false,
+    "y_axis_hidden": true,
+    "x_boundary_gap": false,
+    "end_label": "both",
+    "end_label_formatter": "{a} {c}%",
+    "x_axis_data": ["2023", "2025"],
+    "series_list": [
+        {"name": "PostgreSQL", "data": [38, 49]},
+        {"name": "MySQL", "data": [34, 26]},
+        {"name": "SQLite", "data": [12, 13]},
+        {"name": "MongoDB", "data": [10, 7]},
+        {"name": "Redis", "data": [6, 5]}
+    ]
+}

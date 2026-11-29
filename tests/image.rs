@@ -1292,6 +1292,13 @@ fn generate_image() {
                 .unwrap(),
         ),
         (
+            "line-slope",
+            LineChart::from_json(include_str!("../asset/line_chart/slope.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
             "scatter-regression",
             ScatterChart::from_json(include_str!("../asset/scatter_chart/regression.json"))
                 .unwrap()

@@ -100,7 +100,7 @@ let safe_svg = chart.svg()?;
 | Data shape / intent | Chart type(s) | Primary data key(s) |
 |---|---|---|
 | Category comparison (vertical / horizontal) | `bar`, `horizontal_bar` | `x_axis_data`, `series_list` |
-| Trend / time series / area / step / band | `line` | `x_axis_data` or `x_axis_values`, `series_list` |
+| Trend / time series / area / step / band / slope chart | `line` | `x_axis_data` or `x_axis_values`, `series_list` (`end_label: "both"` for slope charts) |
 | Part-to-whole / rings / Nightingale rose | `pie` | `series_list` |
 | Conversion / stage drop-off | `funnel` | `series_list` |
 | Correlation / bubble / regression / density | `scatter` | `series_list` (flat `[x,y,...]`) |

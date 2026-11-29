@@ -103,6 +103,21 @@ pub enum BoxPlotStyle {
     Violin,
 }
 
+/// Which line endpoints carry inline series labels on a [`crate::LineChart`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum EndLabelPosition {
+    /// Do not draw endpoint labels (default).
+    #[default]
+    None,
+    /// Label only the last valid point of each series (right side).
+    End,
+    /// Label only the first valid point of each series (left side).
+    Start,
+    /// Label both first and last valid points (slope-chart layout).
+    Both,
+}
+
 /// Where a stepped line changes from the value of one point to the next.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineStep {

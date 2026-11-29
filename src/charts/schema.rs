@@ -495,6 +495,12 @@ pub(crate) static BULLET_FIELDS: &[Field] = &[
 
 static POINT_2D: Kind = Kind::Tuple(&[Kind::Number, Kind::Number]);
 static COORDS_PAIR: Kind = Kind::Tuple(&[POINT_2D, POINT_2D]);
+pub(crate) static LINE_FIELDS: &[Field] = &[
+    f("end_label", Kind::Enum(&["none", "end", "start", "both"])),
+    f("end_label_formatter", Kind::String),
+    f("end_label_avoid_overlap", Kind::Bool),
+];
+
 static FLOW_LINE_FIELDS: &[Field] = &[
     f("from", POINT_2D),
     f("to", POINT_2D),
@@ -1533,8 +1539,8 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
         },
         "line" => ChartSchemaMeta {
             title: "Line chart options",
-            description: "Line and area chart supporting smooth curves, step lines, confidence bands, time/value x-axes, and mark lines/points/areas.",
-            tables: vec![BASE_FIELDS],
+            description: "Line and area chart supporting smooth curves, step lines, slope-chart endpoint labels, confidence bands, time/value x-axes, and mark lines/points/areas.",
+            tables: vec![BASE_FIELDS, LINE_FIELDS],
             required: &[],
         },
         "lines" => ChartSchemaMeta {
@@ -1771,6 +1777,8 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "series_list.fill",
                 "series_list.label_show",
                 "series_list.y_axis_index",
+                "end_label",
+                "end_label_formatter",
             ],
         ),
         "pie" => (
@@ -2961,7 +2969,7 @@ mod tests {
                 HORIZONTAL_BAR_FIELDS
             ),
             chart!("bullet", BulletChart, BASE_FIELDS, BULLET_FIELDS),
-            chart!("line", LineChart, BASE_FIELDS),
+            chart!("line", LineChart, BASE_FIELDS, LINE_FIELDS),
             chart!("lines", LinesChart, BASE_FIELDS, LINES_FIELDS),
             chart!("map", MapChart, BASE_FIELDS, MAP_FIELDS),
             chart!("parallel", ParallelChart, BASE_FIELDS),

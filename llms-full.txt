@@ -100,7 +100,7 @@ let safe_svg = chart.svg()?;
 | Data shape / intent | Chart type(s) | Primary data key(s) |
 |---|---|---|
 | Category comparison (vertical / horizontal) | `bar`, `horizontal_bar` | `x_axis_data`, `series_list` |
-| Trend / time series / area / step / band | `line` | `x_axis_data` or `x_axis_values`, `series_list` |
+| Trend / time series / area / step / band / slope chart | `line` | `x_axis_data` or `x_axis_values`, `series_list` (`end_label: "both"` for slope charts) |
 | Part-to-whole / rings / Nightingale rose | `pie` | `series_list` |
 | Conversion / stage drop-off | `funnel` | `series_list` |
 | Correlation / bubble / regression / density | `scatter` | `series_list` (flat `[x,y,...]`) |
@@ -276,6 +276,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
   [timeline](#timeline-chart), [violin](#violin-plot),
+  [slope chart](#slope-chart-and-endpoint-labels),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -1066,6 +1067,34 @@ assert!(svg.contains("<polygon"));
 Set `"inner_box_show": false` to hide the inner IQR bar and median dot, or
 `"bandwidth"` (in axis units) to override Silverman's rule of thumb.
 
+### Slope chart and endpoint labels
+
+Setting `"end_label": "both"` (or `"end"` / `"start"`) on a `LineChart` labels
+series directly next to their first and/or last points, turning a two-column
+line chart into a slope chart with automatic vertical overlap avoidance:
+
+<p align="center">
+  <img src="../asset/image/line-slope.png" width="75%" alt="Cloud database share slope chart">
+</p>
+
+```rust
+use charts_rs::{EndLabelPosition, LineChart};
+
+let mut chart = LineChart::new(
+    vec![
+        ("PostgreSQL", vec![38.0, 49.0]).into(),
+        ("MySQL", vec![34.0, 26.0]).into(),
+    ],
+    vec!["2023".to_string(), "2025".to_string()],
+);
+chart.end_label = EndLabelPosition::Both;
+chart.end_label_formatter = Some("{a} {c}%".to_string());
+chart.y_axis_hidden = true;
+chart.legend.show = Some(false);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("PostgreSQL 49%"));
+```
+
 ### Sparklines in a table
 
 A cell of a `TableChart` that is an array of numbers is a sparkline: a
@@ -1746,7 +1775,15 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 
 ## Line
 
-`LineChart::from_json` — Lines over the categories of `x_axis_data`, or over a continuous x axis when `x_axis_values` are given. It has no keys of its own: smooth curves, steps, area fill, markers, mark lines and bands are all [common options](#common-options).
+`LineChart::from_json` — Lines over the categories of `x_axis_data`, or over a continuous x axis when `x_axis_values` are given. Smooth curves, steps, area fill, markers, mark lines and bands are [common options](#common-options). Endpoint series labels (`end_label`) turn two-point or multi-point lines into directly labelled slope charts.
+
+<!-- keys: line -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `end_label` | `"none"` / `"end"` / `"start"` / `"both"` | `"none"` | Draw series labels next to line endpoints: right end only (`"end"`), left start only (`"start"`), or both ends (`"both"` for slope charts). |
+| `end_label_formatter` | string |  | Custom label template for endpoint labels (e.g. `"{a} {c}%"`, supporting `{a}` series name, `{b}` category, `{c}` / `{t}` value). Defaults to `"<series name> <value>"`. |
+| `end_label_avoid_overlap` | boolean | `true` | Vertically separates crowded labels at the same endpoint and draws subtle horizontal/angled leader ticks back to their line ends. |
 
 <!-- example: line -->
 

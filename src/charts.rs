@@ -101,11 +101,11 @@ pub use bullet_chart::{Bullet, BulletChart};
 pub use canvas::Canvas;
 pub use color::Color;
 pub use common::{
-    Align, AnimationConfig, AxisLabelOverflow, AxisScale, AxisType, BarStyle, BoxPlotStyle, Fill,
-    FontConfig, GridConfig, LegendConfig, LineStep, MarkArea, MarkLine, MarkLineCategory,
-    MarkPoint, MarkPointCategory, Position, Series, SeriesBand, SeriesCategory, SeriesConfig,
-    SeriesLabel, SeriesLabelConfig, Symbol, TextConfig, TitleConfig, TooltipConfig, XAxisConfig,
-    YAxisConfig,
+    Align, AnimationConfig, AxisLabelOverflow, AxisScale, AxisType, BarStyle, BoxPlotStyle,
+    EndLabelPosition, Fill, FontConfig, GridConfig, LegendConfig, LineStep, MarkArea, MarkLine,
+    MarkLineCategory, MarkPoint, MarkPointCategory, Position, Series, SeriesBand, SeriesCategory,
+    SeriesConfig, SeriesLabel, SeriesLabelConfig, Symbol, TextConfig, TitleConfig, TooltipConfig,
+    XAxisConfig, YAxisConfig,
 };
 pub use compact::compact_svg;
 pub use component::{

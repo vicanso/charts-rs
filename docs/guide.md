@@ -21,6 +21,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
   [timeline](#timeline-chart), [violin](#violin-plot),
+  [slope chart](#slope-chart-and-endpoint-labels),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -810,6 +811,34 @@ assert!(svg.contains("<polygon"));
 
 Set `"inner_box_show": false` to hide the inner IQR bar and median dot, or
 `"bandwidth"` (in axis units) to override Silverman's rule of thumb.
+
+### Slope chart and endpoint labels
+
+Setting `"end_label": "both"` (or `"end"` / `"start"`) on a `LineChart` labels
+series directly next to their first and/or last points, turning a two-column
+line chart into a slope chart with automatic vertical overlap avoidance:
+
+<p align="center">
+  <img src="../asset/image/line-slope.png" width="75%" alt="Cloud database share slope chart">
+</p>
+
+```rust
+use charts_rs::{EndLabelPosition, LineChart};
+
+let mut chart = LineChart::new(
+    vec![
+        ("PostgreSQL", vec![38.0, 49.0]).into(),
+        ("MySQL", vec![34.0, 26.0]).into(),
+    ],
+    vec!["2023".to_string(), "2025".to_string()],
+);
+chart.end_label = EndLabelPosition::Both;
+chart.end_label_formatter = Some("{a} {c}%".to_string());
+chart.y_axis_hidden = true;
+chart.legend.show = Some(false);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("PostgreSQL 49%"));
+```
 
 ### Sparklines in a table
 

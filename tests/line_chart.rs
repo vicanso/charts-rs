@@ -154,3 +154,115 @@ fn line_chart_nil_value() {
 
     common::assert_snapshot!("line_chart/nil_value_json.svg", line_chart.svg().unwrap());
 }
+
+fn parse_text_ys(svg: &str, needles: &[&str]) -> Vec<f32> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|seg| needles.iter().any(|n| seg.contains(n)))
+        .map(|seg| {
+            let start = seg.find(" y=\"").expect("y attr") + 4;
+            let end = start + seg[start..].find('"').expect("closing quote");
+            seg[start..end].parse::<f32>().expect("numeric y")
+        })
+        .collect()
+}
+
+#[test]
+fn line_chart_slope_json() {
+    let chart = LineChart::from_json(include_str!("../asset/line_chart/slope.json")).unwrap();
+    let svg = chart.svg().unwrap();
+    for name in ["PostgreSQL", "MySQL", "SQLite", "MongoDB", "Redis"] {
+        assert_eq!(2, svg.matches(name).count(), "expected 2 labels for {name}");
+    }
+    common::assert_snapshot!("line_chart/slope_json.svg", svg);
+}
+
+#[test]
+fn line_chart_end_label_modes_and_avoidance() {
+    let end_only = LineChart::from_json(
+        r##"{
+            "legend_show": false,
+            "end_label": "end",
+            "x_axis_data": ["2023", "2025"],
+            "series_list": [{"name": "Alpha", "data": [10, 25]}]
+        }"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(!end_only.contains("Alpha 10"));
+    assert!(end_only.contains("Alpha 25"));
+
+    let start_only = LineChart::from_json(
+        r##"{
+            "legend_show": false,
+            "end_label": "start",
+            "x_axis_data": ["2023", "2025"],
+            "series_list": [{"name": "Alpha", "data": [10, 25]}]
+        }"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(start_only.contains("Alpha 10"));
+    assert!(!start_only.contains("Alpha 25"));
+
+    let single_pt = LineChart::from_json(
+        r##"{
+            "legend_show": false,
+            "end_label": "both",
+            "x_axis_data": ["Only", "Empty"],
+            "series_list": [{"name": "Solo", "data": [42, null]}]
+        }"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert_eq!(1, single_pt.matches("Solo 42").count());
+
+    let custom_fmt = LineChart::from_json(
+        r##"{
+            "legend_show": false,
+            "end_label": "end",
+            "end_label_formatter": "{a}: {c}%",
+            "x_axis_data": ["A", "B"],
+            "series_list": [{"name": "Share", "data": [12, 34]}]
+        }"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(custom_fmt.contains("Share: 34%"));
+
+    let collide_base = r##"{
+        "legend_show": false,
+        "x_axis_hidden": true,
+        "y_axis_hidden": true,
+        "end_label": "end",
+        "x_axis_data": ["Before", "After"],
+        "series_list": [
+            {"name": "S1", "data": [20, 50]},
+            {"name": "S2", "data": [20, 50.2]},
+            {"name": "S3", "data": [20, 50.4]}
+        ],"##;
+    let avoided = LineChart::from_json(&format!(
+        "{collide_base}\"end_label_avoid_overlap\": true}}"
+    ))
+    .unwrap()
+    .svg()
+    .unwrap();
+    let unavoided = LineChart::from_json(&format!(
+        "{collide_base}\"end_label_avoid_overlap\": false}}"
+    ))
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert_ne!(avoided, unavoided);
+
+    let mut ys = parse_text_ys(&avoided, &["S1 50", "S2 50.2", "S3 50.4"]);
+    assert_eq!(ys.len(), 3);
+    ys.sort_by(f32::total_cmp);
+    // Default label font size is 14 px.
+    assert!(ys[1] - ys[0] >= 14.0, "ys={ys:?}");
+    assert!(ys[2] - ys[1] >= 14.0, "ys={ys:?}");
+}

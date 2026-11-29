@@ -74,7 +74,7 @@
 | [R-10](#r-10-boxplotchart-violin-小提琴图变体) | v2.6 | 数据图（变体） | `BoxPlotChart` `violin` 小提琴图变体 | S–M | — | 已完成 |
 | [R-11](#r-11-mapchart-地理散点--气泡图层) | v2.6 | 数据图（图层） | `MapChart` 地理散点 / 气泡叠加图层 | S–M | — | 待处理 |
 | [R-12](#r-12-wordcloudchart-词云图) | v2.6 | 数据图 | `WordCloudChart` 词云图 | M | — | 待处理 |
-| [R-13](#r-13-linechart-端点系列名标签坡度图) | v2.6 | 数据图（变体） | `LineChart` 端点系列名标签（支持坡度图） | S | — | 待处理 |
+| [R-13](#r-13-linechart-端点系列名标签坡度图) | v2.6 | 数据图（变体） | `LineChart` 端点系列名标签（支持坡度图） | S | — | 已完成 |
 | [R-14](#r-14-mermaid-block-beta-框图) | v2.6 | Mermaid | Mermaid `block-beta` 框图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | M | — | 待处理 |
 | [R-15](#r-15-mermaid-architecture-beta-系统架构图) | v2.6 | Mermaid | Mermaid `architecture-beta` 系统架构图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | L | R-14 | 待处理 |
 | [R-16](#r-16-手绘风格-sketch-模式) | v2.6 | 渲染引擎 | 手绘风格 Sketch 模式（数据图 + Mermaid `look: handDrawn`；对应 [E-18](./mermaid-issues.md#e-18-手绘风格look-handdrawn)） | M–L | — | 待处理 |

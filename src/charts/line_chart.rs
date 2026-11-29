@@ -14,11 +14,12 @@ use super::base::{ChartBase, XAxisMode};
 use super::canvas;
 use super::common::*;
 use super::component::*;
+use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 
 /// A line chart. Supports smooth curves, area fill, stacking and mark
-/// points/lines.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// points/lines, as well as endpoint series labels for slope charts.
+#[derive(Clone, Debug, PartialEq)]
 pub struct LineChart {
     /// The shared chart options (size, series, title/legend, axes); exposed
     /// directly on the chart through `Deref`, e.g. `chart.title.text`.
@@ -31,6 +32,27 @@ pub struct LineChart {
     // grid
 
     // series
+    /// Draws inline series labels at line endpoints (`None` default, `End`,
+    /// `Start`, or `Both` for slope charts).
+    pub end_label: EndLabelPosition,
+    /// Template for endpoint labels supporting `{a}`, `{b}`, `{c}`, and `{t}`;
+    /// when `None`, formats as `"{series} {value}"`.
+    pub end_label_formatter: Option<String>,
+    /// Separates vertically colliding endpoint labels and adds leader lines
+    /// (default: `true`).
+    pub end_label_avoid_overlap: bool,
+}
+
+impl Default for LineChart {
+    fn default() -> Self {
+        Self {
+            base: ChartBase::default(),
+            y_axis_configs: Vec::new(),
+            end_label: EndLabelPosition::default(),
+            end_label_formatter: None,
+            end_label_avoid_overlap: true,
+        }
+    }
 }
 
 impl std::ops::Deref for LineChart {
@@ -48,10 +70,24 @@ impl std::ops::DerefMut for LineChart {
 impl LineChart {
     /// Creates a line chart from json.
     pub fn from_json(data: &str) -> canvas::Result<LineChart> {
-        let mut l = LineChart {
-            ..Default::default()
-        };
-        l.base.fill_option(data, &mut l.y_axis_configs, &[])?;
+        let mut l = LineChart::default();
+        let value = l
+            .base
+            .fill_option(data, &mut l.y_axis_configs, super::schema::LINE_FIELDS)?;
+        if let Some(pos) = get_string_from_value(&value, "end_label") {
+            l.end_label = match pos.to_ascii_lowercase().as_str() {
+                "end" => EndLabelPosition::End,
+                "start" => EndLabelPosition::Start,
+                "both" => EndLabelPosition::Both,
+                _ => EndLabelPosition::None,
+            };
+        }
+        if let Some(fmt) = get_string_from_value(&value, "end_label_formatter") {
+            l.end_label_formatter = Some(fmt);
+        }
+        if let Some(avoid) = get_bool_from_value(&value, "end_label_avoid_overlap") {
+            l.end_label_avoid_overlap = avoid;
+        }
         Ok(l)
     }
     /// Creates a line chart with custom theme.
@@ -60,14 +96,16 @@ impl LineChart {
         x_axis_data: Vec<String>,
         theme: &str,
     ) -> LineChart {
-        let mut l = LineChart {
+        let mut base = ChartBase::default();
+        let mut y_axis_configs = Vec::new();
+        base.fill_theme(get_theme(theme), &mut y_axis_configs);
+        base.series_list = series_list;
+        base.x_axis.data = x_axis_data;
+        LineChart {
+            base,
+            y_axis_configs,
             ..Default::default()
-        };
-        l.series_list = series_list;
-        l.x_axis.data = x_axis_data;
-        let theme = get_theme(theme);
-        l.base.fill_theme(theme, &mut l.y_axis_configs);
-        l
+        }
     }
     /// Creates a line chart with default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> LineChart {
@@ -80,6 +118,20 @@ impl LineChart {
             let mut chart = self.clone();
             chart.base.apply_stack_percent(&mut chart.y_axis_configs);
             return chart.svg();
+        }
+        if self.end_label != EndLabelPosition::None
+            && (self.grid.left.is_none() || self.grid.right.is_none())
+        {
+            let mut adjusted = self.clone();
+            let series_refs: Vec<&Series> = self.series_list.iter().collect();
+            adjusted.base.reserve_line_end_label_margins(
+                &series_refs,
+                self.end_label,
+                self.end_label_formatter.as_deref(),
+            );
+            if adjusted.grid != self.grid {
+                return adjusted.svg();
+            }
         }
         let c = self.new_canvas();
         let line_series_list: Vec<&Series> = self.series_list.iter().collect();
@@ -107,6 +159,15 @@ impl LineChart {
             self.tooltip.show,
         );
         self.render_series_label(layout.plot(), series_labels_list);
+        if self.end_label != EndLabelPosition::None {
+            self.render_line_end_labels(
+                &layout,
+                &line_series_list,
+                self.end_label,
+                self.end_label_formatter.as_deref(),
+                self.end_label_avoid_overlap,
+            );
+        }
 
         self.render_mark_line(
             layout.plot(),

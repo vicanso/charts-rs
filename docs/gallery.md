@@ -41,6 +41,10 @@ every option is described in the [JSON reference](./json.md).
   <img src="../asset/image/line-band.png" width="49%" alt="Line chart with confidence band">
 </p>
 
+<p align="center">
+  <img src="../asset/image/line-slope.png" width="49%" alt="Slope chart">
+</p>
+
 ## Pie
 
 <p align="center">
