@@ -842,7 +842,7 @@ warning: unused import: `Error`
 | Timeline | `timeline` | 高 | 横向时间轴 + section 着色 + 每个时间点下纵向堆叠事件卡片；纯定制绘制，不需要通用布局（`timeline` 已由 R-04 实现） | M |
 | User Journey | `journey` | 中 | 横向任务列 + 1–5 分的表情 / 分数纵向定位 + 参与者色点 + section 分段 | M |
 | Git Graph | `gitGraph` | 高 | 分支泳道 + commit 圆点 + merge / cherry-pick 曲线 + tag 标签；按时间顺序线性布局，不需要通用图布局（`gitGraph` 已由 R-07 实现） | M–L |
-| Block Diagram | `block-beta` | 中 | `columns N` 网格布局 + 跨列块 + 嵌套块 + 箭头连线；网格布局比 Sugiyama 简单 | M |
+| Block Diagram | `block-beta` | 中 | `columns N` 网格布局 + 跨列块 + 嵌套块 + 箭头连线；网格布局比 Sugiyama 简单（`block-beta` 已由 R-14 实现） | M |
 | Packet | `packet-beta` | 低 | 按位宽排布的定宽网格（每行 32 bit），纯计算布局（`packet-beta` 已由 R-06 实现） | S |
 | Kanban | `kanban` | 中 | 列 + 卡片 + 元数据（assigned、ticket、priority）；纯网格布局（`kanban` 已由 R-05 实现） | S–M |
 | Requirement | `requirementDiagram` | 低 | 带固定字段的卡片节点 + 关系边，复用 Sugiyama 和 class 的绘制方式 | M |

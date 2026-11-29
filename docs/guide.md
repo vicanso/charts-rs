@@ -991,7 +991,8 @@ Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
 (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`,
 `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`,
 `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`,
-`treemap-beta` / `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`, and `gitGraph`) to pure SVG without a browser:
+`treemap-beta` / `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`,
+`gitGraph`, and `block-beta` / `block`) to pure SVG without a browser:
 
 ```toml
 [dependencies]
@@ -1039,12 +1040,12 @@ let _themed_svg = chart.svg().unwrap();
 ```
 
 - **Auto-sizing & scaling**: `flowchart`, `sequenceDiagram`, `stateDiagram`,
-  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, and `gitGraph` size automatically to fit the
+  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, and `block-beta` size automatically to fit the
   diagram when `width` and `height` are `0.0`; setting either scales
   proportionally via `viewBox`.
 - **Validation & diagnostics**: `mermaid_validate(source)` runs preprocessing,
   syntax parsing, and semantic checks (such as Sankey cycle detection and
-  all-zero Pie validation) across all 17 diagram types, returning line-numbered
+  all-zero Pie validation) across all 18 diagram types, returning line-numbered
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,

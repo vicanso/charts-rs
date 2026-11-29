@@ -1,6 +1,6 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting and Mermaid diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 33 with `mermaid`) and 17 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting and Mermaid diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 33 with `mermaid`) and 18 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
 `charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
@@ -11,7 +11,7 @@
 # Core pure-Rust SVG rendering (31 chart types + MultiChart, minimal deps)
 charts-rs = "2"
 
-# Add pure-Rust Mermaid rendering (17 diagram types, zero extra dependencies)
+# Add pure-Rust Mermaid rendering (18 diagram types, zero extra dependencies)
 charts-rs = { version = "2", features = ["mermaid"] }
 
 # Add per-format raster export (uses resvg + image; pick only what you need)
@@ -19,7 +19,7 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
 - `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
-- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (17 canonical diagram types + 8 aliases, zero extra dependencies).
+- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (18 canonical diagram types + 9 aliases, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
 - `cli`: Enables `mermaid` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, JSON, and Markdown documents (or validating with `--check`).
@@ -208,14 +208,14 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 
-### 17 Canonical Diagrams (`supported_diagrams`) & 8 Aliases (`diagram_aliases`)
+### 18 Canonical Diagrams (`supported_diagrams`) & 9 Aliases (`diagram_aliases`)
 
-- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`.
-- Aliases (`diagram_aliases`): `graph` -> `flowchart`, `stateDiagram` -> `stateDiagram-v2`, `classDiagram-v2` -> `classDiagram`, `sankey` -> `sankey-beta`, `xychart` -> `xychart-beta`, `radar` -> `radar-beta`, `treemap` -> `treemap-beta`, `packet` -> `packet-beta`.
+- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`.
+- Aliases (`diagram_aliases`): `graph` -> `flowchart`, `stateDiagram` -> `stateDiagram-v2`, `classDiagram-v2` -> `classDiagram`, `sankey` -> `sankey-beta`, `xychart` -> `xychart-beta`, `radar` -> `radar-beta`, `treemap` -> `treemap-beta`, `packet` -> `packet-beta`, `block` -> `block-beta`.
 
 ### Explicitly Unsupported Diagrams (`unsupported_diagrams`)
 
-Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `architecture-beta`, `block-beta`, `requirementDiagram`, `zenuml`.
+Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `architecture-beta`, `requirementDiagram`, `zenuml`.
 
 ### Flowchart v11 `@{ shape, label }` Names (`v11_shapes`)
 
@@ -1248,7 +1248,8 @@ Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
 (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`,
 `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`,
 `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`,
-`treemap-beta` / `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`, and `gitGraph`) to pure SVG without a browser:
+`treemap-beta` / `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`,
+`gitGraph`, and `block-beta` / `block`) to pure SVG without a browser:
 
 ```toml
 [dependencies]
@@ -1296,12 +1297,12 @@ let _themed_svg = chart.svg().unwrap();
 ```
 
 - **Auto-sizing & scaling**: `flowchart`, `sequenceDiagram`, `stateDiagram`,
-  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, and `gitGraph` size automatically to fit the
+  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, and `block-beta` size automatically to fit the
   diagram when `width` and `height` are `0.0`; setting either scales
   proportionally via `viewBox`.
 - **Validation & diagnostics**: `mermaid_validate(source)` runs preprocessing,
   syntax parsing, and semantic checks (such as Sankey cycle detection and
-  all-zero Pie validation) across all 17 diagram types, returning line-numbered
+  all-zero Pie validation) across all 18 diagram types, returning line-numbered
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
@@ -3037,7 +3038,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 ## Mermaid
 
-`MermaidChart::from_json` (requires the `mermaid` feature) — A Mermaid diagram (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban` or `gitGraph`). It does not use `series_list` or `x_axis_data`: the keys below are all it accepts.
+`MermaidChart::from_json` (requires the `mermaid` feature) — A Mermaid diagram (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph` or `block-beta`). It does not use `series_list` or `x_axis_data`: the keys below are all it accepts.
 
 <!-- keys: mermaid -->
 
@@ -3045,8 +3046,8 @@ The names are written in the font of the x axis, and the scale below each row in
 |---|---|---|---|
 | `source` | string |  | Mermaid diagram source text. |
 | `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
-| `width` | number > 0 | auto | Target width in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`) size automatically to the diagram content. |
-| `height` | number > 0 | auto | Target height in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`) size automatically to the diagram content. |
+| `width` | number > 0 | auto | Target width in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`) size automatically to the diagram content. |
+| `height` | number > 0 | auto | Target height in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`) size automatically to the diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
 | `y` | number | `0` | Vertical offset of the chart inside the SVG. |
 | `margin` | margin | theme | Margin around the diagram. |

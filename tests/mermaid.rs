@@ -669,6 +669,63 @@ fn git_graph_diagram_full_features() {
     }
 }
 
+#[test]
+fn block_diagram_full_features() {
+    let fixture =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/block.json")).unwrap();
+    let svg = fixture.svg().unwrap();
+    assert_valid_svg(&svg);
+    for label in [
+        "API Gateway",
+        "Compute Cluster",
+        "Auth",
+        "Worker",
+        "Redis Cache",
+        "Primary DB",
+        "Async CDC",
+        "Warehouse",
+    ] {
+        assert!(svg.contains(label), "missing `{label}` in {svg}");
+    }
+    assert!(svg.contains("#E0F2FE"), "classDef highlight missing: {svg}");
+    assert!(svg.contains("#DCFCE7"), "inline style missing: {svg}");
+
+    // Exercise `block` alias, all shapes, block arrow directions, edge styles, and `:::cls`.
+    let rich = r#"
+block
+  columns 3
+  classDef hi fill:#fef3c7,stroke:#d97706
+  edge["Gateway"]:2:::hi dec{"Check"}
+  space:1 db[("Store")] pill(["Done"])
+  arrow_dn<["Sync"]>(down) arrow_bi<(x)> next["Worker"]
+  edge -. "async" .-> next
+  edge ==> db
+  arrow_bi <--> next
+"#;
+    let rich_svg = mermaid_to_svg(rich).unwrap();
+    assert_valid_svg(&rich_svg);
+    assert!(rich_svg.contains("#FEF3C7"));
+    assert!(rich_svg.contains("async"));
+    assert!(rich_svg.contains("Check"));
+
+    // Reject malformed inputs with line numbers.
+    let bad_col = mermaid_validate("block-beta\n  columns 0\n  a").unwrap_err();
+    assert!(
+        matches!(bad_col, charts_rs::Error::Mermaid { line: Some(2), .. }),
+        "{bad_col:?}"
+    );
+    for bad in [
+        "block-beta",
+        "block-beta extra",
+        "block-beta\n  a:0",
+        "block-beta\n  block:g\n    a",
+        "block-beta\n  end",
+        "block-beta\n  a<[\"x\"]>(diagonal)",
+    ] {
+        assert!(mermaid_validate(bad).is_err(), "expected error for: {bad}");
+    }
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -855,6 +912,9 @@ fn mermaid_snapshots() {
     let git_graph =
         MermaidChart::from_json(include_str!("../asset/mermaid_chart/git_graph.json")).unwrap();
     common::assert_snapshot!("mermaid_chart/git_graph_json.svg", git_graph.svg().unwrap());
+
+    let block = MermaidChart::from_json(include_str!("../asset/mermaid_chart/block.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/block_json.svg", block.svg().unwrap());
 }
 
 #[test]

@@ -1,0 +1,3 @@
+{
+  "source": "block-beta\n  columns 3\n  api[\"API Gateway\"]:3\n  block:compute:2[\"Compute Cluster\"]\n    columns 2\n    auth[\"Auth\"]\n    worker[\"Worker\"]\n    cache[(\"Redis Cache\")]:2\n  end\n  db[(\"Primary DB\")]\n  space\n  sync<[\"Async CDC\"]>(right)\n  dw[\"Warehouse\"]\n  api --> compute\n  api --> db\n  db --> dw\n  classDef accent fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e\n  class api accent\n  style dw fill:#dcfce7,stroke:#16a34a,color:#14532d"
+}

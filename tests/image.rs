@@ -1529,6 +1529,10 @@ fn generate_mermaid_image() {
             "mermaid-git-graph",
             include_str!("../asset/mermaid_chart/git_graph.json"),
         ),
+        (
+            "mermaid-block",
+            include_str!("../asset/mermaid_chart/block.json"),
+        ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();
         let buf = svg_to_png(&svg).unwrap();

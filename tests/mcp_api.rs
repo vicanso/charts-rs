@@ -219,17 +219,17 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    assert_eq!(caps.supported_diagrams.len(), 17);
-    assert_eq!(caps.diagram_aliases.len(), 8);
+    assert_eq!(caps.supported_diagrams.len(), 18);
+    assert_eq!(caps.diagram_aliases.len(), 9);
     assert!(
         json["supported_diagrams"]
             .as_array()
-            .is_some_and(|a| a.len() == 17)
+            .is_some_and(|a| a.len() == 18)
     );
     assert!(
         json["diagram_aliases"]
             .as_array()
-            .is_some_and(|a| a.len() == 8)
+            .is_some_and(|a| a.len() == 9)
     );
     assert!(
         json["unsupported_diagrams"]
@@ -293,6 +293,9 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
             "gitGraph" => {
                 "gitGraph\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev"
                     .to_string()
+            }
+            "block-beta" | "block" => {
+                format!("{kw}\n  columns 2\n  A[\"App\"] B[\"DB\"]\n  A --> B")
             }
             other => panic!("missing sample for supported Mermaid keyword `{other}`"),
         };

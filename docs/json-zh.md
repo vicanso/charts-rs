@@ -1587,7 +1587,7 @@
 
 ## Mermaid
 
-`MermaidChart::from_json`（需启用 `mermaid` feature）— 渲染 Mermaid 图表（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta`、`treemap-beta`、`timeline`、`packet-beta`、`kanban`、`gitGraph`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
+`MermaidChart::from_json`（需启用 `mermaid` feature）— 渲染 Mermaid 图表（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta`、`treemap-beta`、`timeline`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
 
 <!-- keys: mermaid -->
 
@@ -1595,8 +1595,8 @@
 |---|---|---|---|
 | `source` | 字符串 |  | Mermaid 图表源码文本。 |
 | `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
-| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`）按内容自动计算宽度。 |
-| `height` | 正数 | 自动 | 目标高度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`）按内容自动计算高度。 |
+| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`）按内容自动计算宽度。 |
+| `height` | 正数 | 自动 | 目标高度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`）按内容自动计算高度。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
 | `y` | 数字 | `0` | 图表在 SVG 中的垂直偏移。 |
 | `margin` | 边距 | 主题 | 图表四周的外边距。 |

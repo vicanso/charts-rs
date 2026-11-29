@@ -1,0 +1,43 @@
+<svg width="416" height="345" viewBox="0 0 416 345" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="416" height="345" fill="#FFFFFF"/>
+<rect x="19" y="87" width="244" height="171" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="12.5" x="31" y="103.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+Compute Cluster
+</text>
+<rect x="19" y="19" width="378" height="42" rx="3" ry="3" stroke="#0284C7" stroke-width="1" fill="#E0F2FE"/>
+<text font-size="13" x="208" y="40" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#0C4A6E">
+API Gateway
+</text>
+<rect x="33" y="130" width="96" height="42" rx="3" ry="3" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13" x="81" y="151" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Auth
+</text>
+<rect x="153" y="130" width="96" height="42" rx="3" ry="3" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13" x="201" y="151" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Worker
+</text>
+<path d="M28 199.4 A 108 6.4 0 0 1 244 199.4 L 244 232.6 A 108 6.4 0 0 1 28 232.6 Z" transform="translate(5,5)" fill="#F1F4FA" stroke-width="1" stroke="#8C9ACA"/>
+<path d="M 28 199.4 A 108 6.4 0 0 0 244 199.4" transform="translate(5,5)" fill="none" stroke-width="1" stroke="#8C9ACA"/>
+<text font-size="13" x="141" y="222.9" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Redis Cache
+</text>
+<path d="M282 92 A 55 10 0 0 1 392 92 L 392 243 A 55 10 0 0 1 282 243 Z" transform="translate(5,5)" fill="#F1F4FA" stroke-width="1" stroke="#8C9ACA"/>
+<path d="M 282 92 A 55 10 0 0 0 392 92" transform="translate(5,5)" fill="none" stroke-width="1" stroke="#8C9ACA"/>
+<text font-size="13" x="342" y="175.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Primary DB
+</text>
+<polygon points="153,293.2 237,293.2 237,284 263,305 237,326 237,316.8 153,316.8" stroke="#8C9ACA" fill="#E7EBF7"/>
+<text font-size="13" x="202.1" y="305" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Async CDC
+</text>
+<rect x="287" y="284" width="110" height="42" rx="3" ry="3" stroke="#16A34A" stroke-width="1" fill="#DCFCE7"/>
+<text font-size="13" x="342" y="305" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#14532D">
+Warehouse
+</text>
+<path d="M136 56 L136 82" transform="translate(5,5)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="141,87 137.3,79.2 144.7,79.2" fill="#999999"/>
+<path d="M337 56 L337 82" transform="translate(5,5)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="342,87 338.3,79.2 345.7,79.2" fill="#999999"/>
+<path d="M337 253 L337 279" transform="translate(5,5)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="342,284 338.3,276.2 345.7,276.2" fill="#999999"/>
+</svg>
