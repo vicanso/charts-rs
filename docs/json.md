@@ -14,7 +14,7 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 
 - [Value types](#value-types)
 - [Common options](#common-options)
-- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Mermaid](#mermaid), [Multi chart](#multi-chart)
+- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Mermaid](#mermaid), [Multi chart](#multi-chart)
 - [Keys for tools](#keys-for-tools)
 
 ## Value types
@@ -841,6 +841,55 @@ The names are written in the font of the x axis, and the scale below each row in
 }
 ```
 
+## Stat
+
+`StatChart::from_json` — KPI and scorecard cards laid out in a grid, each showing a label, a large value, an optional period-over-period delta badge, and an optional sparkline. It takes no `series_list`. When `height` is left out, the chart sets its height to fit the rows (`natural_height`).
+
+<!-- keys: stat -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `items` | object[] |  | The KPI cards, laid out left-to-right, top-to-bottom. See [`items[]`](#items). |
+| `columns` | integer ≥ 0 | `0` | Number of columns; `0` places all cards in a single row. |
+| `gap` | number | `12` | Gap between cards in pixels. |
+| `card_height` | number | `104` | Target height of each card in pixels when sizing the chart naturally. |
+| `value_formatter` | string | `"{t}"` | Format for `value` using `{c}` (raw) or `{t}` (thousands-grouped) placeholders. |
+| `delta_formatter` | string | `"{c}%"` | Format for the magnitude `|delta|`; a direction triangle indicates the sign. |
+| `up_color` | color | `#3BA272` | Color for positive deltas; swap with `down_color` for red-up / green-down conventions. |
+| `down_color` | color | `#EE6666` | Color for negative deltas. |
+| `card_background_color` | color | theme | Card fill color; defaults to the chart or theme `background_color`. |
+| `card_border_color` | color | theme | Card border color; defaults to the theme's `table_border_color`. |
+| `card_radius` | number | `6` | Corner radius of each card in pixels. |
+| `value_font_size` | number | `28` | Font size of the primary value text in pixels. |
+| `label_font_size` | number | `14` | Font size of the card label and delta row in pixels. |
+| `sparkline_type` | `"line"` / `"bar"` | `"line"` | Style of the optional sparkline drawn in each card. |
+
+### `items[]`
+
+<!-- keys: stat.items -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `label` | string |  | Card title shown at the top-left of the card. |
+| `value` | number |  | Numeric value of the KPI; missing or `null` renders as `"-"`. |
+| `value_text` | string |  | Explicit text shown instead of formatting `value`. |
+| `unit` | string |  | Optional unit appended to the formatted `value` (for example `"ms"` or `"%"`). |
+| `delta` | number |  | Period-over-period change (`> 0` up, `< 0` down, `0` flat). |
+| `delta_label` | string |  | Context text following the formatted delta (for example `"vs yesterday"`). |
+| `sparkline` | number[] |  | Optional inline trend values drawn as a sparkline in the lower-right corner. |
+| `color` | color |  | Color override for the card's value text and sparkline. |
+
+<!-- example: stat -->
+
+```json
+{
+  "items": [
+    {"label": "Orders", "value": 3204, "delta": 12.5, "sparkline": [3, 4, 3.5, 5, 6]},
+    {"label": "Latency", "value": 182, "unit": "ms", "delta": -8.1}
+  ]
+}
+```
+
 ## Treemap
 
 `TreemapChart::from_json` — Rectangles as large as their values. Every series is one rectangle (the first of its `data`); `series_data` nests them.
@@ -1484,7 +1533,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet` or `mermaid` (with the `mermaid` feature). |
+| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat` or `mermaid` (with the `mermaid` feature). |
 | `x` | number |  | Horizontal position of the child; with `x` or `y` set, the child is placed there instead of below the previous one or into the grid. |
 | `y` | number |  | Vertical position of the child. |
 | `col_span` | integer ≥ 0 | `1` | Number of grid columns the child spans when `columns > 0` (clamped to `1..=columns`). |

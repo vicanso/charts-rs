@@ -26,6 +26,7 @@ fn render(chart: &str, json: &str) -> Result<String> {
         "pie" => PieChart::from_json(json)?.svg(),
         "radar" => RadarChart::from_json(json)?.svg(),
         "scatter" => ScatterChart::from_json(json)?.svg(),
+        "stat" => StatChart::from_json(json)?.svg(),
         "candlestick" => CandlestickChart::from_json(json)?.svg(),
         "table" => TableChart::from_json(json)?.svg(),
         "heatmap" => HeatmapChart::from_json(json)?.svg(),
@@ -60,11 +61,11 @@ fn reference_examples_render() {
         ("docs/json-zh.md", include_str!("../docs/json-zh.md")),
     ] {
         let examples = examples(page);
-        // One for each of the 30 JSON chart types (28 core charts + multi + mermaid).
+        // One for each of the 31 JSON chart types (29 core charts + multi + mermaid).
         let mut charts: Vec<&str> = examples.iter().map(|(chart, _)| *chart).collect();
         charts.sort_unstable();
         charts.dedup();
-        assert_eq!(30, charts.len(), "{name}: {charts:?}");
+        assert_eq!(31, charts.len(), "{name}: {charts:?}");
         for (chart, json) in examples {
             #[cfg(not(feature = "mermaid"))]
             if chart == "mermaid" {

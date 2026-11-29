@@ -19,7 +19,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [density contours](#density-contours),
   [histogram](#histogram), [polar bar](#polar-bar-chart),
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
-  [lines](#lines-chart), [bullet](#bullet-chart),
+  [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -732,6 +732,31 @@ them the chart for a report of KPIs.
 
 In Rust: `BulletChart::new(vec![("CPU", 72.0, 80.0).into()])` — a name, a
 value and a target; a `Bullet` has the bands, the scale and a color as well.
+
+### Stat chart
+
+A `StatChart` shows headline KPIs as a row or grid of cards, each pairing a
+label and large formatted figure with a directional change badge and an optional
+sparkline. Leave `height` out and the chart sizes itself vertically to fit its
+card rows; swap `up_color` and `down_color` for red-up / green-down
+conventions.
+
+<p align="center">
+  <img src="../asset/image/stat.png" width="80%" alt="Four KPI cards">
+</p>
+
+```json
+{
+  "items": [
+    {"label": "Revenue", "value_text": "$128.4K", "delta": 6.2, "delta_label": "vs yesterday", "sparkline": [92, 98, 105, 101, 114, 121, 128]},
+    {"label": "Orders", "value": 3204, "delta": 12.5, "sparkline": [2400, 2650, 2520, 2890, 3010, 3120, 3204]}
+  ]
+}
+```
+
+In Rust: `StatChart::new(vec![("Orders", 3204.0).into()])` builds a chart from
+labels and values; set `delta`, `unit`, `value_text`, or `sparkline` on each
+`StatItem`.
 
 ### Sparklines in a table
 

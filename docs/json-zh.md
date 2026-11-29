@@ -14,7 +14,7 @@
 
 - [值类型](#值类型)
 - [通用参数](#通用参数)
-- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
+- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
 - [供工具使用的键](#供工具使用的键)
 
 ## 值类型
@@ -841,6 +841,55 @@
 }
 ```
 
+## Stat
+
+`StatChart::from_json` — KPI 指标卡，以网格卡片展示关键数值、环比/同比涨跌徽章与可选迷你走势图，不使用 `series_list`。省略 `height` 时，图表会根据行数自动计算高度（`natural_height`）。
+
+<!-- keys: stat -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `items` | 对象数组 |  | 指标卡列表，按从左到右、从上到下的顺序排布。见 [`items[]`](#items)。 |
+| `columns` | ≥ 0 的整数 | `0` | 网格列数；`0` 表示将所有卡片排在同一行。 |
+| `gap` | 数字 | `12` | 卡片之间的间距（像素）。 |
+| `card_height` | 数字 | `104` | 自动计算图表高度时每张卡片的目标高度（像素）。 |
+| `value_formatter` | 字符串 | `"{t}"` | 数值显示格式，支持 `{c}`（原始值）与 `{t}`（千分位分组）占位符。 |
+| `delta_formatter` | 字符串 | `"{c}%"` | 涨跌幅绝对值 `|delta|` 的格式，方向由三角形符号表示。 |
+| `up_color` | 颜色 | `#3BA272` | 正向变化的颜色；若习惯「涨红跌绿」，可与 `down_color` 对调。 |
+| `down_color` | 颜色 | `#EE6666` | 负向变化的颜色。 |
+| `card_background_color` | 颜色 | 主题 | 卡片背景色；默认取图表或主题的 `background_color`。 |
+| `card_border_color` | 颜色 | 主题 | 卡片边框颜色；默认取主题的 `table_border_color`。 |
+| `card_radius` | 数字 | `6` | 卡片圆角半径（像素）。 |
+| `value_font_size` | 数字 | `28` | 主数值文字的字号（像素）。 |
+| `label_font_size` | 数字 | `14` | 卡片标题与涨跌说明文字的字号（像素）。 |
+| `sparkline_type` | `"line"` / `"bar"` | `"line"` | 卡片右下角可选迷你走势图的样式。 |
+
+### `items[]`
+
+<!-- keys: stat.items -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `label` | 字符串 |  | 卡片左上角显示的指标标题。 |
+| `value` | 数字 |  | 指标数值；缺失或为 `null` 时显示 `"-"`。 |
+| `value_text` | 字符串 |  | 自定义显示文本，设置后替代 `value` 的格式化结果。 |
+| `unit` | 字符串 |  | 附加在格式化数值后的单位（例如 `"ms"` 或 `"%"`）。 |
+| `delta` | 数字 |  | 同比/环比变化值（`> 0` 上升，`< 0` 下降，`0` 持平）。 |
+| `delta_label` | 字符串 |  | 跟在涨跌幅数值后的说明文字（例如 `"vs yesterday"`）。 |
+| `sparkline` | 数字数组 |  | 可选迷你走势数据，绘制在卡片右下角。 |
+| `color` | 颜色 |  | 覆盖该卡片主数值与迷你走势图的颜色。 |
+
+<!-- example: stat -->
+
+```json
+{
+  "items": [
+    {"label": "Orders", "value": 3204, "delta": 12.5, "sparkline": [3, 4, 3.5, 5, 6]},
+    {"label": "Latency", "value": 182, "unit": "ms", "delta": -8.1}
+  ]
+}
+```
+
 ## Treemap
 
 `TreemapChart::from_json` — 面积与数值成比例的矩形。每个系列是一个矩形（数值取其 `data` 的第一项）；`series_data` 可提供嵌套数据。
@@ -1484,7 +1533,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet` 或 `mermaid`（需启用 `mermaid` feature）。 |
+| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat` 或 `mermaid`（需启用 `mermaid` feature）。 |
 | `x` | 数字 |  | 子图表的水平位置；设置了 `x` 或 `y` 后，子图表放在指定位置而不是排在上一个下方或进入网格。 |
 | `y` | 数字 |  | 子图表的垂直位置。 |
 | `col_span` | ≥ 0 的整数 | `1` | 网格模式下子图表横向跨越的列数（限制在 `1..=columns`）。 |

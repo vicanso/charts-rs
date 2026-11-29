@@ -28,8 +28,8 @@ use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChordChart, FunnelChart,
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, MultiChart, ParallelChart, PieChart, PolarBarChart,
-    RadarChart, SankeyChart, ScatterChart, SunburstChart, TableChart, ThemeRiverChart, TreeChart,
-    TreemapChart, WaterfallChart,
+    RadarChart, SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
+    TreeChart, TreemapChart, WaterfallChart,
 };
 
 /// Largest accepted split / tick count. Each tick costs a grid line and a
@@ -591,6 +591,34 @@ pub(crate) static SCATTER_FIELDS: &[Field] = &[
     ),
     f("regression_order", Kind::Count),
     f("regression_label_show", Kind::Bool),
+];
+
+static STAT_ITEM_FIELDS: &[Field] = &[
+    f("label", Kind::String),
+    f("value", Kind::Number),
+    f("value_text", Kind::String),
+    f("unit", Kind::String),
+    f("delta", Kind::Number),
+    f("delta_label", Kind::String),
+    f("sparkline", Kind::NumberArray),
+    f("color", Kind::Color),
+];
+
+pub(crate) static STAT_FIELDS: &[Field] = &[
+    f("items", Kind::ArrayOf(STAT_ITEM_FIELDS)),
+    f("columns", Kind::Count),
+    f("gap", Kind::Number),
+    f("card_height", Kind::Number),
+    f("value_formatter", Kind::String),
+    f("delta_formatter", Kind::String),
+    f("up_color", Kind::Color),
+    f("down_color", Kind::Color),
+    f("card_background_color", Kind::Color),
+    f("card_border_color", Kind::Color),
+    f("card_radius", Kind::Number),
+    f("value_font_size", Kind::Number),
+    f("label_font_size", Kind::Number),
+    f("sparkline_type", Kind::Enum(&["line", "bar"])),
 ];
 
 static TREE_NODE_FIELDS: &[Field] = &[
@@ -1323,6 +1351,7 @@ const CHART_TYPES: &[&str] = &[
     "radar",
     "sankey",
     "scatter",
+    "stat",
     "sunburst",
     "table",
     "theme_river",
@@ -1357,6 +1386,7 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "radar",
     "sankey",
     "scatter",
+    "stat",
     "sunburst",
     "table",
     "theme_river",
@@ -1367,8 +1397,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
 
 /// Returns all supported chart type names in alphabetical order.
 ///
-/// Includes the 28 core chart types plus `"multi"` composition (29 default
-/// names), and `"mermaid"` (30 total) when the `mermaid` feature is enabled.
+/// Includes the 29 core chart types plus `"multi"` composition (30 default
+/// names), and `"mermaid"` (31 total) when the `mermaid` feature is enabled.
 /// Every returned name is accepted by [`chart_json_schema`] and
 /// [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
@@ -1534,6 +1564,12 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "Scatter / bubble chart options",
             description: "Scatter and bubble plot supporting regression lines, marginal histograms, and density contours.",
             tables: vec![BASE_FIELDS, SCATTER_FIELDS],
+            required: &[],
+        },
+        "stat" => ChartSchemaMeta {
+            title: "Stat (KPI card) chart options",
+            description: "Grid of KPI cards showing primary values, period-over-period deltas, and optional sparklines.",
+            tables: vec![BASE_FIELDS, STAT_FIELDS],
             required: &[],
         },
         "sunburst" => ChartSchemaMeta {
@@ -1784,6 +1820,19 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
             ],
         ),
         "bullet" => (true, &[], &["bullets", "label_show"]),
+        "stat" => (
+            true,
+            &[],
+            &[
+                "items",
+                "items.label",
+                "items.value",
+                "items.unit",
+                "items.delta",
+                "items.sparkline",
+                "columns",
+            ],
+        ),
         "treemap" => (true, &[], &["series_data"]),
         "box_plot" => (true, &[], &["x_axis_data", "legend_show", "box_series"]),
         "sunburst" => (true, &[], &["series_data", "inner_radius"]),
@@ -2401,6 +2450,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "radar" => RadarChart::from_json(json)?.svg(),
         "sankey" => SankeyChart::from_json(json)?.svg(),
         "scatter" => ScatterChart::from_json(json)?.svg(),
+        "stat" => StatChart::from_json(json)?.svg(),
         "sunburst" => SunburstChart::from_json(json)?.svg(),
         "table" => TableChart::from_json(json)?.svg(),
         "theme_river" => ThemeRiverChart::from_json(json)?.svg(),
@@ -2861,6 +2911,7 @@ mod tests {
             chart!("radar", RadarChart, BASE_FIELDS, RADAR_FIELDS),
             chart!("sankey", SankeyChart, BASE_FIELDS, SANKEY_FIELDS),
             chart!("scatter", ScatterChart, BASE_FIELDS, SCATTER_FIELDS),
+            chart!("stat", StatChart, BASE_FIELDS, STAT_FIELDS),
             chart!("sunburst", SunburstChart, BASE_FIELDS, SUNBURST_FIELDS),
             chart!("table", TableChart, TABLE_FIELDS),
             chart!(
@@ -2958,6 +3009,7 @@ mod tests {
             "mark_points" => vec![json!({"category": "max"}), json!({"category": "index"})],
             "texts" => vec![json!({"text": "t"})],
             "bullets" => vec![json!({"name": "b", "value": 1})],
+            "items" => vec![json!({"label": "a", "value": 1})],
             "mark_areas" => vec![json!({"from": 1, "to": 2})],
             "band" => vec![json!({"lower": [1, 2], "upper": [3, 4]})],
             "nodes" => vec![json!({"name": "a"})],

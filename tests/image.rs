@@ -1356,6 +1356,13 @@ fn generate_image() {
                 .svg()
                 .unwrap(),
         ),
+        (
+            "stat",
+            charts_rs::StatChart::from_json(include_str!("../asset/stat_chart/basic.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
         ("sankey-vertical", {
             let mut chart = charts_rs::SankeyChart::from_json(include_str!(
                 "../asset/sankey_chart/integration.json"

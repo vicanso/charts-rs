@@ -80,6 +80,7 @@ mod sankey_chart;
 mod scatter_chart;
 mod schema;
 mod schema_doc;
+mod stat_chart;
 mod sunburst_chart;
 mod table_chart;
 mod theme;
@@ -150,6 +151,7 @@ pub use schema::{
     render_chart_from_json_with_limits, render_chart_from_value,
     render_chart_from_value_with_limits, validate_chart_json, validate_chart_json_with_limits,
 };
+pub use stat_chart::{StatChart, StatItem};
 pub use sunburst_chart::{SunburstChart, SunburstData};
 pub use table_chart::{
     SparklineType, TableBodyConfig, TableCellStyle, TableChart, TableHeaderConfig, TableSparkline,
@@ -217,6 +219,7 @@ impl_chart!(
     RadarChart,
     SankeyChart,
     ScatterChart,
+    StatChart,
     SunburstChart,
     TableChart,
     ThemeRiverChart,

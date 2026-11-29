@@ -85,6 +85,112 @@ pub struct TableBodyConfig {
     pub background_colors: Vec<Color>,
 }
 
+/// Draws a sparkline (line or bar) inside `area` of `c`.
+pub(crate) fn draw_sparkline(
+    c: &mut Canvas,
+    values: &[f32],
+    kind: SparklineType,
+    color: Color,
+    area: Box,
+) {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let present = |value: &f32| value.is_finite() && *value != NIL_VALUE;
+    let (lowest, highest) = values
+        .iter()
+        .filter(|value| present(value))
+        .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    if width <= 0.0 || height <= 0.0 || lowest > highest {
+        return;
+    }
+    let count = values.len();
+    match kind {
+        SparklineType::Line => {
+            // From the lowest point of the area to the highest; a line
+            // of values that are all the same through the middle.
+            let x_of = |index: usize| {
+                if count > 1 {
+                    area.left + width * index as f32 / (count - 1) as f32
+                } else {
+                    area.left + width / 2.0
+                }
+            };
+            let y_of = |value: f32| {
+                if highest > lowest {
+                    area.bottom - (value - lowest) / (highest - lowest) * height
+                } else {
+                    area.top + height / 2.0
+                }
+            };
+            let mut pieces: Vec<Vec<Point>> = vec![vec![]];
+            for (index, value) in values.iter().enumerate() {
+                if present(value) {
+                    pieces
+                        .last_mut()
+                        .unwrap()
+                        .push((x_of(index), y_of(*value)).into());
+                } else if !pieces.last().unwrap().is_empty() {
+                    pieces.push(vec![]);
+                }
+            }
+            for points in pieces.iter().filter(|points| points.len() > 1) {
+                c.polyline(Polyline {
+                    color: Some(color),
+                    stroke_width: 1.5,
+                    points: points.clone(),
+                });
+            }
+            // A dot on the last value, and on a value that stands alone
+            // (the last one may be both).
+            let last = pieces
+                .iter()
+                .rev()
+                .find(|points| !points.is_empty())
+                .filter(|points| points.len() > 1)
+                .and_then(|points| points.last());
+            for point in pieces
+                .iter()
+                .filter(|points| points.len() == 1)
+                .flatten()
+                .chain(last)
+            {
+                c.circle(Circle {
+                    fill: Some(color),
+                    cx: point.x,
+                    cy: point.y,
+                    r: 2.0,
+                    ..Default::default()
+                });
+            }
+        }
+        SparklineType::Bar => {
+            // From 0, up for a value above it and down for one below.
+            let (lowest, highest) = (lowest.min(0.0), highest.max(0.0));
+            let span = if highest > lowest {
+                highest - lowest
+            } else {
+                1.0
+            };
+            let y_of = |value: f32| area.bottom - (value - lowest) / span * height;
+            let slot = width / count as f32;
+            let bar = (slot * 0.7).max(1.0).min(slot);
+            for (index, value) in values.iter().enumerate() {
+                if !present(value) {
+                    continue;
+                }
+                let (zero, y) = (y_of(0.0), y_of(*value));
+                c.rect(Rect {
+                    fill: Some(color.into()),
+                    left: area.left + slot * index as f32 + (slot - bar) / 2.0,
+                    top: zero.min(y),
+                    width: bar,
+                    height: (zero - y).abs().max(0.5),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
 /// A table rendered as SVG, with optional per-cell style overrides.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableChart {
@@ -456,106 +562,10 @@ impl TableChart {
     }
     /// Draws a sparkline in `area` of `c`.
     fn render_sparkline(&self, c: &mut Canvas, sparkline: &TableSparkline, area: Box) {
-        let (width, height) = (area.right - area.left, area.bottom - area.top);
-        let present = |value: &f32| value.is_finite() && *value != NIL_VALUE;
-        let (lowest, highest) = sparkline
-            .values
-            .iter()
-            .filter(|value| present(value))
-            .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-        if width <= 0.0 || height <= 0.0 || lowest > highest {
-            return;
-        }
         let color = self
             .sparkline_color
             .unwrap_or_else(|| get_color(&self.series.colors, 0));
-        let count = sparkline.values.len();
-        match self.sparkline_type {
-            SparklineType::Line => {
-                // From the lowest point of the area to the highest; a line
-                // of values that are all the same through the middle.
-                let x_of = |index: usize| {
-                    if count > 1 {
-                        area.left + width * index as f32 / (count - 1) as f32
-                    } else {
-                        area.left + width / 2.0
-                    }
-                };
-                let y_of = |value: f32| {
-                    if highest > lowest {
-                        area.bottom - (value - lowest) / (highest - lowest) * height
-                    } else {
-                        area.top + height / 2.0
-                    }
-                };
-                let mut pieces: Vec<Vec<Point>> = vec![vec![]];
-                for (index, value) in sparkline.values.iter().enumerate() {
-                    if present(value) {
-                        pieces
-                            .last_mut()
-                            .unwrap()
-                            .push((x_of(index), y_of(*value)).into());
-                    } else if !pieces.last().unwrap().is_empty() {
-                        pieces.push(vec![]);
-                    }
-                }
-                for points in pieces.iter().filter(|points| points.len() > 1) {
-                    c.polyline(Polyline {
-                        color: Some(color),
-                        stroke_width: 1.5,
-                        points: points.clone(),
-                    });
-                }
-                // A dot on the last value, and on a value that stands alone
-                // (the last one may be both).
-                let last = pieces
-                    .iter()
-                    .rev()
-                    .find(|points| !points.is_empty())
-                    .filter(|points| points.len() > 1)
-                    .and_then(|points| points.last());
-                for point in pieces
-                    .iter()
-                    .filter(|points| points.len() == 1)
-                    .flatten()
-                    .chain(last)
-                {
-                    c.circle(Circle {
-                        fill: Some(color),
-                        cx: point.x,
-                        cy: point.y,
-                        r: 2.0,
-                        ..Default::default()
-                    });
-                }
-            }
-            SparklineType::Bar => {
-                // From 0, up for a value above it and down for one below.
-                let (lowest, highest) = (lowest.min(0.0), highest.max(0.0));
-                let span = if highest > lowest {
-                    highest - lowest
-                } else {
-                    1.0
-                };
-                let y_of = |value: f32| area.bottom - (value - lowest) / span * height;
-                let slot = width / count as f32;
-                let bar = (slot * 0.7).max(1.0).min(slot);
-                for (index, value) in sparkline.values.iter().enumerate() {
-                    if !present(value) {
-                        continue;
-                    }
-                    let (zero, y) = (y_of(0.0), y_of(*value));
-                    c.rect(Rect {
-                        fill: Some(color.into()),
-                        left: area.left + slot * index as f32 + (slot - bar) / 2.0,
-                        top: zero.min(y),
-                        width: bar,
-                        height: (zero - y).abs().max(0.5),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
+        draw_sparkline(c, &sparkline.values, self.sparkline_type, color, area);
     }
     /// Converts table chart to svg. The table sizes itself to its content;
     /// the rendered height is the `height` attribute of the returned svg.

@@ -1,0 +1,57 @@
+<svg width="900" height="144" viewBox="0 0 900 144" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="900" height="144" fill="#FFFFFF"/>
+<text font-size="18" x="5" y="5" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#464646">
+Daily Overview
+</text>
+<rect x="5" y="40" width="213.5" height="99" rx="6" ry="6" stroke="#E5E6EB" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="14" x="21" y="63" dominant-baseline="central" font-family="Roboto" fill="#6E7079">
+Revenue
+</text>
+<text font-size="28" x="21" y="92" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+$128.4K
+</text>
+<polygon points="21,124.5 29,124.5 25,117.5" fill="#3BA272"/>
+<text font-size="14" x="33" y="121" dominant-baseline="central" font-family="Roboto" fill="#3BA272">
+6.2%
+</text>
+<text font-size="14" x="69" y="121" dominant-baseline="central" font-family="Roboto" fill="#6E7079">
+vs yesterday
+</text>
+<polyline fill="none" stroke-width="1.5" points="162,123 168.8,117.2 175.5,110.5 182.2,114.3 189,101.8 195.8,95.1 202.5,88.4" stroke="#5470C6"/>
+<circle cx="202.5" cy="88.4" r="2" fill="#5470C6"/>
+<rect x="230.5" y="40" width="213.5" height="99" rx="6" ry="6" stroke="#E5E6EB" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="14" x="246.5" y="63" dominant-baseline="central" font-family="Roboto" fill="#6E7079">
+Orders
+</text>
+<text font-size="28" x="246.5" y="92" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+3,204
+</text>
+<polygon points="246.5,124.5 254.5,124.5 250.5,117.5" fill="#3BA272"/>
+<text font-size="14" x="258.5" y="121" dominant-baseline="central" font-family="Roboto" fill="#3BA272">
+12.5%
+</text>
+<polyline fill="none" stroke-width="1.5" points="347.9,123 361.3,112.2 374.6,117.8 388,101.9 401.3,96.7 414.7,92 428,88.4" stroke="#91CC75"/>
+<circle cx="428" cy="88.4" r="2" fill="#91CC75"/>
+<rect x="456" y="40" width="213.5" height="99" rx="6" ry="6" stroke="#E5E6EB" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="14" x="472" y="63" dominant-baseline="central" font-family="Roboto" fill="#6E7079">
+Conversion
+</text>
+<text font-size="28" x="472" y="92" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+3.4%
+</text>
+<polygon points="472,117.5 480,117.5 476,124.5" fill="#EE6666"/>
+<text font-size="14" x="484" y="121" dominant-baseline="central" font-family="Roboto" fill="#EE6666">
+0.8%
+</text>
+<polyline fill="none" stroke-width="1.5" points="573.4,88.4 586.8,97.5 600.1,102 613.5,111.1 626.8,106.6 640.2,115.7 653.5,123" stroke="#FAC858"/>
+<circle cx="653.5" cy="123" r="2" fill="#FAC858"/>
+<rect x="681.5" y="40" width="213.5" height="99" rx="6" ry="6" stroke="#E5E6EB" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="14" x="697.5" y="63" dominant-baseline="central" font-family="Roboto" fill="#6E7079">
+Avg Latency
+</text>
+<text font-size="28" x="697.5" y="92" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+182ms
+</text>
+<polyline fill="none" stroke-width="1.5" points="799.7,88.4 812.9,103.2 826.1,94.5 839.4,113.1 852.6,115.6 865.8,119.3 879,123" stroke="#EE6666"/>
+<circle cx="879" cy="123" r="2" fill="#EE6666"/>
+</svg>

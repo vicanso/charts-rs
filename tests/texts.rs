@@ -6,9 +6,9 @@ use charts_rs::{
     Align, BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChildChart,
     ChordChart, FontConfig, FunnelChart, GanttChart, GaugeChart, GraphChart, HeatmapChart,
     HistogramChart, HorizontalBarChart, LineChart, LinesChart, MapChart, MultiChart, ParallelChart,
-    PieChart, PolarBarChart, RadarChart, SankeyChart, ScatterChart, Series, SunburstChart,
-    TableChart, TextConfig, ThemeRiverChart, TreeChart, TreemapChart, WaterfallChart, add_theme,
-    get_theme, measure_text_width_family,
+    PieChart, PolarBarChart, RadarChart, SankeyChart, ScatterChart, Series, StatChart,
+    SunburstChart, TableChart, TextConfig, ThemeRiverChart, TreeChart, TreemapChart,
+    WaterfallChart, add_theme, get_theme, measure_text_width_family,
 };
 
 /// The `<text>` tag the given text is written in, without its content.
@@ -300,6 +300,12 @@ macro_rules! every_chart {
             r#""bullets": [{"name": "b", "value": 3, "target": 4, "ranges": [2, 5]}]"#
         );
         $chart!(
+            "stat",
+            StatChart,
+            "",
+            r#""items": [{"label": "a", "value": 3}]"#
+        );
+        $chart!(
             "lines",
             LinesChart,
             "",
@@ -337,10 +343,10 @@ fn every_chart_writes_its_texts() {
         };
     }
     every_chart!(chart);
-    // All 28 of them, most of them empty as well.
+    // All 29 of them, most of them empty as well.
     let mut names: Vec<&str> = svgs.iter().map(|(name, _)| *name).collect();
     names.dedup();
-    assert_eq!(28, names.len(), "{names:?}");
+    assert_eq!(29, names.len(), "{names:?}");
     assert!(svgs.len() > 40, "{}", svgs.len());
 
     for (name, svg) in svgs.iter() {
@@ -776,7 +782,7 @@ fn every_chart_makes_room_for_its_texts() {
     }
     every_chart!(chart);
     names.dedup();
-    assert_eq!(27, names.len(), "{names:?}");
+    assert_eq!(28, names.len(), "{names:?}");
     assert!(drawn > 160, "{drawn}");
     moved.dedup();
     assert_eq!(names, moved);
