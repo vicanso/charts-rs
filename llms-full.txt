@@ -1518,6 +1518,7 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 |---|---|---|---|
 | `radius` | number |  | Corner radius of the bars. |
 | `series_label_position` | `"top"` / `"inside"` | `"top"` | Where the value labels of the bars go: above their end, or in the middle of the bar, which suits stacked bars (and is the default with `stack_percent`). |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. Neither `lollipop` nor `dumbbell` plays a grow animation. |
 
 <!-- example: bar -->
 
@@ -1542,6 +1543,7 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `series_label_position` | `"left"` / `"right"` / `"top"` / `"bottom"` / `"inside"` | `"right"` | Where the value labels go; by default to the right of the bars. |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. Neither `lollipop` nor `dumbbell` plays a grow animation. |
 
 <!-- example: horizontal_bar -->
 

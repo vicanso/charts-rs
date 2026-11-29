@@ -64,7 +64,7 @@
 | :--- | :---: | :--- | :--- | :---: | :--- | :--- |
 | [R-01](#r-01-statchart-指标卡) | v2.5 | 数据图 | `StatChart` 指标卡 | M | — | 待处理 |
 | [R-02](#r-02-multichart-声明式网格布局) | v2.5 | 组合 | `MultiChart` 声明式网格布局 | M | — | 待处理 |
-| [R-03](#r-03-棒棒糖图--哑铃图变体) | v2.5 | 数据图（变体） | 棒棒糖图 / 哑铃图（`BarChart` / `HorizontalBarChart` 样式变体） | S | — | 待处理 |
+| [R-03](#r-03-棒棒糖图--哑铃图变体) | v2.5 | 数据图（变体） | 棒棒糖图 / 哑铃图（`BarChart` / `HorizontalBarChart` 样式变体） | S | — | 已完成 |
 | [R-04](#r-04-timelinechart-与-mermaid-timeline-适配器) | v2.5 | 数据图 / Mermaid | `TimelineChart` 与 Mermaid `timeline` 适配器（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | M | — | 待处理 |
 | [R-05](#r-05-mermaid-kanban-看板图) | v2.5 | Mermaid | Mermaid `kanban` 看板图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | S–M | — | 待处理 |
 | [R-06](#r-06-mermaid-packet-beta-报文位图) | v2.5 | Mermaid | Mermaid `packet-beta` 报文位图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | S | — | 待处理 |

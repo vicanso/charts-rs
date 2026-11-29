@@ -1,0 +1,14 @@
+{
+    "title_text": "Weekly Visits",
+    "title_align": "left",
+    "legend_show": false,
+    "bar_style": "lollipop",
+    "x_axis_data": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "series_list": [
+        {
+            "name": "Visits",
+            "label_show": true,
+            "data": [120, 200, 150, 80, 70, 110, 130]
+        }
+    ]
+}

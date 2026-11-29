@@ -34,6 +34,8 @@ pub struct BarChart {
     /// default) or in the middle of the bar (`Inside`), which suits stacked
     /// bars.
     pub series_label_position: Option<Position>,
+    /// How the bar series are drawn (`Bar`, `Lollipop`, or `Dumbbell`).
+    pub bar_style: BarStyle,
 }
 
 impl std::ops::Deref for BarChart {
@@ -62,6 +64,13 @@ impl BarChart {
         }
         if let Some(position) = get_position_from_value(&value, "series_label_position") {
             b.series_label_position = Some(position);
+        }
+        if let Some(style) = get_string_from_value(&value, "bar_style") {
+            if style.eq_ignore_ascii_case("lollipop") {
+                b.bar_style = BarStyle::Lollipop;
+            } else if style.eq_ignore_ascii_case("dumbbell") {
+                b.bar_style = BarStyle::Dumbbell;
+            }
         }
         Ok(b)
     }
@@ -100,6 +109,15 @@ impl BarChart {
     }
     /// Converts bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        if self.bar_style == BarStyle::Dumbbell
+            && self.series_list.iter().any(|s| s.stack.is_some())
+        {
+            let mut chart = self.clone();
+            for s in &mut chart.series_list {
+                s.stack = None;
+            }
+            return chart.svg();
+        }
         // Shares of the stacks: the same chart, drawn from their percentages.
         if self.stack_percent {
             let mut chart = self.clone();
@@ -154,6 +172,7 @@ impl BarChart {
             self.animation.as_ref(),
             self.tooltip.show,
             self.series_label_position == Some(Position::Inside),
+            self.bar_style,
         );
 
         let mut line_series_labels_list = self.render_line(
@@ -176,7 +195,9 @@ impl BarChart {
         self.render_mark_line(layout.plot(), &all_series, &y_axis_values_list, max_height);
 
         let mut css = String::new();
-        if let Some(ref anim) = self.animation {
+        if self.bar_style == BarStyle::Bar
+            && let Some(ref anim) = self.animation
+        {
             css.push_str(&format!(
                 "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
                  .bar-anim{{transform-box:fill-box;transform-origin:center bottom;\

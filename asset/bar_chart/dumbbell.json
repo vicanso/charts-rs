@@ -1,0 +1,19 @@
+{
+    "title_text": "Latency Comparison (ms)",
+    "title_align": "left",
+    "legend_align": "right",
+    "bar_style": "dumbbell",
+    "x_axis_data": ["API", "DB", "Cache", "Queue", "Search"],
+    "series_list": [
+        {
+            "name": "Before",
+            "label_show": true,
+            "data": [320, 180, 45, 90, 260]
+        },
+        {
+            "name": "After",
+            "label_show": true,
+            "data": [140, 120, 20, 60, 150]
+        }
+    ]
+}

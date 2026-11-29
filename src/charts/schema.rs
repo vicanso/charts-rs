@@ -314,6 +314,7 @@ pub(crate) static BASE_FIELDS: &[Field] = &[
 pub(crate) static BAR_FIELDS: &[Field] = &[
     f("radius", Kind::Number),
     f("series_label_position", Kind::Enum(&["top", "inside"])),
+    f("bar_style", Kind::Enum(&["bar", "lollipop", "dumbbell"])),
 ];
 
 static BOX_FIVE: Kind = Kind::Tuple(&[
@@ -507,8 +508,10 @@ pub(crate) static HISTOGRAM_FIELDS: &[Field] = &[
     f("bar_gap", Kind::Number),
 ];
 
-pub(crate) static HORIZONTAL_BAR_FIELDS: &[Field] =
-    &[f("series_label_position", Kind::Enum(POSITION))];
+pub(crate) static HORIZONTAL_BAR_FIELDS: &[Field] = &[
+    f("series_label_position", Kind::Enum(POSITION)),
+    f("bar_style", Kind::Enum(&["bar", "lollipop", "dumbbell"])),
+];
 
 pub(crate) static POLAR_BAR_FIELDS: &[Field] = &[
     f("category_axis", Kind::Enum(&["angle", "radius"])),

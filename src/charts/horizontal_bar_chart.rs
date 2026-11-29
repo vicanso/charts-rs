@@ -37,6 +37,8 @@ pub struct HorizontalBarChart {
     // series
     /// Position of the series value labels.
     pub series_label_position: Option<Position>,
+    /// How the bar series are drawn (`Bar`, `Lollipop`, or `Dumbbell`).
+    pub bar_style: BarStyle,
 }
 
 impl std::ops::Deref for HorizontalBarChart {
@@ -67,6 +69,13 @@ impl HorizontalBarChart {
         {
             h.series_label_position = Some(series_label_position);
         }
+        if let Some(style) = get_string_from_value(&value, "bar_style") {
+            if style.eq_ignore_ascii_case("lollipop") {
+                h.bar_style = BarStyle::Lollipop;
+            } else if style.eq_ignore_ascii_case("dumbbell") {
+                h.bar_style = BarStyle::Dumbbell;
+            }
+        }
         Ok(h)
     }
     /// Creates a horizontal bar with custom theme.
@@ -88,8 +97,146 @@ impl HorizontalBarChart {
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> HorizontalBarChart {
         HorizontalBarChart::new_with_theme(series_list, x_axis_data, &get_default_theme_name())
     }
+    /// Renders horizontal dumbbell series: every bar series shares the row
+    /// center, connector lines span min..max first, then dots are drawn on top.
+    fn render_dumbbell_bars(
+        &self,
+        c1: &mut canvas::Canvas,
+        category_count: usize,
+        unit_height: f32,
+        value_x: &dyn Fn(f32) -> f32,
+        x_axis_values: &AxisValues,
+    ) -> Vec<Vec<SeriesLabel>> {
+        struct DumbbellPoint<'a> {
+            series_idx: usize,
+            series: &'a Series,
+            actual_i: usize,
+            point_idx: usize,
+            value: f32,
+            x: f32,
+            cy: f32,
+        }
+
+        let mut cat_xs: Vec<Vec<(f32, f32, usize)>> = vec![vec![]; category_count];
+        let mut dots: Vec<Vec<DumbbellPoint<'_>>> = vec![];
+
+        for (index, series) in self.series_list.iter().enumerate() {
+            if series.category == Some(SeriesCategory::Line) {
+                continue;
+            }
+            let mut series_dots = vec![];
+            for (i, value) in series.iter_values().enumerate() {
+                if value == NIL_VALUE {
+                    continue;
+                }
+                let actual_i = i.saturating_add(series.start_index);
+                if actual_i >= category_count {
+                    continue;
+                }
+                let x = value_x(value);
+                let cy = unit_height * (category_count - actual_i - 1) as f32 + unit_height / 2.0;
+                cat_xs[actual_i].push((x, cy, index));
+                series_dots.push(DumbbellPoint {
+                    series_idx: index,
+                    series,
+                    actual_i,
+                    point_idx: i,
+                    value,
+                    x,
+                    cy,
+                });
+            }
+            dots.push(series_dots);
+        }
+
+        let mut left_series: Vec<Option<usize>> = vec![None; category_count];
+        for (actual_i, pts) in cat_xs.iter().enumerate() {
+            if pts.len() < 2 {
+                continue;
+            }
+            let cy = pts[0].1;
+            let min_x = pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+            let max_x = pts.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+            left_series[actual_i] = pts.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|p| p.2);
+            c1.line(Line {
+                color: Some(self.x_axis.stroke_color),
+                left: min_x,
+                top: cy,
+                right: max_x,
+                bottom: cy,
+                stroke_width: 3.0,
+                stroke_dash_array: None,
+            });
+        }
+
+        let r = (unit_height * 0.15).clamp(3.0, 6.0);
+        let mut series_labels_list = vec![];
+        for series_dots in dots {
+            let Some(first) = series_dots.first() else {
+                continue;
+            };
+            let label_show = first.series.label_show;
+            let mut series_labels = vec![];
+            for dot in series_dots {
+                let color = self.resolve_bar_point_color(dot.series, dot.series_idx, dot.point_idx);
+                let label = self.format_series_label(dot.series, dot.actual_i, dot.value);
+                let tip = if self.tooltip.show {
+                    Some(format!("{}: {}", dot.series.name, label))
+                } else {
+                    None
+                };
+                self.render_bar_dot(
+                    c1,
+                    dot.x,
+                    dot.cy,
+                    r,
+                    color,
+                    tip,
+                    self.point_dataset(dot.series, dot.actual_i, dot.value),
+                );
+                if dot.series.label_show {
+                    let w = measure_text_width_family(
+                        &self.font_family,
+                        self.series.label.font.size,
+                        &label,
+                    )
+                    .map(|b| b.width())
+                    .unwrap_or(0.0);
+                    let is_left = left_series[dot.actual_i] == Some(dot.series_idx);
+                    let left_edge = if is_left {
+                        dot.x - r - 3.0 - w
+                    } else {
+                        dot.x + r + 3.0
+                    };
+                    let label_x = if x_axis_values.inverse {
+                        left_edge + w + 3.0
+                    } else {
+                        left_edge - 3.0
+                    };
+                    series_labels.push(SeriesLabel {
+                        point: (label_x, dot.cy).into(),
+                        text: label,
+                    });
+                }
+            }
+            if label_show {
+                series_labels_list.push(series_labels);
+            }
+        }
+        series_labels_list
+    }
+
     /// Converts horizontal bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        if self.bar_style == BarStyle::Dumbbell
+            && self.series_list.iter().any(|s| s.stack.is_some())
+        {
+            let mut chart = self.clone();
+            for s in &mut chart.series_list {
+                s.stack = None;
+            }
+            return chart.svg();
+        }
         // Shares of the stacks: the same chart, drawn from their percentages.
         if self.stack_percent {
             let mut chart = self.clone();
@@ -319,7 +466,15 @@ impl HorizontalBarChart {
 
             let mut series_labels_list = vec![];
 
-            if slot_count > 0 {
+            if slot_count > 0 && self.bar_style == BarStyle::Dumbbell {
+                series_labels_list.extend(self.render_dumbbell_bars(
+                    &mut c1,
+                    category_count,
+                    unit_height,
+                    &value_x,
+                    &x_axis_values,
+                ));
+            } else if slot_count > 0 {
                 let bar_chart_margin = 5.0_f32;
                 let bar_chart_gap = 3.0_f32;
                 let bar_chart_min_height = 1.0_f32;
@@ -350,7 +505,6 @@ impl HorizontalBarChart {
                         continue;
                     };
                     let stack_index = series_stack_indices[index];
-                    let color = get_color(&self.series.colors, series.index.unwrap_or(index));
 
                     let mut series_labels = vec![];
                     for (i, value) in series.iter_values().enumerate() {
@@ -385,11 +539,7 @@ impl HorizontalBarChart {
                             }
                         }
 
-                        let fill_color = series
-                            .colors
-                            .as_ref()
-                            .and_then(|colors| colors.get(i).copied().flatten())
-                            .unwrap_or(color);
+                        let fill_color = self.resolve_bar_point_color(series, index, i);
                         let label = self.format_series_label(series, actual_i, value);
                         let tip = if self.tooltip.show {
                             Some(format!("{}: {}", series.name, label))
@@ -416,40 +566,69 @@ impl HorizontalBarChart {
                                 actual_i as u32 * a.delay
                             )
                         });
-                        c1.rect(Rect {
-                            fill: Some(fill_color.into()),
-                            left: x.min(x_base),
-                            top,
-                            width: (x - x_base).abs(),
-                            height: bar_height,
-                            title: tip.clone(),
-                            class,
-                            style,
-                            dataset: self.point_dataset(series, actual_i, value),
-                            ..Default::default()
-                        });
-                        if let Some(text) = tip {
-                            c1.text_unmeasured(Text {
-                                text,
-                                class: Some("ct-tip".to_string()),
-                                font_weight: self.tooltip.font.weight.clone(),
-                                font_family: Some(self.font_family.clone()),
-                                font_color: Some(
-                                    self.tooltip_font_color(self.series.label.font.color),
-                                ),
-                                font_size: Some(
-                                    self.tooltip_font_size(self.series.label.font.size),
-                                ),
-                                x: Some(x),
-                                y: Some(top + half_bar_height),
-                                dy: Some(-4.0),
-                                text_anchor: Some("end".to_string()),
+                        let head_r = (bar_height / 2.0).clamp(3.0, 6.0);
+                        if self.bar_style == BarStyle::Lollipop {
+                            let cy = top + half_bar_height;
+                            c1.line(Line {
+                                color: Some(fill_color),
+                                left: x_base,
+                                top: cy,
+                                right: x,
+                                bottom: cy,
+                                stroke_width: 2.0_f32.min(bar_height),
+                                stroke_dash_array: None,
+                            });
+                            self.render_bar_dot(
+                                &mut c1,
+                                x,
+                                cy,
+                                head_r,
+                                fill_color,
+                                tip,
+                                self.point_dataset(series, actual_i, value),
+                            );
+                        } else {
+                            c1.rect(Rect {
+                                fill: Some(fill_color.into()),
+                                left: x.min(x_base),
+                                top,
+                                width: (x - x_base).abs(),
+                                height: bar_height,
+                                title: tip.clone(),
+                                class,
+                                style,
+                                dataset: self.point_dataset(series, actual_i, value),
                                 ..Default::default()
                             });
+                            if let Some(text) = tip {
+                                c1.text_unmeasured(Text {
+                                    text,
+                                    class: Some("ct-tip".to_string()),
+                                    font_weight: self.tooltip.font.weight.clone(),
+                                    font_family: Some(self.font_family.clone()),
+                                    font_color: Some(
+                                        self.tooltip_font_color(self.series.label.font.color),
+                                    ),
+                                    font_size: Some(
+                                        self.tooltip_font_size(self.series.label.font.size),
+                                    ),
+                                    x: Some(x),
+                                    y: Some(top + half_bar_height),
+                                    dy: Some(-4.0),
+                                    text_anchor: Some("end".to_string()),
+                                    ..Default::default()
+                                });
+                            }
                         }
                         // A label goes past the end of its bar, or in the
                         // middle of it.
-                        let label_x = if self.series_label_position == Some(Position::Inside) {
+                        let label_x = if self.bar_style == BarStyle::Lollipop {
+                            if x_axis_values.inverse {
+                                x - head_r
+                            } else {
+                                x + head_r
+                            }
+                        } else if self.series_label_position == Some(Position::Inside) {
                             (x_base + x) / 2.0
                         } else {
                             x
@@ -577,6 +756,13 @@ impl HorizontalBarChart {
             let series_label_position = self
                 .series_label_position
                 .clone()
+                .map(|pos| {
+                    if self.bar_style != BarStyle::Bar && pos == Position::Inside {
+                        Position::Right
+                    } else {
+                        pos
+                    }
+                })
                 .unwrap_or(Position::Right);
             let mut placed = LabelBoxes::new(self.series.label.hide_overlap);
             for series_labels in series_labels_list.iter() {
@@ -707,7 +893,9 @@ impl HorizontalBarChart {
         }
 
         let mut css = String::new();
-        if let Some(ref anim) = self.animation {
+        if self.bar_style == BarStyle::Bar
+            && let Some(ref anim) = self.animation
+        {
             css.push_str(&format!(
                 "@keyframes hbar-grow{{from{{transform:scaleX(0)}}to{{transform:scaleX(1)}}}} \
                  .bar-anim{{transform-box:fill-box;animation:hbar-grow {}ms {} both}} ",

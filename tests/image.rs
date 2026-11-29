@@ -1265,6 +1265,22 @@ fn generate_image() {
                 .unwrap(),
         ),
         (
+            "bar-lollipop",
+            BarChart::from_json(include_str!("../asset/bar_chart/lollipop.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
+            "horizontal-bar-dumbbell",
+            HorizontalBarChart::from_json(include_str!(
+                "../asset/horizontal_bar_chart/dumbbell.json"
+            ))
+            .unwrap()
+            .svg()
+            .unwrap(),
+        ),
+        (
             "scatter-regression",
             ScatterChart::from_json(include_str!("../asset/scatter_chart/regression.json"))
                 .unwrap()

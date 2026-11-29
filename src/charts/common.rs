@@ -78,6 +78,19 @@ pub enum SeriesCategory {
     Bar,
 }
 
+/// How the bar series of a bar chart are drawn.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum BarStyle {
+    /// Solid rectangular bars (default).
+    #[default]
+    Bar,
+    /// A thin stem from the baseline with a circle head at the value.
+    Lollipop,
+    /// Dots at each series' value per category joined by a connecting line.
+    Dumbbell,
+}
+
 /// Where a stepped line changes from the value of one point to the next.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineStep {

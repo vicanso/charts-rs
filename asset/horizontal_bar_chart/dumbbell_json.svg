@@ -1,0 +1,118 @@
+<svg width="600" height="400" viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="600" height="400" fill="#FFFFFF"/>
+<text font-size="18" x="10" y="10" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#464646">
+Latency Comparison (ms)
+</text>
+<g>
+<line stroke-width="2" x1="426" y1="20" x2="451" y2="20" stroke="#5470C6"/>
+<circle cx="438.5" cy="20" r="5.5" stroke-width="2" stroke="#5470C6" fill="#FFFFFF"/>
+<text font-size="14" x="454" y="24" font-family="Roboto" fill="#464646">
+Before
+</text>
+</g>
+<g>
+<line stroke-width="2" x1="501" y1="20" x2="526" y2="20" stroke="#91CC75"/>
+<circle cx="513.5" cy="20" r="5.5" stroke-width="2" stroke="#91CC75" fill="#FFFFFF"/>
+<text font-size="14" x="529" y="24" font-family="Roboto" fill="#464646">
+After
+</text>
+</g>
+<g>
+<g stroke="#6E7079" stroke-width="1">
+<line x1="60" y1="50" x2="60" y2="360"/>
+<line x1="60" y1="50" x2="55" y2="50"/>
+<line x1="60" y1="112" x2="55" y2="112"/>
+<line x1="60" y1="174" x2="55" y2="174"/>
+<line x1="60" y1="236" x2="55" y2="236"/>
+<line x1="60" y1="298" x2="55" y2="298"/>
+<line x1="60" y1="360" x2="55" y2="360"/>
+</g>
+<text font-size="14" x="10" y="86" font-family="Roboto" fill="#6E7079">
+Search
+</text>
+<text font-size="14" x="14" y="148" font-family="Roboto" fill="#6E7079">
+Queue
+</text>
+<text font-size="14" x="14" y="210" font-family="Roboto" fill="#6E7079">
+Cache
+</text>
+<text font-size="14" x="37" y="272" font-family="Roboto" fill="#6E7079">
+DB
+</text>
+<text font-size="14" x="33" y="334" font-family="Roboto" fill="#6E7079">
+API
+</text>
+</g>
+<g>
+
+<text font-size="14" x="56" y="382" font-family="Roboto" fill="#6E7079">
+0
+</text>
+<text font-size="14" x="136.2" y="382" font-family="Roboto" fill="#6E7079">
+55
+</text>
+<text font-size="14" x="216.3" y="382" font-family="Roboto" fill="#6E7079">
+110
+</text>
+<text font-size="14" x="300.5" y="382" font-family="Roboto" fill="#6E7079">
+165
+</text>
+<text font-size="14" x="384.7" y="382" font-family="Roboto" fill="#6E7079">
+220
+</text>
+<text font-size="14" x="468.8" y="382" font-family="Roboto" fill="#6E7079">
+275
+</text>
+<text font-size="14" x="553" y="382" font-family="Roboto" fill="#6E7079">
+330
+</text>
+</g>
+<g stroke="#E0E6F2" stroke-width="1">
+<line x1="144.2" y1="50" x2="144.2" y2="360"/><line x1="228.3" y1="50" x2="228.3" y2="360"/><line x1="312.5" y1="50" x2="312.5" y2="360"/><line x1="396.7" y1="50" x2="396.7" y2="360"/><line x1="480.8" y1="50" x2="480.8" y2="360"/><line x1="565" y1="50" x2="565" y2="360"/>
+</g>
+<line stroke-width="3" x1="274.2" y1="329" x2="549.7" y2="329" stroke="#6E7079"/>
+<line stroke-width="3" x1="243.6" y1="267" x2="335.5" y2="267" stroke="#6E7079"/>
+<line stroke-width="3" x1="90.6" y1="205" x2="128.9" y2="205" stroke="#6E7079"/>
+<line stroke-width="3" x1="151.8" y1="143" x2="197.7" y2="143" stroke="#6E7079"/>
+<line stroke-width="3" x1="289.5" y1="81" x2="457.9" y2="81" stroke="#6E7079"/>
+<circle cx="549.7" cy="329" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Before" data-category="API" data-value="320"/>
+<circle cx="335.5" cy="267" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Before" data-category="DB" data-value="180"/>
+<circle cx="128.9" cy="205" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Before" data-category="Cache" data-value="45"/>
+<circle cx="197.7" cy="143" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Before" data-category="Queue" data-value="90"/>
+<circle cx="457.9" cy="81" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Before" data-category="Search" data-value="260"/>
+<circle cx="274.2" cy="329" r="6" stroke-width="1" stroke="#91CC75" fill="#91CC75" data-series="After" data-category="API" data-value="140"/>
+<circle cx="243.6" cy="267" r="6" stroke-width="1" stroke="#91CC75" fill="#91CC75" data-series="After" data-category="DB" data-value="120"/>
+<circle cx="90.6" cy="205" r="6" stroke-width="1" stroke="#91CC75" fill="#91CC75" data-series="After" data-category="Cache" data-value="20"/>
+<circle cx="151.8" cy="143" r="6" stroke-width="1" stroke="#91CC75" fill="#91CC75" data-series="After" data-category="Queue" data-value="60"/>
+<circle cx="289.5" cy="81" r="6" stroke-width="1" stroke="#91CC75" fill="#91CC75" data-series="After" data-category="Search" data-value="150"/>
+<text font-size="14" x="555.7" y="329" dx="3" dy="5" font-family="Roboto" fill="#464646">
+320
+</text>
+<text font-size="14" x="341.5" y="267" dx="3" dy="5" font-family="Roboto" fill="#464646">
+180
+</text>
+<text font-size="14" x="134.9" y="205" dx="3" dy="5" font-family="Roboto" fill="#464646">
+45
+</text>
+<text font-size="14" x="203.7" y="143" dx="3" dy="5" font-family="Roboto" fill="#464646">
+90
+</text>
+<text font-size="14" x="463.9" y="81" dx="3" dy="5" font-family="Roboto" fill="#464646">
+260
+</text>
+<text font-size="14" x="238.2" y="329" dx="3" dy="5" font-family="Roboto" fill="#464646">
+140
+</text>
+<text font-size="14" x="207.6" y="267" dx="3" dy="5" font-family="Roboto" fill="#464646">
+120
+</text>
+<text font-size="14" x="62.6" y="205" dx="3" dy="5" font-family="Roboto" fill="#464646">
+20
+</text>
+<text font-size="14" x="123.8" y="143" dx="3" dy="5" font-family="Roboto" fill="#464646">
+60
+</text>
+<text font-size="14" x="253.5" y="81" dx="3" dy="5" font-family="Roboto" fill="#464646">
+150
+</text>
+</svg>

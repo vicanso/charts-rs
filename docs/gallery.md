@@ -18,10 +18,15 @@ every option is described in the [JSON reference](./json.md).
   <img src="../asset/image/texts.png" width="49%" alt="Bar chart with overlay text">
 </p>
 
+<p align="center">
+  <img src="../asset/image/bar-lollipop.png" width="49%" alt="Lollipop bar chart">
+</p>
+
 ## Horizontal bar
 
 <p align="center">
   <img src="../asset/image/horizontal-bar.png" width="49%" alt="Horizontal bar chart">
+  <img src="../asset/image/horizontal-bar-dumbbell.png" width="49%" alt="Dumbbell horizontal bar chart">
 </p>
 
 ## Line

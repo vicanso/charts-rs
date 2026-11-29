@@ -1,0 +1,102 @@
+<svg width="600" height="400" viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="600" height="400" fill="#FFFFFF"/>
+<text font-size="18" x="5" y="5" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#464646">
+Weekly Visits
+</text>
+<g stroke="#E0E6F2" stroke-width="1">
+<line x1="34" y1="40" x2="595" y2="40"/><line x1="34" y1="94.2" x2="595" y2="94.2"/><line x1="34" y1="148.3" x2="595" y2="148.3"/><line x1="34" y1="202.5" x2="595" y2="202.5"/><line x1="34" y1="256.7" x2="595" y2="256.7"/><line x1="34" y1="310.8" x2="595" y2="310.8"/>
+</g>
+<g>
+
+<text font-size="14" x="2" y="45" font-family="Roboto" fill="#6E7079">
+210
+</text>
+<text font-size="14" x="2" y="99.2" font-family="Roboto" fill="#6E7079">
+175
+</text>
+<text font-size="14" x="2" y="153.3" font-family="Roboto" fill="#6E7079">
+140
+</text>
+<text font-size="14" x="2" y="207.5" font-family="Roboto" fill="#6E7079">
+105
+</text>
+<text font-size="14" x="10" y="261.7" font-family="Roboto" fill="#6E7079">
+70
+</text>
+<text font-size="14" x="10" y="315.8" font-family="Roboto" fill="#6E7079">
+35
+</text>
+<text font-size="14" x="18" y="370" font-family="Roboto" fill="#6E7079">
+0
+</text>
+</g>
+<g>
+<g stroke="#6E7079" stroke-width="1">
+<line x1="34" y1="365" x2="595" y2="365"/>
+<line x1="34" y1="365" x2="34" y2="370"/>
+<line x1="114.1" y1="365" x2="114.1" y2="370"/>
+<line x1="194.3" y1="365" x2="194.3" y2="370"/>
+<line x1="274.4" y1="365" x2="274.4" y2="370"/>
+<line x1="354.6" y1="365" x2="354.6" y2="370"/>
+<line x1="434.7" y1="365" x2="434.7" y2="370"/>
+<line x1="514.9" y1="365" x2="514.9" y2="370"/>
+<line x1="595" y1="365" x2="595" y2="370"/>
+</g>
+<text font-size="14" x="60.1" y="384" font-family="Roboto" fill="#6E7079">
+Mon
+</text>
+<text font-size="14" x="142.2" y="384" font-family="Roboto" fill="#6E7079">
+Tue
+</text>
+<text font-size="14" x="220.4" y="384" font-family="Roboto" fill="#6E7079">
+Wed
+</text>
+<text font-size="14" x="302.5" y="384" font-family="Roboto" fill="#6E7079">
+Thu
+</text>
+<text font-size="14" x="386.6" y="384" font-family="Roboto" fill="#6E7079">
+Fri
+</text>
+<text font-size="14" x="463.8" y="384" font-family="Roboto" fill="#6E7079">
+Sat
+</text>
+<text font-size="14" x="542.9" y="384" font-family="Roboto" fill="#6E7079">
+Sun
+</text>
+</g>
+<line stroke-width="2" x1="74.1" y1="365" x2="74.1" y2="179.3" stroke="#5470C6"/>
+<circle cx="74.1" cy="179.3" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Mon" data-value="120"/>
+<line stroke-width="2" x1="154.2" y1="365" x2="154.2" y2="55.5" stroke="#5470C6"/>
+<circle cx="154.2" cy="55.5" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Tue" data-value="200"/>
+<line stroke-width="2" x1="234.4" y1="365" x2="234.4" y2="132.9" stroke="#5470C6"/>
+<circle cx="234.4" cy="132.9" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Wed" data-value="150"/>
+<line stroke-width="2" x1="314.5" y1="365" x2="314.5" y2="241.2" stroke="#5470C6"/>
+<circle cx="314.5" cy="241.2" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Thu" data-value="80"/>
+<line stroke-width="2" x1="394.6" y1="365" x2="394.6" y2="256.7" stroke="#5470C6"/>
+<circle cx="394.6" cy="256.7" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Fri" data-value="70"/>
+<line stroke-width="2" x1="474.8" y1="365" x2="474.8" y2="194.8" stroke="#5470C6"/>
+<circle cx="474.8" cy="194.8" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Sat" data-value="110"/>
+<line stroke-width="2" x1="554.9" y1="365" x2="554.9" y2="163.8" stroke="#5470C6"/>
+<circle cx="554.9" cy="163.8" r="6" stroke-width="1" stroke="#5470C6" fill="#5470C6" data-series="Visits" data-category="Sun" data-value="130"/>
+<text font-size="14" x="74.1" y="173.3" dx="-12" dy="-8" font-family="Roboto" fill="#464646">
+120
+</text>
+<text font-size="14" x="154.2" y="49.5" dx="-12" dy="-8" font-family="Roboto" fill="#464646">
+200
+</text>
+<text font-size="14" x="234.4" y="126.9" dx="-12" dy="-8" font-family="Roboto" fill="#464646">
+150
+</text>
+<text font-size="14" x="314.5" y="235.2" dx="-8" dy="-8" font-family="Roboto" fill="#464646">
+80
+</text>
+<text font-size="14" x="394.6" y="250.7" dx="-8" dy="-8" font-family="Roboto" fill="#464646">
+70
+</text>
+<text font-size="14" x="474.8" y="188.8" dx="-12" dy="-8" font-family="Roboto" fill="#464646">
+110
+</text>
+<text font-size="14" x="554.9" y="157.8" dx="-12" dy="-8" font-family="Roboto" fill="#464646">
+130
+</text>
+</svg>

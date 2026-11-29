@@ -261,3 +261,29 @@ fn bar_chart_dense_single_series() {
         common::assert_bars_in_x_bands(&svg, categories);
     }
 }
+
+#[test]
+fn bar_chart_lollipop_json() {
+    let chart = BarChart::from_json(include_str!("../asset/bar_chart/lollipop.json")).unwrap();
+    let svg = chart.svg().unwrap();
+    let dot_count = svg
+        .split("<circle")
+        .skip(1)
+        .filter(|t| t.contains("data-series="))
+        .count();
+    assert_eq!(7, dot_count, "expected 7 lollipop circles");
+    common::assert_snapshot!("bar_chart/lollipop_json.svg", svg);
+}
+
+#[test]
+fn bar_chart_dumbbell_json() {
+    let chart = BarChart::from_json(include_str!("../asset/bar_chart/dumbbell.json")).unwrap();
+    let svg = chart.svg().unwrap();
+    let connector_count = svg
+        .split("<line")
+        .skip(1)
+        .filter(|t| t.contains(r#"stroke-width="3""#))
+        .count();
+    assert_eq!(5, connector_count, "expected 5 dumbbell connectors");
+    common::assert_snapshot!("bar_chart/dumbbell_json.svg", svg);
+}
