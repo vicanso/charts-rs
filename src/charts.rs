@@ -85,6 +85,7 @@ mod sunburst_chart;
 mod table_chart;
 mod theme;
 mod theme_river_chart;
+mod timeline_chart;
 mod tree_chart;
 mod treemap_chart;
 mod util;
@@ -163,6 +164,7 @@ pub use theme::{
     list_themes,
 };
 pub use theme_river_chart::ThemeRiverChart;
+pub use timeline_chart::{TimelineChart, TimelinePeriod};
 pub use tree_chart::{TreeChart, TreeData};
 pub use treemap_chart::TreemapChart;
 #[doc(hidden)]
@@ -223,6 +225,7 @@ impl_chart!(
     SunburstChart,
     TableChart,
     ThemeRiverChart,
+    TimelineChart,
     TreeChart,
     TreemapChart,
     WaterfallChart,

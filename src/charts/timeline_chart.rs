@@ -1,0 +1,572 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use super::base::ChartBase;
+use super::canvas;
+use super::color::*;
+use super::common::*;
+use super::component::*;
+use super::font::{text_ellipsis, text_wrap_fit};
+use super::params::*;
+use super::theme::{get_default_theme_name, get_theme};
+use super::util::*;
+use crate::charts::measure_text_width_family;
+
+/// Vertical gap below the section band row.
+const SECTION_GAP: f32 = 8.0;
+/// Vertical gap above and below the horizontal axis line.
+const AXIS_GAP: f32 = 14.0;
+/// Horizontal padding inside an event card.
+const EVENT_PADDING: f32 = 8.0;
+/// Vertical padding inside an event card.
+const EVENT_VPAD: f32 = 6.0;
+/// Line height multiplier for wrapped event text.
+const LINE_HEIGHT_RATIO: f32 = 1.4;
+
+/// One time point on a [`TimelineChart`] with its milestone events.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TimelinePeriod {
+    /// Time point label shown in the period header box (e.g. `"2024 Q1"`).
+    pub label: String,
+    /// Event descriptions stacked top-to-bottom under this period.
+    pub events: Vec<String>,
+    /// Optional section name; consecutive periods with the same non-empty
+    /// section share a band above their headers and a palette color.
+    pub section: Option<String>,
+    /// Color override for this period header, connector, and event cards.
+    pub color: Option<Color>,
+}
+
+impl From<(&str, Vec<&str>)> for TimelinePeriod {
+    fn from((label, events): (&str, Vec<&str>)) -> Self {
+        TimelinePeriod {
+            label: label.to_string(),
+            events: events.into_iter().map(str::to_string).collect(),
+            ..Default::default()
+        }
+    }
+}
+
+fn timeline_period_from_value(v: &serde_json::Value) -> Option<TimelinePeriod> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(TimelinePeriod {
+        label: get_string_from_value(v, "label").unwrap_or_default(),
+        events: get_string_slice_from_value(v, "events").unwrap_or_default(),
+        section: get_string_from_value(v, "section"),
+        color: get_color_from_value(v, "color"),
+    })
+}
+
+fn wrap_text(
+    font_family: &str,
+    font_size: f32,
+    text: &str,
+    max_width: f32,
+    max_lines: usize,
+) -> Vec<String> {
+    let max_lines = max_lines.max(1);
+    let max_width = max_width.max(1.0);
+    let mut lines: Vec<String> = Vec::new();
+
+    for segment in text.split('\n') {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        if words.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        for word in words {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            let fits = measure_text_width_family(font_family, font_size, &candidate)
+                .map(|b| b.width() <= max_width)
+                .unwrap_or(true);
+            if fits {
+                current = candidate;
+            } else {
+                if !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                }
+                let word_fits = measure_text_width_family(font_family, font_size, word)
+                    .map(|b| b.width() <= max_width)
+                    .unwrap_or(true);
+                if word_fits {
+                    current = word.to_string();
+                } else {
+                    let mut pieces = text_wrap_fit(font_family, font_size, word, max_width)
+                        .unwrap_or_else(|_| vec![word.to_string()]);
+                    if pieces.is_empty() {
+                        pieces.push(word.to_string());
+                    }
+                    let tail = pieces.pop().unwrap_or_default();
+                    lines.extend(pieces);
+                    current = tail;
+                }
+            }
+        }
+        lines.push(current);
+    }
+
+    if lines.is_empty() {
+        return vec![String::new()];
+    }
+
+    if lines.len() > max_lines {
+        let next = lines[max_lines].clone();
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            let combined = if last.is_empty() {
+                next
+            } else if next.is_empty() {
+                last.clone()
+            } else {
+                format!("{last} {next}")
+            };
+            let ellipsized = text_ellipsis(font_family, font_size, &combined, max_width);
+            *last = if ellipsized.ends_with('…') {
+                ellipsized
+            } else {
+                text_ellipsis(font_family, font_size, &format!("{last}…"), max_width)
+            };
+        }
+    }
+
+    lines
+}
+
+struct PeriodGroup<'a> {
+    section: Option<&'a str>,
+    start: usize,
+    end: usize,
+    color: Color,
+}
+
+/// A horizontal milestone / roadmap timeline chart with optional section bands
+/// and vertically stacked event cards under each time period.
+///
+/// When `height` is omitted in JSON, `from_json` sets it to
+/// [`TimelineChart::natural_height`]. If `periods` or layout options are modified
+/// after construction, update `chart.height = chart.natural_height()` to resize
+/// the canvas accordingly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineChart {
+    /// The shared chart options (size, title, margin, background); exposed
+    /// directly on the chart through `Deref`, e.g. `chart.title.text`.
+    pub base: ChartBase,
+    /// Time periods laid out left-to-right.
+    pub periods: Vec<TimelinePeriod>,
+    /// Horizontal gap between adjacent period columns in pixels (default: `12.0`).
+    pub period_gap: f32,
+    /// Vertical gap between stacked event cards in pixels (default: `8.0`).
+    pub event_gap: f32,
+    /// Height of each period header box in pixels (default: `36.0`).
+    pub period_height: f32,
+    /// Font size of period and section labels in pixels (default: `14.0`).
+    pub period_font_size: f32,
+    /// Font size of event card text in pixels (default: `12.0`).
+    pub event_font_size: f32,
+    /// Maximum wrapped lines per event card before ellipsizing (default: `3`).
+    pub event_max_lines: usize,
+    /// Horizontal axis line color; defaults to `x_axis.stroke_color`.
+    pub line_color: Option<Color>,
+    y_axis_configs: Vec<YAxisConfig>,
+    default_border_color: Color,
+}
+
+impl Default for TimelineChart {
+    fn default() -> Self {
+        TimelineChart {
+            base: ChartBase::default(),
+            periods: vec![],
+            period_gap: 12.0,
+            event_gap: 8.0,
+            period_height: 36.0,
+            period_font_size: 14.0,
+            event_font_size: 12.0,
+            event_max_lines: 3,
+            line_color: None,
+            y_axis_configs: vec![],
+            default_border_color: Color::default(),
+        }
+    }
+}
+
+impl std::ops::Deref for TimelineChart {
+    type Target = ChartBase;
+    fn deref(&self) -> &ChartBase {
+        &self.base
+    }
+}
+
+impl std::ops::DerefMut for TimelineChart {
+    fn deref_mut(&mut self) -> &mut ChartBase {
+        &mut self.base
+    }
+}
+
+impl TimelineChart {
+    fn period_groups(&self) -> Vec<PeriodGroup<'_>> {
+        let mut raw: Vec<(&str, usize, usize, bool)> = Vec::new();
+        for (idx, period) in self.periods.iter().enumerate() {
+            let sec = period
+                .section
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (sec, raw.last_mut()) {
+                (Some(name), Some((prev, _, end, true))) if *prev == name => {
+                    *end = idx;
+                }
+                (Some(name), _) => raw.push((name, idx, idx, true)),
+                (None, _) => raw.push(("", idx, idx, false)),
+            }
+        }
+        raw.into_iter()
+            .enumerate()
+            .map(|(gi, (name, start, end, has_sec))| PeriodGroup {
+                section: has_sec.then_some(name),
+                start,
+                end,
+                color: get_color(&self.series.colors, gi),
+            })
+            .collect()
+    }
+
+    fn content_width(&self) -> f32 {
+        (self.width - self.margin.left - self.margin.right).max(1.0)
+    }
+
+    fn column_width(&self, content_w: f32) -> f32 {
+        let n = self.periods.len().max(1);
+        ((content_w - self.period_gap * (n - 1) as f32) / n as f32).max(1.0)
+    }
+
+    fn column_x(&self, col_w: f32, idx: usize) -> f32 {
+        idx as f32 * (col_w + self.period_gap)
+    }
+
+    fn wrap_event(&self, text: &str, col_w: f32) -> Vec<String> {
+        wrap_text(
+            &self.font_family,
+            self.event_font_size,
+            text,
+            col_w - 2.0 * EVENT_PADDING,
+            self.event_max_lines,
+        )
+    }
+
+    fn event_card_height(&self, line_count: usize) -> f32 {
+        line_count as f32 * self.event_font_size * LINE_HEIGHT_RATIO + 2.0 * EVENT_VPAD
+    }
+
+    /// Computes the natural total chart height for the current `periods`,
+    /// `period_height`, event text wrapping, gaps, margins, and titles.
+    pub fn natural_height(&self) -> f32 {
+        let mut title_height = 0.0;
+        if !self.title.text.is_empty() {
+            title_height += self.title.height;
+            if let Some(value) = self.title.margin {
+                title_height += value.top + value.bottom;
+            }
+            if !self.sub_title.text.is_empty() {
+                title_height += self.sub_title.height;
+            }
+        }
+
+        let groups = self.period_groups();
+        let has_sections = groups.iter().any(|g| g.section.is_some());
+        let section_h = self.period_font_size + 14.0;
+        let sections_height = if has_sections {
+            section_h + SECTION_GAP
+        } else {
+            0.0
+        };
+
+        let col_w = self.column_width(self.content_width());
+        let max_col_h = self
+            .periods
+            .iter()
+            .map(|p| {
+                if p.events.is_empty() {
+                    return 0.0;
+                }
+                let sum: f32 = p
+                    .events
+                    .iter()
+                    .map(|e| self.event_card_height(self.wrap_event(e, col_w).len()))
+                    .sum();
+                sum + self.event_gap * p.events.len().saturating_sub(1) as f32
+            })
+            .fold(0.0_f32, f32::max);
+
+        self.margin.top
+            + self.margin.bottom
+            + title_height
+            + sections_height
+            + self.period_height
+            + 2.0 * AXIS_GAP
+            + max_col_h
+    }
+
+    /// Creates a timeline chart with the default theme.
+    pub fn new(periods: Vec<TimelinePeriod>) -> TimelineChart {
+        TimelineChart::new_with_theme(periods, &get_default_theme_name())
+    }
+
+    /// Creates a timeline chart with a custom theme.
+    pub fn new_with_theme(periods: Vec<TimelinePeriod>, theme: &str) -> TimelineChart {
+        let mut c = TimelineChart {
+            periods,
+            ..Default::default()
+        };
+        let theme = get_theme(theme);
+        c.default_border_color = theme.table_border_color;
+        c.base.fill_theme(theme, &mut c.y_axis_configs);
+        c.height = c.natural_height();
+        c
+    }
+
+    /// Creates a timeline chart from JSON.
+    pub fn from_json(data: &str) -> canvas::Result<TimelineChart> {
+        let mut c = TimelineChart::default();
+        let data =
+            c.base
+                .fill_option(data, &mut c.y_axis_configs, super::schema::TIMELINE_FIELDS)?;
+        let theme_name = get_string_from_value(&data, "theme").unwrap_or_default();
+        c.default_border_color = get_theme(&theme_name).table_border_color;
+
+        if let Some(periods) = data.get("periods").and_then(|v| v.as_array()) {
+            c.periods = periods
+                .iter()
+                .filter_map(timeline_period_from_value)
+                .collect();
+        }
+        if let Some(gap) = get_f32_from_value(&data, "period_gap") {
+            c.period_gap = gap;
+        }
+        if let Some(gap) = get_f32_from_value(&data, "event_gap") {
+            c.event_gap = gap;
+        }
+        if let Some(h) = get_f32_from_value(&data, "period_height") {
+            c.period_height = h;
+        }
+        if let Some(size) = get_f32_from_value(&data, "period_font_size") {
+            c.period_font_size = size;
+        }
+        if let Some(size) = get_f32_from_value(&data, "event_font_size") {
+            c.event_font_size = size;
+        }
+        if let Some(lines) = get_usize_from_value(&data, "event_max_lines") {
+            c.event_max_lines = lines;
+        }
+        if let Some(color) = get_color_from_value(&data, "line_color") {
+            c.line_color = Some(color);
+        }
+        if get_f32_from_value(&data, "height").is_none() {
+            c.height = c.natural_height();
+        }
+        Ok(c)
+    }
+
+    /// Renders the chart to an SVG string.
+    pub fn svg(&self) -> canvas::Result<String> {
+        let mut c = self.new_canvas();
+        let axis_top = self.render_header(&mut c);
+        let mut content = c.child(Box {
+            top: axis_top,
+            ..Default::default()
+        });
+        if self.periods.is_empty() {
+            self.render_empty_text(content);
+            return c.svg();
+        }
+
+        let content_w = content.width();
+        if content_w <= 0.0 || content.height() <= 0.0 {
+            return c.svg();
+        }
+
+        let groups = self.period_groups();
+        let has_sections = groups.iter().any(|g| g.section.is_some());
+        let col_w = self.column_width(content_w);
+
+        let mut period_colors = vec![get_color(&self.series.colors, 0); self.periods.len()];
+        for g in &groups {
+            for i in g.start..=g.end {
+                period_colors[i] = self.periods[i].color.unwrap_or(g.color);
+            }
+        }
+
+        let mut y = 0.0;
+        let section_h = self.period_font_size + 14.0;
+        if has_sections {
+            for g in &groups {
+                let Some(sec_name) = g.section else {
+                    continue;
+                };
+                let left = self.column_x(col_w, g.start);
+                let right = self.column_x(col_w, g.end) + col_w;
+                let band_w = (right - left).max(1.0);
+                content.rect(Rect {
+                    fill: Some(g.color.with_alpha(46).into()),
+                    left,
+                    top: y,
+                    width: band_w,
+                    height: section_h,
+                    rx: Some(4.0),
+                    ry: Some(4.0),
+                    ..Default::default()
+                });
+                let clipped = text_ellipsis(
+                    &self.font_family,
+                    self.period_font_size,
+                    sec_name,
+                    (band_w - 8.0).max(0.0),
+                );
+                content.text(Text {
+                    text: clipped,
+                    font_family: Some(self.font_family.clone()),
+                    font_size: Some(self.period_font_size),
+                    font_color: Some(self.title.font.color),
+                    font_weight: Some("bold".to_string()),
+                    x: Some(left + band_w / 2.0),
+                    y: Some(y + section_h / 2.0),
+                    text_anchor: Some("middle".to_string()),
+                    dominant_baseline: Some("central".to_string()),
+                    ..Default::default()
+                });
+            }
+            y += section_h + SECTION_GAP;
+        }
+
+        for (i, period) in self.periods.iter().enumerate() {
+            let left = self.column_x(col_w, i);
+            let p_color = period_colors[i];
+            content.rect(Rect {
+                fill: Some(p_color.into()),
+                left,
+                top: y,
+                width: col_w,
+                height: self.period_height,
+                rx: Some(4.0),
+                ry: Some(4.0),
+                ..Default::default()
+            });
+            let text_color = if p_color.is_light() {
+                self.title.font.color
+            } else {
+                Color::white()
+            };
+            let clipped = text_ellipsis(
+                &self.font_family,
+                self.period_font_size,
+                &period.label,
+                (col_w - 8.0).max(0.0),
+            );
+            content.text(Text {
+                text: clipped,
+                font_family: Some(self.font_family.clone()),
+                font_size: Some(self.period_font_size),
+                font_color: Some(text_color),
+                font_weight: Some("bold".to_string()),
+                x: Some(left + col_w / 2.0),
+                y: Some(y + self.period_height / 2.0),
+                text_anchor: Some("middle".to_string()),
+                dominant_baseline: Some("central".to_string()),
+                ..Default::default()
+            });
+        }
+
+        let axis_y = y + self.period_height + AXIS_GAP;
+        let axis_color = self.line_color.unwrap_or(self.x_axis.stroke_color);
+        content.line(Line {
+            color: Some(axis_color),
+            stroke_width: 2.0,
+            left: 0.0,
+            top: axis_y,
+            right: content_w,
+            bottom: axis_y,
+            ..Default::default()
+        });
+
+        let line_h = self.event_font_size * LINE_HEIGHT_RATIO;
+        for (i, period) in self.periods.iter().enumerate() {
+            let left = self.column_x(col_w, i);
+            let cx = left + col_w / 2.0;
+            let p_color = period_colors[i];
+
+            content.line(Line {
+                color: Some(p_color),
+                stroke_width: 2.0,
+                left: cx,
+                top: y + self.period_height,
+                right: cx,
+                bottom: axis_y,
+                ..Default::default()
+            });
+            content.circle(Circle {
+                fill: Some(p_color),
+                stroke_color: Some(self.background_color),
+                stroke_width: 2.0,
+                cx,
+                cy: axis_y,
+                r: 5.0,
+                ..Default::default()
+            });
+
+            let mut ey = axis_y + AXIS_GAP;
+            for event in &period.events {
+                let wrapped = self.wrap_event(event, col_w);
+                let card_h = self.event_card_height(wrapped.len());
+                content.rect(Rect {
+                    fill: Some(p_color.with_alpha(28).into()),
+                    color: Some(p_color),
+                    stroke_width: Some(1.0),
+                    left,
+                    top: ey,
+                    width: col_w,
+                    height: card_h,
+                    rx: Some(4.0),
+                    ry: Some(4.0),
+                    title: self
+                        .tooltip
+                        .show
+                        .then(|| format!("{}: {}", period.label, event)),
+                    ..Default::default()
+                });
+                for (k, line_text) in wrapped.iter().enumerate() {
+                    if line_text.is_empty() {
+                        continue;
+                    }
+                    content.text(Text {
+                        text: line_text.clone(),
+                        font_family: Some(self.font_family.clone()),
+                        font_size: Some(self.event_font_size),
+                        font_color: Some(self.title.font.color),
+                        x: Some(left + EVENT_PADDING),
+                        y: Some(ey + EVENT_VPAD + (k as f32 + 0.5) * line_h),
+                        dominant_baseline: Some("central".to_string()),
+                        ..Default::default()
+                    });
+                }
+                ey += card_h + self.event_gap;
+            }
+        }
+
+        c.svg()
+    }
+}

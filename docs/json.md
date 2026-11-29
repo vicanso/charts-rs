@@ -14,7 +14,7 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 
 - [Value types](#value-types)
 - [Common options](#common-options)
-- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Mermaid](#mermaid), [Multi chart](#multi-chart)
+- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Mermaid](#mermaid), [Multi chart](#multi-chart)
 - [Keys for tools](#keys-for-tools)
 
 ## Value types
@@ -890,6 +890,45 @@ The names are written in the font of the x axis, and the scale below each row in
 }
 ```
 
+## Timeline
+
+`TimelineChart::from_json` — Horizontal milestone timeline placing periods left-to-right across the axis, with optional section bands spanning consecutive periods and event cards stacked vertically beneath each period. It takes no `series_list`. When `height` is left out, the chart sets its height to fit all wrapped event cards (`natural_height`).
+
+<!-- keys: timeline -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `periods` | object[] |  | Time periods arranged left-to-right along the timeline. See [`periods[]`](#periods). |
+| `period_gap` | number | `12` | Horizontal gap between adjacent period columns in pixels. |
+| `event_gap` | number | `8` | Vertical gap between stacked event cards in pixels. |
+| `period_height` | number | `36` | Height of each period header box in pixels. |
+| `period_font_size` | number | `14` | Font size of section bands and period headers in pixels. |
+| `event_font_size` | number | `12` | Font size of event card text in pixels. |
+| `event_max_lines` | integer ≥ 0 | `3` | Maximum wrapped lines per event card before truncating with an ellipsis. |
+| `line_color` | color | theme | Color of the horizontal axis line; defaults to `x_axis_stroke_color`. |
+
+### `periods[]`
+
+<!-- keys: timeline.periods -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `label` | string |  | Period label displayed inside the header box (for example `"2024 Q1"`). |
+| `events` | string[] |  | Milestone descriptions stacked top-to-bottom beneath this period. |
+| `section` | string |  | Optional section name; consecutive periods sharing the same section share a band and palette color. |
+| `color` | color |  | Color override for the period header, axis dot, and event cards. |
+
+<!-- example: timeline -->
+
+```json
+{
+  "periods": [
+    {"label": "2024 Q1", "section": "Launch", "events": ["Beta"]},
+    {"label": "2024 Q2", "section": "Launch", "events": ["GA", "1k users"]}
+  ]
+}
+```
+
 ## Treemap
 
 `TreemapChart::from_json` — Rectangles as large as their values. Every series is one rectangle (the first of its `data`); `series_data` nests them.
@@ -1533,7 +1572,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat` or `mermaid` (with the `mermaid` feature). |
+| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat`, `timeline` or `mermaid` (with the `mermaid` feature). |
 | `x` | number |  | Horizontal position of the child; with `x` or `y` set, the child is placed there instead of below the previous one or into the grid. |
 | `y` | number |  | Vertical position of the child. |
 | `col_span` | integer ≥ 0 | `1` | Number of grid columns the child spans when `columns > 0` (clamped to `1..=columns`). |

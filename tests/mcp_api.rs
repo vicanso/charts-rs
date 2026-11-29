@@ -20,7 +20,7 @@ use std::collections::HashSet;
 #[test]
 fn list_chart_types_is_complete_sorted_and_unique() {
     let types = list_chart_types();
-    let expected_len = if cfg!(feature = "mermaid") { 31 } else { 30 };
+    let expected_len = if cfg!(feature = "mermaid") { 32 } else { 31 };
     assert_eq!(types.len(), expected_len, "chart types: {types:?}");
 
     let unique: HashSet<&str> = types.iter().copied().collect();
@@ -174,6 +174,7 @@ fn render_chart_from_json_works_for_every_chart_type() {
             "stat" => Some("asset/stat_chart/basic.json"),
             "table" => Some("asset/table_chart/sparkline.json"),
             "theme_river" => Some("asset/theme_river_chart/integration.json"),
+            "timeline" => Some("asset/timeline_chart/basic.json"),
             "tree" => Some("asset/tree_chart/integration.json"),
             _ => None,
         };
@@ -847,7 +848,7 @@ fn llms_txt_minimal_examples_validate_and_render() {
         }
     }
 
-    assert_eq!(parsed.len(), 31, "expected 31 minimal examples in llms.txt");
+    assert_eq!(parsed.len(), 32, "expected 32 minimal examples in llms.txt");
     for &t in list_chart_types() {
         assert!(parsed.contains(&t), "missing minimal example for `{t}`");
     }

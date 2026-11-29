@@ -243,7 +243,7 @@ fn render_intro_slide(lang: Lang, font: &str) -> String {
             "PURE RUST DATA VISUALIZATION & MERMAID",
             "Charts & Mermaid for Rust, without a browser.",
             [
-                "28 Chart Types",
+                "30 Chart Types",
                 "13 Mermaid Diagrams",
                 "10 Built-in Themes",
                 "< 1ms SVG Render",
@@ -253,7 +253,7 @@ fn render_intro_slide(lang: Lang, font: &str) -> String {
             "纯 RUST 数据可视化与 MERMAID 引擎",
             "无需浏览器的 Rust 图表与 Mermaid 渲染库",
             [
-                "28 种常规图表",
+                "30 种常规图表",
                 "13 种 Mermaid 图表",
                 "10 套内置主题",
                 "< 1ms 生成 SVG",

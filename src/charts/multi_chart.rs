@@ -27,8 +27,8 @@ use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChordChart, FunnelChart,
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, ParallelChart, PieChart, PolarBarChart, RadarChart,
-    SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart, TreeChart,
-    TreemapChart, WaterfallChart,
+    SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
+    TimelineChart, TreeChart, TreemapChart, WaterfallChart,
 };
 use super::{Box, Color};
 
@@ -95,6 +95,8 @@ pub enum ChildChart {
     Bullet(BulletChart, Option<(f32, f32)>),
     /// A stat chart child.
     Stat(StatChart, Option<(f32, f32)>),
+    /// A timeline chart child.
+    Timeline(TimelineChart, Option<(f32, f32)>),
     /// A Mermaid diagram child (requires the `mermaid` feature).
     #[cfg(feature = "mermaid")]
     Mermaid(MermaidChart, Option<(f32, f32)>),
@@ -182,6 +184,7 @@ macro_rules! with_child_base {
             ChildChart::Lines($ident, _) => $body,
             ChildChart::Bullet($ident, _) => $body,
             ChildChart::Stat($ident, _) => $body,
+            ChildChart::Timeline($ident, _) => $body,
             ChildChart::Table($ident, _) => $body,
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid($ident, _) => $body,
@@ -220,6 +223,7 @@ impl ChildChart {
             | ChildChart::Lines(_, pos)
             | ChildChart::Bullet(_, pos)
             | ChildChart::Stat(_, pos)
+            | ChildChart::Timeline(_, pos)
             | ChildChart::Table(_, pos) => *pos,
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid(_, pos) => *pos,
@@ -294,6 +298,7 @@ impl ChildChart {
             ChildChart::Lines(c, _) => render_regular!(c),
             ChildChart::Bullet(c, _) => render_regular!(c),
             ChildChart::Stat(c, _) => render_regular!(c),
+            ChildChart::Timeline(c, _) => render_regular!(c),
             ChildChart::Table(c, _) => {
                 let mut c = c.clone();
                 c.x = x;
@@ -463,6 +468,7 @@ impl MultiChart {
                     "lines" => child!(LinesChart, Lines),
                     "bullet" => child!(BulletChart, Bullet),
                     "stat" => child!(StatChart, Stat),
+                    "timeline" => child!(TimelineChart, Timeline),
                     #[cfg(feature = "mermaid")]
                     "mermaid" => child!(MermaidChart, Mermaid),
                     other => {
@@ -769,6 +775,7 @@ impl MultiChart {
                     ChildChart::Lines(c, position) => render!(c, position),
                     ChildChart::Bullet(c, position) => render!(c, position),
                     ChildChart::Stat(c, position) => render!(c, position),
+                    ChildChart::Timeline(c, position) => render!(c, position),
                     ChildChart::Table(c, position) => {
                         let c = place_child!(c, position);
                         // the height is recomputed by the table itself

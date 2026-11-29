@@ -20,6 +20,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [histogram](#histogram), [polar bar](#polar-bar-chart),
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
+  [timeline](#timeline-chart),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -757,6 +758,30 @@ conventions.
 In Rust: `StatChart::new(vec![("Orders", 3204.0).into()])` builds a chart from
 labels and values; set `delta`, `unit`, `value_text`, or `sparkline` on each
 `StatItem`.
+
+### Timeline chart
+
+A `TimelineChart` arranges time periods horizontally with colored section
+bands and vertically stacked event cards beneath the axis. Long event labels
+wrap automatically up to `event_max_lines` and ellipsize, and omitting
+`height` sizes the canvas vertically to fit all cards.
+
+<p align="center">
+  <img src="../asset/image/timeline.png" width="80%" alt="Product roadmap timeline">
+</p>
+
+```json
+{
+  "periods": [
+    {"label": "2024 Q1", "section": "Launch", "events": ["Beta"]},
+    {"label": "2024 Q2", "section": "Launch", "events": ["GA", "1k users"]}
+  ]
+}
+```
+
+In Rust: `TimelineChart::new(vec![("2024", vec!["Beta"]).into()])` creates a
+timeline from period labels and events; set `section` or `color` on each
+`TimelinePeriod` to group milestones visually.
 
 ### Sparklines in a table
 

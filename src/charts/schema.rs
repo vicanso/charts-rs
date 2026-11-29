@@ -29,7 +29,7 @@ use super::{
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, MultiChart, ParallelChart, PieChart, PolarBarChart,
     RadarChart, SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
-    TreeChart, TreemapChart, WaterfallChart,
+    TimelineChart, TreeChart, TreemapChart, WaterfallChart,
 };
 
 /// Largest accepted split / tick count. Each tick costs a grid line and a
@@ -619,6 +619,24 @@ pub(crate) static STAT_FIELDS: &[Field] = &[
     f("value_font_size", Kind::Number),
     f("label_font_size", Kind::Number),
     f("sparkline_type", Kind::Enum(&["line", "bar"])),
+];
+
+static TIMELINE_PERIOD_FIELDS: &[Field] = &[
+    f("label", Kind::String),
+    f("events", Kind::StringArray),
+    f("section", Kind::String),
+    f("color", Kind::Color),
+];
+
+pub(crate) static TIMELINE_FIELDS: &[Field] = &[
+    f("periods", Kind::ArrayOf(TIMELINE_PERIOD_FIELDS)),
+    f("period_gap", Kind::Number),
+    f("event_gap", Kind::Number),
+    f("period_height", Kind::Number),
+    f("period_font_size", Kind::Number),
+    f("event_font_size", Kind::Number),
+    f("event_max_lines", Kind::Count),
+    f("line_color", Kind::Color),
 ];
 
 static TREE_NODE_FIELDS: &[Field] = &[
@@ -1355,6 +1373,7 @@ const CHART_TYPES: &[&str] = &[
     "sunburst",
     "table",
     "theme_river",
+    "timeline",
     "tree",
     "treemap",
     "waterfall",
@@ -1390,6 +1409,7 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "sunburst",
     "table",
     "theme_river",
+    "timeline",
     "tree",
     "treemap",
     "waterfall",
@@ -1397,8 +1417,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
 
 /// Returns all supported chart type names in alphabetical order.
 ///
-/// Includes the 29 core chart types plus `"multi"` composition (30 default
-/// names), and `"mermaid"` (31 total) when the `mermaid` feature is enabled.
+/// Includes the 30 core chart types plus `"multi"` composition (31 default
+/// names), and `"mermaid"` (32 total) when the `mermaid` feature is enabled.
 /// Every returned name is accepted by [`chart_json_schema`] and
 /// [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
@@ -1588,6 +1608,12 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "Theme river chart options",
             description: "Stacked streamgraph / theme river chart showing evolution of categories over time.",
             tables: vec![BASE_FIELDS, THEME_RIVER_FIELDS],
+            required: &[],
+        },
+        "timeline" => ChartSchemaMeta {
+            title: "Timeline chart options",
+            description: "Horizontal milestone and roadmap timeline with optional section bands and stacked event cards per period.",
+            tables: vec![BASE_FIELDS, TIMELINE_FIELDS],
             required: &[],
         },
         "tree" => ChartSchemaMeta {
@@ -1847,6 +1873,16 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "legend_show",
                 "series_list.name",
                 "series_list.data",
+            ],
+        ),
+        "timeline" => (
+            true,
+            &[],
+            &[
+                "periods",
+                "periods.label",
+                "periods.events",
+                "periods.section",
             ],
         ),
         "histogram" => (
@@ -2454,6 +2490,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "sunburst" => SunburstChart::from_json(json)?.svg(),
         "table" => TableChart::from_json(json)?.svg(),
         "theme_river" => ThemeRiverChart::from_json(json)?.svg(),
+        "timeline" => TimelineChart::from_json(json)?.svg(),
         "tree" => TreeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
         "waterfall" => WaterfallChart::from_json(json)?.svg(),
@@ -2920,6 +2957,7 @@ mod tests {
                 BASE_FIELDS,
                 THEME_RIVER_FIELDS
             ),
+            chart!("timeline", TimelineChart, BASE_FIELDS, TIMELINE_FIELDS),
             chart!("tree", TreeChart, BASE_FIELDS, TREE_FIELDS),
             chart!("treemap", TreemapChart, BASE_FIELDS, TREEMAP_FIELDS),
             chart!("waterfall", WaterfallChart, BASE_FIELDS, WATERFALL_FIELDS),
@@ -3010,6 +3048,7 @@ mod tests {
             "texts" => vec![json!({"text": "t"})],
             "bullets" => vec![json!({"name": "b", "value": 1})],
             "items" => vec![json!({"label": "a", "value": 1})],
+            "periods" => vec![json!({"label": "2024", "events": ["a"]})],
             "mark_areas" => vec![json!({"from": 1, "to": 2})],
             "band" => vec![json!({"lower": [1, 2], "upper": [3, 4]})],
             "nodes" => vec![json!({"name": "a"})],

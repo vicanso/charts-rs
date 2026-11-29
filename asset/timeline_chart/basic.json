@@ -1,0 +1,32 @@
+{
+  "width": 900,
+  "title_text": "Product Roadmap 2024",
+  "title_align": "left",
+  "periods": [
+    {
+      "label": "Jan",
+      "section": "H1",
+      "events": ["Kickoff", "Hire 2 engineers"]
+    },
+    {
+      "label": "Mar",
+      "section": "H1",
+      "events": ["Private beta"]
+    },
+    {
+      "label": "May",
+      "section": "H1",
+      "events": ["Public beta", "Pricing page", "Docs site live"]
+    },
+    {
+      "label": "Aug",
+      "section": "H2",
+      "events": ["General availability"]
+    },
+    {
+      "label": "Nov",
+      "section": "H2",
+      "events": ["1,000 paying customers celebrated with a long sentence to test wrapping"]
+    }
+  ]
+}

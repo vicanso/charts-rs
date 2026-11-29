@@ -1363,6 +1363,13 @@ fn generate_image() {
                 .svg()
                 .unwrap(),
         ),
+        (
+            "timeline",
+            charts_rs::TimelineChart::from_json(include_str!("../asset/timeline_chart/basic.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
         ("sankey-vertical", {
             let mut chart = charts_rs::SankeyChart::from_json(include_str!(
                 "../asset/sankey_chart/integration.json"

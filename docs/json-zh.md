@@ -14,7 +14,7 @@
 
 - [值类型](#值类型)
 - [通用参数](#通用参数)
-- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
+- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
 - [供工具使用的键](#供工具使用的键)
 
 ## 值类型
@@ -890,6 +890,45 @@
 }
 ```
 
+## Timeline
+
+`TimelineChart::from_json` — 水平时间轴，将各时间节点从左到右排列在轴线上，支持相邻阶段共享分段色带，并在每个节点下方纵向堆叠事件卡片，不使用 `series_list`。省略 `height` 时，图表会根据换行后的事件高度自动调整画布高度（`natural_height`）。
+
+<!-- keys: timeline -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `periods` | 对象数组 |  | 按从左到右顺序排布的时间节点列表。见 [`periods[]`](#periods)。 |
+| `period_gap` | 数字 | `12` | 相邻时间列之间的水平间距（像素）。 |
+| `event_gap` | 数字 | `8` | 纵向堆叠事件卡片之间的间距（像素）。 |
+| `period_height` | 数字 | `36` | 时间节点标题框的高度（像素）。 |
+| `period_font_size` | 数字 | `14` | 分段标题与时间节点标题的字号（像素）。 |
+| `event_font_size` | 数字 | `12` | 事件卡片正文文字的字号（像素）。 |
+| `event_max_lines` | ≥ 0 的整数 | `3` | 单张事件卡片的最大折行行数，超出后以省略号截断。 |
+| `line_color` | 颜色 | 主题 | 水平时间轴主线的颜色；默认取 `x_axis_stroke_color`。 |
+
+### `periods[]`
+
+<!-- keys: timeline.periods -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `label` | 字符串 |  | 节点框中显示的时间标签（例如 `"2024 Q1"`）。 |
+| `events` | 字符串数组 |  | 该时间点下方从上到下排列的事件说明。 |
+| `section` | 字符串 |  | 可选分段名称；相邻且同名的节点共享上方分段色带与调色板颜色。 |
+| `color` | 颜色 |  | 覆盖该节点框、圆点与事件卡片的颜色。 |
+
+<!-- example: timeline -->
+
+```json
+{
+  "periods": [
+    {"label": "2024 Q1", "section": "Launch", "events": ["Beta"]},
+    {"label": "2024 Q2", "section": "Launch", "events": ["GA", "1k users"]}
+  ]
+}
+```
+
 ## Treemap
 
 `TreemapChart::from_json` — 面积与数值成比例的矩形。每个系列是一个矩形（数值取其 `data` 的第一项）；`series_data` 可提供嵌套数据。
@@ -1533,7 +1572,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat` 或 `mermaid`（需启用 `mermaid` feature）。 |
+| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat`、`timeline` 或 `mermaid`（需启用 `mermaid` feature）。 |
 | `x` | 数字 |  | 子图表的水平位置；设置了 `x` 或 `y` 后，子图表放在指定位置而不是排在上一个下方或进入网格。 |
 | `y` | 数字 |  | 子图表的垂直位置。 |
 | `col_span` | ≥ 0 的整数 | `1` | 网格模式下子图表横向跨越的列数（限制在 `1..=columns`）。 |

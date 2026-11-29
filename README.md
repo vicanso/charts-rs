@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts &amp; Mermaid for Rust, without a browser.** `charts-rs` renders 29 chart types, 13 Mermaid diagrams (with the optional `mermaid` feature), and `MultiChart` compositions as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
+**Charts &amp; Mermaid for Rust, without a browser.** `charts-rs` renders 30 chart types, 13 Mermaid diagrams (with the optional `mermaid` feature), and `MultiChart` compositions as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 29 chart types, MultiChart &amp; Mermaid diagrams →</b></a>
+  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 30 chart types, MultiChart &amp; Mermaid diagrams →</b></a>
   &nbsp;·&nbsp;
   <a href="https://charts.vicanso.dev/"><b>Try it in the browser →</b></a>
 </p>
@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   and dashboards that are rendered on a server.
 - **Fast.** An SVG in well under a millisecond, a PNG in a few milliseconds
   ([benchmark](#benchmark)).
-- **29 chart types + `MultiChart` + 13 Mermaid diagrams**, from bars, lines and pies to
+- **30 chart types + `MultiChart` + 13 Mermaid diagrams**, from bars, lines and pies to
   candlesticks, heatmaps, sankey, gantt charts and maps — plus pure-Rust,
   zero-dependency Mermaid rendering under the optional `mermaid` feature — and
   several of them in one picture.
@@ -159,7 +159,7 @@ assert!(svg.starts_with("<svg"));
   candlestick, table (with sparklines in its cells), heatmap, funnel,
   waterfall, calendar, gauge, treemap, box plot, sunburst, sankey, tree,
   graph, parallel, theme river, histogram, polar bar, chord, gantt, map,
-  lines, bullet, stat (KPI cards) — and `MultiChart`, which puts several on one canvas, their
+  lines, bullet, stat (KPI cards), timeline — and `MultiChart`, which puts several on one canvas, their
   plots lined up one above the other.
 - **Mermaid** (optional `mermaid` feature): pure-Rust, zero-extra-dependency
   SVG rendering and syntax validation (`mermaid_validate`) for 13 diagram types
