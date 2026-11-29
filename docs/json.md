@@ -158,6 +158,7 @@ These keys are accepted by every chart except the table and the multi chart. A c
 | `tooltip_font_weight` | string |  | Font weight of the tooltips, e.g. `"bold"`. None by default. |
 | `texts` | object[] |  | Texts written over the chart, each wherever it is asked for: a copyright line, a watermark. See [`texts[]`](#texts). A theme may have texts as well; these stand in for them. |
 | `animation` | object |  | Animates the chart as it appears; `{}` uses the defaults. Supported by the bar, horizontal bar, line, pie, funnel, sunburst, treemap, sankey, histogram, polar bar and chord charts. |
+| `sketch` | boolean / object | `false` | Draws the chart in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `series_list[]`
 
@@ -325,6 +326,19 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 | `duration` | integer ≥ 0 | `1000` | Duration of the animation in milliseconds. |
 | `easing` | string | `"ease"` | CSS easing function: `ease`, `linear`, `ease-in`, `ease-out`, `ease-in-out`. |
 | `delay` | integer ≥ 0 | `80` | Delay in milliseconds between one element and the next (bars, series, slices, levels). |
+
+### `sketch`
+
+<!-- keys: base.sketch -->
+<!-- keys: table.sketch = base.sketch -->
+<!-- keys: mermaid.sketch = base.sketch -->
+<!-- keys: multi.sketch = base.sketch -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `roughness` | number | `1` | Wobble and overshoot multiplier for hand-drawn strokes (`0` disables perturbation). |
+| `seed` | integer ≥ 0 | `42` | Deterministic seed for stroke perturbation. |
+| `font_family` | string |  | Optional font family override applied to chart text elements in sketch mode. |
 
 ## Bar
 
@@ -611,6 +625,7 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 | `cell_styles` | object[] |  | Styles of single cells. |
 | `texts` | object[] |  | Texts written over the table: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the table in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `cell_styles[]`
 
@@ -1618,6 +1633,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
 
 <!-- example: mermaid -->
@@ -1643,6 +1659,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `background_color` | color |  | Background color of the whole composition; without one only the children draw their backgrounds. |
 | `child_charts` | array |  | The charts, drawn one below the other: each one the options of its chart type, plus the keys below. |
 | `compact` | boolean | `false` | Emits compact SVG for the composition and every child. |
+| `sketch` | boolean / object | `false` | Draws every child chart that does not explicitly set or disable `sketch` in a hand-drawn sketch style. See [`sketch`](#sketch). |
 | `texts` | object[] |  | Texts written over the whole composition: a copyright line, a watermark. See [`texts[]`](#texts). A child has `texts` of its own, over itself. The room a text reserves is around the `margin`: the children start inside of it, but for those placed by `x` and `y`, which stay where they are put. |
 | `align_plots` | boolean | `false` | Lines up the plots of the children one above the other: they start where the one that starts furthest from the left starts and end where the one that ends furthest from the right ends, whatever their axes take — a candlestick chart and the bars of its volume below it share their x positions. It sets `grid_left` and `grid_right` of the bar, line, candlestick, histogram, scatter, box plot and waterfall children that are not placed by `x` and `y`. Ignored when `columns > 0`. |
 | `columns` | integer ≥ 0 | `0` | Number of grid columns; `0` disables grid layout and keeps vertical stacking. When `columns > 0`, `align_plots` is ignored, each grid child's `width` is overridden by its spanned cells, children with `x` or `y` stay outside the grid, and a Mermaid child wider than its cell overflows without scaling. |

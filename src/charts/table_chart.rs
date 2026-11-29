@@ -444,6 +444,10 @@ impl TableChart {
         if let Some(outlined) = get_bool_from_value(&data, "outlined") {
             self.outlined = outlined;
         }
+        if let Some(sketch) = get_sketch_from_value(&data, "sketch") {
+            self.sketch = sketch;
+            self.explicit_sketch = true;
+        }
         Ok(data)
     }
     /// Creates a table chart from json.

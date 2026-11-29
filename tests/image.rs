@@ -1408,6 +1408,13 @@ fn generate_image() {
             chart.orient = Some("vertical".to_string());
             chart.svg().unwrap()
         }),
+        (
+            "bar-sketch",
+            charts_rs::BarChart::from_json(include_str!("../asset/bar_chart/sketch.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
     ] {
         let buf = svg_to_png(&chart).unwrap();
         common::save_asset(&format!("image/{name}.png"), &buf);
@@ -1536,6 +1543,10 @@ fn generate_mermaid_image() {
         (
             "mermaid-architecture",
             include_str!("../asset/mermaid_chart/architecture.json"),
+        ),
+        (
+            "mermaid-sketch",
+            include_str!("../asset/mermaid_chart/sketch_flowchart.json"),
         ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();

@@ -41,7 +41,7 @@ use super::error::{Error, Result};
 use super::font::{DEFAULT_FONT_FAMILY, measure_text_width_family, text_ellipsis};
 use super::params::{
     get_align_from_value, get_bool_from_value, get_color_from_value, get_f32_from_value,
-    get_margin_from_value, get_string_from_value, get_texts_from_value,
+    get_margin_from_value, get_sketch_from_value, get_string_from_value, get_texts_from_value,
 };
 use super::theme::{Theme, get_default_theme_name, get_theme};
 use preprocess::{DiagramKind, preprocess};
@@ -77,6 +77,7 @@ pub struct MermaidChart {
     theme_name: Option<String>,
     explicit_background: bool,
     explicit_font_family: bool,
+    explicit_sketch: bool,
 }
 
 impl Default for MermaidChart {
@@ -88,6 +89,7 @@ impl Default for MermaidChart {
             theme_name: None,
             explicit_background: false,
             explicit_font_family: false,
+            explicit_sketch: false,
         }
     }
 }
@@ -120,6 +122,7 @@ impl MermaidChart {
             theme_name: (!theme.is_empty()).then(|| theme.to_string()),
             explicit_background: false,
             explicit_font_family: false,
+            explicit_sketch: false,
         };
         let mut y_axis_configs = vec![];
         chart.base.fill_theme(get_theme(theme), &mut y_axis_configs);
@@ -168,6 +171,10 @@ impl MermaidChart {
         if let Some(allow_links) = get_bool_from_value(&value, "allow_links") {
             chart.allow_links = allow_links;
         }
+        if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
+            chart.base.sketch = sketch;
+            chart.explicit_sketch = true;
+        }
 
         apply_title_json(&value, "title", &mut chart.title);
         apply_title_json(&value, "sub_title", &mut chart.sub_title);
@@ -183,6 +190,10 @@ impl MermaidChart {
     pub fn svg(&self) -> Result<String> {
         let (svg, _, _) = self.render()?;
         Ok(svg)
+    }
+
+    fn has_custom_sketch(&self) -> bool {
+        self.explicit_sketch || self.base.explicit_sketch || self.base.sketch.is_some()
     }
 
     /// Renders the diagram and returns `(svg, actual_width, actual_height)`.
@@ -208,6 +219,20 @@ impl MermaidChart {
             && let Some(ref ff) = prep.init_config.font_family
         {
             effective_chart.base.font_family = ff.clone();
+        }
+        if !self.has_custom_sketch()
+            && let Some(ref look) = prep.init_config.look
+            && look.eq_ignore_ascii_case("handdrawn")
+        {
+            effective_chart.base.sketch = Some(super::common::SketchConfig {
+                seed: prep.init_config.hand_drawn_seed.unwrap_or(42),
+                ..Default::default()
+            });
+        } else if let Some(ref mut sk) = effective_chart.base.sketch
+            && !self.explicit_sketch
+            && let Some(seed) = prep.init_config.hand_drawn_seed
+        {
+            sk.seed = seed;
         }
         let chart_ref = &effective_chart;
 
@@ -742,6 +767,8 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "sequence.mirrorActors",
             "sequence.showSequenceNumbers",
             "xyChart.showLegend",
+            "look",
+            "handDrawnSeed",
         ],
         features: &[
             "YAML frontmatter and %%{init}%% configuration passthrough",
@@ -752,6 +779,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "flowchart nested subgraphs with per-subgraph direction, classDef/class/style, and orthogonal (default)/basis/linear/step edge routing",
             "sequence participant lifecycle (create/destroy), boxes, autonumber, and mirrorActors",
             "gantt excludes/includes workdays and vert milestone markers",
+            "hand-drawn sketch look mode (look: handDrawn / handDrawnSeed)",
             "pure-Rust zero-dependency SVG rendering inheriting charts-rs themes",
         ],
         limitations: &[
@@ -760,7 +788,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "no HTML <foreignObject> rendering; HTML tags are converted/stripped to pure SVG text",
             "Font Awesome icons (fa:fa-*) are stripped",
             "JavaScript click callbacks are ignored; only allowlisted URL links are emitted",
-            "hand-drawn / rough look mode is not supported",
+            "per-shape sketch fill patterns (hachure/cross-hatch) are not yet supported",
             "timeline: the TD direction is accepted but rendered horizontally",
             "packet: bitsPerRow / bitWidth / rowHeight config is not supported (fixed 32 bits per row)",
             "kanban: ticketBaseUrl config and card links are not supported",
@@ -938,6 +966,7 @@ pub(crate) fn create_scaled_canvas(
 
     let mut canvas = Canvas::new_width_xy(out_w, out_h, chart.base.x, chart.base.y);
     canvas.compact = chart.base.compact;
+    canvas.sketch = chart.base.sketch.clone();
     canvas.view_box = view_box;
     let texts: &[TextConfig] = &chart.base.texts;
     if !texts.is_empty() {

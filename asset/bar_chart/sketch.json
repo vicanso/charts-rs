@@ -1,0 +1,28 @@
+{
+  "width": 640,
+  "height": 410,
+  "theme": "light",
+  "title_text": "Weekly Traffic (Sketch)",
+  "sub_title_text": "Hand-drawn bar + line mix",
+  "sketch": {
+    "roughness": 1.1,
+    "seed": 7
+  },
+  "x_axis_data": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  "series_list": [
+    {
+      "name": "Organic",
+      "data": [140, 185, 162, 210, 245, 190, 228],
+      "label_show": true
+    },
+    {
+      "name": "Direct",
+      "data": [95, 118, 108, 134, 152, 128, 146]
+    },
+    {
+      "name": "Trend",
+      "category": "line",
+      "data": [235, 303, 270, 344, 397, 318, 374]
+    }
+  ]
+}

@@ -749,6 +749,33 @@ Rust：`table.sparklines.push(TableSparkline { indexes: vec![1, 2], values: vec!
 }
 ```
 
+### 手绘草图模式
+
+在 JSON 中设置 `"sketch": true`（或 `{"roughness": 1.1, "seed": 7}`），或在 Rust 中设置 `chart.sketch = Some(SketchConfig::default())`，即可让数据图表、表格、`MultiChart` 组合图与 Mermaid 图表以决定性的多遍手绘描边与微微泛笔轮廓渲染：
+
+<p align="center">
+  <img src="../asset/image/bar-sketch.png" width="60%" alt="手绘风格柱折混合图">
+</p>
+
+```rust
+use charts_rs::{BarChart, SketchConfig};
+
+let mut chart = BarChart::new(
+    vec![("Visits", vec![120.0, 185.0, 160.0]).into()],
+    vec!["Mon".into(), "Tue".into(), "Wed".into()],
+);
+chart.sketch = Some(SketchConfig {
+    roughness: 1.1,
+    seed: 7,
+    font_family: None,
+});
+let svg = chart.svg().unwrap();
+assert!(svg.starts_with("<svg"));
+```
+
+- **继承与单图关闭**：`MultiChart` 会将 `sketch` 自动继承给未显式配置或关闭（`"sketch": false`）的子图表。
+- **Mermaid `look: handDrawn`**：在 Mermaid 源码的 YAML frontmatter 或 `%%{init}%%` 中设置 `look: handDrawn`（可选 `handDrawnSeed`）即可开启手绘模式；JSON 中显式传入 `"sketch": false` 可关闭回默认风格。
+
 ### Mermaid 图表
 
 在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染 Mermaid 图表（支持 `flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta` / `radar`、`treemap-beta` / `treemap`、`timeline`、`packet-beta` / `packet`、`kanban`、`gitGraph`、`block-beta` / `block` 与 `architecture-beta` / `architecture`）：
@@ -796,7 +823,7 @@ let _themed_svg = chart.svg().unwrap();
 
 - **自适应尺寸与缩放**：`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta` 与 `architecture-beta` 在 `width`/`height` 为 `0` 时按内容自适应大小；显式设置宽高时通过 `viewBox` 等比缩放。
 - **语法校验与诊断**：`mermaid_validate(source)` 覆盖全部 19 类图表的预处理、语法与语义校验（如 Sankey 环检测、Pie 全零值校验），出错时返回带行号及拼写提示的 `Error::Mermaid`（如 `stateDiagram-v3` 提示 `stateDiagram-v2`，flowchart 中误用 `->>` 提示改用 `-->`）。
-- **Frontmatter 与 `%%{init}%%` 配置透传**：支持 `title`、`config.theme`、`config.fontFamily`、`config.flowchart.{curve, nodeSpacing, rankSpacing}`（`basis` / `linear` / `step`）、`config.sequence.{mirrorActors, showSequenceNumbers}` 与 `config.xyChart.showLegend`。Rust / JSON API 显式传入的选项优先级高于源码配置。
+- **Frontmatter 与 `%%{init}%%` 配置透传**：支持 `title`、`config.theme`、`config.fontFamily`、`config.fontSize`、`config.look`（`handDrawn` / `classic`）、`config.handDrawnSeed`、`config.flowchart.{curve, nodeSpacing, rankSpacing}`（`basis` / `linear` / `step`）、`config.sequence.{mirrorActors, showSequenceNumbers}` 与 `config.xyChart.showLegend`。Rust / JSON API 显式传入的选项优先级高于源码配置。
 - **连线路由**：flowchart、state、class 和 ER 的连线默认是带圆角的正交折线，从节点朝向布局方向的那一侧出入，并在平直的边上均匀分布。flowchart 写 `curve: basis` 时改为平滑曲线（仍然垂直离开节点）；`curve: linear` 保持中心到中心的直线；`curve: step` 等同于默认的正交折线。
 - **子图方向**：在 flowchart 的 `subgraph` 内写 `direction TB|BT|LR|RL`，该子图会按自己的方向独立布局，再作为一个整体放进外层（支持嵌套）。与 Mermaid 一致：如果有边把子图内部节点连到外部，子图方向会被忽略；连到子图本身的边不受影响。
 - **无障碍与安全超链接**：`accTitle:` 与 `accDescr:` / `accDescr { ... }` 会在根 `<svg>` 上输出 `role="img"`、`aria-labelledby`、`aria-describedby`、`<title>` 与 `<desc>`。`flowchart` / `classDiagram` / `stateDiagram` 中的 `click` / `link` 指令会按协议白名单（仅允许 `http://`、`https://`、`mailto:` 和相对路径，拦截 `javascript:` / `data:`）输出 `<a href="...">`，可通过 `chart.allow_links = false` 或 JSON `"allow_links": false` 全局关闭。

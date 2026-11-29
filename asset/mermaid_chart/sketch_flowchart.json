@@ -1,0 +1,4 @@
+{
+  "title_text": "Mermaid Hand-Drawn Look",
+  "source": "---\nconfig:\n  look: handDrawn\n  handDrawnSeed: 7\n---\nflowchart LR\n  A([User Prompt]) --> B{Validate Schema}\n  subgraph Core[Pure-Rust Engine]\n    C[Layout Solver] --> D[Sketch SVG Pass]\n  end\n  B -->|OK| C\n  D --> E[(SVG / PNG)]"
+}

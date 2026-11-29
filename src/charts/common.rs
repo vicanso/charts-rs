@@ -402,6 +402,32 @@ pub struct AnimationConfig {
     pub delay: u32,
 }
 
+/// Configuration for hand-drawn / Excalidraw-style sketch rendering.
+///
+/// When enabled on a chart (`chart.sketch = Some(SketchConfig::default())` or
+/// `"sketch": true`), geometric strokes and contours are converted into
+/// deterministic multi-pass hand-drawn SVG paths seeded by `seed`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SketchConfig {
+    /// Amplitude multiplier for stroke wobble and overshoot (default: `1.0`).
+    /// Clamped to non-negative values; `0.0` removes displacement.
+    pub roughness: f32,
+    /// Deterministic PRNG seed so repeated renders stay identical (default: `42`).
+    pub seed: u64,
+    /// Optional font family override applied to chart text elements in sketch mode.
+    pub font_family: Option<String>,
+}
+
+impl Default for SketchConfig {
+    fn default() -> Self {
+        Self {
+            roughness: 1.0,
+            seed: 42,
+            font_family: None,
+        }
+    }
+}
+
 impl Default for AnimationConfig {
     fn default() -> Self {
         AnimationConfig {

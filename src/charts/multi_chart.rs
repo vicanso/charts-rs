@@ -14,13 +14,13 @@
 use super::MermaidChart;
 use super::base::{overlay_texts, reserved_margin, with_plot_edges};
 use super::canvas;
-use super::common::TextConfig;
+use super::common::{SketchConfig, TextConfig};
 use super::component::Rect;
 use super::component::generate_svg;
 use super::font::DEFAULT_FONT_FAMILY;
 use super::params::{
     get_bool_from_value, get_color_from_value, get_f32_from_value, get_margin_from_value,
-    get_texts_from_value, get_usize_from_value,
+    get_sketch_from_value, get_texts_from_value, get_usize_from_value,
 };
 use super::theme::{get_default_theme_name, get_theme};
 use super::{
@@ -118,6 +118,9 @@ pub struct MultiChart {
     /// Emit compact SVG for the composition and every child; see
     /// [`compact_svg`](crate::compact_svg).
     pub compact: bool,
+    /// Optional hand-drawn sketch configuration inherited by child charts
+    /// that do not explicitly set or disable `sketch`.
+    pub sketch: Option<SketchConfig>,
     /// Texts written over the composed chart: a copyright line, a
     /// watermark. A child chart has `texts` of its own, over itself.
     /// The room a text reserves is around the margin: the composition is
@@ -238,8 +241,24 @@ impl ChildChart {
         with_child_base!(self, c, c.width)
     }
 
-    fn measure_height(&self, width: f32) -> canvas::Result<f32> {
-        match self {
+    fn with_inherited_sketch<'a>(
+        &'a self,
+        sketch: &Option<SketchConfig>,
+    ) -> std::borrow::Cow<'a, Self> {
+        if let Some(sk) = sketch {
+            let needs = with_child_base!(self, c, !c.explicit_sketch && c.sketch.is_none());
+            if needs {
+                let mut cloned = self.clone();
+                with_child_base!(&mut cloned, c, c.sketch = Some(sk.clone()));
+                return std::borrow::Cow::Owned(cloned);
+            }
+        }
+        std::borrow::Cow::Borrowed(self)
+    }
+
+    fn measure_height(&self, width: f32, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
+        let item = self.with_inherited_sketch(sketch);
+        match item.as_ref() {
             ChildChart::Table(c, _) => {
                 let mut c = c.clone();
                 c.width = width;
@@ -257,7 +276,14 @@ impl ChildChart {
         }
     }
 
-    fn render_at(&self, x: f32, y: f32, width: Option<f32>) -> canvas::Result<ChildChartResult> {
+    fn render_at(
+        &self,
+        x: f32,
+        y: f32,
+        width: Option<f32>,
+        sketch: &Option<SketchConfig>,
+    ) -> canvas::Result<ChildChartResult> {
+        let item = self.with_inherited_sketch(sketch);
         macro_rules! render_regular {
             ($c:expr) => {{
                 let mut c = $c.clone();
@@ -273,7 +299,7 @@ impl ChildChart {
                 })
             }};
         }
-        match self {
+        match item.as_ref() {
             ChildChart::Bar(c, _) => render_regular!(c),
             ChildChart::Candlestick(c, _) => render_regular!(c),
             ChildChart::HorizontalBar(c, _) => render_regular!(c),
@@ -342,10 +368,13 @@ impl MultiChart {
     pub fn from_json(data: &str) -> canvas::Result<MultiChart> {
         let value: serde_json::Value = serde_json::from_str(data)?;
         super::schema::validate(&value, &[super::schema::MULTI_FIELDS])?;
-        // The top-level theme is inherited by every child that does not set
-        // its own.
+        // The top-level theme and sketch are inherited by children that do not set theirs.
         let theme = value.get("theme").cloned();
+        let sketch_val = value.get("sketch").filter(|v| !v.is_null()).cloned();
         let mut multi_chart = MultiChart::new();
+        if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
+            multi_chart.sketch = sketch;
+        }
         if let Some(margin) = get_margin_from_value(&value, "margin") {
             multi_chart.margin = margin;
         }
@@ -428,6 +457,11 @@ impl MultiChart {
                         && !obj.contains_key("theme")
                     {
                         obj.insert("theme".to_string(), theme.clone());
+                    }
+                    if let Some(sk) = &sketch_val
+                        && !obj.contains_key("sketch")
+                    {
+                        obj.insert("sketch".to_string(), sk.clone());
                     }
                 }
                 // item is a value parsed from json, so serialization will
@@ -577,7 +611,7 @@ impl MultiChart {
                         }
                     }
                     let child_w = cell_w * span_c as f32 + cg * (span_c - 1) as f32;
-                    let height = self.charts[idx].measure_height(child_w)?;
+                    let height = self.charts[idx].measure_height(child_w, &self.sketch)?;
                     placements[idx] = Some(GridItem {
                         row: r,
                         col: c,
@@ -630,12 +664,12 @@ impl MultiChart {
         let mut max_bottom = 0.0_f32;
         for (idx, item) in self.charts.iter().enumerate() {
             let result = if let Some((px, py)) = item.position() {
-                item.render_at(px, py, None)?
+                item.render_at(px, py, None, &self.sketch)?
             } else if let Some(ref p) = placements[idx] {
                 let cx = margin_left + p.col as f32 * (cell_w + cg);
                 let cy = row_ys[p.row];
                 let cw = cell_w * p.col_span as f32 + cg * (p.col_span - 1) as f32;
-                item.render_at(cx, cy, Some(cw))?
+                item.render_at(cx, cy, Some(cw), &self.sketch)?
             } else {
                 continue;
             };
@@ -730,6 +764,12 @@ impl MultiChart {
                         // not the first chart and not set position
                         y += self.gap;
                         c.y = y;
+                    }
+                    if !c.explicit_sketch
+                        && c.sketch.is_none()
+                        && let Some(ref sk) = self.sketch
+                    {
+                        c.sketch = Some(sk.clone());
                     }
                     if $position.is_none() {
                         c.x = c.x.max(margin_left);

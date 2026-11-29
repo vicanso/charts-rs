@@ -20,6 +20,7 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/bar-lollipop.png" width="49%" alt="Lollipop bar chart">
+  <img src="../asset/image/bar-sketch.png" width="49%" alt="Hand-drawn sketch bar chart">
 </p>
 
 ## Horizontal bar
@@ -339,4 +340,8 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/mermaid-architecture.png" width="98%" alt="Mermaid architecture diagram">
+</p>
+
+<p align="center">
+  <img src="../asset/image/mermaid-sketch.png" width="98%" alt="Mermaid hand-drawn sketch flowchart">
 </p>

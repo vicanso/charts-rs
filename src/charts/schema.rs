@@ -302,6 +302,7 @@ pub(crate) static BASE_FIELDS: &[Field] = &[
     f("series_fill", Kind::Bool),
     f("series_fill_opacity", Kind::Number),
     f("animation", Kind::Object(ANIMATION_FIELDS)),
+    f("sketch", SKETCH_KIND),
     f("tooltip_show", Kind::Bool),
     f("tooltip_font_size", Kind::Number),
     f("tooltip_font_color", Kind::Color),
@@ -309,6 +310,13 @@ pub(crate) static BASE_FIELDS: &[Field] = &[
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("series_list", Kind::ArrayOf(SERIES_FIELDS)),
 ];
+
+static SKETCH_FIELDS: &[Field] = &[
+    f("roughness", Kind::Number),
+    f("seed", Kind::Uint),
+    f("font_family", Kind::String),
+];
+static SKETCH_KIND: Kind = Kind::AnyOf(&[Kind::Bool, Kind::Object(SKETCH_FIELDS)]);
 
 // Per-chart fields, in addition to `BASE_FIELDS`.
 
@@ -746,6 +754,7 @@ pub(crate) static TABLE_FIELDS: &[Field] = &[
     f("cell_styles", Kind::ArrayOf(CELL_STYLE_FIELDS)),
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("compact", Kind::Bool),
+    f("sketch", SKETCH_KIND),
 ];
 
 /// The Mermaid chart does not use `series_list` / axes from `ChartBase`, so
@@ -777,6 +786,7 @@ pub(crate) static MERMAID_FIELDS: &[Field] = &[
     f("sub_title_height", Kind::Number),
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("compact", Kind::Bool),
+    f("sketch", SKETCH_KIND),
     f("allow_links", Kind::Bool),
 ];
 
@@ -831,6 +841,7 @@ pub(crate) static MULTI_FIELDS: &[Field] = &[
     f("background_color", Kind::Color),
     f("child_charts", Kind::Array),
     f("compact", Kind::Bool),
+    f("sketch", SKETCH_KIND),
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("align_plots", Kind::Bool),
     f("columns", Kind::Count),
@@ -3054,6 +3065,7 @@ mod tests {
         // Keys whose values have a shape of their own.
         let special = match (chart, path) {
             (_, "theme") => json!(["dark"]),
+            (_, "sketch") => json!([true, false]),
             ("calendar", "start_date") => json!(["2024-02-01"]),
             ("calendar", "end_date") => json!(["2024-03-01"]),
             ("calendar", "data") => json!([[["2024-02-05", 3]]]),
@@ -3151,6 +3163,17 @@ mod tests {
         }
     }
 
+    fn nested_object(kind: Kind) -> Option<&'static [Field]> {
+        match kind {
+            Kind::Object(nested) | Kind::ArrayOf(nested) => Some(nested),
+            Kind::AnyOf(variants) => variants.iter().find_map(|k| match k {
+                Kind::Object(nested) | Kind::ArrayOf(nested) => Some(*nested),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
     /// Collects the keys of `tables` that make no difference to the parsed
     /// chart. Each key is tried inside every one of `inside`; `wrap` puts
     /// such an item in its place in the options of the chart.
@@ -3171,7 +3194,7 @@ mod tests {
                     items(&name).into_iter().map(|i| json!([i])).collect(),
                 ),
                 Kind::SelfArray => (None, items(path).into_iter().map(|i| json!([i])).collect()),
-                kind => (None, samples(chart, &name, kind)),
+                kind => (nested_object(kind), samples(chart, &name, kind)),
             };
             let changes = inside.iter().any(|item| {
                 let plain = parse(&wrap(item.clone()).to_string());
@@ -3296,7 +3319,7 @@ mod tests {
             return;
         }
         for field in fields {
-            if let Kind::Object(nested) | Kind::ArrayOf(nested) = field.kind {
+            if let Some(nested) = nested_object(field.kind) {
                 let path = format!("{path}.{}", field.name);
                 check_reference(reference, &path, nested, seen, errors);
             }
@@ -3397,10 +3420,10 @@ mod tests {
             };
             match (rest, field.kind) {
                 (None, _) => true,
-                (Some(rest), Kind::Object(nested) | Kind::ArrayOf(nested)) => {
-                    resolves(&[nested], rest)
-                }
-                _ => false,
+                (Some(rest), kind) => match nested_object(kind) {
+                    Some(nested) => resolves(&[nested], rest),
+                    None => false,
+                },
             }
         }
         let mut charts: Vec<&str> = CHART_TYPES.to_vec();

@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::common::{FontConfig, LineStep, MarkArea, SeriesBand, TextConfig};
+use super::common::{FontConfig, LineStep, MarkArea, SeriesBand, SketchConfig, TextConfig};
 use super::{Align, Box, Color, LegendCategory, Series, SeriesCategory, Theme, YAxisConfig};
 use crate::{
     AxisScale, MarkLine, MarkLineCategory, MarkPoint, MarkPointCategory, NIL_VALUE, Position,
@@ -624,6 +624,46 @@ fn get_series_band_from_value(value: &serde_json::Value, key: &str) -> Option<Se
         upper: get_f32_slice_from_value_support_nil(band, "upper").unwrap_or_default(),
         stroke_width: get_f32_from_value(band, "stroke_width"),
     })
+}
+
+/// Parses `"sketch"` as `Some(None)` (`false`), `Some(Some(cfg))` (`true` or object),
+/// or `None` when absent / `null`.
+pub(crate) fn get_sketch_from_value(
+    value: &serde_json::Value,
+    key: &str,
+) -> Option<Option<SketchConfig>> {
+    let data = value.get(key)?;
+    if data.is_null() {
+        return None;
+    }
+    if let Some(enabled) = data.as_bool() {
+        return Some(enabled.then(SketchConfig::default));
+    }
+    let obj = data.as_object()?;
+    let mut cfg = SketchConfig::default();
+    if let Some(roughness) = obj
+        .get("roughness")
+        .and_then(|v| v.as_f64())
+        .map(|v| (v as f32).max(0.0))
+        && roughness.is_finite()
+    {
+        cfg.roughness = roughness;
+    }
+    if let Some(seed) = obj.get("seed").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_i64().filter(|&n| n >= 0).map(|n| n as u64))
+    }) {
+        cfg.seed = seed;
+    }
+    if let Some(font_family) = obj
+        .get("font_family")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cfg.font_family = Some(font_family.to_string());
+    }
+    Some(Some(cfg))
 }
 
 fn get_series_from_value(value: &serde_json::Value) -> Option<Series> {

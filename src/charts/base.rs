@@ -76,6 +76,10 @@ pub struct ChartBase {
     /// sankey, histogram, polar bar, chord).
     pub animation: Option<AnimationConfig>,
 
+    /// Optional hand-drawn / Excalidraw-style sketch rendering configuration.
+    pub sketch: Option<SketchConfig>,
+    pub(crate) explicit_sketch: bool,
+
     /// The data series of the chart.
     pub series_list: Vec<Series>,
 
@@ -872,6 +876,10 @@ impl ChartBase {
             }
             self.animation = Some(config);
         }
+        if let Some(sketch) = get_sketch_from_value(&data, "sketch") {
+            self.sketch = sketch;
+            self.explicit_sketch = true;
+        }
         if let Some(v) = get_bool_from_value(&data, "tooltip_show") {
             self.tooltip.show = v;
         }
@@ -1627,6 +1635,7 @@ impl ChartBase {
     pub(crate) fn new_canvas(&self) -> Canvas {
         let mut c = Canvas::new_width_xy(self.width, self.height, self.x, self.y);
         c.compact = self.compact;
+        c.sketch = self.sketch.clone();
         c.set_texts(overlay_texts(
             &self.texts,
             &self.font_family,

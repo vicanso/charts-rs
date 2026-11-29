@@ -2286,3 +2286,40 @@ flowchart TB
     let (a, b) = (text_pos(&svg, "alpha"), text_pos(&svg, "beta"));
     assert!(b.1 > a.1 + 10.0, "direction must be ignored: {a:?} {b:?}");
 }
+
+#[test]
+fn mermaid_sketch_look_and_opt_out() {
+    let json = include_str!("../asset/mermaid_chart/sketch_flowchart.json");
+    let chart = MermaidChart::from_json(json).unwrap();
+    let svg = chart.svg().unwrap();
+    assert_valid_svg(&svg);
+    assert!(svg.contains(" C "));
+    assert_eq!(svg, MermaidChart::from_json(json).unwrap().svg().unwrap());
+    common::assert_snapshot!("mermaid_chart/sketch_flowchart_json.svg", svg);
+
+    // %%{init}%% look: handDrawn with custom seed + explicit JSON "sketch": false opt-out
+    let init_src =
+        "%%{init: {'look': 'handDrawn', 'handDrawnSeed': 11}}%%\nflowchart LR\n  A[One] --> B[Two]";
+    let hand_svg = mermaid_to_svg(init_src).unwrap();
+    assert_valid_svg(&hand_svg);
+    assert!(hand_svg.contains(" C "));
+
+    let classic_chart = MermaidChart::from_json(
+        &serde_json::json!({
+            "source": init_src,
+            "sketch": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        classic_chart.svg().unwrap(),
+        mermaid_to_svg("flowchart LR\n  A[One] --> B[Two]").unwrap()
+    );
+
+    // Adapter propagation (pie chart with YAML frontmatter look: handDrawn)
+    let pie_src = "---\nconfig:\n  look: handDrawn\n  handDrawnSeed: 5\n---\npie title Split\n  \"A\" : 60\n  \"B\" : 40";
+    let pie_svg = mermaid_to_svg(pie_src).unwrap();
+    assert_valid_svg(&pie_svg);
+    assert!(pie_svg.contains(" C "));
+}

@@ -985,6 +985,39 @@ without scaling.
 }
 ```
 
+### Hand-drawn sketch mode
+
+Set `"sketch": true` (or `{"roughness": 1.1, "seed": 7}`) in JSON, or assign
+`chart.sketch = Some(SketchConfig::default())` in Rust, to render charts,
+tables, `MultiChart` compositions, and Mermaid diagrams with deterministic
+hand-drawn strokes and subtly sketched outlines:
+
+<p align="center">
+  <img src="../asset/image/bar-sketch.png" width="60%" alt="Hand-drawn mixed bar and line chart">
+</p>
+
+```rust
+use charts_rs::{BarChart, SketchConfig};
+
+let mut chart = BarChart::new(
+    vec![("Visits", vec![120.0, 185.0, 160.0]).into()],
+    vec!["Mon".into(), "Tue".into(), "Wed".into()],
+);
+chart.sketch = Some(SketchConfig {
+    roughness: 1.1,
+    seed: 7,
+    font_family: None,
+});
+let svg = chart.svg().unwrap();
+assert!(svg.starts_with("<svg"));
+```
+
+- **Inheritance & opt-out**: `MultiChart` propagates its `sketch` setting to
+  children that do not explicitly configure or disable (`"sketch": false`) it.
+- **Mermaid `look: handDrawn`**: inside Mermaid YAML frontmatter or
+  `%%{init}%%`, set `look: handDrawn` (with optional `handDrawnSeed`); an
+  explicit `"sketch": false` in JSON opts back out to crisp geometry.
+
 ### Mermaid diagrams
 
 Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
@@ -1049,10 +1082,12 @@ let _themed_svg = chart.svg().unwrap();
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
-  `config.theme`, `config.fontFamily`, `config.flowchart.{curve, nodeSpacing,
-  rankSpacing}` (`basis` / `linear` / `step`), `config.sequence.{mirrorActors,
-  showSequenceNumbers}`, and `config.xyChart.showLegend`. Explicit Rust / JSON
-  API options take precedence over frontmatter and `%%{init}%%`.
+  `config.theme`, `config.fontFamily`, `config.fontSize`, `config.look`
+  (`handDrawn` / `classic`), `config.handDrawnSeed`,
+  `config.flowchart.{curve, nodeSpacing, rankSpacing}` (`basis` / `linear` /
+  `step`), `config.sequence.{mirrorActors, showSequenceNumbers}`, and
+  `config.xyChart.showLegend`. Explicit Rust / JSON API options take
+  precedence over frontmatter and `%%{init}%%`.
 - **Edge routing**: flowchart, state, class and ER edges default to orthogonal
   routes with rounded corners. Edges leave and enter nodes through the sides
   facing the layout direction and are spread evenly along flat sides.

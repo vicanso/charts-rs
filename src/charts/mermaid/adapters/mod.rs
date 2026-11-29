@@ -49,6 +49,7 @@ pub(crate) fn apply_base_options(
     dst.y = src.base.y;
     dst.margin = src.base.margin;
     dst.compact = src.base.compact;
+    dst.sketch = src.base.sketch.clone();
 
     if !src.base.font_family.is_empty() {
         dst.font_family = src.base.font_family.clone();

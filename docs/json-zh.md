@@ -158,6 +158,7 @@
 | `tooltip_font_weight` | 字符串 |  | 悬停提示的字重，例如 `"bold"`。默认不设置。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字，位置可以任意指定：版权声明、水印等。见 [`texts[]`](#texts)。主题也可以带文字，这里设置后会取代主题中的。 |
 | `animation` | 对象 |  | 图表出现时的动画；`{}` 表示使用默认值。支持柱状图、条形图、折线图、饼图、漏斗图、旭日图、矩形树图、桑基图、直方图、极坐标柱状图与和弦图。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 
 ### `series_list[]`
 
@@ -325,6 +326,19 @@
 | `duration` | 非负整数 | `1000` | 动画时长（毫秒）。 |
 | `easing` | 字符串 | `"ease"` | CSS 缓动函数：`ease`、`linear`、`ease-in`、`ease-out`、`ease-in-out`。 |
 | `delay` | 非负整数 | `80` | 相邻元素（柱、系列、扇区、层级）之间的延迟（毫秒）。 |
+
+### `sketch`
+
+<!-- keys: base.sketch -->
+<!-- keys: table.sketch = base.sketch -->
+<!-- keys: mermaid.sketch = base.sketch -->
+<!-- keys: multi.sketch = base.sketch -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `roughness` | 数字 | `1` | 手绘描边抖动与出头幅度倍率（`0` 关闭抖动）。 |
+| `seed` | 非负整数 | `42` | 决定性随机数种子，保证每次渲染结果完全一致。 |
+| `font_family` | 字符串 |  | 草图模式下可选覆盖图表文字的字体名称。 |
 
 ## Bar
 
@@ -611,6 +625,7 @@
 | `cell_styles` | 对象数组 |  | 单个单元格的样式。 |
 | `texts` | 对象数组 |  | 叠加在表格上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制表格（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 
 ### `cell_styles[]`
 
@@ -1618,6 +1633,7 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `true` | 为 `true` 时，安全的 `click` / `link` 指令会将节点包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；渲染不可信输入时可设为 `false` 禁用全部超链接。 |
 
 <!-- example: mermaid -->
@@ -1643,6 +1659,7 @@
 | `background_color` | 颜色 |  | 整个组合图的背景色；不设置时只有各子图表绘制自己的背景。 |
 | `child_charts` | 数组 |  | 子图表，自上而下依次绘制：每项是对应图表类型的参数，外加下面的键。 |
 | `compact` | 布尔 | `false` | 组合图及所有子图表都输出精简 SVG。 |
+| `sketch` | 布尔 / 对象 | `false` | 让未显式设置或关闭 `sketch` 的子图表以手绘草图风格绘制。见 [`sketch`](#sketch)。 |
 | `texts` | 对象数组 |  | 叠加在整个组合图上的文字：版权声明、水印等。见 [`texts[]`](#texts)。子图表也可以有自己的 `texts`，叠加在该子图表上。文字预留的空间位于 `margin` 之外：子图表从其内侧开始排列，但用 `x`、`y` 指定了位置的子图表保持原位。 |
 | `align_plots` | 布尔 | `false` | 让上下排列的子图表绘图区对齐：都从最靠右的左边缘开始、到最靠左的右边缘结束，不受各自坐标轴宽度的影响——例如蜡烛图和下方的成交量柱按日期上下对齐。通过设置柱状图、折线图、蜡烛图、直方图、散点图、箱线图和瀑布图子图表的 `grid_left`、`grid_right` 实现；用 `x`、`y` 指定了位置的子图表不参与。`columns > 0` 时忽略。 |
 | `columns` | ≥ 0 的整数 | `0` | 网格列数；`0` 表示沿用纵向堆叠。开启后（`columns > 0`）将忽略 `align_plots`，网格内子图表的 `width` 会被所跨列宽覆盖，带有 `x`/`y` 的子图表仍按绝对位置渲染不进网格，且 Mermaid 子图表若超出单元格宽度将直接溢出而不缩放。 |

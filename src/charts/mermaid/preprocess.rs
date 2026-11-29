@@ -111,6 +111,8 @@ pub(crate) struct MermaidInitConfig {
     pub(crate) sequence_mirror_actors: Option<bool>,
     pub(crate) sequence_show_numbers: Option<bool>,
     pub(crate) xychart_show_legend: Option<bool>,
+    pub(crate) look: Option<String>,
+    pub(crate) hand_drawn_seed: Option<u64>,
 }
 
 /// Result of preprocessing a raw Mermaid document.
@@ -260,6 +262,17 @@ fn apply_config_kv(section: Option<&str>, key: &str, raw_val: &str, cfg: &mut Me
                     cfg.font_size = Some(fs.clamp(6.0, 72.0));
                 }
             }
+            "look" => {
+                let cleaned = val.trim();
+                if !cleaned.is_empty() {
+                    cfg.look = Some(cleaned.to_string());
+                }
+            }
+            "handdrawnseed" => {
+                if let Ok(seed) = val.trim().parse::<u64>() {
+                    cfg.hand_drawn_seed = Some(seed);
+                }
+            }
             _ => {}
         },
         Some("flowchart") => match k.as_str() {
@@ -355,6 +368,17 @@ fn parse_directive(
         .and_then(json_f32)
     {
         init_config.font_size = Some(fs.clamp(6.0, 72.0));
+    }
+    if let Some(look) = root.get("look").and_then(|v| v.as_str())
+        && !look.trim().is_empty()
+    {
+        init_config.look = Some(look.trim().to_string());
+    }
+    if let Some(seed) = root.get("handDrawnSeed").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_i64().filter(|&n| n >= 0).map(|n| n as u64))
+    }) {
+        init_config.hand_drawn_seed = Some(seed);
     }
 
     if let Some(fc) = root.get("flowchart").and_then(|v| v.as_object()) {
@@ -495,6 +519,11 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
                         fm_title = Some(unquote_yaml(val));
                     } else if key.eq_ignore_ascii_case("config") && val.is_empty() {
                         in_config = true;
+                    } else if (key.eq_ignore_ascii_case("look")
+                        || key.eq_ignore_ascii_case("handdrawnseed"))
+                        && !val.is_empty()
+                    {
+                        apply_config_kv(None, key, val, &mut init_config);
                     }
                 }
             } else if in_config {

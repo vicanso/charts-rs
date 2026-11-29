@@ -82,6 +82,7 @@ mod sankey_chart;
 mod scatter_chart;
 mod schema;
 mod schema_doc;
+mod sketch;
 mod stat_chart;
 mod sunburst_chart;
 mod table_chart;
@@ -105,8 +106,8 @@ pub use common::{
     Align, AnimationConfig, AxisLabelOverflow, AxisScale, AxisType, BarStyle, BoxPlotStyle,
     EndLabelPosition, Fill, FontConfig, GridConfig, LegendConfig, LineStep, MarkArea, MarkLine,
     MarkLineCategory, MarkPoint, MarkPointCategory, Position, Series, SeriesBand, SeriesCategory,
-    SeriesConfig, SeriesLabel, SeriesLabelConfig, Symbol, TextConfig, TitleConfig, TooltipConfig,
-    XAxisConfig, YAxisConfig,
+    SeriesConfig, SeriesLabel, SeriesLabelConfig, SketchConfig, Symbol, TextConfig, TitleConfig,
+    TooltipConfig, XAxisConfig, YAxisConfig,
 };
 pub use compact::compact_svg;
 pub use component::{

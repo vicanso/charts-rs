@@ -223,12 +223,12 @@ Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, 
 
 ### Supported Frontmatter / `%%{init}%%` Keys (`init_config_keys`)
 
-`theme` (`dark`, `forest`, `default`/`base`/`neutral`), `fontFamily`, `fontSize`, `flowchart.curve` (`step`/orthogonal default, `basis`/`smooth`, `linear`), `flowchart.nodeSpacing`, `flowchart.rankSpacing`, `sequence.mirrorActors`, `sequence.showSequenceNumbers`, `xyChart.showLegend`.
+`theme` (`dark`, `forest`, `default`/`base`/`neutral`), `fontFamily`, `fontSize`, `flowchart.curve` (`step`/orthogonal default, `basis`/`smooth`, `linear`), `flowchart.nodeSpacing`, `flowchart.rankSpacing`, `sequence.mirrorActors`, `sequence.showSequenceNumbers`, `xyChart.showLegend`, `look` (`classic`/`handDrawn`), `handDrawnSeed`.
 
 ### Key Mermaid Features & Limitations
 
-- Supported: default orthogonal rounded edge routing with side ports (`flowchart`, `stateDiagram-v2`, `classDiagram`, `erDiagram`); per-subgraph `direction` (when isolated from outer node edges); `accTitle` / `accDescr` SVG `<title>`/`<desc>` + ARIA attributes; `click` links with protocol allowlist (`http://`, `https://`, `mailto:`, relative; disable via `allow_links: false`); multiline Markdown strings (`` "`...`" ``); nested subgraphs, `classDef`/`class`/`style`; sequence `create`/`destroy`, `box`, `autonumber`; gantt `excludes`/`includes`/`vert`.
-- Limitations: subgraph-level `direction` inside flowcharts is ignored when an edge directly connects an inner node to the outside (matching Mermaid); `themeVariables` color overrides are not supported (only `fontFamily` and `fontSize`); no HTML `<foreignObject>` (HTML tags stripped to plain SVG text); Font Awesome icons (`fa:fa-*`) are stripped; JS `click` callbacks are ignored; rough/hand-drawn look mode is not supported.
+- Supported: default orthogonal rounded edge routing with side ports (`flowchart`, `stateDiagram-v2`, `classDiagram`, `erDiagram`); per-subgraph `direction` (when isolated from outer node edges); `accTitle` / `accDescr` SVG `<title>`/`<desc>` + ARIA attributes; `click` links with protocol allowlist (`http://`, `https://`, `mailto:`, relative; disable via `allow_links: false`); multiline Markdown strings (`` "`...`" ``); nested subgraphs, `classDef`/`class`/`style`; sequence `create`/`destroy`, `box`, `autonumber`; gantt `excludes`/`includes`/`vert`; hand-drawn sketch look mode (`look: handDrawn`, `handDrawnSeed`, or JSON `"sketch"` on any chart).
+- Limitations: subgraph-level `direction` inside flowcharts is ignored when an edge directly connects an inner node to the outside (matching Mermaid); `themeVariables` color overrides are not supported (only `fontFamily` and `fontSize`); no HTML `<foreignObject>` (HTML tags stripped to plain SVG text); Font Awesome icons (`fa:fa-*`) are stripped; JS `click` callbacks are ignored; per-shape sketch hachure fills are not yet supported.
 
 ## Docs
 
@@ -1242,6 +1242,39 @@ without scaling.
 }
 ```
 
+### Hand-drawn sketch mode
+
+Set `"sketch": true` (or `{"roughness": 1.1, "seed": 7}`) in JSON, or assign
+`chart.sketch = Some(SketchConfig::default())` in Rust, to render charts,
+tables, `MultiChart` compositions, and Mermaid diagrams with deterministic
+hand-drawn strokes and subtly sketched outlines:
+
+<p align="center">
+  <img src="../asset/image/bar-sketch.png" width="60%" alt="Hand-drawn mixed bar and line chart">
+</p>
+
+```rust
+use charts_rs::{BarChart, SketchConfig};
+
+let mut chart = BarChart::new(
+    vec![("Visits", vec![120.0, 185.0, 160.0]).into()],
+    vec!["Mon".into(), "Tue".into(), "Wed".into()],
+);
+chart.sketch = Some(SketchConfig {
+    roughness: 1.1,
+    seed: 7,
+    font_family: None,
+});
+let svg = chart.svg().unwrap();
+assert!(svg.starts_with("<svg"));
+```
+
+- **Inheritance & opt-out**: `MultiChart` propagates its `sketch` setting to
+  children that do not explicitly configure or disable (`"sketch": false`) it.
+- **Mermaid `look: handDrawn`**: inside Mermaid YAML frontmatter or
+  `%%{init}%%`, set `look: handDrawn` (with optional `handDrawnSeed`); an
+  explicit `"sketch": false` in JSON opts back out to crisp geometry.
+
 ### Mermaid diagrams
 
 Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
@@ -1306,10 +1339,12 @@ let _themed_svg = chart.svg().unwrap();
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
-  `config.theme`, `config.fontFamily`, `config.flowchart.{curve, nodeSpacing,
-  rankSpacing}` (`basis` / `linear` / `step`), `config.sequence.{mirrorActors,
-  showSequenceNumbers}`, and `config.xyChart.showLegend`. Explicit Rust / JSON
-  API options take precedence over frontmatter and `%%{init}%%`.
+  `config.theme`, `config.fontFamily`, `config.fontSize`, `config.look`
+  (`handDrawn` / `classic`), `config.handDrawnSeed`,
+  `config.flowchart.{curve, nodeSpacing, rankSpacing}` (`basis` / `linear` /
+  `step`), `config.sequence.{mirrorActors, showSequenceNumbers}`, and
+  `config.xyChart.showLegend`. Explicit Rust / JSON API options take
+  precedence over frontmatter and `%%{init}%%`.
 - **Edge routing**: flowchart, state, class and ER edges default to orthogonal
   routes with rounded corners. Edges leave and enter nodes through the sides
   facing the layout direction and are spread evenly along flat sides.
@@ -1609,6 +1644,7 @@ These keys are accepted by every chart except the table and the multi chart. A c
 | `tooltip_font_weight` | string |  | Font weight of the tooltips, e.g. `"bold"`. None by default. |
 | `texts` | object[] |  | Texts written over the chart, each wherever it is asked for: a copyright line, a watermark. See [`texts[]`](#texts). A theme may have texts as well; these stand in for them. |
 | `animation` | object |  | Animates the chart as it appears; `{}` uses the defaults. Supported by the bar, horizontal bar, line, pie, funnel, sunburst, treemap, sankey, histogram, polar bar and chord charts. |
+| `sketch` | boolean / object | `false` | Draws the chart in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `series_list[]`
 
@@ -1776,6 +1812,19 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 | `duration` | integer ≥ 0 | `1000` | Duration of the animation in milliseconds. |
 | `easing` | string | `"ease"` | CSS easing function: `ease`, `linear`, `ease-in`, `ease-out`, `ease-in-out`. |
 | `delay` | integer ≥ 0 | `80` | Delay in milliseconds between one element and the next (bars, series, slices, levels). |
+
+### `sketch`
+
+<!-- keys: base.sketch -->
+<!-- keys: table.sketch = base.sketch -->
+<!-- keys: mermaid.sketch = base.sketch -->
+<!-- keys: multi.sketch = base.sketch -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `roughness` | number | `1` | Wobble and overshoot multiplier for hand-drawn strokes (`0` disables perturbation). |
+| `seed` | integer ≥ 0 | `42` | Deterministic seed for stroke perturbation. |
+| `font_family` | string |  | Optional font family override applied to chart text elements in sketch mode. |
 
 ## Bar
 
@@ -2062,6 +2111,7 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 | `cell_styles` | object[] |  | Styles of single cells. |
 | `texts` | object[] |  | Texts written over the table: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the table in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `cell_styles[]`
 
@@ -3069,6 +3119,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
 
 <!-- example: mermaid -->
@@ -3094,6 +3145,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `background_color` | color |  | Background color of the whole composition; without one only the children draw their backgrounds. |
 | `child_charts` | array |  | The charts, drawn one below the other: each one the options of its chart type, plus the keys below. |
 | `compact` | boolean | `false` | Emits compact SVG for the composition and every child. |
+| `sketch` | boolean / object | `false` | Draws every child chart that does not explicitly set or disable `sketch` in a hand-drawn sketch style. See [`sketch`](#sketch). |
 | `texts` | object[] |  | Texts written over the whole composition: a copyright line, a watermark. See [`texts[]`](#texts). A child has `texts` of its own, over itself. The room a text reserves is around the `margin`: the children start inside of it, but for those placed by `x` and `y`, which stay where they are put. |
 | `align_plots` | boolean | `false` | Lines up the plots of the children one above the other: they start where the one that starts furthest from the left starts and end where the one that ends furthest from the right ends, whatever their axes take — a candlestick chart and the bars of its volume below it share their x positions. It sets `grid_left` and `grid_right` of the bar, line, candlestick, histogram, scatter, box plot and waterfall children that are not placed by `x` and `y`. Ignored when `columns > 0`. |
 | `columns` | integer ≥ 0 | `0` | Number of grid columns; `0` disables grid layout and keeps vertical stacking. When `columns > 0`, `align_plots` is ignored, each grid child's `width` is overridden by its spanned cells, children with `x` or `y` stay outside the grid, and a Mermaid child wider than its cell overflows without scaling. |
