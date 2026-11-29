@@ -47,6 +47,7 @@ These keys are accepted by every chart except the table and the multi chart. A c
 | `y` | number | `0` | Vertical offset of the chart inside the SVG. |
 | `margin` | margin | `5` | Margin around the whole chart. |
 | `font_family` | string | `"Roboto"` | Font family of every text. Unregistered names are not rejected: they stay in the SVG while text width measurement silently falls back to `"Roboto"` (see [Fonts](./guide.md#fonts)). |
+| `background_color` | color | theme | Background color of the chart; `"transparent"` draws no background. |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `empty_text` | string |  | Text shown in the middle of the plot when there is no data to draw. |
 

@@ -287,3 +287,14 @@ fn bar_chart_dumbbell_json() {
     assert_eq!(5, connector_count, "expected 5 dumbbell connectors");
     common::assert_snapshot!("bar_chart/dumbbell_json.svg", svg);
 }
+
+#[test]
+fn bar_chart_background_color_from_json() {
+    let chart = BarChart::from_json(
+        r##"{"background_color": "#123456", "series_list": [{"name": "a", "data": [1.0, 2.0]}], "x_axis_data": ["x", "y"]}"##,
+    )
+    .unwrap();
+    assert_eq!(chart.background_color, charts_rs::Color::from("#123456"));
+    let svg = chart.svg().unwrap();
+    assert!(svg.to_ascii_lowercase().contains("#123456"));
+}

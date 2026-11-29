@@ -625,6 +625,15 @@ impl ChartBase {
         if let Some(font_family) = get_string_from_value(&data, "font_family") {
             self.font_family = font_family;
         }
+        if let Some(background_color) = get_color_from_value(&data, "background_color") {
+            // The default marker is filled with the background; keep it so.
+            if let Some(Symbol::Circle(_, Some(fill))) = self.series.symbol.as_mut()
+                && *fill == self.background_color
+            {
+                *fill = background_color;
+            }
+            self.background_color = background_color;
+        }
         if let Some(title_text) = get_string_from_value(&data, "title_text") {
             self.title.text = title_text;
         }

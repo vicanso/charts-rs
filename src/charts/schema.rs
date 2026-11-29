@@ -228,6 +228,7 @@ pub(crate) static BASE_FIELDS: &[Field] = &[
     f("y", Kind::Number),
     f("margin", Kind::Margin),
     f("font_family", Kind::String),
+    f("background_color", Kind::Color),
     f("title_text", Kind::String),
     f("title_font_size", Kind::Number),
     f("title_font_color", Kind::Color),
