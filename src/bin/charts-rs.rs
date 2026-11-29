@@ -3,12 +3,13 @@
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use charts_rs::{
-    add_fonts, list_chart_types, list_theme_name, render_chart_from_value, svg_to_avif_with_size,
-    svg_to_jpeg_with_size, svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json,
+    MarkdownMode, MarkdownOptions, add_fonts, list_chart_types, list_theme_name,
+    render_chart_from_value, render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size,
+    svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json,
 };
 use serde_json::{Map, Value};
 
@@ -21,12 +22,14 @@ Usage: charts-rs -i <input> [-o <output>] [options]
        charts-rs --check <input>...
 
 Input and output:
-  -i, --input <file>          Mermaid (.mmd, .mermaid) or JSON chart (.json); - reads stdin
+  -i, --input <file>          Mermaid (.mmd), JSON (.json) or Markdown (.md); - reads stdin
   -o, --output <file>         Output file, its extension picks the format; - writes stdout
                               (default: <input>.svg, or stdout when reading stdin)
   -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)
       --type <chart>          Chart type of a JSON document without a \"type\" key
       --check                 Validate only: print errors with line numbers, write nothing
+  -a, --artefacts <dir>       Image folder for Markdown input, relative to the output file
+      --inline                Markdown input: embed SVG instead of writing image files
 Look:
   -t, --theme <name>          light (default), dark, ant, grafana, ... (see --list-themes)
   -w, --width <px>            Width of the chart
@@ -92,6 +95,8 @@ struct Args {
     chart_type: Option<String>,
     fonts: Vec<String>,
     font_family: Option<String>,
+    artefacts: Option<String>,
+    inline: bool,
     check: bool,
     quiet: bool,
 }
@@ -221,6 +226,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
         let is_bool = matches!(
             flag,
             "--check"
+                | "--inline"
                 | "-q"
                 | "--quiet"
                 | "-h"
@@ -236,6 +242,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
             }
             match flag {
                 "--check" => args.check = true,
+                "--inline" => args.inline = true,
                 "-q" | "--quiet" => args.quiet = true,
                 "-h" | "--help" => want_help = true,
                 "-V" | "--version" => want_version = true,
@@ -270,6 +277,9 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 | "--configFile"
                 | "--config"
                 | "--type"
+                | "-a"
+                | "--artefacts"
+                | "--artifacts"
                 | "--font"
                 | "--font-family"
         );
@@ -323,6 +333,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
             },
             "-c" | "--configFile" | "--config" => args.config = Some(val),
             "--type" => args.chart_type = Some(val),
+            "-a" | "--artefacts" | "--artifacts" => args.artefacts = Some(val),
             "--font" => args.fonts.push(val),
             "--font-family" => args.font_family = Some(val),
             _ => {}
@@ -386,6 +397,18 @@ fn run(args: &Args) -> Result<(), Failure> {
         let total = args.inputs.len();
         let mut failed = 0usize;
         for input in &args.inputs {
+            if is_markdown_path(input) {
+                match check_markdown(input, args, &config) {
+                    Ok(true) => {}
+                    Ok(false) => failed += 1,
+                    Err(err) if err.code == 2 => return Err(err),
+                    Err(err) => {
+                        failed += 1;
+                        eprintln!("{}", err.message);
+                    }
+                }
+                continue;
+            }
             match build_job(input, args, &config) {
                 Ok(job) => {
                     let messages = validate_job(&job);
@@ -422,8 +445,224 @@ fn run(args: &Args) -> Result<(), Failure> {
         )));
     }
 
-    let job = build_job(&args.inputs[0], args, &config)?;
+    let input = &args.inputs[0];
+    if is_markdown_path(input) {
+        return render_markdown_input(input, args, &config);
+    }
+
+    let job = build_job(input, args, &config)?;
     render_job(&job, args)
+}
+
+fn is_markdown_path(path: &str) -> bool {
+    if path == "-" {
+        return false;
+    }
+    matches!(
+        Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("md" | "markdown")
+    )
+}
+
+fn flag_overrides(args: &Args) -> Map<String, Value> {
+    let mut map = Map::new();
+    if let Some(theme) = &args.theme {
+        map.insert("theme".to_string(), Value::String(theme.clone()));
+    }
+    if let Some(w) = args.width {
+        map.insert("width".to_string(), serde_json::json!(f64::from(w)));
+    }
+    if let Some(h) = args.height {
+        map.insert("height".to_string(), serde_json::json!(f64::from(h)));
+    }
+    if let Some(bg) = &args.background {
+        map.insert("background_color".to_string(), Value::String(bg.clone()));
+    }
+    if let Some(ff) = &args.font_family {
+        map.insert("font_family".to_string(), Value::String(ff.clone()));
+    }
+    map
+}
+
+fn build_markdown_options(
+    args: &Args,
+    config: &Map<String, Value>,
+    mode: MarkdownMode,
+) -> MarkdownOptions {
+    let mut opts = MarkdownOptions::default();
+    opts.defaults = config.clone();
+    opts.overrides = flag_overrides(args);
+    opts.mode = mode;
+    opts
+}
+
+fn check_markdown(input: &str, args: &Args, config: &Map<String, Value>) -> Result<bool, Failure> {
+    if args.chart_type.is_some() {
+        return Err(Failure::usage("--type does not apply to Markdown input"));
+    }
+    let text = fs::read_to_string(input)
+        .map_err(|e| Failure::fail(format!("cannot read {input}: {e}")))?;
+    let opts = build_markdown_options(args, config, MarkdownMode::Inline);
+    let out = render_markdown(&text, &opts);
+    if out.issues.is_empty() {
+        if !args.quiet {
+            eprintln!("{input}: ok");
+        }
+        Ok(true)
+    } else {
+        for issue in &out.issues {
+            eprintln!("{input}:{}: {}", issue.line, issue.message);
+        }
+        Ok(false)
+    }
+}
+
+fn render_markdown_input(
+    input: &str,
+    args: &Args,
+    config: &Map<String, Value>,
+) -> Result<(), Failure> {
+    if args.chart_type.is_some() {
+        return Err(Failure::usage("--type does not apply to Markdown input"));
+    }
+    let Some(out_arg) = args.output.as_deref() else {
+        return Err(Failure::usage(
+            "Markdown input needs -o <file.md>, -o <dir>/ or -o -",
+        ));
+    };
+
+    let is_stdout = out_arg == "-";
+    if is_stdout && args.artefacts.is_some() {
+        return Err(Failure::usage("-a needs -o <file> or <dir>/"));
+    }
+
+    let is_inline = args.inline || is_stdout;
+    let fmt = args.format.unwrap_or(Format::Svg);
+    if is_inline && fmt != Format::Svg {
+        return Err(Failure::usage("--inline embeds SVG; drop -e"));
+    }
+
+    if !is_inline
+        && let Some(dir) = &args.artefacts
+        && Path::new(dir).is_absolute()
+    {
+        return Err(Failure::usage("-a requires a relative directory path"));
+    }
+
+    let md_path: Option<PathBuf> = if is_stdout {
+        None
+    } else {
+        let p = Path::new(out_arg);
+        let is_dir = out_arg.ends_with('/') || out_arg.ends_with('\\') || p.is_dir();
+        if is_dir {
+            let file_name = Path::new(input)
+                .file_name()
+                .ok_or_else(|| Failure::usage("cannot determine input file name"))?;
+            Some(p.join(file_name))
+        } else {
+            Some(p.to_path_buf())
+        }
+    };
+
+    if let Some(target) = &md_path
+        && target.exists()
+        && let (Ok(target_canon), Ok(input_canon)) =
+            (fs::canonicalize(target), fs::canonicalize(input))
+        && target_canon == input_canon
+    {
+        return Err(Failure::usage(
+            "refusing to overwrite the input; choose another -o",
+        ));
+    }
+
+    let text = fs::read_to_string(input)
+        .map_err(|e| Failure::fail(format!("cannot read {input}: {e}")))?;
+
+    if let Some(target) = &md_path
+        && let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| {
+            Failure::fail(format!("cannot create directory {}: {e}", parent.display()))
+        })?;
+    }
+
+    let (mode, assets_dir) = if is_inline {
+        (MarkdownMode::Inline, PathBuf::new())
+    } else {
+        let md_dir = md_path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let (link_prefix, assets_dir) = match args.artefacts.as_deref() {
+            Some(raw) => {
+                let normalized = raw.replace('\\', "/");
+                let trimmed = normalized.trim_end_matches('/');
+                if trimmed.is_empty() || trimmed == "." {
+                    (String::new(), md_dir.to_path_buf())
+                } else {
+                    (format!("{trimmed}/"), md_dir.join(raw))
+                }
+            }
+            None => (String::new(), md_dir.to_path_buf()),
+        };
+        (
+            MarkdownMode::External {
+                link_prefix,
+                extension: fmt.extension().to_string(),
+            },
+            assets_dir,
+        )
+    };
+
+    let opts = build_markdown_options(args, config, mode);
+    let out = render_markdown(&text, &opts);
+
+    let mut written = 0usize;
+    let mut cached = 0usize;
+    for img in out.images {
+        let img_path = assets_dir.join(&img.file_name);
+        if img_path.exists() {
+            cached += 1;
+        } else {
+            fs::create_dir_all(&assets_dir).map_err(|e| {
+                Failure::fail(format!(
+                    "cannot create directory {}: {e}",
+                    assets_dir.display()
+                ))
+            })?;
+            let bytes = encode(img.svg, fmt, args.scale, args.quiet, input)?;
+            fs::write(&img_path, &bytes)
+                .map_err(|e| Failure::fail(format!("cannot write {}: {e}", img_path.display())))?;
+            written += 1;
+        }
+    }
+
+    write_output(md_path.as_deref(), out.markdown.as_bytes())?;
+
+    for issue in &out.issues {
+        eprintln!("{input}:{}: {}", issue.line, issue.message);
+    }
+    if !args.quiet {
+        eprintln!(
+            "{input}: {} chart blocks, {written} written, {cached} cached, {} errors",
+            out.blocks,
+            out.issues.len()
+        );
+    }
+
+    if !out.issues.is_empty() {
+        return Err(Failure::fail(format!(
+            "{} chart blocks failed",
+            out.issues.len()
+        )));
+    }
+    Ok(())
 }
 
 fn load_config(path: Option<&str>) -> Result<Map<String, Value>, Failure> {
@@ -457,9 +696,6 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
         match ext.as_deref() {
-            Some("md" | "markdown") => {
-                return Err(Failure::usage("Markdown input is not supported yet"));
-            }
             Some("mmd" | "mermaid") => InputKind::Mermaid,
             Some("json") => InputKind::Json,
             _ => InputKind::Auto,
@@ -528,20 +764,8 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         }
     };
 
-    if let Some(theme) = &args.theme {
-        options.insert("theme".to_string(), Value::String(theme.clone()));
-    }
-    if let Some(w) = args.width {
-        options.insert("width".to_string(), serde_json::json!(f64::from(w)));
-    }
-    if let Some(h) = args.height {
-        options.insert("height".to_string(), serde_json::json!(f64::from(h)));
-    }
-    if let Some(bg) = &args.background {
-        options.insert("background_color".to_string(), Value::String(bg.clone()));
-    }
-    if let Some(ff) = &args.font_family {
-        options.insert("font_family".to_string(), Value::String(ff.clone()));
+    for (k, v) in flag_overrides(args) {
+        options.insert(k, v);
     }
 
     Ok(Job {
@@ -576,70 +800,86 @@ fn validate_job(job: &Job) -> Vec<String> {
     }
 }
 
-fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
-    let svg = render_chart_from_value(&job.chart_type, &job.options)
-        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
-
-    let fmt = resolve_format(args.format, args.output.as_deref())?;
-    let dest = match args.output.as_deref() {
-        Some("-") => None,
-        Some(path) => Some(path.to_string()),
-        None if job.input_path == "-" => None,
-        None => Some(format!("{}.{}", job.input_path, fmt.extension())),
-    };
-
-    let bytes: Vec<u8> = if fmt == Format::Svg {
-        if let Some(scale) = args.scale
+fn encode(
+    svg: String,
+    fmt: Format,
+    scale: Option<f32>,
+    quiet: bool,
+    label: &str,
+) -> Result<Vec<u8>, Failure> {
+    if fmt == Format::Svg {
+        if let Some(scale) = scale
             && (scale - 1.0).abs() > f32::EPSILON
-            && !args.quiet
+            && !quiet
         {
             eprintln!("charts-rs: --scale applies to raster output only");
         }
-        svg.into_bytes()
-    } else {
-        let (target_w, target_h) = match args.scale {
-            Some(scale) if (scale - 1.0).abs() > f32::EPSILON => {
-                let (w, h) = svg_size(&svg).ok_or_else(|| {
-                    Failure::fail(format!("{}: cannot read SVG dimensions", job.label))
-                })?;
-                let tw = (w * scale).round();
-                let th = (h * scale).round();
-                if !(1.0..=MAX_RASTER_DIM).contains(&tw) || !(1.0..=MAX_RASTER_DIM).contains(&th) {
-                    return Err(Failure::fail(format!(
-                        "scaled size {tw}x{th} px is outside 1..={}",
-                        MAX_RASTER_DIM as u32
-                    )));
-                }
-                (Some(tw as u32), None)
+        return Ok(svg.into_bytes());
+    }
+
+    let (target_w, target_h) = match scale {
+        Some(scale) if (scale - 1.0).abs() > f32::EPSILON => {
+            let (w, h) = svg_size(&svg)
+                .ok_or_else(|| Failure::fail(format!("{label}: cannot read SVG dimensions")))?;
+            let tw = (w * scale).round();
+            let th = (h * scale).round();
+            if !(1.0..=MAX_RASTER_DIM).contains(&tw) || !(1.0..=MAX_RASTER_DIM).contains(&th) {
+                return Err(Failure::fail(format!(
+                    "scaled size {tw}x{th} px is outside 1..={}",
+                    MAX_RASTER_DIM as u32
+                )));
             }
-            _ => (None, None),
-        };
-        match fmt {
-            Format::Png => svg_to_png_with_size(&svg, target_w, target_h),
-            Format::Jpeg => svg_to_jpeg_with_size(&svg, target_w, target_h),
-            Format::Webp => svg_to_webp_with_size(&svg, target_w, target_h),
-            Format::Avif => svg_to_avif_with_size(&svg, target_w, target_h),
-            Format::Svg => unreachable!(),
+            (Some(tw as u32), None)
         }
-        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?
+        _ => (None, None),
     };
 
+    match fmt {
+        Format::Png => svg_to_png_with_size(&svg, target_w, target_h),
+        Format::Jpeg => svg_to_jpeg_with_size(&svg, target_w, target_h),
+        Format::Webp => svg_to_webp_with_size(&svg, target_w, target_h),
+        Format::Avif => svg_to_avif_with_size(&svg, target_w, target_h),
+        Format::Svg => unreachable!(),
+    }
+    .map_err(|e| Failure::fail(format!("{label}: {e}")))
+}
+
+fn write_output(dest: Option<&Path>, bytes: &[u8]) -> Result<(), Failure> {
     match dest {
         None => {
             let stdout = io::stdout();
             let mut handle = stdout.lock();
             handle
-                .write_all(&bytes)
+                .write_all(bytes)
                 .and_then(|()| handle.flush())
                 .map_err(|e| Failure::fail(format!("cannot write stdout: {e}")))?;
         }
         Some(path) => {
-            fs::write(&path, &bytes)
-                .map_err(|e| Failure::fail(format!("cannot write {path}: {e}")))?;
+            fs::write(path, bytes)
+                .map_err(|e| Failure::fail(format!("cannot write {}: {e}", path.display())))?;
         }
     }
-
     Ok(())
+}
+
+fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
+    let svg = render_chart_from_value(&job.chart_type, &job.options)
+        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
+
+    let fmt = resolve_format(args.format, args.output.as_deref())?;
+    let dest: Option<PathBuf> = match args.output.as_deref() {
+        Some("-") => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None if job.input_path == "-" => None,
+        None => Some(PathBuf::from(format!(
+            "{}.{}",
+            job.input_path,
+            fmt.extension()
+        ))),
+    };
+
+    let bytes = encode(svg, fmt, args.scale, args.quiet, &job.label)?;
+    write_output(dest.as_deref(), &bytes)
 }
 
 fn resolve_format(explicit: Option<Format>, output: Option<&str>) -> Result<Format, Failure> {

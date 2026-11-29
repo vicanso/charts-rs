@@ -396,3 +396,180 @@ fn cli_usage_errors_exit_two() {
         );
     }
 }
+
+fn md_doc(body: &str) -> String {
+    format!("# Doc\n\nIntro\n\n```mermaid\n{body}\n```\n\nEnd\n")
+}
+
+#[test]
+fn cli_markdown_external_svg_and_cache() {
+    let dir = tmp("md_svg");
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let out_dir = dir.0.join("out");
+    let out_arg = format!("{}/", out_dir.display());
+
+    let run1 = bin()
+        .args(["-i", doc.to_str().unwrap(), "-o", &out_arg])
+        .output()
+        .unwrap();
+    assert!(
+        run1.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run1.stderr)
+    );
+
+    let out_md = fs::read_to_string(out_dir.join("doc.md")).unwrap();
+    assert!(out_md.contains("![mermaid diagram](mermaid-"));
+    assert!(out_md.contains("End"));
+
+    let svgs: Vec<_> = fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("mermaid-") && name.ends_with(".svg")
+        })
+        .collect();
+    assert_eq!(svgs.len(), 1);
+
+    let run2 = bin()
+        .args(["-i", doc.to_str().unwrap(), "-o", &out_arg])
+        .output()
+        .unwrap();
+    assert!(run2.status.success());
+    assert!(String::from_utf8_lossy(&run2.stderr).contains("1 cached"));
+    let svgs2 = fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("mermaid-") && name.ends_with(".svg")
+        })
+        .count();
+    assert_eq!(svgs2, 1);
+}
+
+#[test]
+fn cli_markdown_artefacts_png_inline_and_stdout() {
+    let dir = tmp("md_modes");
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let out_dir = dir.0.join("site");
+    let out_arg = format!("{}/", out_dir.display());
+
+    let png_res = bin()
+        .args([
+            "-i",
+            doc.to_str().unwrap(),
+            "-o",
+            &out_arg,
+            "-a",
+            "img",
+            "-e",
+            "png",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        png_res.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&png_res.stderr)
+    );
+    let out_md = fs::read_to_string(out_dir.join("doc.md")).unwrap();
+    let link_start = out_md.find("img/mermaid-").expect("png link");
+    let link_end = link_start + out_md[link_start..].find(')').unwrap();
+    let rel = &out_md[link_start..link_end];
+    assert!(rel.ends_with(".png"));
+    let png_bytes = fs::read(out_dir.join(rel)).unwrap();
+    assert!(png_bytes.starts_with(b"\x89PNG"));
+
+    let stdout_dir = tmp("md_stdout");
+    let doc2 = write_file(&stdout_dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let stdout_res = bin()
+        .args(["-i", doc2.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(stdout_res.status.success());
+    let stdout_text = String::from_utf8(stdout_res.stdout).unwrap();
+    assert!(stdout_text.contains("<svg"));
+    assert!(stdout_text.contains("End"));
+    let created: Vec<_> = fs::read_dir(&stdout_dir.0)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(created.len(), 1);
+
+    let inline_out = dir.0.join("out.md");
+    let inline_res = bin()
+        .args([
+            "-i",
+            doc.to_str().unwrap(),
+            "--inline",
+            "-o",
+            inline_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(inline_res.status.success());
+    assert!(fs::read_to_string(&inline_out).unwrap().contains("<svg"));
+}
+
+#[test]
+fn cli_markdown_bad_doc_and_check_mode() {
+    let dir = tmp("md_err");
+    let good = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let bad = write_file(&dir.0, "bad.md", &md_doc("journey\n  title Trip"));
+    let bad_out = dir.0.join("bad_out.md");
+
+    let render_bad = bin()
+        .args(["-i", bad.to_str().unwrap(), "-o", bad_out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(render_bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&render_bad.stderr).contains("bad.md:6:"));
+    let bad_text = fs::read_to_string(&bad_out).unwrap();
+    assert!(bad_text.contains("<!-- charts-rs: line 6:"));
+
+    let check_ok = bin()
+        .args(["--check", good.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(check_ok.status.success());
+    assert!(!dir.0.join("doc.md.svg").exists());
+
+    let check_bad = bin()
+        .args(["--check", bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check_bad.stderr).contains("bad.md:6:"));
+}
+
+#[test]
+fn cli_markdown_usage_errors_exit_two() {
+    let dir = tmp("md_usage");
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let doc_s = doc.to_str().unwrap();
+    let out_dir = format!("{}/", dir.0.join("out").display());
+    let x_md = dir.0.join("x.md");
+    let x_md_s = x_md.to_str().unwrap();
+
+    let cases: &[&[&str]] = &[
+        &["-i", doc_s],
+        &["-i", doc_s, "-o", doc_s],
+        &["-i", doc_s, "--inline", "-e", "png", "-o", x_md_s],
+        &["-i", doc_s, "-a", "/abs", "-o", &out_dir],
+        &["-i", doc_s, "-o", "-", "-a", "x"],
+        &["-i", doc_s, "--type", "bar", "-o", "-"],
+    ];
+
+    for args in cases {
+        let out = bin().args(*args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for args {args:?}, got {:?}, stderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

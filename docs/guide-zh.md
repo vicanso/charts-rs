@@ -743,7 +743,47 @@ charts-rs --check docs/*.mmd
 - **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定）；stdin（`-`）与其他扩展名在去除前导空白后以 `{` 开头则按 JSON 解析，否则按 Mermaid 解析。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
 - **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 Mermaid。
 - **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
-- **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、Markdown 输入、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
+- **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
+
+### Markdown 文档
+
+输入 `.md` / `.markdown` 文件时，CLI 会扫描围栏代码块中的 `mermaid`（开启 `mermaid` feature 时）、`charts-rs` 与 `chart`（需含顶层 `"type"` 字段的 JSON）；其他语言代码块以及更外层嵌套围栏（如四反引号包裹的三反引号示例）会原样保留：
+
+```sh
+# 将代码块渲染为按内容哈希命名的 SVG 文件，连同输出文档写入 out/
+charts-rs -i README.md -o out/
+
+# 将光栅 PNG 图片输出到相对于输出文档的 img/ 目录
+charts-rs -i README.md -o out/ -a img -e png
+
+# 将 SVG 直接内联写入输出 Markdown，或通过 stdout 输出内联结果
+charts-rs -i README.md --inline -o README.rendered.md
+charts-rs -i README.md -o - > README.rendered.md
+
+# 仅校验文档中的全部图表代码块，报错附带 Markdown 绝对行号
+charts-rs --check docs/*.md
+```
+
+- **缓存与防误覆盖**：外置图片按 `<chart_type>-<hash>.<ext>` 命名（哈希基于图表类型、合并后的配置与库版本计算）；目标文件已存在时会直接复用（计入 `cached`）。若 `-o` 指向输入文件本身，CLI 会拒绝覆盖并报错退出（状态码 `2`）。
+- **逐块容错与行号诊断**：单个代码块出错不会中断整篇文档渲染；失败块会原样保留并在前方插入 HTML 诊断注释（`<!-- charts-rs: line N: ... -->`），同时按 Markdown 绝对行号输出错误并返回退出码 `1`。
+
+也可在 Rust 代码中直接调用无 IO 的 `render_markdown`：
+
+```rust
+use charts_rs::{MarkdownOptions, render_markdown};
+
+let md = r#"
+# Report
+
+~~~charts-rs
+{"type": "bar", "series_list": [{"name": "A", "data": [10, 20]}], "x_axis_data": ["X", "Y"]}
+~~~
+"#;
+
+let out = render_markdown(md, &MarkdownOptions::default());
+assert!(out.issues.is_empty());
+assert!(out.markdown.contains("<svg"));
+```
 
 ## 字体
 

@@ -67,6 +67,7 @@ mod horizontal_bar_chart;
 mod line_chart;
 mod lines_chart;
 mod map_chart;
+mod markdown;
 #[cfg(feature = "mermaid")]
 mod mermaid;
 mod multi_chart;
@@ -130,6 +131,9 @@ pub use horizontal_bar_chart::HorizontalBarChart;
 pub use line_chart::LineChart;
 pub use lines_chart::{FlowLine, LinesChart};
 pub use map_chart::{MapChart, MapProjection, MapRegion, list_geo_json, register_geo_json};
+pub use markdown::{
+    MarkdownImage, MarkdownIssue, MarkdownMode, MarkdownOptions, MarkdownOutput, render_markdown,
+};
 #[cfg(feature = "mermaid")]
 pub use mermaid::{
     MermaidCapabilities, MermaidChart, mermaid_capabilities, mermaid_to_svg,

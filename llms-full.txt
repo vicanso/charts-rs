@@ -22,7 +22,7 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (17 canonical diagram types + 8 aliases, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
-- `cli`: Enables `mermaid` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd` and JSON charts or validating with `--check`.
+- `cli`: Enables `mermaid` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, JSON, and Markdown documents (or validating with `--check`).
 
 ## Quickstart
 
@@ -46,9 +46,12 @@ use charts_rs::{
     ChartInfo, RenderLimits, SchemaLevel, chart_catalog, chart_example,
     chart_json_schema, chart_json_schema_with, get_font_families, list_chart_types,
     list_geo_json, list_themes, register_geo_json, render_chart_from_json,
-    render_chart_from_value_with_limits, validate_chart_json,
+    render_chart_from_value_with_limits, render_markdown, validate_chart_json,
     validate_chart_json_with_limits,
 };
+
+// Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
+// render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`charts-rs`/`chart` fenced blocks.
 
 let types: &'static [&'static str] = list_chart_types(); // 31 default, 32 with `mermaid`
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, example
@@ -1257,7 +1260,47 @@ Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, 
 - **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.json` files as JSON (`--type` sets the chart type when the document has no `"type"` key); `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, otherwise Mermaid. Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
 - **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as Mermaid.
 - **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
-- **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, Markdown input, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
+- **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
+
+### Markdown documents
+
+Passing a `.md` or `.markdown` input scans fenced code blocks tagged with `mermaid` (when compiled with the `mermaid` feature), `charts-rs`, or `chart` (JSON documents with a top-level `"type"` key). Other languages and outer nested fences (such as a four-backtick block containing a triple-backtick example) are left untouched:
+
+```sh
+# Render chart blocks to content-hashed SVG files next to out/README.md
+charts-rs -i README.md -o out/
+
+# Put raster PNG images in out/img/ (relative to the output Markdown file)
+charts-rs -i README.md -o out/ -a img -e png
+
+# Embed rendered SVGs inline in the output Markdown, or write inline SVG to stdout
+charts-rs -i README.md --inline -o README.rendered.md
+charts-rs -i README.md -o - > README.rendered.md
+
+# Validate every chart block in Markdown files with absolute line numbers
+charts-rs --check docs/*.md
+```
+
+- **Caching & output**: external filenames are `<chart_type>-<hash>.<ext>`, hashed from the chart type, resolved options, and library version. If an image file already exists at the destination path, rendering is skipped (`cached`). To avoid accidental data loss, `-o` refuses to overwrite the input Markdown file.
+- **Per-block error handling**: invalid blocks do not abort processing; each failing block is kept verbatim preceded by an HTML diagnostic comment (`<!-- charts-rs: line N: ... -->`) and reported with its 1-based line number in the Markdown file, exiting with status `1`.
+
+From Rust without performing filesystem IO, call [`render_markdown`](https://docs.rs/charts-rs):
+
+```rust
+use charts_rs::{MarkdownOptions, render_markdown};
+
+let md = r#"
+# Report
+
+~~~charts-rs
+{"type": "bar", "series_list": [{"name": "A", "data": [10, 20]}], "x_axis_data": ["X", "Y"]}
+~~~
+"#;
+
+let out = render_markdown(md, &MarkdownOptions::default());
+assert!(out.issues.is_empty());
+assert!(out.markdown.contains("<svg"));
+```
 
 ## Fonts
 

@@ -73,12 +73,13 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/params.rs` | JSON parsing utilities (`get_*_from_value()` functions) used in `from_json()` implementations |
 | `src/charts/schema.rs` | JSON validation (`validate_chart_json`), two-tier Draft 2020-12 JSON Schema (`chart_json_schema_with`), `chart_catalog()`, `RenderLimits`, and `render_chart_from_*` dispatch |
 | `src/charts/schema_doc.rs` | Parses `docs/json.md` at runtime (`include_str!`) so schema descriptions, defaults, chart intros, and examples stay single-sourced |
+| `src/charts/markdown.rs` | `render_markdown`: rewrites `mermaid` / `charts-rs` fenced blocks into inline SVG or hash-named image links (no IO; used by the CLI for `.md` input) |
 | `src/charts/color.rs` | `Color` type with hex parsing (`"#345"`, `"#ffcc00"`) and opacity |
 | `src/charts/font.rs` | Font registry and text measurement via `ttf-parser` (glyphs are read lazily from the font bytes); custom TTF/OTF loading; default: embedded `Roboto.ttf` |
 | `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (gated on `image-encoder` feature) |
 | `src/charts/mermaid/` | `MermaidChart`, preprocessor, pure-SVG engines (Sugiyama flowchart/state/class/ER, sequence, mindmap, quadrant), and adapters (`pie`, `gantt`, `sankey`, `xychart`, `radar`, `treemap`), gated on `mermaid` feature |
 | `src/charts/base.rs` | `ChartBase` — the shared chart options, grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
-| `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON + Mermaid input, `--check`) |
+| `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON, Mermaid + Markdown input, `--check`) |
 
 ### Important Conventions
 

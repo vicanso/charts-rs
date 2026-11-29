@@ -179,7 +179,7 @@ assert!(svg.starts_with("<svg"));
   watermark anywhere on the chart.
 - **Output**: SVG — compact on request, 20–30% smaller — and PNG, JPEG, WebP
   or AVIF at any size.
-- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd` and JSON files to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
+- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, JSON, and Markdown files (batch rewriting `mermaid` / `charts-rs` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 
