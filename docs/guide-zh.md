@@ -9,6 +9,7 @@
 - [数据与标签](#数据与标签)：[空值](#空值数据点)、[标签格式化](#标签格式化占位符)、[标签防重叠](#数据标签防重叠)、[版权声明与水印](#版权声明与水印)
 - [坐标轴](#坐标轴)：[数值轴与时间轴](#数值轴与时间轴)、[坐标轴标题](#坐标轴标题)
 - [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[Mermaid 图表](#mermaid-图表)
+- [命令行](#命令行)
 - [字体](#字体)
 
 ## 创建图表
@@ -709,6 +710,40 @@ let _themed_svg = chart.svg().unwrap();
 - **无障碍与安全超链接**：`accTitle:` 与 `accDescr:` / `accDescr { ... }` 会在根 `<svg>` 上输出 `role="img"`、`aria-labelledby`、`aria-describedby`、`<title>` 与 `<desc>`。`flowchart` / `classDiagram` / `stateDiagram` 中的 `click` / `link` 指令会按协议白名单（仅允许 `http://`、`https://`、`mailto:` 和相对路径，拦截 `javascript:` / `data:`）输出 `<a href="...">`，可通过 `chart.allow_links = false` 或 JSON `"allow_links": false` 全局关闭。
 - **语法与样式**：默认继承 `charts-rs` 当前主题配色，支持 `style`、`classDef`、`class`、`:::`、`linkStyle`、v11 `A@{ shape: doc, label: "..." }` 节点语法、多行 Markdown 富文本标签（`` "`...`" ``，支持 `**粗体**` / `*斜体*`），以及甘特图 `excludes` / `includes` / `weekday` / `tickInterval` / `vert` 纵向参考线。
 - **组合图表**：`MermaidChart` 实现了 `Chart` trait，并可直接作为 `"type": "mermaid"` 嵌入 `MultiChart`。
+
+## 命令行
+
+安装单文件 `charts-rs` 命令行工具（无需 Node.js 或无头浏览器）：
+
+```sh
+cargo install charts-rs --features cli
+```
+
+常用用法（渲染 Mermaid、JSON 图表、标准输入输出管道与 CI 校验）：
+
+```sh
+# 将 Mermaid 文件渲染为深色主题、2 倍分辨率的 PNG
+charts-rs -i flow.mmd -o flow.png -t dark -s 2
+
+# 将 JSON 图表配置（含 "type": "bar" 等）渲染为 SVG
+charts-rs -i chart.json -o chart.svg
+
+# 无 "type" 字段的 JSON 可通过 --type 指定图表类型
+charts-rs -i metrics.json --type line -o metrics.png
+
+# 从标准输入读取并输出到标准输出
+cat a.mmd | charts-rs -i - -o - > a.svg
+
+# 仅校验不输出文件，报错带行号，适合 CI 与 pre-commit
+charts-rs --check docs/*.mmd
+```
+
+运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-themes`）。
+
+- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定）；stdin（`-`）与其他扩展名在去除前导空白后以 `{` 开头则按 JSON 解析，否则按 Mermaid 解析。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
+- **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 Mermaid。
+- **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
+- **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、Markdown 输入、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
 
 ## 字体
 

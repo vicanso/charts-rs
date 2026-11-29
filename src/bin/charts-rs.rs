@@ -1,0 +1,685 @@
+//! charts-rs command line: renders Mermaid diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
+
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use charts_rs::{
+    add_fonts, list_chart_types, list_theme_name, render_chart_from_value, svg_to_avif_with_size,
+    svg_to_jpeg_with_size, svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json,
+};
+use serde_json::{Map, Value};
+
+const MAX_RASTER_DIM: f32 = 16_384.0;
+
+const USAGE: &str = "\
+charts-rs: render Mermaid diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF
+
+Usage: charts-rs -i <input> [-o <output>] [options]
+       charts-rs --check <input>...
+
+Input and output:
+  -i, --input <file>          Mermaid (.mmd, .mermaid) or JSON chart (.json); - reads stdin
+  -o, --output <file>         Output file, its extension picks the format; - writes stdout
+                              (default: <input>.svg, or stdout when reading stdin)
+  -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)
+      --type <chart>          Chart type of a JSON document without a \"type\" key
+      --check                 Validate only: print errors with line numbers, write nothing
+Look:
+  -t, --theme <name>          light (default), dark, ant, grafana, ... (see --list-themes)
+  -w, --width <px>            Width of the chart
+  -H, --height <px>           Height of the chart
+  -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent
+  -s, --scale <n>             Pixel scale of raster output (default 1)
+  -c, --configFile <file>     JSON object of chart options, merged under the input
+      --font <file>           Register a TTF/OTF/TTC font (repeatable)
+      --font-family <name>    Font family to draw text with
+Other:
+  -q, --quiet                 Print no \"ok\" lines or warnings
+      --list-types            Print the chart types
+      --list-themes           Print the themes
+  -h, --help                  Print this help
+  -V, --version               Print the version
+
+Exit status: 0 success, 1 invalid input or render error, 2 usage error.
+";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Svg,
+    Png,
+    Jpeg,
+    Webp,
+    Avif,
+}
+
+impl Format {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.to_ascii_lowercase().as_str() {
+            "svg" => Some(Self::Svg),
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "webp" => Some(Self::Webp),
+            "avif" => Some(Self::Avif),
+            _ => None,
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Svg => "svg",
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+            Self::Avif => "avif",
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+struct Args {
+    inputs: Vec<String>,
+    output: Option<String>,
+    format: Option<Format>,
+    theme: Option<String>,
+    width: Option<f32>,
+    height: Option<f32>,
+    background: Option<String>,
+    scale: Option<f32>,
+    config: Option<String>,
+    chart_type: Option<String>,
+    fonts: Vec<String>,
+    font_family: Option<String>,
+    check: bool,
+    quiet: bool,
+}
+
+#[derive(Debug)]
+enum Command {
+    Help,
+    Version,
+    ListTypes,
+    ListThemes,
+    Run(Box<Args>),
+}
+
+#[derive(Debug)]
+struct Failure {
+    code: u8,
+    message: String,
+}
+
+impl Failure {
+    fn usage(message: impl Into<String>) -> Self {
+        Self {
+            code: 2,
+            message: message.into(),
+        }
+    }
+
+    fn fail(message: impl Into<String>) -> Self {
+        Self {
+            code: 1,
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputKind {
+    Mermaid,
+    Json,
+    Auto,
+}
+
+struct Job {
+    input_path: String,
+    label: String,
+    chart_type: String,
+    options: Value,
+}
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = env::args().skip(1).collect();
+    match parse_args(&raw) {
+        Ok(Command::Help) => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Version) => {
+            println!("charts-rs {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Ok(Command::ListTypes) => {
+            for kind in list_chart_types() {
+                println!("{kind}");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Command::ListThemes) => {
+            for theme in list_theme_name() {
+                println!("{theme}");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Run(args)) => match run(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => report_failure(&err),
+        },
+        Err(err) => report_failure(&err),
+    }
+}
+
+fn report_failure(err: &Failure) -> ExitCode {
+    eprintln!("charts-rs: {}", err.message);
+    if err.code == 2 {
+        eprintln!("Try 'charts-rs --help'.");
+    }
+    ExitCode::from(err.code)
+}
+
+fn parse_args(raw: &[String]) -> Result<Command, Failure> {
+    let mut args = Args::default();
+    let mut want_help = false;
+    let mut want_version = false;
+    let mut want_list_types = false;
+    let mut want_list_themes = false;
+    let mut first_err: Option<Failure> = None;
+    let mut end_of_opts = false;
+    let mut i = 0;
+
+    let mut set_err = |err: Failure| {
+        if first_err.is_none() {
+            first_err = Some(err);
+        }
+    };
+
+    while i < raw.len() {
+        let arg = &raw[i];
+        if end_of_opts || arg == "-" || !arg.starts_with('-') {
+            args.inputs.push(arg.clone());
+            i += 1;
+            continue;
+        }
+        if arg == "--" {
+            end_of_opts = true;
+            i += 1;
+            continue;
+        }
+
+        let (flag, inline_val) = if arg.starts_with("--") {
+            match arg.split_once('=') {
+                Some((name, val)) => (name, Some(val)),
+                None => (arg.as_str(), None),
+            }
+        } else {
+            (arg.as_str(), None)
+        };
+
+        let is_bool = matches!(
+            flag,
+            "--check"
+                | "-q"
+                | "--quiet"
+                | "-h"
+                | "--help"
+                | "-V"
+                | "--version"
+                | "--list-types"
+                | "--list-themes"
+        );
+        if is_bool {
+            if inline_val.is_some() {
+                set_err(Failure::usage(format!("option `{flag}` takes no value")));
+            }
+            match flag {
+                "--check" => args.check = true,
+                "-q" | "--quiet" => args.quiet = true,
+                "-h" | "--help" => want_help = true,
+                "-V" | "--version" => want_version = true,
+                "--list-types" => want_list_types = true,
+                "--list-themes" => want_list_themes = true,
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+
+        let is_value_flag = matches!(
+            flag,
+            "-i" | "--input"
+                | "-o"
+                | "--output"
+                | "-e"
+                | "--outputFormat"
+                | "--output-format"
+                | "-t"
+                | "--theme"
+                | "-w"
+                | "--width"
+                | "-H"
+                | "--height"
+                | "-b"
+                | "--backgroundColor"
+                | "--background-color"
+                | "-s"
+                | "--scale"
+                | "-c"
+                | "--configFile"
+                | "--config"
+                | "--type"
+                | "--font"
+                | "--font-family"
+        );
+        if !is_value_flag {
+            set_err(Failure::usage(format!("unknown option `{flag}`")));
+            i += 1;
+            continue;
+        }
+
+        let val = if let Some(v) = inline_val {
+            i += 1;
+            v.to_string()
+        } else if i + 1 < raw.len() {
+            let v = raw[i + 1].clone();
+            i += 2;
+            v
+        } else {
+            set_err(Failure::usage(format!("option `{flag}` needs a value")));
+            i += 1;
+            continue;
+        };
+
+        match flag {
+            "-i" | "--input" => args.inputs.push(val),
+            "-o" | "--output" => args.output = Some(val),
+            "-e" | "--outputFormat" | "--output-format" => match Format::parse(&val) {
+                Some(fmt) => args.format = Some(fmt),
+                None => set_err(Failure::usage(format!(
+                    "unknown output format `{val}`; expected svg, png, jpg, webp or avif"
+                ))),
+            },
+            "-t" | "--theme" => {
+                args.theme = Some(if val == "default" {
+                    "light".to_string()
+                } else {
+                    val
+                });
+            }
+            "-w" | "--width" => match parse_positive_f32(flag, &val) {
+                Ok(n) => args.width = Some(n),
+                Err(err) => set_err(err),
+            },
+            "-H" | "--height" => match parse_positive_f32(flag, &val) {
+                Ok(n) => args.height = Some(n),
+                Err(err) => set_err(err),
+            },
+            "-b" | "--backgroundColor" | "--background-color" => args.background = Some(val),
+            "-s" | "--scale" => match parse_positive_f32(flag, &val) {
+                Ok(n) => args.scale = Some(n),
+                Err(err) => set_err(err),
+            },
+            "-c" | "--configFile" | "--config" => args.config = Some(val),
+            "--type" => args.chart_type = Some(val),
+            "--font" => args.fonts.push(val),
+            "--font-family" => args.font_family = Some(val),
+            _ => {}
+        }
+    }
+
+    if want_help {
+        return Ok(Command::Help);
+    }
+    if want_version {
+        return Ok(Command::Version);
+    }
+    if let Some(err) = first_err {
+        return Err(err);
+    }
+    if want_list_types {
+        return Ok(Command::ListTypes);
+    }
+    if want_list_themes {
+        return Ok(Command::ListThemes);
+    }
+    Ok(Command::Run(Box::new(args)))
+}
+
+fn parse_positive_f32(flag: &str, raw: &str) -> Result<f32, Failure> {
+    let val: f32 = raw
+        .parse()
+        .map_err(|_| Failure::usage(format!("option `{flag}` needs a number, got `{raw}`")))?;
+    if !val.is_finite() || val <= 0.0 {
+        return Err(Failure::usage(format!(
+            "option `{flag}` needs a positive finite number, got `{raw}`"
+        )));
+    }
+    Ok(val)
+}
+
+fn run(args: &Args) -> Result<(), Failure> {
+    if !args.fonts.is_empty() {
+        let mut buffers = Vec::with_capacity(args.fonts.len());
+        for path in &args.fonts {
+            let bytes = fs::read(path)
+                .map_err(|e| Failure::fail(format!("cannot load font {path}: {e}")))?;
+            buffers.push(bytes);
+        }
+        let refs: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
+        add_fonts(&refs).map_err(|e| Failure::fail(format!("cannot load fonts: {e}")))?;
+    }
+
+    let config = load_config(args.config.as_deref())?;
+
+    if args.inputs.is_empty() {
+        return Err(Failure::usage(
+            "no input; pass -i <file>, or -i - for stdin",
+        ));
+    }
+
+    if args.check {
+        if args.output.is_some() {
+            return Err(Failure::usage("--check writes nothing; drop -o"));
+        }
+        let total = args.inputs.len();
+        let mut failed = 0usize;
+        for input in &args.inputs {
+            match build_job(input, args, &config) {
+                Ok(job) => {
+                    let messages = validate_job(&job);
+                    if messages.is_empty() {
+                        if !args.quiet {
+                            eprintln!("{}: ok", job.label);
+                        }
+                    } else {
+                        failed += 1;
+                        for msg in messages {
+                            eprintln!("{msg}");
+                        }
+                    }
+                }
+                Err(err) if err.code == 2 => return Err(err),
+                Err(err) => {
+                    failed += 1;
+                    eprintln!("{}", err.message);
+                }
+            }
+        }
+        if failed > 0 {
+            return Err(Failure::fail(format!(
+                "{failed} of {total} inputs failed the check"
+            )));
+        }
+        return Ok(());
+    }
+
+    if args.inputs.len() > 1 {
+        return Err(Failure::usage(format!(
+            "rendering takes one input (got {}); use --check to validate several",
+            args.inputs.len()
+        )));
+    }
+
+    let job = build_job(&args.inputs[0], args, &config)?;
+    render_job(&job, args)
+}
+
+fn load_config(path: Option<&str>) -> Result<Map<String, Value>, Failure> {
+    let Some(path) = path else {
+        return Ok(Map::new());
+    };
+    let content = fs::read_to_string(path)
+        .map_err(|e| Failure::fail(format!("cannot read config {path}: {e}")))?;
+    let val: Value = serde_json::from_str(&content)
+        .map_err(|e| Failure::usage(format!("config file {path} is not valid JSON: {e}")))?;
+    match val {
+        Value::Object(map) => Ok(map),
+        _ => Err(Failure::usage(format!(
+            "config file {path} must be a JSON object"
+        ))),
+    }
+}
+
+fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job, Failure> {
+    let label = if path == "-" {
+        "<stdin>".to_string()
+    } else {
+        path.to_string()
+    };
+
+    let kind = if path == "-" {
+        InputKind::Auto
+    } else {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some("md" | "markdown") => {
+                return Err(Failure::usage("Markdown input is not supported yet"));
+            }
+            Some("mmd" | "mermaid") => InputKind::Mermaid,
+            Some("json") => InputKind::Json,
+            _ => InputKind::Auto,
+        }
+    };
+
+    let text = if path == "-" {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| Failure::fail(format!("cannot read <stdin>: {e}")))?;
+        buf
+    } else {
+        fs::read_to_string(path).map_err(|e| Failure::fail(format!("cannot read {path}: {e}")))?
+    };
+
+    let resolved = match kind {
+        InputKind::Auto => {
+            if text.trim_start().starts_with('{') {
+                InputKind::Json
+            } else {
+                InputKind::Mermaid
+            }
+        }
+        other => other,
+    };
+
+    let mut options = config.clone();
+    let chart_type = match resolved {
+        InputKind::Mermaid | InputKind::Auto => {
+            if let Some(t) = &args.chart_type
+                && t != "mermaid"
+            {
+                return Err(Failure::usage(format!(
+                    "--type {t} needs a JSON document; {label} is Mermaid source"
+                )));
+            }
+            options.insert("source".to_string(), Value::String(text));
+            "mermaid".to_string()
+        }
+        InputKind::Json => {
+            let doc: Value = serde_json::from_str(&text)
+                .map_err(|e| Failure::fail(format!("{label}: invalid JSON: {e}")))?;
+            let Value::Object(doc_map) = doc else {
+                return Err(Failure::fail(format!("{label}: expected a JSON object")));
+            };
+            let doc_type = doc_map
+                .get("type")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            for (k, v) in doc_map {
+                options.insert(k, v);
+            }
+            match args.chart_type.as_deref() {
+                Some(t) => t.to_string(),
+                None => match doc_type {
+                    Some(t) => t,
+                    None => {
+                        return Err(Failure::fail(format!(
+                            "{label}: no chart type; add \"type\" to the JSON or pass --type (one of: {})",
+                            list_chart_types().join(", ")
+                        )));
+                    }
+                },
+            }
+        }
+    };
+
+    if let Some(theme) = &args.theme {
+        options.insert("theme".to_string(), Value::String(theme.clone()));
+    }
+    if let Some(w) = args.width {
+        options.insert("width".to_string(), serde_json::json!(f64::from(w)));
+    }
+    if let Some(h) = args.height {
+        options.insert("height".to_string(), serde_json::json!(f64::from(h)));
+    }
+    if let Some(bg) = &args.background {
+        options.insert("background_color".to_string(), Value::String(bg.clone()));
+    }
+    if let Some(ff) = &args.font_family {
+        options.insert("font_family".to_string(), Value::String(ff.clone()));
+    }
+
+    Ok(Job {
+        input_path: path.to_string(),
+        label,
+        chart_type,
+        options: Value::Object(options),
+    })
+}
+
+fn validate_job(job: &Job) -> Vec<String> {
+    match validate_chart_json(&job.chart_type, &job.options) {
+        Ok(issues) => issues
+            .into_iter()
+            .map(|issue| {
+                let mut line = if let Some(line_no) = issue.line {
+                    format!("{}:{line_no}: {}", job.label, issue.message)
+                } else if !issue.path.is_empty() {
+                    format!("{}: {}: {}", job.label, issue.path, issue.message)
+                } else {
+                    format!("{}: {}", job.label, issue.message)
+                };
+                if let Some(suggestion) = issue.suggestion
+                    && !issue.message.contains(&suggestion)
+                {
+                    line.push_str(&format!(" (did you mean `{suggestion}`?)"));
+                }
+                line
+            })
+            .collect(),
+        Err(err) => vec![format!("{}: {err}", job.label)],
+    }
+}
+
+fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
+    let svg = render_chart_from_value(&job.chart_type, &job.options)
+        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
+
+    let fmt = resolve_format(args.format, args.output.as_deref())?;
+    let dest = match args.output.as_deref() {
+        Some("-") => None,
+        Some(path) => Some(path.to_string()),
+        None if job.input_path == "-" => None,
+        None => Some(format!("{}.{}", job.input_path, fmt.extension())),
+    };
+
+    let bytes: Vec<u8> = if fmt == Format::Svg {
+        if let Some(scale) = args.scale
+            && (scale - 1.0).abs() > f32::EPSILON
+            && !args.quiet
+        {
+            eprintln!("charts-rs: --scale applies to raster output only");
+        }
+        svg.into_bytes()
+    } else {
+        let (target_w, target_h) = match args.scale {
+            Some(scale) if (scale - 1.0).abs() > f32::EPSILON => {
+                let (w, h) = svg_size(&svg).ok_or_else(|| {
+                    Failure::fail(format!("{}: cannot read SVG dimensions", job.label))
+                })?;
+                let tw = (w * scale).round();
+                let th = (h * scale).round();
+                if !(1.0..=MAX_RASTER_DIM).contains(&tw) || !(1.0..=MAX_RASTER_DIM).contains(&th) {
+                    return Err(Failure::fail(format!(
+                        "scaled size {tw}x{th} px is outside 1..={}",
+                        MAX_RASTER_DIM as u32
+                    )));
+                }
+                (Some(tw as u32), None)
+            }
+            _ => (None, None),
+        };
+        match fmt {
+            Format::Png => svg_to_png_with_size(&svg, target_w, target_h),
+            Format::Jpeg => svg_to_jpeg_with_size(&svg, target_w, target_h),
+            Format::Webp => svg_to_webp_with_size(&svg, target_w, target_h),
+            Format::Avif => svg_to_avif_with_size(&svg, target_w, target_h),
+            Format::Svg => unreachable!(),
+        }
+        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?
+    };
+
+    match dest {
+        None => {
+            let stdout = io::stdout();
+            let mut handle = stdout.lock();
+            handle
+                .write_all(&bytes)
+                .and_then(|()| handle.flush())
+                .map_err(|e| Failure::fail(format!("cannot write stdout: {e}")))?;
+        }
+        Some(path) => {
+            fs::write(&path, &bytes)
+                .map_err(|e| Failure::fail(format!("cannot write {path}: {e}")))?;
+        }
+    }
+
+    Ok(())
+}
+
+fn resolve_format(explicit: Option<Format>, output: Option<&str>) -> Result<Format, Failure> {
+    if let Some(fmt) = explicit {
+        return Ok(fmt);
+    }
+    if let Some(out) = output
+        && out != "-"
+    {
+        return Path::new(out)
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(Format::parse)
+            .ok_or_else(|| {
+                Failure::usage(format!(
+                    "cannot tell the format of {out}; use .svg/.png/.jpg/.jpeg/.webp/.avif or -e"
+                ))
+            });
+    }
+    Ok(Format::Svg)
+}
+
+fn svg_size(svg: &str) -> Option<(f32, f32)> {
+    let start = svg.find("<svg")?;
+    let rest = &svg[start..];
+    let end = rest.find('>')?;
+    let tag = &rest[..end];
+    Some((
+        parse_svg_attr(tag, "width")?,
+        parse_svg_attr(tag, "height")?,
+    ))
+}
+
+fn parse_svg_attr(tag: &str, attr: &str) -> Option<f32> {
+    let needle = format!(" {attr}=\"");
+    let pos = tag.find(&needle)?;
+    let value_start = pos + needle.len();
+    let value_end = tag[value_start..].find('"')?;
+    let raw = &tag[value_start..value_start + value_end];
+    let num = raw.strip_suffix("px").unwrap_or(raw);
+    let val: f32 = num.parse().ok()?;
+    (val.is_finite() && val > 0.0).then_some(val)
+}

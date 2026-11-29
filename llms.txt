@@ -22,6 +22,7 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (17 canonical diagram types + 8 aliases, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
+- `cli`: Enables `mermaid` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd` and JSON charts or validating with `--check`.
 
 ## Quickstart
 

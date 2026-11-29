@@ -63,6 +63,14 @@ image-encoder = ["png", "jpeg", "webp", "avif"]
 # gantt, sankey-beta, xychart-beta, radar-beta, treemap-beta).
 # Zero extra dependencies.
 mermaid = []
+# Command-line tool: cargo install charts-rs --features cli
+cli = ["mermaid", "image-encoder"]
+
+[[bin]]
+name = "charts-rs"
+path = "src/bin/charts-rs.rs"
+required-features = ["mermaid", "image-encoder"]
+doc = false
 
 [[example]]
 name = "mermaid"

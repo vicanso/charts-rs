@@ -78,6 +78,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (gated on `image-encoder` feature) |
 | `src/charts/mermaid/` | `MermaidChart`, preprocessor, pure-SVG engines (Sugiyama flowchart/state/class/ER, sequence, mindmap, quadrant), and adapters (`pie`, `gantt`, `sankey`, `xychart`, `radar`, `treemap`), gated on `mermaid` feature |
 | `src/charts/base.rs` | `ChartBase` — the shared chart options, grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
+| `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON + Mermaid input, `--check`) |
 
 ### Important Conventions
 
@@ -88,6 +89,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 - **Box margins**: `left, top, right, bottom` (CSS-like padding/margin fields)
 - **`image-encoder` feature**: optional; enables PNG/JPEG/WebP/AVIF export
 - **`mermaid` feature**: optional (zero extra dependencies); enables pure-Rust SVG rendering for 17 Mermaid diagram types via `MermaidChart`, `mermaid_to_svg`, and `mermaid_to_svg_with_theme`
+- **`cli` feature**: equals `mermaid` + `image-encoder`; builds the `charts-rs` binary (`src/bin/charts-rs.rs`); tested by `tests/cli.rs`
 - **Docs layout**: `README.md` / `README-zh.md` are the landing pages — six thumbnails (2×3), a full-width Mermaid flowchart banner, a collapsible showcase video, the selling points, a quick start, the benchmark; keep them short. How-to detail goes into `docs/guide.md` (its Rust snippets are compiled as doctests with the README's) and `docs/guide-zh.md`, every picture into `docs/gallery.md`, every JSON key into `docs/json.md` / `docs/json-zh.md`
 - **Options in Rust and JSON**: a JSON key is the Rust field path joined with `_` (`title_font_size` ↔ `title.font.size`); the exceptions are `x_boundary_gap` (`x_axis.boundary_gap`), `x_axis_type` (`x_axis.kind`), the `axis_` prefix of y axis keys, which the Rust fields leave out, and the `series` object of a heatmap (`heatmap_series`). JSON keys never change with the Rust structs
 

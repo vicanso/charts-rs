@@ -697,7 +697,7 @@ warning: unused import: `Error`
 | [E-04](#e-04-可访问性acctitle--accdescr) | 输出 | 可访问性：`accTitle` / `accDescr` 输出为 `<title>` / `<desc>` | 中 | S | 已完成 (`820103e`) |
 | [E-05](#e-05-click--链接交互) | 输出 | `click` / 链接，输出为 SVG `<a>` | 中 | S–M | 已完成 (`c76b6a4`, `11ae027`) |
 | [E-06](#e-06-markdown-文档批量渲染) | 工具 | Markdown 文档中 ```` ```mermaid ```` 代码块的批量渲染 | 高 | M | 待处理 |
-| [E-07](#e-07-命令行工具mmdc-替代) | 工具 | 命令行工具（`mmdc` 的纯 Rust 替代） | 高 | M | 待处理 |
+| [E-07](#e-07-命令行工具mmdc-替代) | 工具 | 命令行工具（`mmdc` 的纯 Rust 替代） | 高 | M | 已完成 |
 | [E-08](#e-08-wasm--python--nodejs-绑定) | 工具 | WASM / Python / Node.js 绑定 | 中 | L | 待处理 |
 | [E-09](#e-09-新增图表类型) | 覆盖 | 新增图表类型（timeline、journey、gitGraph、block、packet、kanban…） | 高 | 每种 M–L | 待处理 |
 | [E-10](#e-10-flowchart-高级特性) | 覆盖 | flowchart 高级特性（边 id 与动画、曲线样式、间距配置） | 中 | M | 待处理 |
@@ -818,6 +818,7 @@ warning: unused import: `Error`
 5. 发布预编译二进制，可选提供 Homebrew 公式和 Docker 镜像。
 
 > 已排入 [roadmap.md](./roadmap.md#r-08-cli-命令行工具mmdc-替代--json-出图) R-08（v2.5，同时支持 JSON 图表）。
+> 已由 R-08 实现：`charts-rs` 命令行（`cargo install charts-rs --features cli`）；`--watch`、Markdown 输入（R-09）、预编译二进制 / Homebrew / Docker 暂未包含。
 
 ---
 

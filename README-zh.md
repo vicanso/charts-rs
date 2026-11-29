@@ -148,6 +148,7 @@ let svg = mermaid_to_svg(src).unwrap();
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。
 - **外观**：主题、渐变填充、图例可放在任意一侧、数据标签自动避让、SVG 动画、悬停提示，以及可放在任意位置的版权声明与水印。
 - **输出**：SVG（可选精简输出，体积小 20–30%），以及任意尺寸的 PNG、JPEG、WebP、AVIF。
+- **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数与 `--check` 校验，可将 `.mmd` 与 JSON 图表直接渲染为 SVG/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
 
 ## 文档
 

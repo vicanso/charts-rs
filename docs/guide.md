@@ -24,6 +24,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
+- [Command line](#command-line)
 - [Fonts](#fonts)
 - [Development](#development)
 
@@ -971,6 +972,40 @@ let _themed_svg = chart.svg().unwrap();
   markers.
 - **Composition**: `MermaidChart` implements [`Chart`](https://docs.rs/charts-rs)
   and can be composed inside `MultiChart` (`"type": "mermaid"`).
+
+## Command line
+
+Install the standalone `charts-rs` binary (requires no Node.js or headless browser):
+
+```sh
+cargo install charts-rs --features cli
+```
+
+Common tasks — rendering Mermaid diagrams, JSON charts, piping over stdin/stdout, and validating in CI:
+
+```sh
+# Render a Mermaid file to a 2x scaled PNG with the dark theme
+charts-rs -i flow.mmd -o flow.png -t dark -s 2
+
+# Render a JSON chart document ("type": "bar", etc.) to SVG
+charts-rs -i chart.json -o chart.svg
+
+# JSON document without a top-level "type" key
+charts-rs -i metrics.json --type line -o metrics.png
+
+# Stream Mermaid or JSON from stdin to stdout
+cat a.mmd | charts-rs -i - -o - > a.svg
+
+# Validate one or more inputs without writing files (prints line numbers on error)
+charts-rs --check docs/*.mmd
+```
+
+Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-themes`).
+
+- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.json` files as JSON (`--type` sets the chart type when the document has no `"type"` key); `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, otherwise Mermaid. Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
+- **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as Mermaid.
+- **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
+- **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, Markdown input, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
 
 ## Fonts
 
