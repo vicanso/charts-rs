@@ -132,7 +132,9 @@ pub use histogram_chart::HistogramChart;
 pub use horizontal_bar_chart::HorizontalBarChart;
 pub use line_chart::LineChart;
 pub use lines_chart::{FlowLine, LinesChart};
-pub use map_chart::{MapChart, MapProjection, MapRegion, list_geo_json, register_geo_json};
+pub use map_chart::{
+    MapChart, MapPoint, MapProjection, MapRegion, list_geo_json, register_geo_json,
+};
 pub use markdown::{
     MarkdownImage, MarkdownIssue, MarkdownMode, MarkdownOptions, MarkdownOutput, render_markdown,
 };

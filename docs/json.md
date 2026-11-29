@@ -1469,7 +1469,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 ## Map
 
-`MapChart::from_json` — A map of regions colored by their values. The regions come with the options, as GeoJSON: the chart has no map data of its own. It takes no `series_list`.
+`MapChart::from_json` — A map of regions colored by their values and/or overlaid with geographic scatter or bubble markers (`points`). The regions come with the options, as GeoJSON: the chart has no map data of its own. It takes no `series_list`.
 
 <!-- keys: map -->
 
@@ -1491,6 +1491,25 @@ The names are written in the font of the x axis, and the scale below each row in
 | `border_width` | number | `1` | Width of the borders of the regions; `0` draws none. |
 | `label_show` | boolean | `false` | Writes the name of every region on it; a name that would run into another one is left out. |
 | `visual_map_show` | boolean | `true` | Shows the scale of the colors beside the map: a bar from the smallest value to the largest, or a swatch for every class. |
+| `points` | object[] |  | Geographic scatter / bubble markers overlaid on top of the regions (or plotted on their own when `geo_json` is omitted). |
+| `point_min_size` | number | `4` | Radius in pixels for the smallest `points` value (and default dot radius when points carry no `value`). |
+| `point_max_size` | number | `20` | Radius in pixels for the largest `points` value when scaling bubble areas. |
+| `point_color` | color |  | Uniform fill color for uncategorized `points` when `point_colors` is not set. |
+| `point_colors` | color[] |  | Two or more colors mapped across finite `points[].value` values from smallest to largest. |
+| `point_label_show` | boolean | `false` | Draws non-overlapping labels beside plotted `points`. |
+| `point_label_formatter` | string |  | Label template for `points` supporting `{a}` (category), `{b}` (point name), and `{c}` / `{t}` (value). Defaults to point `name`. |
+
+### `points[]`
+
+<!-- keys: map.points -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | `""` | Display label and tooltip title for the point. |
+| `coord` | [number, number] |  | Geographic coordinates `[longitude, latitude]` in degrees. |
+| `value` | number |  | Numeric value scaled by bubble area between `point_min_size` and `point_max_size` (and colored via `point_colors` when set). |
+| `color` | color |  | Explicit fill color overriding category and `point_colors`. |
+| `category` | string | `""` | Group name colored from the theme palette and listed in the chart legend. |
 
 <!-- example: map -->
 

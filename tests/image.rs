@@ -1357,6 +1357,13 @@ fn generate_image() {
             chart.svg().unwrap()
         }),
         (
+            "map-bubble",
+            charts_rs::MapChart::from_json(include_str!("../asset/map_chart/bubble.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
             "lines",
             charts_rs::LinesChart::from_json(include_str!("../asset/lines_chart/flows.json"))
                 .unwrap()

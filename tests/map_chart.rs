@@ -1,7 +1,7 @@
 //! Maps: regions colored by their values.
 mod common;
 
-use charts_rs::{Error, MapChart, MapProjection, MapRegion, MultiChart, compact_svg};
+use charts_rs::{Error, MapChart, MapPoint, MapProjection, MapRegion, MultiChart, compact_svg};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
     let key = format!(" {name}=\"");
@@ -409,4 +409,108 @@ fn map_in_a_multi_chart_and_compact() {
             "{needle}"
         );
     }
+}
+
+#[test]
+fn map_bubble_snapshot() {
+    let chart = MapChart::from_json(include_str!("../asset/map_chart/bubble.json")).unwrap();
+    assert_eq!(11, chart.regions.len());
+    assert_eq!(8, chart.points.len());
+    common::assert_snapshot!("map_chart/bubble_json.svg", chart.svg().unwrap());
+}
+
+#[test]
+fn geo_scatter_and_bubbles() {
+    fn circles(svg: &str) -> Vec<&str> {
+        svg.split("<circle")
+            .skip(1)
+            .filter(|tag| {
+                tag.split('>')
+                    .next()
+                    .is_some_and(|attrs| attrs.contains("stroke-width=\"1.5\""))
+            })
+            .collect()
+    }
+
+    // 1. Area-proportional (sqrt) radii drawn largest-first + gradient `point_colors` + labels + tooltips.
+    let mut chart = chart(vec![]);
+    chart.point_min_size = 4.0;
+    chart.point_max_size = 16.0;
+    chart.point_colors = vec!["#000000".into(), "#ffffff".into()];
+    chart.point_label_show = true;
+    chart.point_label_formatter = Some("{a}: {b}={c}".to_string());
+    chart.tooltip.show = true;
+    chart.points = vec![
+        MapPoint {
+            name: "Low".into(),
+            coord: (2.0, 2.0),
+            value: Some(0.0),
+            color: None,
+            category: "Hub".into(),
+        },
+        MapPoint {
+            name: "Mid".into(),
+            coord: (8.0, 5.0),
+            value: Some(25.0),
+            color: None,
+            category: "Edge".into(),
+        },
+        MapPoint {
+            name: "Peak".into(),
+            coord: (15.0, 8.0),
+            value: Some(100.0),
+            color: Some("#ff0000".into()),
+            category: "Hub".into(),
+        },
+    ];
+    let svg = chart.svg().unwrap();
+    let drawn = circles(&svg);
+    assert_eq!(3, drawn.len(), "{svg}");
+    let drawn_radii: Vec<f32> = drawn
+        .iter()
+        .map(|c| attr(c, "r").parse::<f32>().unwrap())
+        .collect();
+    // Drawn largest-first: Peak (16), Mid (4 + 12 * sqrt(0.25) = 10), Low (4).
+    assert_eq!(vec![16.0, 10.0, 4.0], drawn_radii);
+    assert_eq!("#FF0000", attr(drawn[0], "fill"));
+    assert_eq!("#404040", attr(drawn[1], "fill"));
+    assert_eq!("#000000", attr(drawn[2], "fill"));
+    assert!(svg.contains("<title>Peak: 100</title>"), "{svg}");
+    assert!(svg.contains("ct-tip"), "{svg}");
+    assert!(svg.contains("Hub: Peak=100"), "{svg}");
+    assert!(svg.contains("Edge: Mid=25"), "{svg}");
+    // Category legend drawn when categories are present.
+    assert!(svg.contains("Hub") && svg.contains("Edge"), "{svg}");
+
+    // 2. Categorical palette without point_colors + uniform point_color fallback.
+    chart.point_colors.clear();
+    chart.tooltip.show = false;
+    chart.points[2].color = None;
+    let svg = chart.svg().unwrap();
+    let drawn = circles(&svg);
+    // Peak and Low share category "Hub"; Mid is category "Edge".
+    assert_eq!(attr(drawn[0], "fill"), attr(drawn[2], "fill"));
+    assert_ne!(attr(drawn[0], "fill"), attr(drawn[1], "fill"));
+
+    // 3. Points-only map (no regions) projects directly without empty placeholder.
+    let mut pts_only = MapChart::new(vec![], vec![]);
+    pts_only.projection = MapProjection::Equirectangular;
+    pts_only.point_color = Some("#123456".into());
+    pts_only.point_label_show = true;
+    pts_only.points = vec![
+        MapPoint::from(("Alpha", 10.0, 20.0, 5.0)),
+        MapPoint::from(("Beta", (30.0, 40.0))),
+    ];
+    let pts_svg = pts_only.svg().unwrap();
+    assert!(!pts_svg.contains("No data"), "{pts_svg}");
+    let pts_circles = circles(&pts_svg);
+    assert_eq!(2, pts_circles.len(), "{pts_svg}");
+    assert!(
+        pts_svg.contains("Alpha") && pts_svg.contains("Beta"),
+        "{pts_svg}"
+    );
+
+    // 4. Rejects malformed coordinates in JSON.
+    let err_msg = err(MapChart::from_json(r#"{"points": [{"coord": [1]}]}"#));
+    assert!(err_msg.contains("points[0].coord"), "{err_msg}");
 }

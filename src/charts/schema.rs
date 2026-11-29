@@ -456,7 +456,15 @@ pub(crate) static HEATMAP_FIELDS: &[Field] = &[
     f("series", Kind::Object(HEATMAP_SERIES_FIELDS)),
 ];
 
+static POINT_2D: Kind = Kind::Tuple(&[Kind::Number, Kind::Number]);
 static MAP_DATUM: Kind = Kind::Tuple(&[Kind::String, Kind::Number]);
+static MAP_POINT_FIELDS: &[Field] = &[
+    f("name", Kind::String),
+    f("coord", POINT_2D),
+    f("value", Kind::Number),
+    f("color", Kind::Color),
+    f("category", Kind::String),
+];
 pub(crate) static MAP_FIELDS: &[Field] = &[
     f("geo_json", Kind::GeoJson),
     f("name_property", Kind::String),
@@ -474,6 +482,13 @@ pub(crate) static MAP_FIELDS: &[Field] = &[
     f("border_width", Kind::Number),
     f("label_show", Kind::Bool),
     f("visual_map_show", Kind::Bool),
+    f("points", Kind::ArrayOf(MAP_POINT_FIELDS)),
+    f("point_min_size", Kind::Number),
+    f("point_max_size", Kind::Number),
+    f("point_color", Kind::Color),
+    f("point_colors", Kind::ColorArray),
+    f("point_label_show", Kind::Bool),
+    f("point_label_formatter", Kind::String),
 ];
 
 static BULLET_ITEM_FIELDS: &[Field] = &[
@@ -493,7 +508,6 @@ pub(crate) static BULLET_FIELDS: &[Field] = &[
     f("label_show", Kind::Bool),
 ];
 
-static POINT_2D: Kind = Kind::Tuple(&[Kind::Number, Kind::Number]);
 static COORDS_PAIR: Kind = Kind::Tuple(&[POINT_2D, POINT_2D]);
 pub(crate) static LINE_FIELDS: &[Field] = &[
     f("end_label", Kind::Enum(&["none", "end", "start", "both"])),
@@ -1551,7 +1565,7 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
         },
         "map" => ChartSchemaMeta {
             title: "Choropleth map chart options",
-            description: "Geographic choropleth map rendered from a `geo_json` document and region `data`.",
+            description: "Geographic choropleth map rendered from a `geo_json` document and region `data`, with optional geo-scatter or bubble `points`.",
             tables: vec![BASE_FIELDS, MAP_FIELDS],
             required: &[],
         },
@@ -1947,7 +1961,15 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
         "map" => (
             true,
             &[],
-            &["geo_json", "data", "colors", "thresholds", "label_show"],
+            &[
+                "geo_json",
+                "data",
+                "colors",
+                "thresholds",
+                "label_show",
+                "points",
+                "point_label_show",
+            ],
         ),
         "mermaid" => (
             false,
@@ -3088,6 +3110,7 @@ mod tests {
             "tasks" => vec![json!({"name": "t", "start": 1, "end": 5})],
             "indicators" => vec![json!({"name": "i", "max": 10})],
             "series_data" => vec![json!({"name": "n", "value": 1})],
+            "points" => vec![json!({"coord": [0, 0]})],
             "lines" => vec![
                 json!({"from": [0, 0], "to": [1, 1], "value": 1}),
                 json!({"coords": [[0, 0], [1, 1]], "value": 1}),
@@ -3393,6 +3416,11 @@ mod tests {
                 &[BASE_FIELDS, MAP_FIELDS],
                 r#"{"data": [[7, 1]]}"#,
                 "data[0][0]",
+            ),
+            (
+                &[BASE_FIELDS, MAP_FIELDS],
+                r#"{"points": [{"coord": [1]}]}"#,
+                "points[0].coord",
             ),
             (
                 &[BASE_FIELDS, HEATMAP_FIELDS],

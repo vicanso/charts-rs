@@ -38,8 +38,66 @@ const SCALE_PIECES: usize = 22;
 const SWATCH: f32 = 14.0;
 /// Gap between the scale and the map.
 const SCALE_GAP: f32 = 12.0;
+/// Default minimum radius in pixels for overlaid map points.
+const DEFAULT_POINT_MIN_SIZE: f32 = 4.0;
+/// Default maximum radius in pixels for overlaid map bubbles.
+const DEFAULT_POINT_MAX_SIZE: f32 = 20.0;
 
 // ── Public data model ──────────────────────────────────────────────────────────
+
+/// A geographic point or bubble plotted at `(longitude, latitude)` on a [`MapChart`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapPoint {
+    /// Display name of the point (used for labels and hover tooltips).
+    pub name: String,
+    /// Geographic coordinates `(longitude, latitude)` in degrees.
+    pub coord: (f64, f64),
+    /// Optional numeric value mapped to bubble area between `point_min_size`
+    /// and `point_max_size` (and to `point_colors` when 2+ colors are given).
+    pub value: Option<f32>,
+    /// Optional explicit fill color override for this point.
+    pub color: Option<Color>,
+    /// Optional category / group name; points sharing a category share a
+    /// theme palette color and appear in the top legend.
+    pub category: String,
+}
+
+impl MapPoint {
+    /// Creates a valued point at `(lon, lat)`.
+    pub fn new(name: impl Into<String>, lon: f64, lat: f64, value: f32) -> Self {
+        Self {
+            name: name.into(),
+            coord: (lon, lat),
+            value: Some(value),
+            color: None,
+            category: String::new(),
+        }
+    }
+}
+
+impl<S: Into<String>> From<(S, f64, f64, f32)> for MapPoint {
+    fn from((name, lon, lat, value): (S, f64, f64, f32)) -> Self {
+        Self::new(name, lon, lat, value)
+    }
+}
+
+impl From<(f64, f64, f32)> for MapPoint {
+    fn from((lon, lat, value): (f64, f64, f32)) -> Self {
+        Self::new("", lon, lat, value)
+    }
+}
+
+impl<S: Into<String>> From<(S, (f64, f64))> for MapPoint {
+    fn from((name, coord): (S, (f64, f64))) -> Self {
+        Self {
+            name: name.into(),
+            coord,
+            value: None,
+            color: None,
+            category: String::new(),
+        }
+    }
+}
 
 /// One region of a map: its name, and its outline.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -233,6 +291,23 @@ pub struct MapChart {
     pub label_show: bool,
     /// Shows the scale of the colors beside the map. Default: true.
     pub visual_map_show: Option<bool>,
+    /// Geographic scatter / bubble points overlaid at `(longitude, latitude)`.
+    pub points: Vec<MapPoint>,
+    /// Radius in pixels for the smallest point value (or fixed radius when
+    /// points carry no `value`). Default: `4.0`.
+    pub point_min_size: f32,
+    /// Radius in pixels for the largest point value. Default: `20.0`.
+    pub point_max_size: f32,
+    /// Uniform fill color for uncategorized points when `point_colors` is not
+    /// set. Default: `None` (picked from the theme palette).
+    pub point_color: Option<Color>,
+    /// Gradient colors mapped across finite point `value`s (requires 2+ colors).
+    pub point_colors: Vec<Color>,
+    /// Draws a label beside each point, skipping labels that would collide.
+    pub point_label_show: bool,
+    /// Template for point labels supporting `{a}` (category), `{b}` (name),
+    /// and `{c}` / `{t}` (value).
+    pub point_label_formatter: Option<String>,
 }
 
 impl std::ops::Deref for MapChart {
@@ -245,6 +320,22 @@ impl std::ops::DerefMut for MapChart {
     fn deref_mut(&mut self) -> &mut ChartBase {
         &mut self.base
     }
+}
+
+fn map_point_from_value(value: &serde_json::Value) -> Option<MapPoint> {
+    let arr = value.get("coord")?.as_array()?;
+    let lon = arr.first()?.as_f64()?;
+    let lat = arr.get(1)?.as_f64()?;
+    if !lon.is_finite() || !lat.is_finite() {
+        return None;
+    }
+    Some(MapPoint {
+        name: get_string_from_value(value, "name").unwrap_or_default(),
+        coord: (lon, lat),
+        value: get_f32_from_value(value, "value").filter(|n| n.is_finite()),
+        color: get_color_from_value(value, "color"),
+        category: get_string_from_value(value, "category").unwrap_or_default(),
+    })
 }
 
 /// The corners of a ring on the plot, and what it encloses.
@@ -275,6 +366,8 @@ impl MapChart {
         };
         self.border_color = background;
         self.border_width = 1.0;
+        self.point_min_size = DEFAULT_POINT_MIN_SIZE;
+        self.point_max_size = DEFAULT_POINT_MAX_SIZE;
     }
 
     /// Creates a map chart with the default theme.
@@ -366,6 +459,27 @@ impl MapChart {
         }
         if let Some(v) = get_bool_from_value(&value, "visual_map_show") {
             c.visual_map_show = Some(v);
+        }
+        if let Some(arr) = value.get("points").and_then(|v| v.as_array()) {
+            c.points = arr.iter().filter_map(map_point_from_value).collect();
+        }
+        if let Some(v) = get_f32_from_value(&value, "point_min_size") {
+            c.point_min_size = v;
+        }
+        if let Some(v) = get_f32_from_value(&value, "point_max_size") {
+            c.point_max_size = v;
+        }
+        if let Some(v) = get_color_from_value(&value, "point_color") {
+            c.point_color = Some(v);
+        }
+        if let Some(v) = get_color_slice_from_value(&value, "point_colors") {
+            c.point_colors = v;
+        }
+        if let Some(v) = get_bool_from_value(&value, "point_label_show") {
+            c.point_label_show = v;
+        }
+        if let Some(v) = get_string_from_value(&value, "point_label_formatter") {
+            c.point_label_formatter = Some(v);
         }
         Ok(c)
     }
@@ -505,10 +619,278 @@ impl MapChart {
         SWATCH + 6.0 + widest
     }
 
+    /// Renders geographic scatter/bubble markers and optional non-overlapping labels.
+    fn render_points(
+        &self,
+        content: &mut canvas::Canvas,
+        points: &[&MapPoint],
+        positions: &[Point],
+        categories: &[&str],
+        has_values: bool,
+        boxes: &mut LabelBoxes,
+    ) {
+        if points.is_empty() {
+            return;
+        }
+        let mut min_r = if self.point_min_size > 0.0 && self.point_min_size.is_finite() {
+            self.point_min_size
+        } else {
+            DEFAULT_POINT_MIN_SIZE
+        };
+        let mut max_r = if self.point_max_size > 0.0 && self.point_max_size.is_finite() {
+            self.point_max_size
+        } else {
+            DEFAULT_POINT_MAX_SIZE
+        };
+        if max_r < min_r {
+            std::mem::swap(&mut min_r, &mut max_r);
+        }
+        let (val_min, val_max) = points
+            .iter()
+            .filter_map(|p| p.value.filter(|v| v.is_finite()))
+            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let any_val = val_min <= val_max;
+
+        let radii: Vec<f32> = points
+            .iter()
+            .map(|p| match p.value.filter(|v| v.is_finite()) {
+                Some(v) if any_val && val_max > val_min => {
+                    let ratio = ((v - val_min) / (val_max - val_min)).clamp(0.0, 1.0);
+                    min_r + (max_r - min_r) * ratio.sqrt()
+                }
+                Some(_) => (min_r + max_r) * 0.5,
+                None => min_r,
+            })
+            .collect();
+
+        // Draw larger bubbles first so smaller nearby points remain visible on top.
+        let mut order: Vec<usize> = (0..points.len()).collect();
+        order.sort_by(|&a, &b| radii[b].total_cmp(&radii[a]));
+
+        let fill_alpha = self.fill_alpha(204);
+        let default_color = get_color(&self.series.colors, if has_values { 3 } else { 0 });
+
+        for &idx in &order {
+            let point = points[idx];
+            let pos = positions[idx];
+            let r = radii[idx];
+            let base_color = if let Some(col) = point.color {
+                col
+            } else if self.point_colors.len() >= 2 {
+                if let Some(v) = point.value.filter(|v| v.is_finite()) {
+                    let t = if val_max > val_min {
+                        ((v - val_min) / (val_max - val_min)).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    gradient_color(&self.point_colors, t)
+                } else {
+                    self.point_color.unwrap_or(self.point_colors[0])
+                }
+            } else if !point.category.is_empty() {
+                let cat_idx = categories
+                    .iter()
+                    .position(|c| *c == point.category)
+                    .unwrap_or(0);
+                get_color(&self.series.colors, cat_idx)
+            } else {
+                self.point_color.unwrap_or(default_color)
+            };
+            let fill_color = if base_color.a == 255 || self.series.fill_opacity.is_some() {
+                base_color.with_alpha(fill_alpha)
+            } else {
+                base_color
+            };
+
+            let mut dataset = Vec::new();
+            if !point.name.is_empty() {
+                dataset.push(("name".to_string(), point.name.clone()));
+            }
+            if let Some(v) = point.value.filter(|v| v.is_finite()) {
+                dataset.push(("value".to_string(), format_float(v)));
+            }
+            if !point.category.is_empty() {
+                dataset.push(("category".to_string(), point.category.clone()));
+            }
+
+            let tip_text = match (
+                !point.name.is_empty(),
+                point.value.filter(|v| v.is_finite()),
+            ) {
+                (true, Some(v)) => Some(format!("{}: {}", point.name, format_float(v))),
+                (true, None) => Some(point.name.clone()),
+                (false, Some(v)) => Some(format_float(v)),
+                (false, None) => None,
+            };
+            let tooltip_text = tip_text.filter(|_| self.tooltip.show);
+
+            content.circle(Circle {
+                stroke_color: Some(self.background_color),
+                fill: Some(fill_color),
+                stroke_width: 1.5,
+                cx: pos.x,
+                cy: pos.y,
+                r,
+                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                title: tooltip_text.clone(),
+                dataset,
+                ..Default::default()
+            });
+
+            if let Some(text) = tooltip_text {
+                content.text_unmeasured(Text {
+                    text,
+                    class: Some("ct-tip".to_string()),
+                    font_weight: self.tooltip.font.weight.clone(),
+                    font_family: Some(self.font_family.clone()),
+                    font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                    font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                    x: Some(pos.x),
+                    y: Some(pos.y - r - 6.0),
+                    text_anchor: Some("middle".to_string()),
+                    dominant_baseline: Some("central".to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+
+        if !self.point_label_show {
+            return;
+        }
+        let font_size = self.series.label.font.size;
+        let cw = content.width();
+        let ch = content.height();
+        let hits_circle = |lx: f32, ly: f32, w: f32, h: f32| -> bool {
+            positions.iter().zip(radii.iter()).any(|(cp, &cr)| {
+                let cx = cp.x.clamp(lx, lx + w);
+                let cy = cp.y.clamp(ly, ly + h);
+                let dx = cp.x - cx;
+                let dy = cp.y - cy;
+                let pad_r = cr + 2.0;
+                dx * dx + dy * dy < pad_r * pad_r
+            })
+        };
+        for &idx in &order {
+            let point = points[idx];
+            let label = if let Some(fmt) = self
+                .point_label_formatter
+                .as_deref()
+                .filter(|s| !s.is_empty())
+            {
+                format_series_label(
+                    fmt,
+                    point.value.filter(|v| v.is_finite()).unwrap_or(0.0),
+                    &point.category,
+                    &point.name,
+                )
+            } else if !point.name.is_empty() {
+                point.name.clone()
+            } else if let Some(v) = point.value.filter(|v| v.is_finite()) {
+                format_float(v)
+            } else {
+                continue;
+            };
+            if label.is_empty() {
+                continue;
+            }
+            let width = measure_text_width_family(&self.font_family, font_size, &label)
+                .map(|b| b.width())
+                .unwrap_or_default();
+            let pos = positions[idx];
+            let r = radii[idx];
+            let gap = r + 4.0;
+            let candidates = [
+                // Right
+                (
+                    pos.x + gap,
+                    pos.y - font_size / 2.0,
+                    "start",
+                    pos.x + gap,
+                    pos.y,
+                ),
+                // Above
+                (
+                    pos.x - width / 2.0,
+                    pos.y - r - font_size - 3.0,
+                    "middle",
+                    pos.x,
+                    pos.y - r - 3.0 - font_size / 2.0,
+                ),
+                // Below
+                (
+                    pos.x - width / 2.0,
+                    pos.y + r + 3.0,
+                    "middle",
+                    pos.x,
+                    pos.y + r + 3.0 + font_size / 2.0,
+                ),
+                // Left
+                (
+                    pos.x - gap - width,
+                    pos.y - font_size / 2.0,
+                    "end",
+                    pos.x - gap,
+                    pos.y,
+                ),
+            ];
+            for (lx, ly, anchor, tx, ty) in candidates {
+                if lx < 0.0 || ly < 0.0 || lx + width > cw || ly + font_size > ch {
+                    continue;
+                }
+                if hits_circle(lx, ly, width, font_size) {
+                    continue;
+                }
+                if !boxes.try_place(lx, ly, width, font_size) {
+                    continue;
+                }
+                content.text_unmeasured(Text {
+                    text: label,
+                    font_family: Some(self.font_family.clone()),
+                    font_color: Some(self.series.label.font.color),
+                    font_size: Some(font_size),
+                    font_weight: self.series.label.font.weight.clone(),
+                    x: Some(tx),
+                    y: Some(ty),
+                    text_anchor: Some(anchor.to_string()),
+                    dominant_baseline: Some("central".to_string()),
+                    ..Default::default()
+                });
+                break;
+            }
+        }
+    }
+
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
         let mut c = self.new_canvas();
-        let axis_top = self.render_header(&mut c);
+        let mut axis_top = self.render_header(&mut c);
+
+        let valid_points: Vec<&MapPoint> = self
+            .points
+            .iter()
+            .filter(|p| p.coord.0.is_finite() && p.coord.1.is_finite())
+            .collect();
+        let mut categories: Vec<&str> = Vec::new();
+        for point in &valid_points {
+            if !point.category.is_empty() && !categories.contains(&point.category.as_str()) {
+                categories.push(point.category.as_str());
+            }
+        }
+        if !categories.is_empty() && self.legend.show.unwrap_or(true) {
+            let entries: Vec<(&str, Color)> = categories
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (*name, get_color(&self.series.colors, i)))
+                .collect();
+            axis_top += self.render_legend_entries(
+                c.child(Box {
+                    top: axis_top,
+                    ..Default::default()
+                }),
+                &entries,
+            );
+        }
+
         let mut content = c.child(Box {
             top: axis_top,
             ..Default::default()
@@ -517,7 +899,7 @@ impl MapChart {
             return c.svg();
         }
 
-        // The regions on the plane, and the box around all of them.
+        // The regions and points on the plane, and the box around all of them.
         let projected: Vec<Vec<Vec<Ring>>> = self
             .regions
             .iter()
@@ -534,22 +916,45 @@ impl MapChart {
                     .collect()
             })
             .collect();
+        let projected_points: Vec<(f64, f64)> =
+            valid_points.iter().map(|p| self.project(p.coord)).collect();
         let (mut left, mut top, mut right, mut bottom) = (
             f64::INFINITY,
             f64::INFINITY,
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         );
-        for (x, y) in projected.iter().flatten().flatten().flatten() {
+        let has_region_coords = projected
+            .iter()
+            .flatten()
+            .flatten()
+            .flatten()
+            .next()
+            .is_some();
+        for (x, y) in projected
+            .iter()
+            .flatten()
+            .flatten()
+            .flatten()
+            .chain(projected_points.iter())
+        {
             left = left.min(*x);
             right = right.max(*x);
             top = top.min(*y);
             bottom = bottom.max(*y);
         }
         if left > right {
-            // No region, no map.
+            // No region and no point, no map.
             self.render_empty_text(content);
             return c.svg();
+        }
+        if !has_region_coords {
+            let pad_x = (right - left).max(1.0) * 0.08;
+            let pad_y = (bottom - top).max(1.0) * 0.08;
+            left -= pad_x;
+            right += pad_x;
+            top -= pad_y;
+            bottom += pad_y;
         }
 
         // The scale, left of the map.
@@ -720,6 +1125,18 @@ impl MapChart {
                 dominant_baseline: Some("central".to_string()),
                 ..Default::default()
             });
+        }
+
+        if !valid_points.is_empty() {
+            let positions: Vec<Point> = projected_points.iter().map(|p| place(*p)).collect();
+            self.render_points(
+                &mut content,
+                &valid_points,
+                &positions,
+                &categories,
+                has_values,
+                &mut boxes,
+            );
         }
 
         if self.tooltip.show {

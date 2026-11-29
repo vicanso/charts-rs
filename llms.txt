@@ -115,7 +115,7 @@ let safe_svg = chart.svg()?;
 | Multi-dimensional / stream over time | `parallel`, `theme_river` | `x_axis_data`, `series_list` |
 | Project timeline / tasks | `gantt` | `tasks` |
 | Roadmap / milestones / incident timeline | `timeline` | `periods` |
-| Geographic choropleth / origin-destination flows | `map`, `lines` | `geo_json` (object or map name), `data` / `lines` |
+| Geographic choropleth / scatter / bubble / flows | `map`, `lines` | `geo_json` (object or map name), `data`, `points` / `lines` |
 | Tabular data + inline sparklines | `table` | `data` (2D cell array) |
 | Stacked / aligned composite dashboard | `multi` | `child_charts` |
 | Flowcharts, sequence, ER, class, state, mindmap, etc. | `mermaid` | `source` |

@@ -465,6 +465,26 @@ Rust 中使用 `GanttChart::new(vec![("调研", start, end).into()])`，时间�
 
 Rust 中使用 `MapChart::new(MapRegion::from_geo_json(text, "name")?, data)`。
 
+**地理散点与气泡叠加图层。** 通过 `points`（Rust 中为 `MapPoint`）可在行政区域底图上叠加 `(经度, 纬度)` 点位或单独绘制地理散点。点位 `value` 会按面积比例缩放于 `point_min_size` 与 `point_max_size` 之间，`category` 自动按主题色板分组并生成图例，`point_label_show` 会自动避让绘制点位标签：
+
+<p align="center">
+  <img src="../asset/image/map-bubble.png" width="75%" alt="地图区域的地理气泡叠加图层">
+</p>
+
+```rust
+use charts_rs::{MapChart, MapPoint};
+
+let mut chart = MapChart::new(vec![], vec![]);
+chart.point_label_show = true;
+chart.points = vec![
+    MapPoint::new("Core A", 110.2, 29.7, 760.0),
+    MapPoint::new("Edge B", 102.2, 25.5, 210.0),
+];
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<circle"));
+assert!(svg.contains("Core A"));
+```
+
 **服务端预置命名地图。** 在 HTTP / MCP 服务中，不必每次请求都传输完整的 GeoJSON：可以在启动时调用 `register_geo_json` 预加载，然后在 JSON 中通过名称引用（`list_geo_json()` 可列出已注册的地图名称）。注意仓库中的 `asset/geo/china` 数据仅存在于代码仓库中，不会打包进发布的 crate：
 
 ```rust,no_run

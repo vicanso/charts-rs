@@ -237,6 +237,7 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/map.png" width="49%" alt="Map">
+  <img src="../asset/image/map-bubble.png" width="49%" alt="Geo bubble map">
 </p>
 
 ## Lines

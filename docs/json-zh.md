@@ -1469,7 +1469,7 @@
 
 ## Map
 
-`MapChart::from_json` — 地图：各区域按数值着色。区域随参数一起以 GeoJSON 形式传入，图表本身不内置任何地图数据。它不使用 `series_list`。
+`MapChart::from_json` — 地图：各区域按数值着色，并支持通过 `points` 在地图上叠加地理散点或气泡图层。区域数据随参数以 GeoJSON 形式传入，图表本身不内置任何地图数据，也不使用 `series_list`。
 
 <!-- keys: map -->
 
@@ -1491,6 +1491,25 @@
 | `border_width` | 数字 | `1` | 区域边界线的宽度；`0` 表示不绘制。 |
 | `label_show` | 布尔 | `false` | 在每个区域上显示其名称；会与其它名称重叠的名称会被省略。 |
 | `visual_map_show` | 布尔 | `true` | 在地图旁显示颜色的图例：从最小值到最大值的色条，或每个分段一个色块。 |
+| `points` | 对象数组 |  | 叠加在地图上的地理散点 / 气泡点位；若不传 `geo_json`，也可仅根据 `points` 投影绘图。 |
+| `point_min_size` | 数字 | `4` | 最小 `points` 数值对应的气泡半径（像素），也是无 `value` 点位的默认半径。 |
+| `point_max_size` | 数字 | `20` | 最大 `points` 数值对应的气泡半径（像素），按面积开方缩放。 |
+| `point_color` | 颜色 |  | 未分组点位在未设置 `point_colors` 时的统一填充颜色。 |
+| `point_colors` | 颜色数组 |  | 两个或更多颜色，按 `points[].value` 从小到大做连续渐变着色。 |
+| `point_label_show` | 布尔 | `false` | 是否在点位旁显示自动避让的标签。 |
+| `point_label_formatter` | 字符串 |  | 点位标签格式模板，支持 `{a}`（分组 `category`）、`{b}`（名称 `name`）、`{c}` / `{t}`（数值 `value`）；默认显示点位名称。 |
+
+### `points[]`
+
+<!-- keys: map.points -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `name` | 字符串 | `""` | 点位名称（用于标签与悬停提示标题）。 |
+| `coord` | [数字, 数字] |  | 地理坐标 `[经度, 纬度]`（单位为度）。 |
+| `value` | 数字 |  | 数值：控制 `point_min_size` 到 `point_max_size` 之间的气泡面积大小（并在配置 `point_colors` 时映射颜色）。 |
+| `color` | 颜色 |  | 单点自定义颜色，优先级高于 `category` 与 `point_colors`。 |
+| `category` | 字符串 | `""` | 分组名称，按主题色板配色并显示在顶部图例中。 |
 
 <!-- example: map -->
 

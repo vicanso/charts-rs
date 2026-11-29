@@ -622,6 +622,30 @@ GeoJSON that comes with the options — the library has no map data of its own:
 
 In Rust: `MapChart::new(MapRegion::from_geo_json(text, "name")?, data)`.
 
+**Geo scatter and bubble overlay.** Add `points` (`MapPoint`) to plot
+`(longitude, latitude)` markers over the map regions (or on their own without
+`geo_json`). Point `value` scales bubble area between `point_min_size` and
+`point_max_size`, `category` groups points in the top legend using the theme
+palette, and `point_label_show` draws non-overlapping labels:
+
+<p align="center">
+  <img src="../asset/image/map-bubble.png" width="75%" alt="Geo bubble overlay on a choropleth map">
+</p>
+
+```rust
+use charts_rs::{MapChart, MapPoint};
+
+let mut chart = MapChart::new(vec![], vec![]);
+chart.point_label_show = true;
+chart.points = vec![
+    MapPoint::new("Core A", 110.2, 29.7, 760.0),
+    MapPoint::new("Edge B", 102.2, 25.5, 210.0),
+];
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<circle"));
+assert!(svg.contains("Core A"));
+```
+
 **Named map registry (HTTP / MCP servers).** Instead of sending large GeoJSON
 documents on every JSON request, preload them once at startup with
 `register_geo_json` and reference them by name (`list_geo_json()` lists
