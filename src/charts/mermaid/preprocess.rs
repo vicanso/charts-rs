@@ -59,6 +59,7 @@ pub(crate) enum DiagramKind {
     Timeline,
     Packet,
     Kanban,
+    GitGraph,
     XyChart {
         horizontal: bool,
     },
@@ -765,6 +766,27 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             }
             DiagramKind::Kanban
         }
+        "gitgraph" | "gitgraph:" => {
+            if let Some(tok) = parts.next() {
+                let dir = tok.trim_end_matches(':');
+                if !dir.eq_ignore_ascii_case("lr")
+                    && !dir.eq_ignore_ascii_case("tb")
+                    && !dir.eq_ignore_ascii_case("bt")
+                {
+                    return Err(Error::Mermaid {
+                        line: Some(first.line_no),
+                        message: format!("unexpected token `{tok}` in gitGraph header"),
+                    });
+                }
+                if let Some(extra) = parts.next() {
+                    return Err(Error::Mermaid {
+                        line: Some(first.line_no),
+                        message: format!("unexpected token `{extra}` in gitGraph header"),
+                    });
+                }
+            }
+            DiagramKind::GitGraph
+        }
         "xychart-beta" | "xychart" => {
             let horizontal = match parts.next() {
                 Some(tok) if tok.eq_ignore_ascii_case("horizontal") => true,
@@ -918,6 +940,7 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "timeline",
         "packet-beta",
         "kanban",
+        "gitGraph",
         "xychart-beta",
     ];
     let lower = keyword.to_ascii_lowercase();
@@ -969,7 +992,7 @@ flowchart LR; A --> B %% inline comment
 
     #[test]
     fn rejects_unsupported_diagram_with_line() {
-        let err = preprocess("\n\ngitGraph\n  commit").unwrap_err();
+        let err = preprocess("\n\njourney\n  title Trip").unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("line 3"), "{msg}");
         assert!(msg.contains("unsupported"), "{msg}");
@@ -1039,6 +1062,10 @@ flowchart LR; A --> B %% inline comment
         assert_eq!(
             DiagramKind::Kanban,
             preprocess("kanban\n  Todo\n    [A]").unwrap().kind
+        );
+        assert_eq!(
+            DiagramKind::GitGraph,
+            preprocess("gitGraph\n  commit").unwrap().kind
         );
     }
 }

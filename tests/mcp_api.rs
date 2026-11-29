@@ -218,12 +218,12 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    assert_eq!(caps.supported_diagrams.len(), 16);
+    assert_eq!(caps.supported_diagrams.len(), 17);
     assert_eq!(caps.diagram_aliases.len(), 8);
     assert!(
         json["supported_diagrams"]
             .as_array()
-            .is_some_and(|a| a.len() == 16)
+            .is_some_and(|a| a.len() == 17)
     );
     assert!(
         json["diagram_aliases"]
@@ -289,6 +289,10 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
                 format!("{kw}\n  0-15: \"Source Port\"\n  16-31: \"Destination Port\"")
             }
             "kanban" => "kanban\n  Todo\n    [Write docs]".to_string(),
+            "gitGraph" => {
+                "gitGraph\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev"
+                    .to_string()
+            }
             other => panic!("missing sample for supported Mermaid keyword `{other}`"),
         };
         mermaid_validate(&src)
@@ -631,7 +635,7 @@ fn validate_chart_json_checks_mermaid_required_and_syntax() {
 
     let syntax = validate_chart_json(
         "mermaid",
-        &serde_json::json!({"source": "gitGraph\n  commit"}),
+        &serde_json::json!({"source": "journey\n  title Trip"}),
     )
     .unwrap();
     assert_eq!(syntax.len(), 1);

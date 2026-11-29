@@ -1,0 +1,3 @@
+{
+  "source": "gitGraph\n  commit id: \"init\"\n  commit id: \"setup\" tag: \"v0.1\"\n  branch develop\n  commit id: \"dev-1\"\n  branch feature\n  commit id: \"feat-a\"\n  commit id: \"feat-b\" type: HIGHLIGHT\n  checkout develop\n  merge feature id: \"merge-ft\"\n  checkout main\n  commit id: \"hotfix\" type: REVERSE\n  merge develop id: \"release\" tag: \"v1.0\"\n  checkout feature\n  cherry-pick id: \"hotfix\""
+}

@@ -271,7 +271,7 @@ fn errors_report_line_numbers() {
     let empty_err = mermaid_to_svg("   \n  ").unwrap_err().to_string();
     assert!(empty_err.contains("empty"), "{empty_err}");
 
-    let unsupported = mermaid_to_svg("\n\ngitGraph\n  commit")
+    let unsupported = mermaid_to_svg("\n\njourney\n  title Trip")
         .unwrap_err()
         .to_string();
     assert!(unsupported.contains("line 3"), "{unsupported}");
@@ -614,6 +614,61 @@ fn kanban_diagram_full_features() {
     assert!(mermaid_validate("kanban\n  Todo\n    []").is_err());
 }
 
+#[test]
+fn git_graph_diagram_full_features() {
+    use charts_rs::Error;
+
+    let src = serde_json::from_str::<serde_json::Value>(include_str!(
+        "../asset/mermaid_chart/git_graph.json"
+    ))
+    .unwrap()["source"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = mermaid_to_svg(&src).unwrap();
+    assert_valid_svg(&out);
+    for expected in [
+        "main",
+        "develop",
+        "feature",
+        "init",
+        "feat-b",
+        "merge-ft",
+        "release",
+        "v0.1",
+        "v1.0",
+        "hotfix",
+        "cherry-pick",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}`");
+    }
+    assert!(out.contains("stroke-dasharray=\"4,3\""));
+
+    assert_valid_svg(&mermaid_to_svg("gitGraph LR:\n  commit").unwrap());
+    assert_valid_svg(&mermaid_to_svg("gitGraph:\n  commit").unwrap());
+
+    let err_line2 = mermaid_validate("gitGraph\n  checkout nope").unwrap_err();
+    assert!(
+        matches!(err_line2, Error::Mermaid { line: Some(2), .. }),
+        "{err_line2:?}"
+    );
+
+    for bad in [
+        "gitGraph\n  commit\n  branch main",
+        "gitGraph\n  commit\n  merge main",
+        "gitGraph\n  commit\n  branch dev\n  merge main",
+        "gitGraph\n  commit id: \"a\"\n  commit id: \"a\"",
+        "gitGraph\n  commit\n  cherry-pick id: \"zzz\"",
+        "gitGraph\n  commit id: \"a\"\n  cherry-pick id: \"a\"",
+        "gitGraph\n  commit type: WEIRD",
+        "gitGraph\n  push",
+        "gitGraph",
+        "gitGraph XY\n  commit",
+    ] {
+        assert!(mermaid_validate(bad).is_err(), "expected error for: {bad}");
+    }
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -796,6 +851,10 @@ fn mermaid_snapshots() {
     let kanban =
         MermaidChart::from_json(include_str!("../asset/mermaid_chart/kanban.json")).unwrap();
     common::assert_snapshot!("mermaid_chart/kanban_json.svg", kanban.svg().unwrap());
+
+    let git_graph =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/git_graph.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/git_graph_json.svg", git_graph.svg().unwrap());
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod class;
 mod draw;
 mod er;
 mod flowchart;
+mod git_graph;
 mod kanban;
 mod layout;
 mod mindmap;
@@ -49,12 +50,12 @@ use preprocess::{DiagramKind, preprocess};
 /// `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`,
 /// `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`,
 /// `radar-beta` / `radar`, `treemap-beta` / `treemap`, `timeline`,
-/// `packet-beta` / `packet`, and `kanban`, inheriting styling from the active
+/// `packet-beta` / `packet`, `kanban`, and `gitGraph`, inheriting styling from the active
 /// `charts-rs` [`Theme`](crate::Theme).
 ///
 /// By default (`width == 0.0` and `height == 0.0`), graph/diagram engines
 /// (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`,
-/// `erDiagram`, `mindmap`, `packet-beta`, `kanban`) size their SVG canvas automatically to fit the
+/// `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`) size their SVG canvas automatically to fit the
 /// laid-out diagram; setting `width` and/or `height` scales the diagram
 /// proportionally via `viewBox`.
 #[derive(Clone, Debug, PartialEq)]
@@ -299,6 +300,12 @@ impl MermaidChart {
                 &prep.lines,
             ),
             DiagramKind::Kanban => kanban::render(
+                chart_ref,
+                &effective_theme,
+                prep.title.as_deref(),
+                &prep.lines,
+            ),
+            DiagramKind::GitGraph => git_graph::render(
                 chart_ref,
                 &effective_theme,
                 prep.title.as_deref(),
@@ -555,7 +562,7 @@ fn inject_svg_accessibility(
 /// Validates a Mermaid diagram source string without returning the SVG output.
 ///
 /// Runs preprocessing, syntax parsing, and semantic checks (such as cycle
-/// detection in Sankey diagrams or all-zero Pie charts) for all 16 supported
+/// detection in Sankey diagrams or all-zero Pie charts) for all 17 supported
 /// diagram types, returning a line-numbered [`Error::Mermaid`] on failure.
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_validate(source: &str) -> Result<()> {
@@ -584,7 +591,7 @@ pub fn mermaid_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MermaidCapabilities {
-    /// Canonical diagram header keywords for the 16 implemented Mermaid
+    /// Canonical diagram header keywords for the 17 implemented Mermaid
     /// diagram types.
     pub supported_diagrams: &'static [&'static str],
     /// Supported alias -> canonical diagram header keyword pairs.
@@ -625,6 +632,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "timeline",
             "packet-beta",
             "kanban",
+            "gitGraph",
         ],
         diagram_aliases: &[
             ("graph", "flowchart"),
@@ -637,7 +645,6 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             ("packet", "packet-beta"),
         ],
         unsupported_diagrams: &[
-            "gitGraph",
             "journey",
             "C4Context",
             "C4Container",
@@ -736,6 +743,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "timeline: the TD direction is accepted but rendered horizontally",
             "packet: bitsPerRow / bitWidth / rowHeight config is not supported (fixed 32 bits per row)",
             "kanban: ticketBaseUrl config and card links are not supported",
+            "gitGraph: only left-to-right layout (TB/BT are accepted but rendered left-to-right); mainBranchName, showBranches, showCommitLabel, rotateCommitLabel and parallelCommits config are not supported; auto-generated commit ids are not labeled",
         ],
     }
 }

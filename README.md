@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts &amp; Mermaid for Rust, without a browser.** `charts-rs` renders 30 chart types, 16 Mermaid diagrams (with the optional `mermaid` feature), and `MultiChart` compositions as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
+**Charts &amp; Mermaid for Rust, without a browser.** `charts-rs` renders 30 chart types, 17 Mermaid diagrams (with the optional `mermaid` feature), and `MultiChart` compositions as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   and dashboards that are rendered on a server.
 - **Fast.** An SVG in well under a millisecond, a PNG in a few milliseconds
   ([benchmark](#benchmark)).
-- **30 chart types + `MultiChart` + 16 Mermaid diagrams**, from bars, lines and pies to
+- **30 chart types + `MultiChart` + 17 Mermaid diagrams**, from bars, lines and pies to
   candlesticks, heatmaps, sankey, gantt charts and maps — plus pure-Rust,
   zero-dependency Mermaid rendering under the optional `mermaid` feature — and
   several of them in one picture.
@@ -162,10 +162,10 @@ assert!(svg.starts_with("<svg"));
   lines, bullet, stat (KPI cards), timeline — and `MultiChart`, which puts several on one canvas, their
   plots lined up one above the other.
 - **Mermaid** (optional `mermaid` feature): pure-Rust, zero-extra-dependency
-  SVG rendering and syntax validation (`mermaid_validate`) for 16 diagram types
+  SVG rendering and syntax validation (`mermaid_validate`) for 17 diagram types
   (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`,
   `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey`, `xychart`, `radar`,
-  `treemap`, `timeline`, `packet`, `kanban`). Inherits active themes, composes in `MultiChart`, and supports
+  `treemap`, `timeline`, `packet`, `kanban`, `gitGraph`). Inherits active themes, composes in `MultiChart`, and supports
   rounded orthogonal routing, per-subgraph `direction`, frontmatter /
   `%%{init}%%` config, `accTitle` / `accDescr`, v11 shapes, and Markdown labels
   ([Guide](./docs/guide.md#mermaid-diagrams), [Design](./docs/mermaid-design.md)).
