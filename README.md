@@ -157,7 +157,7 @@ assert!(svg.starts_with("<svg"));
 
 - **Charts**: bar, horizontal bar, line, pie, radar, scatter and bubble,
   candlestick, table (with sparklines in its cells), heatmap, funnel,
-  waterfall, calendar, gauge, treemap, box plot, sunburst, sankey, tree,
+  waterfall, calendar, gauge, treemap, box and violin plot, sunburst, sankey, tree,
   graph, parallel, theme river, histogram, polar bar, chord, gantt, map,
   lines, bullet, stat (KPI cards), timeline — and `MultiChart`, which puts several on one canvas, their
   plots lined up one above the other.

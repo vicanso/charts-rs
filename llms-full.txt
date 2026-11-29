@@ -104,7 +104,7 @@ let safe_svg = chart.svg()?;
 | Part-to-whole / rings / Nightingale rose | `pie` | `series_list` |
 | Conversion / stage drop-off | `funnel` | `series_list` |
 | Correlation / bubble / regression / density | `scatter` | `series_list` (flat `[x,y,...]`) |
-| Distribution / quartiles | `histogram`, `box_plot` | `series_list` / `x_axis_data` + `box_series` |
+| Distribution / quartiles | `histogram`, `box_plot` | `series_list` / `x_axis_data` + `box_series` or `violin_series` (`box_style: "violin"`) |
 | Bridge / cumulative +/- steps | `waterfall` | `x_axis_data`, `data` |
 | Financial OHLC | `candlestick` | `x_axis_data`, `series_list` (4 per category) |
 | KPI single value / cards / targets | `stat`, `gauge`, `bullet` | `items` / `series_list` / `bullets` |
@@ -275,7 +275,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [histogram](#histogram), [polar bar](#polar-bar-chart),
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
-  [timeline](#timeline-chart),
+  [timeline](#timeline-chart), [violin](#violin-plot),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -1038,6 +1038,33 @@ wrap automatically up to `event_max_lines` and ellipsize, and omitting
 In Rust: `TimelineChart::new(vec![("2024", vec!["Beta"]).into()])` creates a
 timeline from period labels and events; set `section` or `color` on each
 `TimelinePeriod` to group milestones visually.
+
+### Violin plot
+
+`BoxPlotChart` draws mirrored 1D Gaussian kernel density violins when given
+raw per-category samples via `violin_series` (`ViolinSeries`), or when
+`"box_style": "violin"` is set on `box_series`:
+
+<p align="center">
+  <img src="../asset/image/box-plot-violin.png" width="75%" alt="API latency violin plot">
+</p>
+
+```rust
+use charts_rs::{BoxPlotChart, ViolinSeries};
+
+let chart = BoxPlotChart::new_violin(
+    vec![ViolinSeries::new(
+        "Latency",
+        vec![vec![12.0, 14.0, 15.0, 18.0, 40.0, 42.0]],
+    )],
+    vec!["Search".to_string()],
+);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<polygon"));
+```
+
+Set `"inner_box_show": false` to hide the inner IQR bar and median dot, or
+`"bandwidth"` (in axis units) to override Silverman's rule of thumb.
 
 ### Sparklines in a table
 
@@ -2313,13 +2340,17 @@ The names are written in the font of the x axis, and the scale below each row in
 
 ## Box plot
 
-`BoxPlotChart::from_json` — One box per category of `x_axis_data` and series, from five numbers. The data are in `box_series`, not in `series_list`.
+`BoxPlotChart::from_json` — One box or mirrored kernel-density violin per category of `x_axis_data` and series. Pass five-number summaries in `box_series`, raw sample arrays in `violin_series`, or render `box_series` as violins via `box_style: "violin"`.
 
 <!-- keys: box_plot -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `box_series` | object[] |  | The series of boxes; takes the place of `series_list`. |
+| `box_series` | object[] |  | The series of boxes (`[min, q1, median, q3, max]`); takes the place of `series_list`. |
+| `violin_series` | object[] |  | Raw per-category observation arrays drawn as mirrored 1D kernel-density violin contours. |
+| `box_style` | `"box"` / `"violin"` | `"box"` | Rendering style for `box_series`: classic Tukey boxes (`"box"`) or synthesized violin contours (`"violin"`). |
+| `inner_box_show` | boolean | `true` | Draws the whisker spine, inner IQR rectangle, and median dot inside each violin. |
+| `bandwidth` | number > 0 |  | Fixed 1D Gaussian KDE bandwidth in axis units (log exponent units on log axes); omitted uses Silverman's rule of thumb. |
 
 ### `box_series[]`
 
@@ -2330,6 +2361,16 @@ The names are written in the font of the x axis, and the scale below each row in
 | `name` | string |  | Name of the series, shown in the legend. |
 | `index` | integer ≥ 0 |  | Position in the color palette; by default the position of the series. |
 | `data` | [number, number, number, number, number][] |  | One box per category: `[min, q1, median, q3, max]`. |
+
+### `violin_series[]`
+
+<!-- keys: box_plot.violin_series -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string |  | Name of the series, shown in the legend. |
+| `index` | integer ≥ 0 |  | Position in the color palette; by default the position of the series. |
+| `data` | number[][] |  | One array of raw observations per category (`null` entries skipped). |
 
 <!-- example: box_plot -->
 

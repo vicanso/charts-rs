@@ -1285,6 +1285,13 @@ fn generate_image() {
             .unwrap(),
         ),
         (
+            "box-plot-violin",
+            BoxPlotChart::from_json(include_str!("../asset/box_plot_chart/violin.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
             "scatter-regression",
             ScatterChart::from_json(include_str!("../asset/scatter_chart/regression.json"))
                 .unwrap()

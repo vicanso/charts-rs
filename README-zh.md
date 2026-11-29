@@ -142,7 +142,7 @@ let svg = mermaid_to_svg(src).unwrap();
 
 ## 功能一览
 
-- **图表**：柱状图、条形图、折线图、饼图、雷达图、散点图与气泡图、蜡烛图、表格（单元格可内嵌迷你图）、热力图、漏斗图、瀑布图、日历图、仪表盘、矩形树图、箱线图、旭日图、桑基图、树图、关系图、平行坐标图、主题河流图、直方图、极坐标柱状图、和弦图、甘特图、地图、流向线、子弹图、指标卡、时间轴，以及把多个图表拼在同一画布上、绘图区上下对齐的 `MultiChart`。
+- **图表**：柱状图、条形图、折线图、饼图、雷达图、散点图与气泡图、蜡烛图、表格（单元格可内嵌迷你图）、热力图、漏斗图、瀑布图、日历图、仪表盘、矩形树图、箱线图与小提琴图、旭日图、桑基图、树图、关系图、平行坐标图、主题河流图、直方图、极坐标柱状图、和弦图、甘特图、地图、流向线、子弹图、指标卡、时间轴，以及把多个图表拼在同一画布上、绘图区上下对齐的 `MultiChart`。
 - **Mermaid**（可选 `mermaid` feature）：零额外依赖、纯 Rust SVG 渲染与语法校验（`mermaid_validate`），覆盖 17 种 Mermaid 图表（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey`、`xychart`、`radar`、`treemap`、`timeline`、`packet`、`kanban`、`gitGraph`）。自动继承当前主题并可嵌入 `MultiChart`，支持圆角正交路由与子图独立 `direction`、frontmatter / `%%{init}%%` 配置透传、`accTitle` / `accDescr`、v11 节点形状与多行 Markdown 标签（[使用指南](./docs/guide-zh.md#mermaid-图表)、[架构设计](./docs/mermaid-design.md)）。
 - **系列**：堆叠与百分比堆叠、柱线混合、双 y 轴、平滑线与阶梯线、面积、区间带与误差线、标记线 / 标记点 / 标记区域、回归曲线、边际直方图、密度等高线、空值。
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。

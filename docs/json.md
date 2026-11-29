@@ -971,13 +971,17 @@ The names are written in the font of the x axis, and the scale below each row in
 
 ## Box plot
 
-`BoxPlotChart::from_json` — One box per category of `x_axis_data` and series, from five numbers. The data are in `box_series`, not in `series_list`.
+`BoxPlotChart::from_json` — One box or mirrored kernel-density violin per category of `x_axis_data` and series. Pass five-number summaries in `box_series`, raw sample arrays in `violin_series`, or render `box_series` as violins via `box_style: "violin"`.
 
 <!-- keys: box_plot -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `box_series` | object[] |  | The series of boxes; takes the place of `series_list`. |
+| `box_series` | object[] |  | The series of boxes (`[min, q1, median, q3, max]`); takes the place of `series_list`. |
+| `violin_series` | object[] |  | Raw per-category observation arrays drawn as mirrored 1D kernel-density violin contours. |
+| `box_style` | `"box"` / `"violin"` | `"box"` | Rendering style for `box_series`: classic Tukey boxes (`"box"`) or synthesized violin contours (`"violin"`). |
+| `inner_box_show` | boolean | `true` | Draws the whisker spine, inner IQR rectangle, and median dot inside each violin. |
+| `bandwidth` | number > 0 |  | Fixed 1D Gaussian KDE bandwidth in axis units (log exponent units on log axes); omitted uses Silverman's rule of thumb. |
 
 ### `box_series[]`
 
@@ -988,6 +992,16 @@ The names are written in the font of the x axis, and the scale below each row in
 | `name` | string |  | Name of the series, shown in the legend. |
 | `index` | integer ≥ 0 |  | Position in the color palette; by default the position of the series. |
 | `data` | [number, number, number, number, number][] |  | One box per category: `[min, q1, median, q3, max]`. |
+
+### `violin_series[]`
+
+<!-- keys: box_plot.violin_series -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string |  | Name of the series, shown in the legend. |
+| `index` | integer ≥ 0 |  | Position in the color palette; by default the position of the series. |
+| `data` | number[][] |  | One array of raw observations per category (`null` entries skipped). |
 
 <!-- example: box_plot -->
 

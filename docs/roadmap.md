@@ -71,7 +71,7 @@
 | [R-07](#r-07-mermaid-gitgraph-分支演进图) | v2.5 | Mermaid | Mermaid `gitGraph` 分支演进图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | M–L | — | 已完成 |
 | [R-08](#r-08-cli-命令行工具mmdc-替代--json-出图) | v2.5 | 工具链 | CLI 工具（`mmdc` 替代，同时支持 JSON 图表；对应 [E-07](./mermaid-issues.md#e-07-命令行工具mmdc-替代)） | M | — | 已完成 |
 | [R-09](#r-09-markdown-文档批量渲染) | v2.5 | 工具链 | Markdown 文档批量渲染（对应 [E-06](./mermaid-issues.md#e-06-markdown-文档批量渲染)） | M | R-08 | 已完成 |
-| [R-10](#r-10-boxplotchart-violin-小提琴图变体) | v2.6 | 数据图（变体） | `BoxPlotChart` `violin` 小提琴图变体 | S–M | — | 待处理 |
+| [R-10](#r-10-boxplotchart-violin-小提琴图变体) | v2.6 | 数据图（变体） | `BoxPlotChart` `violin` 小提琴图变体 | S–M | — | 已完成 |
 | [R-11](#r-11-mapchart-地理散点--气泡图层) | v2.6 | 数据图（图层） | `MapChart` 地理散点 / 气泡叠加图层 | S–M | — | 待处理 |
 | [R-12](#r-12-wordcloudchart-词云图) | v2.6 | 数据图 | `WordCloudChart` 词云图 | M | — | 待处理 |
 | [R-13](#r-13-linechart-端点系列名标签坡度图) | v2.6 | 数据图（变体） | `LineChart` 端点系列名标签（支持坡度图） | S | — | 待处理 |

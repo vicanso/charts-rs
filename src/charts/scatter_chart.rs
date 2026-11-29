@@ -62,8 +62,6 @@ const MIN_CONTOUR_GRID: usize = 16;
 const MAX_CONTOUR_GRID: usize = 128;
 /// Width of a contour line.
 const CONTOUR_STROKE: f32 = 1.5;
-/// A kernel sample beyond this many bandwidths is left out of a node.
-const KERNEL_REACH: f64 = 4.0;
 
 /// A curve fitted to points by least squares.
 #[derive(Clone, Debug, PartialEq)]
@@ -515,69 +513,6 @@ fn contour_samples(
     samples
 }
 
-/// Scott's rule for two dimensions: `σ · n^(-1/6)`, with the sample standard
-/// deviation. A line of points has `σ` of 0 on one axis; the bandwidth is
-/// then at least one cell of the grid, so the line still grows a thin contour.
-fn bandwidth(values: &[f64], span: f64, cells: usize) -> f64 {
-    let n = values.len();
-    let mean = values.iter().sum::<f64>() / n as f64;
-    let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-    let scott = variance.sqrt() * (n as f64).powf(-1.0 / 6.0);
-    scott.max(span / cells as f64)
-}
-
-/// Density of `samples` on the `(cells + 1)²` nodes of the grid that spans
-/// `x` and `y`. The constant in front of the kernel is left out: the lines
-/// are fractions of whatever the highest node is.
-fn density_grid(samples: &[(f64, f64)], x: (f64, f64), y: (f64, f64), cells: usize) -> Vec<f64> {
-    let nodes = cells + 1;
-    let mut grid = vec![0.0; nodes * nodes];
-    let xs: Vec<f64> = samples.iter().map(|p| p.0).collect();
-    let ys: Vec<f64> = samples.iter().map(|p| p.1).collect();
-    let hx = bandwidth(&xs, x.1 - x.0, cells);
-    let hy = bandwidth(&ys, y.1 - y.0, cells);
-    let dx = (x.1 - x.0) / cells as f64;
-    let dy = (y.1 - y.0) / cells as f64;
-    let reach_x = KERNEL_REACH * hx;
-    let reach_y = KERNEL_REACH * hy;
-    for &(px, py) in samples {
-        let i0 = node_index(px - reach_x, x.0, dx, cells, true);
-        let i1 = node_index(px + reach_x, x.0, dx, cells, false);
-        let j0 = node_index(py - reach_y, y.0, dy, cells, true);
-        let j1 = node_index(py + reach_y, y.0, dy, cells, false);
-        for j in j0..=j1 {
-            let gy = y.0 + dy * j as f64;
-            let dy2 = ((gy - py) / hy).powi(2);
-            if dy2 > KERNEL_REACH * KERNEL_REACH {
-                continue;
-            }
-            for i in i0..=i1 {
-                let gx = x.0 + dx * i as f64;
-                let dx2 = ((gx - px) / hx).powi(2);
-                if dx2 + dy2 > KERNEL_REACH * KERNEL_REACH {
-                    continue;
-                }
-                grid[j * nodes + i] += (-0.5 * (dx2 + dy2)).exp();
-            }
-        }
-    }
-    grid
-}
-
-/// The node index of `position` along an axis. `low` rounds down, so a
-/// point's window includes the nodes on either side of it.
-fn node_index(position: f64, origin: f64, step: f64, cells: usize, low: bool) -> usize {
-    let t = (position - origin) / step;
-    let t = if low { t.floor() } else { t.ceil() };
-    if t <= 0.0 {
-        0
-    } else if t >= cells as f64 {
-        cells
-    } else {
-        t as usize
-    }
-}
-
 /// Where a line at `threshold` crosses an edge, as a fraction from the
 /// first corner to the second. An edge whose ends are equal is crossed
 /// in the middle.
@@ -808,7 +743,7 @@ fn density_lines(
     if !(x.1 > x.0 && y.1 > y.0) {
         return Vec::new();
     }
-    let grid = density_grid(samples, x, y, cells);
+    let grid = super::kde::density_grid_2d(samples, x, y, cells);
     let peak = grid.iter().copied().fold(0.0_f64, f64::max);
     if peak <= 0.0 {
         return Vec::new();

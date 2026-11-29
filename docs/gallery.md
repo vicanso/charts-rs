@@ -152,6 +152,7 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/box-plot.png" width="49%" alt="Box plot">
+  <img src="../asset/image/box-plot-violin.png" width="49%" alt="Violin plot">
 </p>
 
 ## Sunburst

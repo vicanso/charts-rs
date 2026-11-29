@@ -330,7 +330,18 @@ static BOX_SERIES_FIELDS: &[Field] = &[
     f("index", Kind::Index),
     f("data", Kind::Items(&BOX_FIVE)),
 ];
-pub(crate) static BOX_PLOT_FIELDS: &[Field] = &[f("box_series", Kind::ArrayOf(BOX_SERIES_FIELDS))];
+static VIOLIN_SERIES_FIELDS: &[Field] = &[
+    f("name", Kind::String),
+    f("index", Kind::Index),
+    f("data", Kind::Items(&Kind::NumberArray)),
+];
+pub(crate) static BOX_PLOT_FIELDS: &[Field] = &[
+    f("box_series", Kind::ArrayOf(BOX_SERIES_FIELDS)),
+    f("violin_series", Kind::ArrayOf(VIOLIN_SERIES_FIELDS)),
+    f("box_style", Kind::Enum(&["box", "violin"])),
+    f("inner_box_show", Kind::Bool),
+    f("bandwidth", Kind::Size),
+];
 
 static DOW_LABEL: Kind = Kind::IntRange(0, 6);
 static CALENDAR_DATUM: Kind = Kind::Tuple(&[Kind::Date, Kind::Number]);
@@ -1450,7 +1461,7 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
         },
         "box_plot" => ChartSchemaMeta {
             title: "Box plot chart options",
-            description: "Box-and-whisker plot showing distribution quartiles and outliers via `box_series`.",
+            description: "Box-and-whisker or violin plot showing distribution quartiles and kernel density contours via `box_series` or `violin_series`.",
             tables: vec![BASE_FIELDS, BOX_PLOT_FIELDS],
             required: &[],
         },
@@ -1861,7 +1872,17 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
             ],
         ),
         "treemap" => (true, &[], &["series_data"]),
-        "box_plot" => (true, &[], &["x_axis_data", "legend_show", "box_series"]),
+        "box_plot" => (
+            true,
+            &[],
+            &[
+                "x_axis_data",
+                "legend_show",
+                "box_series",
+                "violin_series",
+                "box_style",
+            ],
+        ),
         "sunburst" => (true, &[], &["series_data", "inner_radius"]),
         "sankey" => (true, &[], &["nodes", "links", "orient"]),
         "tree" => (true, &[], &["series_data", "orient", "layout"]),
@@ -3055,6 +3076,7 @@ mod tests {
             "nodes" => vec![json!({"name": "a"})],
             "links" => vec![json!({"source": "a", "target": "b", "value": 1})],
             "box_series" => vec![json!({"name": "b", "data": [[1, 2, 3, 4, 5]]})],
+            "violin_series" => vec![json!({"name": "v", "data": [[1, 2, 3, 4, 5]]})],
             "tasks" => vec![json!({"name": "t", "start": 1, "end": 5})],
             "indicators" => vec![json!({"name": "i", "max": 10})],
             "series_data" => vec![json!({"name": "n", "value": 1})],
@@ -3373,6 +3395,11 @@ mod tests {
                 &[BASE_FIELDS, BOX_PLOT_FIELDS],
                 r#"{"box_series": [{"name": "a", "data": [[1, 2, 3]]}]}"#,
                 "box_series[0].data[0]",
+            ),
+            (
+                &[BASE_FIELDS, BOX_PLOT_FIELDS],
+                r#"{"violin_series": [{"name": "a", "data": [["bad"]]}]}"#,
+                "violin_series[0].data[0]",
             ),
             (
                 &[BASE_FIELDS, LINES_FIELDS],

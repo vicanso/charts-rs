@@ -971,13 +971,17 @@
 
 ## Box plot
 
-`BoxPlotChart::from_json` — `x_axis_data` 的每个类目、每个系列一个箱体，由五个数值确定。数据写在 `box_series` 中，而不是 `series_list`。
+`BoxPlotChart::from_json` — `x_axis_data` 的每个类目、每个系列绘制箱体或镜像核密度小提琴轮廓。可通过 `box_series` 传五数概括、`violin_series` 传原始样本数组，或通过 `box_style: "violin"` 将 `box_series` 渲染为小提琴图。
 
 <!-- keys: box_plot -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `box_series` | 对象数组 |  | 箱线系列；代替 `series_list`。 |
+| `violin_series` | 对象数组 |  | 原始样本系列，为每个类目绘制镜像一维核密度小提琴轮廓。 |
+| `box_style` | `"box"` / `"violin"` | `"box"` | `box_series` 的渲染方式：传统箱线图（`"box"`）或由五数拟合的小提琴图（`"violin"`）。 |
+| `inner_box_show` | 布尔 | `true` | 是否在小提琴内部叠加须线、IQR 矩形框与中位数圆点。 |
+| `bandwidth` | 正数 |  | 固定的一维高斯核密度带宽（坐标轴单位；对数轴为对数指数单位）；省略时使用 Silverman 经验法则。 |
 
 ### `box_series[]`
 
@@ -988,6 +992,16 @@
 | `name` | 字符串 |  | 系列名称，显示在图例中。 |
 | `index` | 非负整数 |  | 在调色板中的位置；默认取系列的序号。 |
 | `data` | [数字, 数字, 数字, 数字, 数字][] |  | 每个类目一个箱体：`[min, q1, median, q3, max]`。 |
+
+### `violin_series[]`
+
+<!-- keys: box_plot.violin_series -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `name` | 字符串 |  | 系列名称，显示在图例中。 |
+| `index` | 非负整数 |  | 在调色板中的位置；默认取系列的序号。 |
+| `data` | number[][] |  | 每个类目一组原始观测值（`null` 会被跳过）。 |
 
 <!-- example: box_plot -->
 

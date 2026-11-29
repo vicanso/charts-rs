@@ -15,10 +15,14 @@ use super::canvas;
 use super::color::*;
 use super::common::*;
 use super::component::*;
+use super::kde;
 use super::params::*;
 use super::theme::{DEFAULT_Y_AXIS_WIDTH, get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
+
+/// Number of evaluation steps along a violin density profile.
+const VIOLIN_STEPS: usize = 64;
 
 /// One data series for a box plot.
 ///
@@ -33,8 +37,33 @@ pub struct BoxPlotSeries {
     pub index: Option<usize>,
 }
 
-/// A box plot chart drawing `[min, q1, median, q3, max]` boxes per category.
+/// One sample series for a violin plot.
+///
+/// Each entry in `data` holds the raw sample observations for one x-axis category.
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViolinSeries {
+    /// Name of the series, shown in the legend.
+    pub name: String,
+    /// Raw sample values per x-axis category.
+    pub data: Vec<Vec<f32>>,
+    /// Explicit palette index; `None` follows the series position.
+    pub index: Option<usize>,
+}
+
+impl ViolinSeries {
+    /// Creates a violin series from per-category sample vectors.
+    pub fn new(name: impl Into<String>, data: Vec<Vec<f32>>) -> Self {
+        Self {
+            name: name.into(),
+            data,
+            index: None,
+        }
+    }
+}
+
+/// A box plot chart drawing `[min, q1, median, q3, max]` boxes or mirrored
+/// kernel-density violin contours per category.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoxPlotChart {
     /// The shared chart options (size, series, title/legend, axes); exposed
     /// directly on the chart through `Deref`, e.g. `chart.title.text`.
@@ -48,8 +77,32 @@ pub struct BoxPlotChart {
     // grid
 
     // box plot specific
-    /// The box plot series.
+    /// The box plot series (`[min, q1, median, q3, max]` per category).
     pub box_series: Vec<BoxPlotSeries>,
+    /// Raw sample observation series rendered as mirrored KDE violin contours.
+    pub violin_series: Vec<ViolinSeries>,
+    /// Rendering mode for `box_series` (`Box` default, or `Violin`).
+    pub box_style: BoxPlotStyle,
+    /// Draws the inner whisker spine, IQR bar, and median dot inside each
+    /// violin contour (default: `true`).
+    pub inner_box_show: bool,
+    /// Optional fixed 1D KDE bandwidth in axis units (log-axis exponent units
+    /// when scaled logarithmically); `None` uses Silverman's rule of thumb.
+    pub bandwidth: Option<f32>,
+}
+
+impl Default for BoxPlotChart {
+    fn default() -> Self {
+        Self {
+            base: ChartBase::default(),
+            y_axis_configs: Vec::new(),
+            box_series: Vec::new(),
+            violin_series: Vec::new(),
+            box_style: BoxPlotStyle::default(),
+            inner_box_show: true,
+            bandwidth: None,
+        }
+    }
 }
 
 impl std::ops::Deref for BoxPlotChart {
@@ -64,9 +117,70 @@ impl std::ops::DerefMut for BoxPlotChart {
     }
 }
 
+enum PreparedCell {
+    Box([f32; 5]),
+    Violin {
+        summary: [f32; 5],
+        scaled_sorted: Vec<f64>,
+    },
+}
+
+struct PreparedSeries {
+    name: String,
+    color_index: usize,
+    cells: Vec<Option<PreparedCell>>,
+}
+
+struct CellDraw<'a> {
+    name: &'a str,
+    ci: usize,
+    cx: f32,
+    width: f32,
+    color: Color,
+    stroke_w: f32,
+    y_axis_values: &'a AxisValues,
+    axis_height: f32,
+}
+
+fn to_scale_val(scale: &AxisScale, v: f32) -> Option<f64> {
+    if !v.is_finite() || v == NIL_VALUE {
+        return None;
+    }
+    match scale {
+        AxisScale::Linear => Some(f64::from(v)),
+        AxisScale::Log(base) => (v > 0.0).then(|| f64::from(v).log(f64::from(*base))),
+    }
+}
+
+fn from_scale_val(scale: &AxisScale, s: f64) -> f32 {
+    match scale {
+        AxisScale::Linear => s as f32,
+        AxisScale::Log(base) => f64::from(*base).powf(s) as f32,
+    }
+}
+
+fn box_cell_dataset(
+    name: &str,
+    category: Option<&String>,
+    [v_min, v_q1, v_med, v_q3, v_max]: [f32; 5],
+) -> Vec<(String, String)> {
+    vec![
+        ("series".to_string(), name.to_string()),
+        (
+            "category".to_string(),
+            category.cloned().unwrap_or_default(),
+        ),
+        ("min".to_string(), format_float(v_min)),
+        ("q1".to_string(), format_float(v_q1)),
+        ("median".to_string(), format_float(v_med)),
+        ("q3".to_string(), format_float(v_q3)),
+        ("max".to_string(), format_float(v_max)),
+    ]
+}
+
 impl BoxPlotChart {
     fn fill_default(&mut self) {
-        // Sync series_list from box_series so legend and color-cycling work.
+        // Sync series_list from box_series and violin_series so legend and color-cycling work.
         if self.series_list.is_empty() {
             let mut series_list = vec![];
             for (i, bs) in self.box_series.iter().enumerate() {
@@ -74,10 +188,18 @@ impl BoxPlotChart {
                 s.index = Some(bs.index.unwrap_or(i));
                 series_list.push(s);
             }
+            for (vi, vs) in self.violin_series.iter().enumerate() {
+                let mut s = Series::new(vs.name.clone(), vec![]);
+                s.index = Some(vs.index.unwrap_or(self.box_series.len() + vi));
+                series_list.push(s);
+            }
             self.series_list = series_list;
         }
-        if self.y_axis_configs[0].stroke_color.is_zero() {
-            self.y_axis_configs[0].stroke_color = self.x_axis.stroke_color;
+        let x_stroke = self.x_axis.stroke_color;
+        if let Some(y0) = self.y_axis_configs.first_mut()
+            && y0.stroke_color.is_zero()
+        {
+            y0.stroke_color = x_stroke;
         }
     }
 
@@ -102,11 +224,31 @@ impl BoxPlotChart {
         BoxPlotChart::new_with_theme(box_series, x_axis_data, &get_default_theme_name())
     }
 
-    /// Creates a box plot chart from JSON options.
-    pub fn from_json(json: &str) -> canvas::Result<BoxPlotChart> {
+    /// Creates a violin plot chart from raw sample series with the given theme.
+    pub fn new_violin_with_theme(
+        violin_series: Vec<ViolinSeries>,
+        x_axis_data: Vec<String>,
+        theme: &str,
+    ) -> BoxPlotChart {
         let mut c = BoxPlotChart {
+            violin_series,
+            box_style: BoxPlotStyle::Violin,
             ..Default::default()
         };
+        c.x_axis.data = x_axis_data;
+        c.base.fill_theme(get_theme(theme), &mut c.y_axis_configs);
+        c.fill_default();
+        c
+    }
+
+    /// Creates a violin plot chart from raw sample series with the default theme.
+    pub fn new_violin(violin_series: Vec<ViolinSeries>, x_axis_data: Vec<String>) -> BoxPlotChart {
+        BoxPlotChart::new_violin_with_theme(violin_series, x_axis_data, &get_default_theme_name())
+    }
+
+    /// Creates a box plot chart from JSON options.
+    pub fn from_json(json: &str) -> canvas::Result<BoxPlotChart> {
+        let mut c = BoxPlotChart::default();
         let value =
             c.base
                 .fill_option(json, &mut c.y_axis_configs, super::schema::BOX_PLOT_FIELDS)?;
@@ -121,7 +263,7 @@ impl BoxPlotChart {
                         if let Some(vals) = row.as_array()
                             && vals.len() >= 5
                         {
-                            let f = |i: usize| vals[i].as_f64().unwrap_or(0.0) as f32;
+                            let f = |idx: usize| vals[idx].as_f64().unwrap_or(0.0) as f32;
                             data.push([f(0), f(1), f(2), f(3), f(4)]);
                         }
                     }
@@ -133,12 +275,415 @@ impl BoxPlotChart {
                 });
             }
         }
+        if let Some(arr) = value.get("violin_series").and_then(|v| v.as_array()) {
+            for (i, item) in arr.iter().enumerate() {
+                let name = get_string_from_value(item, "name").unwrap_or_default();
+                let index = get_f32_from_value(item, "index").map(|v| v as usize);
+                let mut data: Vec<Vec<f32>> = vec![];
+                if let Some(rows) = item.get("data").and_then(|v| v.as_array()) {
+                    for row in rows {
+                        if let Some(vals) = row.as_array() {
+                            let sample: Vec<f32> = vals
+                                .iter()
+                                .filter_map(|v| v.as_f64().map(|x| x as f32))
+                                .filter(|x| x.is_finite())
+                                .collect();
+                            data.push(sample);
+                        }
+                    }
+                }
+                c.violin_series.push(ViolinSeries {
+                    name,
+                    data,
+                    index: index.or(Some(c.box_series.len() + i)),
+                });
+            }
+        }
+        if let Some(style) = get_string_from_value(&value, "box_style") {
+            if style.eq_ignore_ascii_case("violin") {
+                c.box_style = BoxPlotStyle::Violin;
+            } else if style.eq_ignore_ascii_case("box") {
+                c.box_style = BoxPlotStyle::Box;
+            }
+        }
+        if let Some(show) = get_bool_from_value(&value, "inner_box_show") {
+            c.inner_box_show = show;
+        }
+        if let Some(bw) = get_f32_from_value(&value, "bandwidth")
+            && bw.is_finite()
+            && bw > 0.0
+        {
+            c.bandwidth = Some(bw);
+        }
         c.fill_default();
         Ok(c)
     }
 
-    /// Renders the chart to an SVG string.
-    pub fn svg(&self) -> canvas::Result<String> {
+    fn draw_box_cell(&self, data_c: &mut canvas::Canvas, cell: CellDraw<'_>, summary: [f32; 5]) {
+        let [v_min, v_q1, v_med, v_q3, v_max] = summary;
+        let fill_color = cell.color.with_alpha(80);
+        let cap_half = cell.width * 0.3;
+
+        let y_min = cell
+            .y_axis_values
+            .get_offset_height(v_min, cell.axis_height);
+        let y_q1 = cell.y_axis_values.get_offset_height(v_q1, cell.axis_height);
+        let y_med = cell
+            .y_axis_values
+            .get_offset_height(v_med, cell.axis_height);
+        let y_q3 = cell.y_axis_values.get_offset_height(v_q3, cell.axis_height);
+        let y_max = cell
+            .y_axis_values
+            .get_offset_height(v_max, cell.axis_height);
+
+        let box_left = cell.cx - cell.width / 2.0;
+        let box_top = y_q3; // Q3 is higher value → lower y pixel
+        let box_height = (y_q1 - y_q3).abs();
+
+        let tooltip_text = self.summary_tooltip(cell.name, summary);
+        data_c.rect(Rect {
+            fill: Some(Fill::Solid(fill_color)),
+            color: Some(cell.color),
+            left: box_left,
+            top: box_top,
+            width: cell.width,
+            height: box_height,
+            title: tooltip_text.clone(),
+            class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+            dataset: box_cell_dataset(cell.name, self.x_axis.data.get(cell.ci), summary),
+            ..Default::default()
+        });
+        if let Some(text) = tooltip_text {
+            data_c.text(Text {
+                text,
+                class: Some("ct-tip".to_string()),
+                font_weight: self.tooltip.font.weight.clone(),
+                font_family: Some(self.font_family.clone()),
+                font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                x: Some(cell.cx),
+                y: Some(y_max),
+                dy: Some(-6.0),
+                text_anchor: Some("middle".to_string()),
+                ..Default::default()
+            });
+        }
+
+        // Median line
+        data_c.line(Line {
+            color: Some(cell.color),
+            stroke_width: cell.stroke_w + 1.0,
+            left: box_left,
+            right: box_left + cell.width,
+            top: y_med,
+            bottom: y_med,
+            ..Default::default()
+        });
+
+        // Upper whisker Q3 → max
+        data_c.line(Line {
+            color: Some(cell.color),
+            stroke_width: cell.stroke_w,
+            left: cell.cx,
+            right: cell.cx,
+            top: y_max,
+            bottom: y_q3,
+            ..Default::default()
+        });
+
+        // Lower whisker min → Q1
+        data_c.line(Line {
+            color: Some(cell.color),
+            stroke_width: cell.stroke_w,
+            left: cell.cx,
+            right: cell.cx,
+            top: y_q1,
+            bottom: y_min,
+            ..Default::default()
+        });
+
+        // Upper cap at max
+        data_c.line(Line {
+            color: Some(cell.color),
+            stroke_width: cell.stroke_w,
+            left: cell.cx - cap_half,
+            right: cell.cx + cap_half,
+            top: y_max,
+            bottom: y_max,
+            ..Default::default()
+        });
+
+        // Lower cap at min
+        data_c.line(Line {
+            color: Some(cell.color),
+            stroke_width: cell.stroke_w,
+            left: cell.cx - cap_half,
+            right: cell.cx + cap_half,
+            top: y_min,
+            bottom: y_min,
+            ..Default::default()
+        });
+    }
+
+    fn summary_tooltip(
+        &self,
+        name: &str,
+        [v_min, v_q1, v_med, v_q3, v_max]: [f32; 5],
+    ) -> Option<String> {
+        self.tooltip.show.then(|| {
+            format!(
+                "{}: {} / {} / {} / {} / {}",
+                name,
+                format_float(v_min),
+                format_float(v_q1),
+                format_float(v_med),
+                format_float(v_q3),
+                format_float(v_max)
+            )
+        })
+    }
+
+    fn draw_violin_cell(
+        &self,
+        data_c: &mut canvas::Canvas,
+        cell: CellDraw<'_>,
+        summary: [f32; 5],
+        scaled_sorted: &[f64],
+    ) {
+        let [v_min, v_q1, v_med, v_q3, v_max] = summary;
+        let fill_color = cell.color.with_alpha(self.fill_alpha(88));
+        let max_half_w = cell.width * 0.5;
+
+        let y_min = cell
+            .y_axis_values
+            .get_offset_height(v_min, cell.axis_height);
+        let y_q1 = cell.y_axis_values.get_offset_height(v_q1, cell.axis_height);
+        let y_med = cell
+            .y_axis_values
+            .get_offset_height(v_med, cell.axis_height);
+        let y_q3 = cell.y_axis_values.get_offset_height(v_q3, cell.axis_height);
+        let y_max = cell
+            .y_axis_values
+            .get_offset_height(v_max, cell.axis_height);
+
+        let tooltip_text = self.summary_tooltip(cell.name, summary);
+        let dataset = box_cell_dataset(cell.name, self.x_axis.data.get(cell.ci), summary);
+
+        let s_min = scaled_sorted[0];
+        let s_max = *scaled_sorted.last().unwrap();
+        if (s_max - s_min).abs() < 1e-9 {
+            data_c.line(Line {
+                color: Some(cell.color),
+                stroke_width: cell.stroke_w + 1.0,
+                left: cell.cx - max_half_w * 0.6,
+                right: cell.cx + max_half_w * 0.6,
+                top: y_med,
+                bottom: y_med,
+                ..Default::default()
+            });
+        } else {
+            let densities = kde::density_1d(
+                scaled_sorted,
+                (s_min, s_max),
+                VIOLIN_STEPS,
+                self.bandwidth.map(f64::from),
+            );
+            let peak = densities.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
+            let mut points = Vec::with_capacity(2 * (VIOLIN_STEPS + 1));
+            let mut y_coords = Vec::with_capacity(VIOLIN_STEPS + 1);
+            let mut half_widths = Vec::with_capacity(VIOLIN_STEPS + 1);
+            for (j, &density) in densities.iter().enumerate() {
+                let s = s_min + (s_max - s_min) * (j as f64 / VIOLIN_STEPS as f64);
+                let val = from_scale_val(&cell.y_axis_values.scale, s);
+                let y = cell.y_axis_values.get_offset_height(val, cell.axis_height);
+                let hw = max_half_w * (density / peak) as f32;
+                y_coords.push(y);
+                half_widths.push(hw);
+                points.push(Point::from((cell.cx + hw, y)));
+            }
+            for j in (0..=VIOLIN_STEPS).rev() {
+                points.push(Point::from((cell.cx - half_widths[j], y_coords[j])));
+            }
+            data_c.polygon(Polygon {
+                color: Some(cell.color),
+                fill: Some(fill_color),
+                points,
+                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                style: (cell.stroke_w > 1.0)
+                    .then(|| format!("stroke-width:{}", format_float(cell.stroke_w))),
+                title: tooltip_text.clone(),
+                dataset,
+                ..Default::default()
+            });
+        }
+
+        if let Some(text) = tooltip_text {
+            data_c.text(Text {
+                text,
+                class: Some("ct-tip".to_string()),
+                font_weight: self.tooltip.font.weight.clone(),
+                font_family: Some(self.font_family.clone()),
+                font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                x: Some(cell.cx),
+                y: Some(y_max.min(y_min)),
+                dy: Some(-6.0),
+                text_anchor: Some("middle".to_string()),
+                ..Default::default()
+            });
+        }
+
+        if self.inner_box_show {
+            let spine_top = y_max.min(y_min);
+            let spine_bottom = y_max.max(y_min);
+            if (spine_bottom - spine_top).abs() > 0.5 {
+                data_c.line(Line {
+                    color: Some(cell.color),
+                    stroke_width: cell.stroke_w,
+                    left: cell.cx,
+                    right: cell.cx,
+                    top: spine_top,
+                    bottom: spine_bottom,
+                    ..Default::default()
+                });
+            }
+            let inner_w = (cell.width * 0.16).clamp(3.0, 8.0);
+            let box_top = y_q1.min(y_q3);
+            let box_bottom = y_q1.max(y_q3);
+            if (box_bottom - box_top).abs() > 0.5 {
+                data_c.rect(Rect {
+                    fill: Some(Fill::Solid(cell.color)),
+                    color: Some(cell.color),
+                    left: cell.cx - inner_w * 0.5,
+                    top: box_top,
+                    width: inner_w,
+                    height: box_bottom - box_top,
+                    ..Default::default()
+                });
+            }
+            let median_fill = if self.background_color.is_transparent() {
+                (255, 255, 255).into()
+            } else {
+                self.background_color
+            };
+            data_c.circle(Circle {
+                cx: cell.cx,
+                cy: y_med,
+                r: (inner_w * 0.42).clamp(1.8, 3.2),
+                stroke_color: Some(cell.color),
+                stroke_width: 1.2,
+                fill: Some(median_fill),
+                ..Default::default()
+            });
+        }
+    }
+
+    fn prepare_series(&self, scale: &AxisScale) -> (Vec<PreparedSeries>, Vec<f32>) {
+        let mut prepared = Vec::with_capacity(self.box_series.len() + self.violin_series.len());
+        let mut all_values = Vec::new();
+
+        for (si, bs) in self.box_series.iter().enumerate() {
+            let mut cells = Vec::with_capacity(bs.data.len());
+            for entry in &bs.data {
+                if self.box_style == BoxPlotStyle::Box {
+                    if to_scale_val(scale, entry[0]).is_some()
+                        && to_scale_val(scale, entry[4]).is_some()
+                    {
+                        all_values.push(entry[0]);
+                        all_values.push(entry[4]);
+                        cells.push(Some(PreparedCell::Box(*entry)));
+                    } else {
+                        cells.push(None);
+                    }
+                } else {
+                    let mut raw = *entry;
+                    raw.sort_by(f32::total_cmp);
+                    let [v_min, v_q1, v_med, v_q3, v_max] = raw;
+                    let weighted = [v_min, v_q1, v_q1, v_med, v_med, v_med, v_q3, v_q3, v_max];
+                    let mut scaled_sorted: Vec<f64> = weighted
+                        .iter()
+                        .filter_map(|&v| to_scale_val(scale, v))
+                        .collect();
+                    if scaled_sorted.is_empty() {
+                        cells.push(None);
+                    } else {
+                        scaled_sorted.sort_by(f64::total_cmp);
+                        let valid_raw: Vec<f32> = raw
+                            .iter()
+                            .copied()
+                            .filter(|&v| to_scale_val(scale, v).is_some())
+                            .collect();
+                        let s_summary = if valid_raw.len() == 5 {
+                            raw
+                        } else {
+                            let r64: Vec<f64> = valid_raw.iter().copied().map(f64::from).collect();
+                            [
+                                kde::quantile_sorted(&r64, 0.0) as f32,
+                                kde::quantile_sorted(&r64, 0.25) as f32,
+                                kde::quantile_sorted(&r64, 0.50) as f32,
+                                kde::quantile_sorted(&r64, 0.75) as f32,
+                                kde::quantile_sorted(&r64, 1.0) as f32,
+                            ]
+                        };
+                        all_values.push(s_summary[0]);
+                        all_values.push(s_summary[4]);
+                        cells.push(Some(PreparedCell::Violin {
+                            summary: s_summary,
+                            scaled_sorted,
+                        }));
+                    }
+                }
+            }
+            prepared.push(PreparedSeries {
+                name: bs.name.clone(),
+                color_index: bs.index.unwrap_or(si),
+                cells,
+            });
+        }
+
+        for (vi, vs) in self.violin_series.iter().enumerate() {
+            let mut cells = Vec::with_capacity(vs.data.len());
+            for row in &vs.data {
+                let mut paired: Vec<(f64, f64)> = row
+                    .iter()
+                    .filter_map(|&v| to_scale_val(scale, v).map(|s| (f64::from(v), s)))
+                    .collect();
+                if paired.is_empty() {
+                    cells.push(None);
+                    continue;
+                }
+                paired.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let raw_sorted: Vec<f64> = paired.iter().map(|&(r, _)| r).collect();
+                let mut scaled_sorted: Vec<f64> = paired.iter().map(|&(_, s)| s).collect();
+                scaled_sorted.sort_by(f64::total_cmp);
+                let summary = [
+                    kde::quantile_sorted(&raw_sorted, 0.0) as f32,
+                    kde::quantile_sorted(&raw_sorted, 0.25) as f32,
+                    kde::quantile_sorted(&raw_sorted, 0.50) as f32,
+                    kde::quantile_sorted(&raw_sorted, 0.75) as f32,
+                    kde::quantile_sorted(&raw_sorted, 1.0) as f32,
+                ];
+                all_values.push(summary[0]);
+                all_values.push(summary[4]);
+                cells.push(Some(PreparedCell::Violin {
+                    summary,
+                    scaled_sorted,
+                }));
+            }
+            prepared.push(PreparedSeries {
+                name: vs.name.clone(),
+                color_index: vs.index.unwrap_or(self.box_series.len() + vi),
+                cells,
+            });
+        }
+
+        (prepared, all_values)
+    }
+
+    fn setup_axes_and_grid(
+        &self,
+        all_values: Vec<f32>,
+    ) -> Result<(canvas::Canvas, AxisValues, f32, f32, f32), canvas::Result<String>> {
         let mut c = self.new_canvas();
         let mut x_axis_height = self.x_axis.height;
         if self.x_axis.hidden {
@@ -148,16 +693,8 @@ impl BoxPlotChart {
         let titles =
             self.reserve_axis_titles(&mut c, &self.y_axis_configs, &self.x_axis.title, false);
 
-        // Collect all values to build y-axis range
-        let mut all_values: Vec<f32> = vec![];
-        for bs in &self.box_series {
-            for entry in &bs.data {
-                all_values.push(entry[0]); // min
-                all_values.push(entry[4]); // max
-            }
-        }
         if all_values.is_empty() {
-            return c.svg();
+            return Err(c.svg());
         }
 
         let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
@@ -239,29 +776,122 @@ impl BoxPlotChart {
             );
         }
 
-        let num_cats = self.x_axis.data.len().max(
-            self.box_series
-                .iter()
-                .map(|bs| bs.data.len())
-                .max()
-                .unwrap_or(0),
-        );
+        Ok((c, y_axis_values, y_axis_width, axis_width, axis_height))
+    }
+
+    /// Renders the chart to an SVG string.
+    pub fn svg(&self) -> canvas::Result<String> {
+        if self.series_list.is_empty()
+            && (!self.box_series.is_empty() || !self.violin_series.is_empty())
+        {
+            let mut chart = self.clone();
+            chart.fill_default();
+            return chart.svg();
+        }
+
+        // Classic box-only fast path preserves all existing box plot outputs identically.
+        if self.violin_series.is_empty() && self.box_style == BoxPlotStyle::Box {
+            let mut all_values: Vec<f32> = vec![];
+            for bs in &self.box_series {
+                for entry in &bs.data {
+                    all_values.push(entry[0]); // min
+                    all_values.push(entry[4]); // max
+                }
+            }
+            let (c, y_axis_values, y_axis_width, axis_width, axis_height) =
+                match self.setup_axes_and_grid(all_values) {
+                    Ok(ok) => ok,
+                    Err(svg) => return svg,
+                };
+
+            let num_cats = self.x_axis.data.len().max(
+                self.box_series
+                    .iter()
+                    .map(|bs| bs.data.len())
+                    .max()
+                    .unwrap_or(0),
+            );
+            if num_cats == 0 {
+                return c.svg();
+            }
+
+            let num_series = self.box_series.len();
+            let col_w = axis_width / num_cats as f32;
+            // step = spacing between adjacent box centres; box_w = rendered width (80% of step)
+            let total_boxes_w = col_w * 0.6_f32;
+            let box_step = if num_series > 0 {
+                total_boxes_w / num_series as f32
+            } else {
+                total_boxes_w
+            };
+            let box_w = box_step * 0.8;
+            let stroke_w = self.series.stroke_width.max(1.0);
+
+            let mut data_c = c.child(Box {
+                left: y_axis_width,
+                ..Default::default()
+            });
+
+            for (si, bs) in self.box_series.iter().enumerate() {
+                let color = get_color(&self.series.colors, bs.index.unwrap_or(si));
+                for (ci, entry) in bs.data.iter().enumerate() {
+                    if ci >= num_cats {
+                        break;
+                    }
+                    let cat_cx = col_w * (ci as f32 + 0.5);
+                    let series_offset = (si as f32 - (num_series as f32 - 1.0) / 2.0) * box_step;
+                    let cx = cat_cx + series_offset;
+                    self.draw_box_cell(
+                        &mut data_c,
+                        CellDraw {
+                            name: &bs.name,
+                            ci,
+                            cx,
+                            width: box_w,
+                            color,
+                            stroke_w,
+                            y_axis_values: &y_axis_values,
+                            axis_height,
+                        },
+                        *entry,
+                    );
+                }
+            }
+
+            return if self.tooltip.show {
+                c.svg_with_style(TOOLTIP_STYLE)
+            } else {
+                c.svg()
+            };
+        }
+
+        let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
+        let (prepared, all_values) = self.prepare_series(&y_axis_config.scale);
+        let (c, y_axis_values, y_axis_width, axis_width, axis_height) =
+            match self.setup_axes_and_grid(all_values) {
+                Ok(ok) => ok,
+                Err(svg) => return svg,
+            };
+
+        let num_cats = self
+            .x_axis
+            .data
+            .len()
+            .max(prepared.iter().map(|ps| ps.cells.len()).max().unwrap_or(0));
         if num_cats == 0 {
             return c.svg();
         }
 
-        let num_series = self.box_series.len();
+        let num_series = prepared.len();
         let col_w = axis_width / num_cats as f32;
-        // step = spacing between adjacent box centres; box_w = rendered width (80% of step)
-        let total_boxes_w = col_w * 0.6_f32;
-        let box_step = if num_series > 0 {
-            total_boxes_w / num_series as f32
+        let total_w = col_w * 0.72_f32;
+        let slot_step = if num_series > 0 {
+            total_w / num_series as f32
         } else {
-            total_boxes_w
+            total_w
         };
-        let box_w = box_step * 0.8;
-        // Cap width for whisker line
-        let cap_half = box_w * 0.3;
+        let violin_w = slot_step * 0.88;
+        let box_w = slot_step * 0.8;
         let stroke_w = self.series.stroke_width.max(1.0);
 
         let mut data_c = c.child(Box {
@@ -269,136 +899,52 @@ impl BoxPlotChart {
             ..Default::default()
         });
 
-        for (si, bs) in self.box_series.iter().enumerate() {
-            let color = get_color(&self.series.colors, bs.index.unwrap_or(si));
-            let fill_color = color.with_alpha(80);
-
-            for (ci, entry) in bs.data.iter().enumerate() {
+        for (slot_idx, ps) in prepared.iter().enumerate() {
+            let color = get_color(&self.series.colors, ps.color_index);
+            for (ci, maybe_cell) in ps.cells.iter().enumerate() {
                 if ci >= num_cats {
                     break;
                 }
-                let [v_min, v_q1, v_med, v_q3, v_max] = *entry;
-
-                // Centre x of this box
+                let Some(cell) = maybe_cell else {
+                    continue;
+                };
                 let cat_cx = col_w * (ci as f32 + 0.5);
-                let series_offset = (si as f32 - (num_series as f32 - 1.0) / 2.0) * box_step;
+                let series_offset = (slot_idx as f32 - (num_series as f32 - 1.0) / 2.0) * slot_step;
                 let cx = cat_cx + series_offset;
-
-                let y_min = y_axis_values.get_offset_height(v_min, axis_height);
-                let y_q1 = y_axis_values.get_offset_height(v_q1, axis_height);
-                let y_med = y_axis_values.get_offset_height(v_med, axis_height);
-                let y_q3 = y_axis_values.get_offset_height(v_q3, axis_height);
-                let y_max = y_axis_values.get_offset_height(v_max, axis_height);
-
-                let box_left = cx - box_w / 2.0;
-                let box_top = y_q3; // Q3 is higher value → lower y pixel
-                let box_height = (y_q1 - y_q3).abs();
-
-                // IQR box (Q1..Q3)
-                let tooltip_text = self.tooltip.show.then(|| {
-                    format!(
-                        "{}: {} / {} / {} / {} / {}",
-                        bs.name,
-                        format_float(v_min),
-                        format_float(v_q1),
-                        format_float(v_med),
-                        format_float(v_q3),
-                        format_float(v_max)
-                    )
-                });
-                data_c.rect(Rect {
-                    fill: Some(Fill::Solid(fill_color)),
-                    color: Some(color),
-                    left: box_left,
-                    top: box_top,
-                    width: box_w,
-                    height: box_height,
-                    title: tooltip_text.clone(),
-                    class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
-                    dataset: vec![
-                        ("series".to_string(), bs.name.clone()),
-                        (
-                            "category".to_string(),
-                            self.x_axis.data.get(ci).cloned().unwrap_or_default(),
-                        ),
-                        ("min".to_string(), format_float(v_min)),
-                        ("q1".to_string(), format_float(v_q1)),
-                        ("median".to_string(), format_float(v_med)),
-                        ("q3".to_string(), format_float(v_q3)),
-                        ("max".to_string(), format_float(v_max)),
-                    ],
-                    ..Default::default()
-                });
-                if let Some(text) = tooltip_text {
-                    data_c.text(Text {
-                        text,
-                        class: Some("ct-tip".to_string()),
-                        font_weight: self.tooltip.font.weight.clone(),
-                        font_family: Some(self.font_family.clone()),
-                        font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                        font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
-                        x: Some(cx),
-                        y: Some(y_max),
-                        dy: Some(-6.0),
-                        text_anchor: Some("middle".to_string()),
-                        ..Default::default()
-                    });
+                match cell {
+                    PreparedCell::Box(summary) => self.draw_box_cell(
+                        &mut data_c,
+                        CellDraw {
+                            name: &ps.name,
+                            ci,
+                            cx,
+                            width: box_w,
+                            color,
+                            stroke_w,
+                            y_axis_values: &y_axis_values,
+                            axis_height,
+                        },
+                        *summary,
+                    ),
+                    PreparedCell::Violin {
+                        summary,
+                        scaled_sorted,
+                    } => self.draw_violin_cell(
+                        &mut data_c,
+                        CellDraw {
+                            name: &ps.name,
+                            ci,
+                            cx,
+                            width: violin_w,
+                            color,
+                            stroke_w,
+                            y_axis_values: &y_axis_values,
+                            axis_height,
+                        },
+                        *summary,
+                        scaled_sorted,
+                    ),
                 }
-
-                // Median line
-                data_c.line(Line {
-                    color: Some(color),
-                    stroke_width: stroke_w + 1.0,
-                    left: box_left,
-                    right: box_left + box_w,
-                    top: y_med,
-                    bottom: y_med,
-                    ..Default::default()
-                });
-
-                // Upper whisker Q3 → max
-                data_c.line(Line {
-                    color: Some(color),
-                    stroke_width: stroke_w,
-                    left: cx,
-                    right: cx,
-                    top: y_max,
-                    bottom: y_q3,
-                    ..Default::default()
-                });
-
-                // Lower whisker min → Q1
-                data_c.line(Line {
-                    color: Some(color),
-                    stroke_width: stroke_w,
-                    left: cx,
-                    right: cx,
-                    top: y_q1,
-                    bottom: y_min,
-                    ..Default::default()
-                });
-
-                // Upper cap at max
-                data_c.line(Line {
-                    color: Some(color),
-                    stroke_width: stroke_w,
-                    left: cx - cap_half,
-                    right: cx + cap_half,
-                    top: y_max,
-                    bottom: y_max,
-                    ..Default::default()
-                });
-
-                // Lower cap at min
-                data_c.line(Line {
-                    color: Some(color),
-                    stroke_width: stroke_w,
-                    left: cx - cap_half,
-                    right: cx + cap_half,
-                    top: y_min,
-                    bottom: y_min,
-                    ..Default::default()
-                });
             }
         }
 

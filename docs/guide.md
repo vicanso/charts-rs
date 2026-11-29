@@ -20,7 +20,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [histogram](#histogram), [polar bar](#polar-bar-chart),
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
-  [timeline](#timeline-chart),
+  [timeline](#timeline-chart), [violin](#violin-plot),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -783,6 +783,33 @@ wrap automatically up to `event_max_lines` and ellipsize, and omitting
 In Rust: `TimelineChart::new(vec![("2024", vec!["Beta"]).into()])` creates a
 timeline from period labels and events; set `section` or `color` on each
 `TimelinePeriod` to group milestones visually.
+
+### Violin plot
+
+`BoxPlotChart` draws mirrored 1D Gaussian kernel density violins when given
+raw per-category samples via `violin_series` (`ViolinSeries`), or when
+`"box_style": "violin"` is set on `box_series`:
+
+<p align="center">
+  <img src="../asset/image/box-plot-violin.png" width="75%" alt="API latency violin plot">
+</p>
+
+```rust
+use charts_rs::{BoxPlotChart, ViolinSeries};
+
+let chart = BoxPlotChart::new_violin(
+    vec![ViolinSeries::new(
+        "Latency",
+        vec![vec![12.0, 14.0, 15.0, 18.0, 40.0, 42.0]],
+    )],
+    vec!["Search".to_string()],
+);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<polygon"));
+```
+
+Set `"inner_box_show": false` to hide the inner IQR bar and median dot, or
+`"bandwidth"` (in axis units) to override Silverman's rule of thumb.
 
 ### Sparklines in a table
 

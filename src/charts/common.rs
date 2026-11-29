@@ -91,6 +91,18 @@ pub enum BarStyle {
     Dumbbell,
 }
 
+/// How a box plot chart renders each category's distribution.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum BoxPlotStyle {
+    /// Classic Tukey box-and-whisker (`[min, q1, median, q3, max]`).
+    #[default]
+    Box,
+    /// Mirrored 1D kernel density contour (violin plot), optionally overlaid
+    /// with an inner IQR box and median dot.
+    Violin,
+}
+
 /// Where a stepped line changes from the value of one point to the next.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineStep {
