@@ -15,6 +15,7 @@ exclude = [
     "Cargo.lock",
     # Of use in the repository only.
     ".github/*",
+    "scripts/*",
     "AGENTS.md",
     "Makefile",
     "cliff.toml",
