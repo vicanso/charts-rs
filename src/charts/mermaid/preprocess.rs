@@ -58,6 +58,7 @@ pub(crate) enum DiagramKind {
     Sankey,
     Timeline,
     Packet,
+    Kanban,
     XyChart {
         horizontal: bool,
     },
@@ -755,6 +756,15 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             }
             DiagramKind::Packet
         }
+        "kanban" => {
+            if let Some(tok) = parts.next() {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{tok}` in kanban header"),
+                });
+            }
+            DiagramKind::Kanban
+        }
         "xychart-beta" | "xychart" => {
             let horizontal = match parts.next() {
                 Some(tok) if tok.eq_ignore_ascii_case("horizontal") => true,
@@ -907,6 +917,7 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "sankey-beta",
         "timeline",
         "packet-beta",
+        "kanban",
         "xychart-beta",
     ];
     let lower = keyword.to_ascii_lowercase();
@@ -1024,6 +1035,10 @@ flowchart LR; A --> B %% inline comment
         assert_eq!(
             DiagramKind::Packet,
             preprocess("packet-beta\n  0-7: \"A\"").unwrap().kind
+        );
+        assert_eq!(
+            DiagramKind::Kanban,
+            preprocess("kanban\n  Todo\n    [A]").unwrap().kind
         );
     }
 }

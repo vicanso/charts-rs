@@ -1,0 +1,3 @@
+{
+  "source": "kanban\n  Todo\n    [Create Documentation]\n    docs[Create Blog about the new diagram]\n  [In progress]\n    id6[Create renderer so that it works in all cases, plus some extra text to exercise wrapping across several lines]@{ priority: 'High' }\n  id10[Ready for test]\n    id4[Create parsing tests]@{ ticket: MC-2038, assigned: 'K.Sveidqvist', priority: 'Very High' }\n    id66[last item]@{ priority: 'Very Low', assigned: 'knsv' }\n  id11[Done]\n    id5[define getData]@{ priority: 'Low' }\n    id3[Update DB function]@{ ticket: MC-2037, assigned: knsv }"
+}

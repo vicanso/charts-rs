@@ -1491,6 +1491,10 @@ fn generate_mermaid_image() {
             "mermaid-packet",
             include_str!("../asset/mermaid_chart/packet.json"),
         ),
+        (
+            "mermaid-kanban",
+            include_str!("../asset/mermaid_chart/kanban.json"),
+        ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();
         let buf = svg_to_png(&svg).unwrap();

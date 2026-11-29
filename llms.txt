@@ -1,6 +1,6 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting and Mermaid diagram library: render 30 chart types plus `MultiChart` composition (31 default type names, 32 with `mermaid`) and 15 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting and Mermaid diagram library: render 30 chart types plus `MultiChart` composition (31 default type names, 32 with `mermaid`) and 16 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
 `charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
@@ -11,7 +11,7 @@
 # Core pure-Rust SVG rendering (30 chart types + MultiChart, minimal deps)
 charts-rs = "2"
 
-# Add pure-Rust Mermaid rendering (15 diagram types, zero extra dependencies)
+# Add pure-Rust Mermaid rendering (16 diagram types, zero extra dependencies)
 charts-rs = { version = "2", features = ["mermaid"] }
 
 # Add per-format raster export (uses resvg + image; pick only what you need)
@@ -19,7 +19,7 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
 - `default` (none): 30 core chart types + `multi` composition (31 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
-- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (15 canonical diagram types + 8 aliases, zero extra dependencies).
+- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (16 canonical diagram types + 8 aliases, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
 
@@ -202,14 +202,14 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 
-### 15 Canonical Diagrams (`supported_diagrams`) & 8 Aliases (`diagram_aliases`)
+### 16 Canonical Diagrams (`supported_diagrams`) & 8 Aliases (`diagram_aliases`)
 
-- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`.
+- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`.
 - Aliases (`diagram_aliases`): `graph` -> `flowchart`, `stateDiagram` -> `stateDiagram-v2`, `classDiagram-v2` -> `classDiagram`, `sankey` -> `sankey-beta`, `xychart` -> `xychart-beta`, `radar` -> `radar-beta`, `treemap` -> `treemap-beta`, `packet` -> `packet-beta`.
 
 ### Explicitly Unsupported Diagrams (`unsupported_diagrams`)
 
-Do not generate these — they return `Error::Mermaid`: `gitGraph`, `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `architecture-beta`, `kanban`, `block-beta`, `requirementDiagram`, `zenuml`.
+Do not generate these — they return `Error::Mermaid`: `gitGraph`, `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `architecture-beta`, `block-beta`, `requirementDiagram`, `zenuml`.
 
 ### Flowchart v11 `@{ shape, label }` Names (`v11_shapes`)
 

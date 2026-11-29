@@ -658,7 +658,7 @@ Rust：`table.sparklines.push(TableSparkline { indexes: vec![1, 2], values: vec!
 
 ### Mermaid 图表
 
-在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染 Mermaid 图表（支持 `flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta` / `radar`、`treemap-beta` / `treemap`、`timeline` 与 `packet-beta` / `packet`）：
+在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染 Mermaid 图表（支持 `flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta` / `radar`、`treemap-beta` / `treemap`、`timeline`、`packet-beta` / `packet` 与 `kanban`）：
 
 ```toml
 [dependencies]
@@ -701,8 +701,8 @@ chart.width = 720.0;
 let _themed_svg = chart.svg().unwrap();
 ```
 
-- **自适应尺寸与缩放**：`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap` 与 `packet-beta` 在 `width`/`height` 为 `0` 时按内容自适应大小；显式设置宽高时通过 `viewBox` 等比缩放。
-- **语法校验与诊断**：`mermaid_validate(source)` 覆盖全部 15 类图表的预处理、语法与语义校验（如 Sankey 环检测、Pie 全零值校验），出错时返回带行号及拼写提示的 `Error::Mermaid`（如 `stateDiagram-v3` 提示 `stateDiagram-v2`，flowchart 中误用 `->>` 提示改用 `-->`）。
+- **自适应尺寸与缩放**：`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta` 与 `kanban` 在 `width`/`height` 为 `0` 时按内容自适应大小；显式设置宽高时通过 `viewBox` 等比缩放。
+- **语法校验与诊断**：`mermaid_validate(source)` 覆盖全部 16 类图表的预处理、语法与语义校验（如 Sankey 环检测、Pie 全零值校验），出错时返回带行号及拼写提示的 `Error::Mermaid`（如 `stateDiagram-v3` 提示 `stateDiagram-v2`，flowchart 中误用 `->>` 提示改用 `-->`）。
 - **Frontmatter 与 `%%{init}%%` 配置透传**：支持 `title`、`config.theme`、`config.fontFamily`、`config.flowchart.{curve, nodeSpacing, rankSpacing}`（`basis` / `linear` / `step`）、`config.sequence.{mirrorActors, showSequenceNumbers}` 与 `config.xyChart.showLegend`。Rust / JSON API 显式传入的选项优先级高于源码配置。
 - **连线路由**：flowchart、state、class 和 ER 的连线默认是带圆角的正交折线，从节点朝向布局方向的那一侧出入，并在平直的边上均匀分布。flowchart 写 `curve: basis` 时改为平滑曲线（仍然垂直离开节点）；`curve: linear` 保持中心到中心的直线；`curve: step` 等同于默认的正交折线。
 - **子图方向**：在 flowchart 的 `subgraph` 内写 `direction TB|BT|LR|RL`，该子图会按自己的方向独立布局，再作为一个整体放进外层（支持嵌套）。与 Mermaid 一致：如果有边把子图内部节点连到外部，子图方向会被忽略；连到子图本身的边不受影响。

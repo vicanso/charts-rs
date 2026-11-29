@@ -571,6 +571,49 @@ fn packet_diagram_full_features() {
     }
 }
 
+#[test]
+fn kanban_diagram_full_features() {
+    use charts_rs::Error;
+
+    let src = serde_json::from_str::<serde_json::Value>(include_str!(
+        "../asset/mermaid_chart/kanban.json"
+    ))
+    .unwrap()["source"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = mermaid_to_svg(&src).unwrap();
+    assert_valid_svg(&out);
+    for expected in [
+        "Todo",
+        "In progress",
+        "Ready for test",
+        "Done",
+        "Create parsing tests",
+        "MC-2038",
+        "K.Sveidqvist",
+        "knsv",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}`");
+    }
+    let upper = out.to_uppercase();
+    for color in ["#EF4444", "#F97316", "#3B82F6", "#93C5FD"] {
+        assert!(upper.contains(color), "missing priority color `{color}`");
+    }
+
+    let empty_col = mermaid_to_svg("kanban\n  Empty\n  Todo\n    [A]").unwrap();
+    assert_valid_svg(&empty_col);
+
+    assert!(mermaid_validate("kanban").is_err());
+    let prio_err = mermaid_validate("kanban\n  Todo\n    [x]@{ priority: 'Urgent' }").unwrap_err();
+    assert!(
+        matches!(prio_err, Error::Mermaid { line: Some(3), .. }),
+        "{prio_err:?}"
+    );
+    assert!(mermaid_validate("kanban\n  Todo\n    [x]@{ ticket: 1").is_err());
+    assert!(mermaid_validate("kanban\n  Todo\n    []").is_err());
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -749,6 +792,10 @@ fn mermaid_snapshots() {
     let packet =
         MermaidChart::from_json(include_str!("../asset/mermaid_chart/packet.json")).unwrap();
     common::assert_snapshot!("mermaid_chart/packet_json.svg", packet.svg().unwrap());
+
+    let kanban =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/kanban.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/kanban_json.svg", kanban.svg().unwrap());
 }
 
 #[test]

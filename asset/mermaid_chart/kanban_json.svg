@@ -1,0 +1,81 @@
+<svg width="938" height="179.1" viewBox="0 0 938 179.1" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="938" height="179.1" fill="#FFFFFF"/>
+<rect x="5" y="5" width="220" height="169.1" rx="6" ry="6" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="13" x="115" y="23" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Todo
+</text>
+<rect x="15" y="51" width="200" height="33.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="13" x="31" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Create Documentation
+</text>
+<rect x="15" y="92.6" width="200" height="51.1" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="13" x="31" y="109.3" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Create Blog about the new
+</text>
+<text font-size="13" x="31" y="126.9" dominant-baseline="central" font-family="Roboto" fill="#464646">
+diagram
+</text>
+<rect x="241" y="5" width="220" height="169.1" rx="6" ry="6" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="13" x="351" y="23" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+In progress
+</text>
+<rect x="251" y="51" width="200" height="103.8" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="251" y="51" width="4" height="103.8" fill="#F97316"/>
+<text font-size="13" x="267" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Create renderer so that it
+</text>
+<text font-size="13" x="267" y="85.3" dominant-baseline="central" font-family="Roboto" fill="#464646">
+works in all cases, plus
+</text>
+<text font-size="13" x="267" y="102.9" dominant-baseline="central" font-family="Roboto" fill="#464646">
+some extra text to exercise
+</text>
+<text font-size="13" x="267" y="120.4" dominant-baseline="central" font-family="Roboto" fill="#464646">
+wrapping across several
+</text>
+<text font-size="13" x="267" y="138" dominant-baseline="central" font-family="Roboto" fill="#464646">
+lines
+</text>
+<rect x="477" y="5" width="220" height="169.1" rx="6" ry="6" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="13" x="587" y="23" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Ready for test
+</text>
+<rect x="487" y="51" width="200" height="52.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="487" y="51" width="4" height="52.6" fill="#EF4444"/>
+<text font-size="13" x="503" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Create parsing tests
+</text>
+<text font-size="11" x="503" y="90.1" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+MC-2038
+</text>
+<text font-size="11" x="675" y="90.1" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#909090">
+K.Sveidqvist
+</text>
+<rect x="487" y="111.6" width="200" height="52.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="487" y="111.6" width="4" height="52.6" fill="#93C5FD"/>
+<text font-size="13" x="503" y="128.3" dominant-baseline="central" font-family="Roboto" fill="#464646">
+last item
+</text>
+<text font-size="11" x="675" y="150.6" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#909090">
+knsv
+</text>
+<rect x="713" y="5" width="220" height="169.1" rx="6" ry="6" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="13" x="823" y="23" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Done
+</text>
+<rect x="723" y="51" width="200" height="33.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="723" y="51" width="4" height="33.6" fill="#3B82F6"/>
+<text font-size="13" x="739" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
+define getData
+</text>
+<rect x="723" y="92.6" width="200" height="52.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="13" x="739" y="109.3" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Update DB function
+</text>
+<text font-size="11" x="739" y="131.6" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+MC-2037
+</text>
+<text font-size="11" x="911" y="131.6" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#909090">
+knsv
+</text>
+</svg>

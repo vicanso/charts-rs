@@ -17,6 +17,7 @@ mod class;
 mod draw;
 mod er;
 mod flowchart;
+mod kanban;
 mod layout;
 mod mindmap;
 mod packet;
@@ -47,13 +48,13 @@ use preprocess::{DiagramKind, preprocess};
 /// Supports `flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` /
 /// `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`,
 /// `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`,
-/// `radar-beta` / `radar`, `treemap-beta` / `treemap`, `timeline`, and
-/// `packet-beta` / `packet`, inheriting styling from the active `charts-rs`
-/// [`Theme`](crate::Theme).
+/// `radar-beta` / `radar`, `treemap-beta` / `treemap`, `timeline`,
+/// `packet-beta` / `packet`, and `kanban`, inheriting styling from the active
+/// `charts-rs` [`Theme`](crate::Theme).
 ///
 /// By default (`width == 0.0` and `height == 0.0`), graph/diagram engines
 /// (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`,
-/// `erDiagram`, `mindmap`, `packet-beta`) size their SVG canvas automatically to fit the
+/// `erDiagram`, `mindmap`, `packet-beta`, `kanban`) size their SVG canvas automatically to fit the
 /// laid-out diagram; setting `width` and/or `height` scales the diagram
 /// proportionally via `viewBox`.
 #[derive(Clone, Debug, PartialEq)]
@@ -292,6 +293,12 @@ impl MermaidChart {
                 &prep.lines,
             ),
             DiagramKind::Packet => packet::render(
+                chart_ref,
+                &effective_theme,
+                prep.title.as_deref(),
+                &prep.lines,
+            ),
+            DiagramKind::Kanban => kanban::render(
                 chart_ref,
                 &effective_theme,
                 prep.title.as_deref(),
@@ -548,7 +555,7 @@ fn inject_svg_accessibility(
 /// Validates a Mermaid diagram source string without returning the SVG output.
 ///
 /// Runs preprocessing, syntax parsing, and semantic checks (such as cycle
-/// detection in Sankey diagrams or all-zero Pie charts) for all 15 supported
+/// detection in Sankey diagrams or all-zero Pie charts) for all 16 supported
 /// diagram types, returning a line-numbered [`Error::Mermaid`] on failure.
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_validate(source: &str) -> Result<()> {
@@ -577,7 +584,7 @@ pub fn mermaid_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MermaidCapabilities {
-    /// Canonical diagram header keywords for the 15 implemented Mermaid
+    /// Canonical diagram header keywords for the 16 implemented Mermaid
     /// diagram types.
     pub supported_diagrams: &'static [&'static str],
     /// Supported alias -> canonical diagram header keyword pairs.
@@ -617,6 +624,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "treemap-beta",
             "timeline",
             "packet-beta",
+            "kanban",
         ],
         diagram_aliases: &[
             ("graph", "flowchart"),
@@ -637,7 +645,6 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "C4Dynamic",
             "C4Deployment",
             "architecture-beta",
-            "kanban",
             "block-beta",
             "requirementDiagram",
             "zenuml",
@@ -728,6 +735,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "hand-drawn / rough look mode is not supported",
             "timeline: the TD direction is accepted but rendered horizontally",
             "packet: bitsPerRow / bitWidth / rowHeight config is not supported (fixed 32 bits per row)",
+            "kanban: ticketBaseUrl config and card links are not supported",
         ],
     }
 }

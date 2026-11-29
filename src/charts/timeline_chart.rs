@@ -68,7 +68,7 @@ fn timeline_period_from_value(v: &serde_json::Value) -> Option<TimelinePeriod> {
     })
 }
 
-fn wrap_text(
+pub(crate) fn wrap_text(
     font_family: &str,
     font_size: f32,
     text: &str,

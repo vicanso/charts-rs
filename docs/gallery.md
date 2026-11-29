@@ -312,3 +312,7 @@ every option is described in the [JSON reference](./json.md).
 <p align="center">
   <img src="../asset/image/mermaid-packet.png" width="98%" alt="Mermaid packet diagram">
 </p>
+
+<p align="center">
+  <img src="../asset/image/mermaid-kanban.png" width="98%" alt="Mermaid kanban board">
+</p>
