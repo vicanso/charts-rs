@@ -80,7 +80,7 @@
 | [R-16](#r-16-手绘风格-sketch-模式) | v2.6 | 渲染引擎 | 手绘风格 Sketch 模式（数据图 + Mermaid `look: handDrawn`；对应 [E-18](./mermaid-issues.md#e-18-手绘风格look-handdrawn)） | M–L | — | 已完成 |
 | [R-17](#r-17-mermaid-themevariables-自定义主题变量) | v2.6 | Mermaid | `themeVariables` 自定义主题变量（对应 [E-02](./mermaid-issues.md#e-02-themevariables-自定义主题变量)） | M | — | 已完成 |
 | [R-18](#r-18-内部布局层下沉与质量提升) | v2.7 | 内部重构 | 内部布局层下沉（抽离 Sugiyama 与力导向，解除 `mermaid` feature 绑定，顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升)） | L–XL | — | 已完成 |
-| [R-19](#r-19-graphviz-dot-子集渲染器) | v2.7 | 新 DSL | Graphviz DOT 子集渲染器（`dot` feature） | L | R-18 | 待处理 |
+| [R-19](#r-19-graphviz-dot-子集渲染器) | v2.7 | 新 DSL | Graphviz DOT 子集渲染器（`dot` feature） | L | R-18 | 已完成 |
 
 ---
 
@@ -188,8 +188,8 @@
 
 #### R-19 Graphviz DOT 子集渲染器
 - **场景**：在无系统级 `graphviz` 二进制的 CI、服务端与 Rust 工具链环境中直接渲染 Cargo 依赖树、编译器 CFG、数据库执行计划与 Agent 推理图。
-- **设计要点**：新增可选 `dot` feature，实现 `digraph` / `graph`、核心节点/边属性子集与 `subgraph cluster` 嵌套；按图表类型分别映射到 R-18 抽离出的 Sugiyama（有向分层）与 Force（无向力导向）布局，并接入 `charts-rs` 主题与输出管线。
-- **可复用代码**：直接复用 R-18 内部布局层、[component.rs](../src/charts/component.rs) 图元与 [theme.rs](../src/charts/theme.rs) 主题系统。
+- **设计要点**：已新增可选 `dot` feature（零额外依赖），提供 [DotChart](../src/charts/dot/mod.rs)、`dot_to_svg`、`dot_to_svg_with_theme` 与 `dot_validate`，支持 `strict` / `digraph` / `graph`、作用域 `graph`/`node`/`edge` 默认属性、嵌套 `subgraph cluster_*`、`rank=same|min|max|source|sink`、`record` / `Mrecord` 与 HTML `<table ...>` 端口、22 种节点形状、CSS/HSV 配色、contrast 安全文字、安全超链接白名单（`allow_links` 默认关闭）、`MultiChart`、`Markdown`（````dot````/````graphviz````）、JSON Schema（`RenderLimits.max_dot_source`）及 CLI `.dot`/`.gv` 支持；分别映射到 R-18 抽离的 Sugiyama 与 Force/Circular 布局引擎。
+- **可复用代码**：直接复用 R-18 内部布局层、[color.rs](../src/charts/color.rs)、[base.rs](../src/charts/base.rs)、[component.rs](../src/charts/component.rs) 图元与 [theme.rs](../src/charts/theme.rs) 主题系统。
 
 ---
 

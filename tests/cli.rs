@@ -573,3 +573,82 @@ fn cli_markdown_usage_errors_exit_two() {
         );
     }
 }
+
+#[cfg(feature = "dot")]
+#[test]
+fn cli_dot_files_stdin_disambiguation_check_and_markdown() {
+    let dir = tmp("dot_cli");
+    let dot_file = write_file(&dir.0, "flow.dot", "digraph { A -> B -> C }");
+    let gv_file = write_file(&dir.0, "net.gv", "graph { X -- Y }");
+
+    let svg_out = bin()
+        .args(["-i", dot_file.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        svg_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg_out.stderr)
+    );
+    let svg = String::from_utf8_lossy(&svg_out.stdout);
+    assert!(svg.starts_with("<svg") && svg.contains('B'));
+
+    let gv_out = bin()
+        .args(["-i", gv_file.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        gv_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&gv_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&gv_out.stdout).contains('X'));
+
+    // Stdin DOT vs Mermaid `graph LR` disambiguation
+    let stdin_dot = run_with_stdin(&["-i", "-", "-o", "-"], Some("graph Net { A -- B }"));
+    assert!(
+        stdin_dot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_dot.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stdin_dot.stdout).contains('A'));
+
+    let stdin_mmd = run_with_stdin(&["-i", "-", "-o", "-"], Some("graph LR\n  M1 --> M2"));
+    assert!(
+        stdin_mmd.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_mmd.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stdin_mmd.stdout).contains("M2"));
+
+    // `--check` reports 1-based line number on DOT syntax errors
+    let bad_dot = write_file(&dir.0, "bad.dot", "digraph {\n  A -- B\n}");
+    let check_bad = bin()
+        .args(["--check", bad_dot.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check_bad.stderr).contains("bad.dot:2:"));
+
+    // Markdown with both `dot` and `graphviz` fences renders cleanly
+    let md_path = write_file(
+        &dir.0,
+        "diagrams.md",
+        "# Diagrams\n\n```dot\ndigraph { A -> B }\n```\n\n```graphviz\ngraph { C -- D }\n```\n",
+    );
+    let md_out = bin()
+        .args(["-i", md_path.to_str().unwrap(), "--inline", "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        md_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&md_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&md_out.stdout)
+            .matches("<svg")
+            .count(),
+        2
+    );
+}

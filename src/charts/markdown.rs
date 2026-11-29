@@ -1,10 +1,11 @@
 //! Batch conversion of chart code blocks inside Markdown documents.
 //!
-//! Recognizes fenced code blocks tagged with `charts-rs`, `chart`, or (when
-//! the `mermaid` feature is enabled) `mermaid`, validates and renders each
-//! block without performing any filesystem IO, and returns the rewritten
-//! Markdown, optional SVG image payloads, and per-block diagnostics with
-//! 1-based Markdown line numbers.
+//! Recognizes fenced code blocks tagged with `charts-rs`, `chart`, (when
+//! the `mermaid` feature is enabled) `mermaid`, or (when the `dot` feature is
+//! enabled) `dot` / `graphviz`, validates and renders each block without
+//! performing any filesystem IO, and returns the rewritten Markdown, optional
+//! SVG image payloads, and per-block diagnostics with 1-based Markdown line
+//! numbers.
 
 use serde_json::{Map, Value};
 
@@ -83,6 +84,7 @@ pub struct MarkdownOutput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BlockKind {
     Mermaid,
+    Dot,
     Json,
     Other,
 }
@@ -96,8 +98,9 @@ struct OpenFence<'a> {
 }
 
 /// Scans `markdown` for fenced chart code blocks (`mermaid` when the
-/// `mermaid` feature is enabled, plus `charts-rs` / `chart` JSON blocks) and
-/// rewrites them according to `options`.
+/// `mermaid` feature is enabled, `dot` / `graphviz` when the `dot` feature
+/// is enabled, plus `charts-rs` / `chart` JSON blocks) and rewrites them
+/// according to `options`.
 ///
 /// Rendering never aborts on a failing block: failing blocks keep their
 /// original fenced source preceded by HTML diagnostic comments and record
@@ -180,10 +183,10 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
                 } => {
                     let hash = fnv1a64(&chart_type, &canonical_opts);
                     let file_name = format!("{chart_type}-{hash:016x}.{extension}");
-                    let alt = if open.kind == BlockKind::Mermaid {
-                        "mermaid diagram"
-                    } else {
-                        "chart"
+                    let alt = match open.kind {
+                        BlockKind::Mermaid => "mermaid diagram",
+                        BlockKind::Dot => "dot diagram",
+                        BlockKind::Json | BlockKind::Other => "chart",
                     };
                     output.markdown.push_str(open.indent);
                     output
@@ -254,6 +257,7 @@ fn parse_opening_fence(line: &str) -> Option<OpenFence<'_>> {
         .to_ascii_lowercase();
     let kind = match lang.as_str() {
         "mermaid" if cfg!(feature = "mermaid") => BlockKind::Mermaid,
+        "dot" | "graphviz" if cfg!(feature = "dot") => BlockKind::Dot,
         "charts-rs" | "chart" => BlockKind::Json,
         _ => BlockKind::Other,
     };
@@ -317,6 +321,10 @@ fn render_block(
         BlockKind::Mermaid => {
             opts.insert("source".to_string(), Value::String(source.to_string()));
             "mermaid".to_string()
+        }
+        BlockKind::Dot => {
+            opts.insert("source".to_string(), Value::String(source.to_string()));
+            "dot".to_string()
         }
         BlockKind::Json => {
             let parsed: Value = serde_json::from_str(source).map_err(|e| {
@@ -548,5 +556,23 @@ mod tests {
         assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
         assert!(out.markdown.starts_with("# Heading\r\n\r\n"));
         assert!(out.markdown.ends_with("\r\n\r\nTail\r\n"));
+    }
+
+    #[cfg(feature = "dot")]
+    #[test]
+    fn inline_dot_and_graphviz_fences_render_and_report_errors() {
+        let md =
+            "```dot\ndigraph G {\n  A -> B\n}\n```\n\n~~~graphviz\ngraph N {\n  X -- Y\n}\n~~~\n";
+        let out = render_markdown(md, &MarkdownOptions::default());
+        assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
+        assert_eq!(out.blocks, 2);
+        assert_eq!(out.markdown.matches("<svg").count(), 2);
+
+        let bad = "Intro\n\n```dot\ndigraph {\n  A -- B\n}\n```\n";
+        let out_bad = render_markdown(bad, &MarkdownOptions::default());
+        assert_eq!(out_bad.blocks, 1);
+        assert_eq!(out_bad.issues.len(), 1);
+        assert_eq!(out_bad.issues[0].line, 5);
+        assert!(out_bad.markdown.contains("<!-- charts-rs: line 5:"));
     }
 }

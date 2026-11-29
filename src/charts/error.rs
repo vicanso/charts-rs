@@ -83,6 +83,15 @@ pub enum Error {
         /// What was invalid or unsupported.
         message: String,
     },
+
+    /// Invalid or unsupported Graphviz DOT diagram input.
+    #[cfg(feature = "dot")]
+    Dot {
+        /// 1-based source line number where the error occurred, if known.
+        line: Option<usize>,
+        /// What was invalid or unsupported.
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -106,6 +115,11 @@ impl fmt::Display for Error {
             Error::Mermaid { line, message } => match line {
                 Some(line) => write!(f, "Mermaid error at line {line}: {message}"),
                 None => write!(f, "Mermaid error: {message}"),
+            },
+            #[cfg(feature = "dot")]
+            Error::Dot { line, message } => match line {
+                Some(line) => write!(f, "DOT error at line {line}: {message}"),
+                None => write!(f, "DOT error: {message}"),
             },
         }
     }
@@ -142,6 +156,8 @@ impl Error {
             Error::Image { .. } => "image_encode",
             #[cfg(feature = "mermaid")]
             Error::Mermaid { .. } => "mermaid",
+            #[cfg(feature = "dot")]
+            Error::Dot { .. } => "dot",
         }
     }
 }

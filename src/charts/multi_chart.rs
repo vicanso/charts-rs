@@ -10,6 +10,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[cfg(feature = "dot")]
+use super::DotChart;
 #[cfg(feature = "mermaid")]
 use super::MermaidChart;
 use super::base::{overlay_texts, reserved_margin, with_plot_edges};
@@ -102,6 +104,9 @@ pub enum ChildChart {
     /// A Mermaid diagram child (requires the `mermaid` feature).
     #[cfg(feature = "mermaid")]
     Mermaid(MermaidChart, Option<(f32, f32)>),
+    /// A Graphviz DOT diagram child (requires the `dot` feature).
+    #[cfg(feature = "dot")]
+    Dot(DotChart, Option<(f32, f32)>),
 }
 /// Several charts composed into one SVG: children are stacked vertically
 /// with `gap` between them, or placed at an explicit position.
@@ -194,6 +199,8 @@ macro_rules! with_child_base {
             ChildChart::Table($ident, _) => $body,
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid($ident, _) => $body,
+            #[cfg(feature = "dot")]
+            ChildChart::Dot($ident, _) => $body,
         }
     };
 }
@@ -234,6 +241,8 @@ impl ChildChart {
             | ChildChart::Table(_, pos) => *pos,
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid(_, pos) => *pos,
+            #[cfg(feature = "dot")]
+            ChildChart::Dot(_, pos) => *pos,
         }
     }
 
@@ -267,6 +276,13 @@ impl ChildChart {
             }
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid(c, _) => {
+                let mut c = c.clone();
+                c.width = width;
+                let (_, _, height) = c.render()?;
+                Ok(height)
+            }
+            #[cfg(feature = "dot")]
+            ChildChart::Dot(c, _) => {
                 let mut c = c.clone();
                 c.width = width;
                 let (_, _, height) = c.render()?;
@@ -346,6 +362,21 @@ impl ChildChart {
             }
             #[cfg(feature = "mermaid")]
             ChildChart::Mermaid(c, _) => {
+                let mut c = c.clone();
+                c.x = x;
+                c.y = y;
+                if let Some(w) = width {
+                    c.width = w;
+                }
+                let (svg, w, h) = c.render()?;
+                Ok(ChildChartResult {
+                    svg,
+                    right: c.x + w,
+                    bottom: c.y + h,
+                })
+            }
+            #[cfg(feature = "dot")]
+            ChildChart::Dot(c, _) => {
                 let mut c = c.clone();
                 c.x = x;
                 c.y = y;
@@ -511,6 +542,8 @@ impl MultiChart {
                     "word_cloud" => child!(WordCloudChart, WordCloud),
                     #[cfg(feature = "mermaid")]
                     "mermaid" => child!(MermaidChart, Mermaid),
+                    #[cfg(feature = "dot")]
+                    "dot" => child!(DotChart, Dot),
                     other => {
                         return Err(canvas::Error::Params {
                             message: format!("unsupported child chart type: {other}"),
@@ -835,6 +868,16 @@ impl MultiChart {
                     }
                     #[cfg(feature = "mermaid")]
                     ChildChart::Mermaid(c, position) => {
+                        let c = place_child!(c, position);
+                        let (svg, width, height) = c.render()?;
+                        ChildChartResult {
+                            svg,
+                            right: c.x + width,
+                            bottom: c.y + height,
+                        }
+                    }
+                    #[cfg(feature = "dot")]
+                    ChildChart::Dot(c, position) => {
                         let c = place_child!(c, position);
                         let (svg, width, height) = c.render()?;
                         ChildChartResult {

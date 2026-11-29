@@ -58,13 +58,12 @@ webp = ["raster", "image/webp"]
 avif = ["raster", "image/avif"]
 # Backwards-compatible umbrella enabling every raster format.
 image-encoder = ["png", "jpeg", "webp", "avif"]
-# Pure-Rust Mermaid diagram rendering (flowchart, sequenceDiagram,
-# stateDiagram-v2, classDiagram, erDiagram, mindmap, quadrantChart, pie,
-# gantt, sankey-beta, xychart-beta, radar-beta, treemap-beta).
-# Zero extra dependencies.
+# Pure-Rust Mermaid diagram rendering (19 diagram types). Zero extra dependencies.
 mermaid = []
+# Pure-Rust Graphviz DOT diagram rendering (`digraph` / `graph`). Zero extra dependencies.
+dot = []
 # Command-line tool: cargo install charts-rs --features cli
-cli = ["mermaid", "image-encoder"]
+cli = ["mermaid", "dot", "image-encoder"]
 
 [[bin]]
 name = "charts-rs"

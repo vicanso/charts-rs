@@ -1,4 +1,4 @@
-//! charts-rs command line: renders Mermaid diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
+//! charts-rs command line: renders Mermaid, Graphviz DOT diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
 
 use std::env;
 use std::fs;
@@ -16,13 +16,13 @@ use serde_json::{Map, Value};
 const MAX_RASTER_DIM: f32 = 16_384.0;
 
 const USAGE: &str = "\
-charts-rs: render Mermaid diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF
+charts-rs: render Mermaid/DOT diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF
 
 Usage: charts-rs -i <input> [-o <output>] [options]
        charts-rs --check <input>...
 
 Input and output:
-  -i, --input <file>          Mermaid (.mmd), JSON (.json) or Markdown (.md); - reads stdin
+  -i, --input <file>          Mermaid (.mmd), DOT (.dot/.gv), JSON (.json) or Markdown (.md); - reads stdin
   -o, --output <file>         Output file, its extension picks the format; - writes stdout
                               (default: <input>.svg, or stdout when reading stdin)
   -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)
@@ -135,6 +135,7 @@ impl Failure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputKind {
     Mermaid,
+    Dot,
     Json,
     Auto,
 }
@@ -681,6 +682,81 @@ fn load_config(path: Option<&str>) -> Result<Map<String, Value>, Failure> {
     }
 }
 
+fn strip_dot_ws_and_comments(mut s: &str) -> Option<&str> {
+    loop {
+        s = s.trim_start();
+        if s.starts_with("//") || s.starts_with('#') {
+            let nl = s.find('\n')?;
+            s = &s[nl + 1..];
+            continue;
+        }
+        if s.starts_with("/*") {
+            let end = s.find("*/")?;
+            s = &s[end + 2..];
+            continue;
+        }
+        return Some(s);
+    }
+}
+
+fn skip_dot_optional_id(s: &str) -> &str {
+    if let Some(after_q) = s.strip_prefix('"') {
+        let mut chars = after_q.char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            if ch == '\\' {
+                chars.next();
+                continue;
+            }
+            if ch == '"' {
+                return &after_q[idx + 1..];
+            }
+        }
+        return "";
+    }
+    let end = s
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.' && c != '-')
+        .unwrap_or(s.len());
+    &s[end..]
+}
+
+fn looks_like_dot_source(text: &str) -> bool {
+    let s = text.trim_start_matches('\u{feff}');
+    let Some(s) = strip_dot_ws_and_comments(s) else {
+        return false;
+    };
+    let word_len = s
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(s.len());
+    let first = &s[..word_len];
+    if first.eq_ignore_ascii_case("strict") {
+        let Some(rest) = strip_dot_ws_and_comments(&s[word_len..]) else {
+            return false;
+        };
+        let second_len = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let second = &rest[..second_len];
+        return second.eq_ignore_ascii_case("digraph") || second.eq_ignore_ascii_case("graph");
+    }
+    if first.eq_ignore_ascii_case("digraph") {
+        return true;
+    }
+    if first.eq_ignore_ascii_case("graph") {
+        let Some(rest) = strip_dot_ws_and_comments(&s[word_len..]) else {
+            return false;
+        };
+        if rest.starts_with('{') {
+            return true;
+        }
+        let after_id = skip_dot_optional_id(rest);
+        let Some(after_id) = strip_dot_ws_and_comments(after_id) else {
+            return false;
+        };
+        return after_id.starts_with('{');
+    }
+    false
+}
+
 fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job, Failure> {
     let label = if path == "-" {
         "<stdin>".to_string()
@@ -697,6 +773,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             .map(str::to_ascii_lowercase);
         match ext.as_deref() {
             Some("mmd" | "mermaid") => InputKind::Mermaid,
+            Some("dot" | "gv") => InputKind::Dot,
             Some("json") => InputKind::Json,
             _ => InputKind::Auto,
         }
@@ -716,6 +793,8 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         InputKind::Auto => {
             if text.trim_start().starts_with('{') {
                 InputKind::Json
+            } else if looks_like_dot_source(&text) {
+                InputKind::Dot
             } else {
                 InputKind::Mermaid
             }
@@ -735,6 +814,22 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             }
             options.insert("source".to_string(), Value::String(text));
             "mermaid".to_string()
+        }
+        InputKind::Dot => {
+            if !cfg!(feature = "dot") {
+                return Err(Failure::usage(format!(
+                    "{label}: DOT support is disabled in this build (rebuild with `--features cli` or `--features dot`)"
+                )));
+            }
+            if let Some(t) = &args.chart_type
+                && t != "dot"
+            {
+                return Err(Failure::usage(format!(
+                    "--type {t} needs a JSON document; {label} is DOT source"
+                )));
+            }
+            options.insert("source".to_string(), Value::String(text));
+            "dot".to_string()
         }
         InputKind::Json => {
             let doc: Value = serde_json::from_str(&text)

@@ -1123,6 +1123,45 @@ let _themed_svg = chart.svg().unwrap();
 - **Composition**: `MermaidChart` implements [`Chart`](https://docs.rs/charts-rs)
   and can be composed inside `MultiChart` (`"type": "mermaid"`).
 
+### Graphviz DOT diagrams
+
+Enable the optional `dot` feature in `Cargo.toml` to validate and render Graphviz DOT diagrams (`digraph` via layered Sugiyama layout and `graph` / `layout=neato|circo` via force-directed or circular layout) with zero external binaries:
+
+```toml
+[dependencies]
+charts-rs = { version = "2", features = ["dot"] }
+```
+
+```rust
+# #[cfg(feature = "dot")]
+# {
+use charts_rs::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
+
+let src = r##"
+digraph Architecture {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#eef2ff"];
+  Client -> Gateway [label="HTTPS"];
+  Gateway -> Database [label="SQL"];
+}
+"##;
+
+dot_validate(src).unwrap();
+let svg = dot_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let dark_svg = dot_to_svg_with_theme(src, "dark").unwrap();
+assert!(dark_svg.starts_with("<svg"));
+
+let mut chart = DotChart::new(src);
+chart.allow_links = true; // opt in if emitting safe URL/href links
+assert!(chart.svg().unwrap().starts_with("<svg"));
+# }
+```
+
+- **DOT coverage**: supports `strict`, `digraph` (`->`) and `graph` (`--`), scoped `graph`/`node`/`edge` default attributes, nested `subgraph cluster_*`, `rank=same|min|max|source|sink`, `record`/`Mrecord` and HTML `<table ...>` port anchors (`node:port[:compass]`), CSS/X11/HSV colors, contrast-safe labels, and `splines=ortho|spline|polyline|line|none`.
+- **Safe links**: unlike Mermaid `click` links, DOT `URL`/`href` hyperlinks default to disabled (`allow_links = false`); set `allow_links = true` to wrap nodes/clusters in allowlisted `<a href="...">` links.
+
 ## Command line
 
 Install the standalone `charts-rs` binary (requires no Node.js or headless browser):
@@ -1152,14 +1191,14 @@ charts-rs --check docs/*.mmd
 
 Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-themes`).
 
-- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.json` files as JSON (`--type` sets the chart type when the document has no `"type"` key); `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, otherwise Mermaid. Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
+- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` files as Graphviz DOT; `.json` files as JSON (`--type` sets the chart type when the document has no `"type"` key); `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid. Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
 - **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as Mermaid.
 - **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
 - **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
 
 ### Markdown documents
 
-Passing a `.md` or `.markdown` input scans fenced code blocks tagged with `mermaid` (when compiled with the `mermaid` feature), `charts-rs`, or `chart` (JSON documents with a top-level `"type"` key). Other languages and outer nested fences (such as a four-backtick block containing a triple-backtick example) are left untouched:
+Passing a `.md` or `.markdown` input scans fenced code blocks tagged with `mermaid` (when compiled with the `mermaid` feature), `dot` or `graphviz` (when compiled with the `dot` feature), `charts-rs`, or `chart` (JSON documents with a top-level `"type"` key). Other languages and outer nested fences (such as a four-backtick block containing a triple-backtick example) are left untouched:
 
 ```sh
 # Render chart blocks to content-hashed SVG files next to out/README.md

@@ -34,6 +34,12 @@
 //! via `MermaidChart.allow_links`), v11 `@{ shape }` node syntax, and multiline
 //! Markdown strings.
 //!
+//! With the optional `dot` feature enabled (zero extra dependencies), it also
+//! renders Graphviz DOT diagrams (`digraph` via layered Sugiyama layout and
+//! `graph` / `layout=neato|circo` via force-directed or circular layout) to
+//! pure SVG via `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and
+//! `dot_validate`.
+//!
 //! It supports ten built-in themes and is very easy to use.
 //! Each attribute can be customized, it can be saved as svg, png, jpeg,
 //! webp or avif.
@@ -455,6 +461,27 @@
 //! let mut chart = MermaidChart::new(src);
 //! chart.allow_links = false; // disable emitted <a> links for untrusted input
 //! assert!(chart.svg().unwrap().starts_with("<svg"));
+//! # }
+//! ```
+//!
+//! # Graphviz DOT diagrams
+//!
+//! With the optional `dot` feature enabled (`charts-rs = { version = "2", features = ["dot"] }`),
+//! `dot_to_svg`, `dot_to_svg_with_theme`, `dot_validate`, and `DotChart` validate and render
+//! Graphviz `digraph` and `graph` diagrams directly to pure SVG — including `subgraph cluster_*`,
+//! `rankdir`, `rank=same`, `record` / `Mrecord` and HTML `<table ...>` port anchors, CSS/HSV colors,
+//! and protocol-allowlisted hyperlinks (`DotChart.allow_links`, defaulting to `false`):
+//! ```rust
+//! # #[cfg(feature = "dot")]
+//! # {
+//! use charts_rs::{DotChart, dot_to_svg, dot_validate};
+//! let src = "digraph { rankdir=LR; Client -> Gateway -> Database; }";
+//! dot_validate(src).unwrap();
+//! let svg = dot_to_svg(src).unwrap();
+//! assert!(svg.starts_with("<svg"));
+//!
+//! let chart = DotChart::new(src);
+//! assert!(!chart.allow_links);
 //! # }
 //! ```
 //!

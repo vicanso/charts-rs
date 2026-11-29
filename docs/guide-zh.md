@@ -830,6 +830,39 @@ let _themed_svg = chart.svg().unwrap();
 - **语法与样式**：默认继承 `charts-rs` 当前主题配色，支持 `style`、`classDef`、`class`、`:::`、`linkStyle`、v11 `A@{ shape: doc, label: "..." }` 节点语法、多行 Markdown 富文本标签（`` "`...`" ``，支持 `**粗体**` / `*斜体*`），以及甘特图 `excludes` / `includes` / `weekday` / `tickInterval` / `vert` 纵向参考线。
 - **组合图表**：`MermaidChart` 实现了 `Chart` trait，并可直接作为 `"type": "mermaid"` 嵌入 `MultiChart`。
 
+### Graphviz DOT 图表
+
+在 `Cargo.toml` 中开启可选 feature `dot`，即可无系统 `graphviz` 依赖、纯 Rust 校验并渲染 Graphviz DOT 图表（`digraph` 走内部 Sugiyama 分层引擎，`graph` 与 `layout=neato|circo` 走力导向 / 环形无重叠布局）：
+
+```toml
+[dependencies]
+charts-rs = { version = "2", features = ["dot"] }
+```
+
+```rust
+use charts_rs::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
+
+let src = r##"
+digraph Architecture {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fillcolor="#eef2ff"];
+  Client -> Gateway [label="HTTPS"];
+  Gateway -> Database [label="SQL"];
+}
+"##;
+
+dot_validate(src).unwrap();
+let svg = dot_to_svg(src).unwrap();
+let dark_svg = dot_to_svg_with_theme(src, "dark").unwrap();
+
+let mut chart = DotChart::new(src);
+chart.allow_links = true; // 如需保留安全 URL/href 超链接可显式开启
+let _linked = chart.svg().unwrap();
+```
+
+- **支持的语法子集**：`strict`、`digraph`（`->`）与无向 `graph`（`--`）、作用域级 `graph`/`node`/`edge` 默认属性、嵌套 `subgraph cluster_*`、`rank=same|min|max|source|sink`、`record`/`Mrecord` 与 HTML `<table ...>` 端口锚点（`node:port[:compass]`）、CSS/X11/HSV 配色、自动文本对比度兜底以及 `splines=ortho|spline|polyline|line|none`。
+- **超链接安全策略**：为避免不受信任的 DOT 文本注入链接，`allow_links` 默认为 `false`；设为 `true` 后会对符合协议白名单的 `URL`/`href` 渲染 `<a href="...">`。
+
 ## 命令行
 
 安装单文件 `charts-rs` 命令行工具（无需 Node.js 或无头浏览器）：
@@ -859,14 +892,14 @@ charts-rs --check docs/*.mmd
 
 运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-themes`）。
 
-- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定）；stdin（`-`）与其他扩展名在去除前导空白后以 `{` 开头则按 JSON 解析，否则按 Mermaid 解析。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
+- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定）；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
 - **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 Mermaid。
 - **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
 - **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
 
 ### Markdown 文档
 
-输入 `.md` / `.markdown` 文件时，CLI 会扫描围栏代码块中的 `mermaid`（开启 `mermaid` feature 时）、`charts-rs` 与 `chart`（需含顶层 `"type"` 字段的 JSON）；其他语言代码块以及更外层嵌套围栏（如四反引号包裹的三反引号示例）会原样保留：
+输入 `.md` / `.markdown` 文件时，CLI 会扫描围栏代码块中的 `mermaid`（开启 `mermaid` feature 时）、`dot` / `graphviz`（开启 `dot` feature 时）、`charts-rs` 与 `chart`（需含顶层 `"type"` 字段的 JSON）；其他语言代码块以及更外层嵌套围栏（如四反引号包裹的三反引号示例）会原样保留：
 
 ```sh
 # 将代码块渲染为按内容哈希命名的 SVG 文件，连同输出文档写入 out/

@@ -19,6 +19,8 @@
 //! silently ignored, which used to leave the caller with a default-looking
 //! chart and no hint why.
 
+#[cfg(feature = "dot")]
+use super::DotChart;
 #[cfg(feature = "mermaid")]
 use super::MermaidChart;
 use super::color::Color;
@@ -793,6 +795,39 @@ pub(crate) static MERMAID_FIELDS: &[Field] = &[
     f("theme_variables", Kind::ScalarMap),
 ];
 
+/// Graphviz DOT diagram fields; shares the same chart chrome / header /
+/// overlay keys as `MermaidChart` minus `theme_variables`.
+#[cfg_attr(not(feature = "dot"), allow(dead_code))]
+pub(crate) static DOT_FIELDS: &[Field] = &[
+    f("source", Kind::String),
+    f("theme", Kind::Theme),
+    f("width", Kind::Size),
+    f("height", Kind::Size),
+    f("x", Kind::Number),
+    f("y", Kind::Number),
+    f("margin", Kind::Margin),
+    f("font_family", Kind::String),
+    f("background_color", Kind::Color),
+    f("title_text", Kind::String),
+    f("title_font_size", Kind::Number),
+    f("title_font_color", Kind::Color),
+    f("title_font_weight", Kind::String),
+    f("title_margin", Kind::Margin),
+    f("title_align", Kind::Enum(ALIGN)),
+    f("title_height", Kind::Number),
+    f("sub_title_text", Kind::String),
+    f("sub_title_font_size", Kind::Number),
+    f("sub_title_font_color", Kind::Color),
+    f("sub_title_font_weight", Kind::String),
+    f("sub_title_margin", Kind::Margin),
+    f("sub_title_align", Kind::Enum(ALIGN)),
+    f("sub_title_height", Kind::Number),
+    f("texts", Kind::ArrayOf(TEXT_FIELDS)),
+    f("compact", Kind::Bool),
+    f("sketch", SKETCH_KIND),
+    f("allow_links", Kind::Bool),
+];
+
 pub(crate) static THEME_RIVER_FIELDS: &[Field] = &[f("stream_opacity", Kind::Number)];
 
 pub(crate) static TREE_FIELDS: &[Field] = &[
@@ -873,7 +908,8 @@ static ENVELOPE_FIELDS: &[Field] = &[f("type", Kind::String), f("quality", Kind:
 pub struct ValidationIssue {
     /// Machine-readable issue category (`"unknown_field"`, `"invalid_type"`,
     /// `"invalid_enum"`, `"out_of_range"`, `"invalid_color"`,
-    /// `"unknown_theme"`, `"missing_required"`, `"mermaid_syntax"`, …).
+    /// `"unknown_theme"`, `"missing_required"`, `"mermaid_syntax"`,
+    /// `"dot_syntax"`, …).
     pub code: &'static str,
     /// Dotted/indexed field path (e.g. `"series_list[0].lable_show"`), or `""`
     /// for the root options object.
@@ -1438,6 +1474,8 @@ const CHART_TYPES: &[&str] = &[
     "calendar",
     "candlestick",
     "chord",
+    #[cfg(feature = "dot")]
+    "dot",
     "funnel",
     "gantt",
     "gauge",
@@ -1476,6 +1514,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "calendar",
     "candlestick",
     "chord",
+    #[cfg(feature = "dot")]
+    "dot",
     "funnel",
     "gantt",
     "gauge",
@@ -1508,8 +1548,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
 /// Returns all supported chart type names in alphabetical order.
 ///
 /// Includes the 31 core chart types plus `"multi"` composition (32 default
-/// names), and `"mermaid"` (33 total) when the `mermaid` feature is enabled.
-/// Every returned name is accepted by [`chart_json_schema`] and
+/// names), plus `"mermaid"` and `"dot"` when those optional features are
+/// enabled. Every returned name is accepted by [`chart_json_schema`] and
 /// [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
     CHART_TYPES
@@ -1632,6 +1672,13 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "Mermaid diagram options",
             description: "Pure-Rust Mermaid diagram renderer supporting 19 diagram types from a Mermaid `source` string.",
             tables: vec![MERMAID_FIELDS],
+            required: &["source"],
+        },
+        #[cfg(feature = "dot")]
+        "dot" => ChartSchemaMeta {
+            title: "Graphviz DOT diagram options",
+            description: "Pure-Rust Graphviz DOT diagram renderer supporting `digraph` (layered Sugiyama) and `graph` (force/circular) from a DOT `source` string.",
+            tables: vec![DOT_FIELDS],
             required: &["source"],
         },
         "multi" => ChartSchemaMeta {
@@ -2051,6 +2098,21 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "title_text",
                 "allow_links",
                 "theme_variables",
+            ],
+        ),
+        "dot" => (
+            false,
+            &[],
+            &[
+                "source",
+                "theme",
+                "width",
+                "height",
+                "background_color",
+                "font_family",
+                "title_text",
+                "sub_title_text",
+                "allow_links",
             ],
         ),
         "multi" => (false, &[], &["theme", "gap", "child_charts", "align_plots"]),
@@ -2555,6 +2617,21 @@ pub fn validate_chart_json(
                     line,
                 });
             }
+            #[cfg(feature = "dot")]
+            if child_type == "dot"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(Error::Dot { line, message }) = super::dot::dot_validate(src)
+            {
+                issues.push(ValidationIssue {
+                    code: "dot_syntax",
+                    path: join(&child_path, "source"),
+                    message,
+                    expected: None,
+                    suggestion: None,
+                    line,
+                });
+            }
         }
     }
 
@@ -2574,6 +2651,22 @@ pub fn validate_chart_json(
         });
     }
 
+    #[cfg(feature = "dot")]
+    if chart_type == "dot"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(Error::Dot { line, message }) = super::dot::dot_validate(src)
+    {
+        issues.push(ValidationIssue {
+            code: "dot_syntax",
+            path: "source".to_string(),
+            message,
+            expected: None,
+            suggestion: None,
+            line,
+        });
+    }
+
     issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
 }
@@ -2582,9 +2675,9 @@ pub fn validate_chart_json(
 /// an SVG string.
 ///
 /// Supports every chart type returned by [`list_chart_types`] (including
-/// `"multi"` and, with the `mermaid` feature enabled, `"mermaid"`). Returns
-/// [`Error::Params`] listing all valid chart types when `chart_type` is
-/// unknown.
+/// `"multi"`, `"mermaid"` when the `mermaid` feature is enabled, and `"dot"`
+/// when the `dot` feature is enabled). Returns [`Error::Params`] listing all
+/// valid chart types when `chart_type` is unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
     match chart_type {
         "bar" => BarChart::from_json(json)?.svg(),
@@ -2593,6 +2686,8 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "calendar" => CalendarChart::from_json(json)?.svg(),
         "candlestick" => CandlestickChart::from_json(json)?.svg(),
         "chord" => ChordChart::from_json(json)?.svg(),
+        #[cfg(feature = "dot")]
+        "dot" => DotChart::from_json(json)?.svg(),
         "funnel" => FunnelChart::from_json(json)?.svg(),
         "gantt" => GanttChart::from_json(json)?.svg(),
         "gauge" => GaugeChart::from_json(json)?.svg(),
@@ -2652,6 +2747,8 @@ pub struct RenderLimits {
     pub max_data_points: usize,
     /// Maximum Mermaid `source` string length in bytes (default: 64 KiB).
     pub max_mermaid_source: usize,
+    /// Maximum Graphviz DOT `source` string length in bytes (default: 64 KiB).
+    pub max_dot_source: usize,
 }
 
 impl Default for RenderLimits {
@@ -2661,6 +2758,7 @@ impl Default for RenderLimits {
             max_canvas_side: 8192.0,
             max_data_points: 100_000,
             max_mermaid_source: 64 * 1024,
+            max_dot_source: 64 * 1024,
         }
     }
 }
@@ -2724,6 +2822,39 @@ fn check_canvas_sides(
     }
 }
 
+fn check_source_limit(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    prefix: &str,
+    chart_type: &str,
+    limits: &RenderLimits,
+    issues: &mut Vec<ValidationIssue>,
+    limit: usize,
+) {
+    if issues.len() >= limit {
+        return;
+    }
+    let (label, field_name, max_bytes) = match chart_type {
+        "mermaid" => ("Mermaid", "max_mermaid_source", limits.max_mermaid_source),
+        "dot" => ("DOT", "max_dot_source", limits.max_dot_source),
+        _ => return,
+    };
+    if let Some(src) = obj.get("source").and_then(|v| v.as_str())
+        && src.len() > max_bytes
+    {
+        issues.push(ValidationIssue {
+            code: "limit_exceeded",
+            path: join(prefix, "source"),
+            message: format!(
+                "{label} source ({} bytes) exceeds {field_name} ({max_bytes})",
+                src.len()
+            ),
+            expected: Some(format!("<= {max_bytes} bytes")),
+            suggestion: None,
+            line: None,
+        });
+    }
+}
+
 fn check_limits(
     chart_type: &str,
     value: &serde_json::Value,
@@ -2733,24 +2864,7 @@ fn check_limits(
 ) {
     if let Some(obj) = value.as_object() {
         check_canvas_sides(obj, "", limits, issues, limit);
-        if chart_type == "mermaid"
-            && issues.len() < limit
-            && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-            && src.len() > limits.max_mermaid_source
-        {
-            issues.push(ValidationIssue {
-                code: "limit_exceeded",
-                path: "source".to_string(),
-                message: format!(
-                    "Mermaid source ({} bytes) exceeds max_mermaid_source ({})",
-                    src.len(),
-                    limits.max_mermaid_source
-                ),
-                expected: Some(format!("<= {} bytes", limits.max_mermaid_source)),
-                suggestion: None,
-                line: None,
-            });
-        }
+        check_source_limit(obj, "", chart_type, limits, issues, limit);
         if chart_type == "multi"
             && let Some(children) = obj.get("child_charts").and_then(|v| v.as_array())
         {
@@ -2761,23 +2875,8 @@ fn check_limits(
                 if let Some(child_obj) = child.as_object() {
                     let prefix = format!("child_charts[{i}]");
                     check_canvas_sides(child_obj, &prefix, limits, issues, limit);
-                    if issues.len() < limit
-                        && child_obj.get("type").and_then(|v| v.as_str()) == Some("mermaid")
-                        && let Some(src) = child_obj.get("source").and_then(|v| v.as_str())
-                        && src.len() > limits.max_mermaid_source
-                    {
-                        issues.push(ValidationIssue {
-                            code: "limit_exceeded",
-                            path: join(&prefix, "source"),
-                            message: format!(
-                                "Mermaid source ({} bytes) exceeds max_mermaid_source ({})",
-                                src.len(),
-                                limits.max_mermaid_source
-                            ),
-                            expected: Some(format!("<= {} bytes", limits.max_mermaid_source)),
-                            suggestion: None,
-                            line: None,
-                        });
+                    if let Some(child_type) = child_obj.get("type").and_then(|v| v.as_str()) {
+                        check_source_limit(child_obj, &prefix, child_type, limits, issues, limit);
                     }
                 }
             }
@@ -2804,8 +2903,8 @@ fn check_limits(
 }
 
 /// Like [`validate_chart_json`], plus [`RenderLimits`] enforcement
-/// (`max_canvas_side`, `max_data_points`, `max_mermaid_source`), reporting
-/// violations with `code: "limit_exceeded"`.
+/// (`max_canvas_side`, `max_data_points`, `max_mermaid_source`,
+/// `max_dot_source`), reporting violations with `code: "limit_exceeded"`.
 pub fn validate_chart_json_with_limits(
     chart_type: &str,
     options: &serde_json::Value,
@@ -3091,6 +3190,8 @@ mod tests {
             chart!("word_cloud", WordCloudChart, BASE_FIELDS, WORD_CLOUD_FIELDS),
             #[cfg(feature = "mermaid")]
             chart!("mermaid", MermaidChart, MERMAID_FIELDS),
+            #[cfg(feature = "dot")]
+            chart!("dot", DotChart, DOT_FIELDS),
         ]
     }
 
@@ -3391,6 +3492,8 @@ mod tests {
                 &mut seen,
                 &mut errors,
             );
+            #[cfg(not(feature = "dot"))]
+            check_reference(&reference, "dot", DOT_FIELDS, &mut seen, &mut errors);
             check_reference(&reference, "multi", MULTI_FIELDS, &mut seen, &mut errors);
             check_reference(
                 &reference,
@@ -3463,6 +3566,7 @@ mod tests {
         }
         let mut charts: Vec<&str> = CHART_TYPES.to_vec();
         charts.push("mermaid");
+        charts.push("dot");
         for chart in charts {
             let Ok(meta) = chart_schema_meta(chart) else {
                 continue;

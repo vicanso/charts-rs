@@ -1558,3 +1558,24 @@ fn generate_mermaid_image() {
         common::save_asset(&format!("image/{name}.png"), &buf);
     }
 }
+
+#[test]
+#[cfg(all(feature = "dot", feature = "png"))]
+fn generate_dot_image() {
+    use charts_rs::{DotChart, svg_to_png};
+
+    for (name, json) in [
+        (
+            "dot-digraph",
+            include_str!("../asset/dot_chart/digraph_architecture.json"),
+        ),
+        (
+            "dot-graph",
+            include_str!("../asset/dot_chart/undirected_network.json"),
+        ),
+    ] {
+        let svg = DotChart::from_json(json).unwrap().svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}

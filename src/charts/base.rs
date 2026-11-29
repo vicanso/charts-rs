@@ -3531,3 +3531,219 @@ fn relax_end_labels(ys: &mut [(usize, f32)], min_step: f32, top_bound: f32, bott
         }
     }
 }
+
+/// Returns `true` if `url` uses a safe scheme (`http:`, `https:`, `mailto:`) or
+/// is a relative URL without an explicit scheme. Rejects `javascript:`, `data:`,
+/// `vbscript:`, control characters, etc.
+#[allow(dead_code)]
+pub(crate) fn is_safe_link_url(url: &str) -> bool {
+    let s = url.trim();
+    if s.is_empty() || s.chars().any(char::is_control) {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+    {
+        return true;
+    }
+    if s.starts_with('/') || s.starts_with("./") || s.starts_with("../") || s.starts_with('#') {
+        return true;
+    }
+    // Any `:` before the first `/`, `?`, or `#` denotes a URL scheme.
+    let prefix = s.split(['/', '?', '#']).next().unwrap_or(s);
+    !prefix.contains(':')
+}
+
+/// Populates a [`TitleConfig`] from prefixed keys (`title_*` or `sub_title_*`)
+/// in a parsed JSON chart payload.
+#[allow(dead_code)]
+pub(crate) fn apply_title_json(value: &serde_json::Value, prefix: &str, target: &mut TitleConfig) {
+    if let Some(t) = get_string_from_value(value, &format!("{prefix}_text")) {
+        target.text = t;
+    }
+    if let Some(v) = get_f32_from_value(value, &format!("{prefix}_font_size")) {
+        target.font.size = v;
+    }
+    if let Some(v) = get_color_from_value(value, &format!("{prefix}_font_color")) {
+        target.font.color = v;
+    }
+    if let Some(v) = get_string_from_value(value, &format!("{prefix}_font_weight")) {
+        target.font.weight = Some(v);
+    }
+    if let Some(v) = get_margin_from_value(value, &format!("{prefix}_margin")) {
+        target.margin = Some(v);
+    }
+    if let Some(v) = get_align_from_value(value, &format!("{prefix}_align")) {
+        target.align = v;
+    }
+    if let Some(v) = get_f32_from_value(value, &format!("{prefix}_height")) {
+        target.height = v;
+    }
+}
+
+#[allow(dead_code)]
+fn diagram_title_row_height(cfg: &TitleConfig, theme_cfg: &TitleConfig, min_height: f32) -> f32 {
+    if cfg.height > 0.0 {
+        cfg.height
+    } else {
+        theme_cfg.height.max(min_height)
+    }
+}
+
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+fn draw_diagram_title_row(
+    canvas: &mut Canvas,
+    text: &str,
+    cfg: &TitleConfig,
+    theme_cfg: &TitleConfig,
+    min_height: f32,
+    font_family: &str,
+    margin_left: f32,
+    inner_w: f32,
+    cursor_y: f32,
+) -> f32 {
+    let m = cfg.margin.unwrap_or_default();
+    let size = if cfg.font.size > 0.0 {
+        cfg.font.size
+    } else {
+        theme_cfg.font.size
+    };
+    let color = if !cfg.font.color.is_zero() {
+        cfg.font.color
+    } else {
+        theme_cfg.font.color
+    };
+    let weight = cfg
+        .font
+        .weight
+        .clone()
+        .or_else(|| theme_cfg.font.weight.clone());
+    let row_h = diagram_title_row_height(cfg, theme_cfg, min_height);
+    let clipped = text_ellipsis(
+        font_family,
+        size,
+        text,
+        (inner_w - m.left - m.right).max(20.0),
+    );
+    let text_w = measure_text_width_family(font_family, size, &clipped)
+        .map(|b| b.width())
+        .unwrap_or_default();
+    let align_x = match cfg.align {
+        Align::Center => (inner_w - text_w) * 0.5,
+        Align::Right => (inner_w - text_w).max(0.0),
+        Align::Left => 0.0,
+    };
+    canvas.text_unmeasured(Text {
+        text: clipped,
+        font_family: Some(font_family.to_string()),
+        font_size: Some(size),
+        font_color: Some(color),
+        font_weight: weight,
+        x: Some(margin_left + m.left + align_x),
+        y: Some(cursor_y + m.top + row_h * 0.5),
+        dominant_baseline: Some("central".to_string()),
+        ..Default::default()
+    });
+    cursor_y + m.top + row_h + m.bottom
+}
+
+/// Computes the vertical space occupied by the diagram title and subtitle.
+#[allow(dead_code)]
+pub(crate) fn compute_diagram_header_height(
+    base: &ChartBase,
+    title_text: Option<&str>,
+    theme: &Theme,
+) -> f32 {
+    let mut h = 0.0_f32;
+    if let Some(t) = title_text
+        && !t.is_empty()
+    {
+        let m = base.title.margin.unwrap_or_default();
+        h += m.top + diagram_title_row_height(&base.title, &theme.title, 30.0) + m.bottom;
+    }
+    if !base.sub_title.text.is_empty() {
+        let m = base.sub_title.margin.unwrap_or_default();
+        h += m.top + diagram_title_row_height(&base.sub_title, &theme.sub_title, 20.0) + m.bottom;
+    }
+    h
+}
+
+/// Renders the diagram title and subtitle header onto `canvas`.
+#[allow(dead_code)]
+pub(crate) fn draw_diagram_header(
+    canvas: &mut Canvas,
+    base: &ChartBase,
+    font_family: &str,
+    title_text: Option<&str>,
+    theme: &Theme,
+    content_w: f32,
+) {
+    let inner_w = (content_w - base.margin.left - base.margin.right).max(40.0);
+    let mut cursor_y = base.margin.top;
+
+    if let Some(t) = title_text
+        && !t.is_empty()
+    {
+        cursor_y = draw_diagram_title_row(
+            canvas,
+            t,
+            &base.title,
+            &theme.title,
+            30.0,
+            font_family,
+            base.margin.left,
+            inner_w,
+            cursor_y,
+        );
+    }
+
+    if !base.sub_title.text.is_empty() {
+        draw_diagram_title_row(
+            canvas,
+            &base.sub_title.text,
+            &base.sub_title,
+            &theme.sub_title,
+            20.0,
+            font_family,
+            base.margin.left,
+            inner_w,
+            cursor_y,
+        );
+    }
+}
+
+/// Creates a diagram canvas with optional uniform/stretch `viewBox` scaling
+/// and overlay texts.
+#[allow(dead_code)]
+pub(crate) fn create_scaled_diagram_canvas(
+    base: &ChartBase,
+    content_w: f32,
+    content_h: f32,
+) -> (Canvas, f32, f32) {
+    let cw = content_w.max(1.0);
+    let ch = content_h.max(1.0);
+    let req_w = base.width;
+    let req_h = base.height;
+
+    let (out_w, out_h, view_box) = match (req_w > 0.0, req_h > 0.0) {
+        (false, false) => (cw, ch, None),
+        (true, false) => (req_w, (ch * (req_w / cw)).max(1.0), Some((cw, ch))),
+        (false, true) => ((cw * (req_h / ch)).max(1.0), req_h, Some((cw, ch))),
+        (true, true) => (req_w, req_h, Some((cw, ch))),
+    };
+
+    let mut canvas = Canvas::new_width_xy(out_w, out_h, base.x, base.y);
+    canvas.compact = base.compact;
+    canvas.sketch = base.sketch.clone();
+    canvas.view_box = view_box;
+    let texts: &[TextConfig] = &base.texts;
+    if !texts.is_empty() {
+        canvas.set_texts(overlay_texts(
+            texts,
+            &base.font_family,
+            base.sub_title.font.color,
+        ));
+    }
+    (canvas, out_w, out_h)
+}

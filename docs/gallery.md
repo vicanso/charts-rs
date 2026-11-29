@@ -346,3 +346,10 @@ every option is described in the [JSON reference](./json.md).
   <img src="../asset/image/mermaid-sketch.png" width="49%" alt="Mermaid hand-drawn sketch flowchart">
   <img src="../asset/image/mermaid-theme-variables.png" width="49%" alt="Mermaid flowchart customized with themeVariables">
 </p>
+
+## Graphviz DOT
+
+<p align="center">
+  <img src="../asset/image/dot-digraph.png" width="52%" alt="Graphviz DOT directed service architecture">
+  <img src="../asset/image/dot-graph.png" width="45%" alt="Graphviz DOT undirected cluster network">
+</p>

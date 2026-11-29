@@ -35,15 +35,17 @@ pub(crate) use super::layout;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::base::{ChartBase, check_theme_name, overlay_texts};
+pub(crate) use super::base::is_safe_link_url;
+use super::base::{
+    ChartBase, apply_title_json, check_theme_name, compute_diagram_header_height,
+    create_scaled_diagram_canvas, draw_diagram_header,
+};
 use super::canvas::Canvas;
-use super::common::{Align, TextConfig, TitleConfig};
-use super::component::Text;
 use super::error::{Error, Result};
-use super::font::{DEFAULT_FONT_FAMILY, measure_text_width_family, text_ellipsis};
+use super::font::DEFAULT_FONT_FAMILY;
 use super::params::{
-    get_align_from_value, get_bool_from_value, get_color_from_value, get_f32_from_value,
-    get_margin_from_value, get_sketch_from_value, get_string_from_value, get_texts_from_value,
+    get_bool_from_value, get_color_from_value, get_f32_from_value, get_margin_from_value,
+    get_sketch_from_value, get_string_from_value, get_texts_from_value,
 };
 use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
 use preprocess::{DiagramKind, preprocess};
@@ -571,27 +573,6 @@ pub(crate) struct ClickLink {
     pub(crate) target: Option<String>,
 }
 
-/// Returns `true` if `url` uses an allowed protocol (`http://`, `https://`,
-/// `mailto:`) or is a relative URL without an explicit scheme. Rejects
-/// `javascript:`, `data:`, `vbscript:`, control characters, etc.
-pub(crate) fn is_safe_link_url(url: &str) -> bool {
-    let s = url.trim();
-    if s.is_empty() || s.chars().any(char::is_control) {
-        return false;
-    }
-    let lower = s.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
-    {
-        return true;
-    }
-    if s.starts_with('/') || s.starts_with("./") || s.starts_with("../") || s.starts_with('#') {
-        return true;
-    }
-    // Any `:` before the first `/`, `?`, or `#` denotes a URL scheme.
-    let prefix = s.split(['/', '?', '#']).next().unwrap_or(s);
-    !prefix.contains(':')
-}
-
 /// Tokenizes a `click` directive argument list into `(is_quoted, value)` tokens.
 fn tokenize_click_args(mut s: &str) -> Vec<(bool, String)> {
     let mut out = Vec::new();
@@ -955,112 +936,12 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
     }
 }
 
-fn apply_title_json(value: &serde_json::Value, prefix: &str, target: &mut TitleConfig) {
-    if let Some(t) = get_string_from_value(value, &format!("{prefix}_text")) {
-        target.text = t;
-    }
-    if let Some(v) = get_f32_from_value(value, &format!("{prefix}_font_size")) {
-        target.font.size = v;
-    }
-    if let Some(v) = get_color_from_value(value, &format!("{prefix}_font_color")) {
-        target.font.color = v;
-    }
-    if let Some(v) = get_string_from_value(value, &format!("{prefix}_font_weight")) {
-        target.font.weight = Some(v);
-    }
-    if let Some(v) = get_margin_from_value(value, &format!("{prefix}_margin")) {
-        target.margin = Some(v);
-    }
-    if let Some(v) = get_align_from_value(value, &format!("{prefix}_align")) {
-        target.align = v;
-    }
-    if let Some(v) = get_f32_from_value(value, &format!("{prefix}_height")) {
-        target.height = v;
-    }
-}
-
-fn title_row_height(cfg: &TitleConfig, theme_cfg: &TitleConfig, min_height: f32) -> f32 {
-    if cfg.height > 0.0 {
-        cfg.height
-    } else {
-        theme_cfg.height.max(min_height)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_title_row(
-    canvas: &mut Canvas,
-    text: &str,
-    cfg: &TitleConfig,
-    theme_cfg: &TitleConfig,
-    min_height: f32,
-    font_family: &str,
-    margin_left: f32,
-    inner_w: f32,
-    cursor_y: f32,
-) -> f32 {
-    let m = cfg.margin.unwrap_or_default();
-    let size = if cfg.font.size > 0.0 {
-        cfg.font.size
-    } else {
-        theme_cfg.font.size
-    };
-    let color = if !cfg.font.color.is_zero() {
-        cfg.font.color
-    } else {
-        theme_cfg.font.color
-    };
-    let weight = cfg
-        .font
-        .weight
-        .clone()
-        .or_else(|| theme_cfg.font.weight.clone());
-    let row_h = title_row_height(cfg, theme_cfg, min_height);
-    let clipped = text_ellipsis(
-        font_family,
-        size,
-        text,
-        (inner_w - m.left - m.right).max(20.0),
-    );
-    let text_w = measure_text_width_family(font_family, size, &clipped)
-        .map(|b| b.width())
-        .unwrap_or_default();
-    let align_x = match cfg.align {
-        Align::Center => (inner_w - text_w) * 0.5,
-        Align::Right => (inner_w - text_w).max(0.0),
-        Align::Left => 0.0,
-    };
-    canvas.text_unmeasured(Text {
-        text: clipped,
-        font_family: Some(font_family.to_string()),
-        font_size: Some(size),
-        font_color: Some(color),
-        font_weight: weight,
-        x: Some(margin_left + m.left + align_x),
-        y: Some(cursor_y + m.top + row_h * 0.5),
-        dominant_baseline: Some("central".to_string()),
-        ..Default::default()
-    });
-    cursor_y + m.top + row_h + m.bottom
-}
-
 pub(crate) fn compute_header_height(
     chart: &MermaidChart,
     title_text: Option<&str>,
     theme: &Arc<Theme>,
 ) -> f32 {
-    let mut h = 0.0_f32;
-    if let Some(t) = title_text
-        && !t.is_empty()
-    {
-        let m = chart.base.title.margin.unwrap_or_default();
-        h += m.top + title_row_height(&chart.base.title, &theme.title, 30.0) + m.bottom;
-    }
-    if !chart.base.sub_title.text.is_empty() {
-        let m = chart.base.sub_title.margin.unwrap_or_default();
-        h += m.top + title_row_height(&chart.base.sub_title, &theme.sub_title, 20.0) + m.bottom;
-    }
-    h
+    compute_diagram_header_height(&chart.base, title_text, theme)
 }
 
 pub(crate) fn draw_header(
@@ -1071,38 +952,14 @@ pub(crate) fn draw_header(
     content_w: f32,
 ) {
     let font_family = chart.resolved_font_family(theme);
-    let inner_w = (content_w - chart.base.margin.left - chart.base.margin.right).max(40.0);
-    let mut cursor_y = chart.base.margin.top;
-
-    if let Some(t) = title_text
-        && !t.is_empty()
-    {
-        cursor_y = draw_title_row(
-            canvas,
-            t,
-            &chart.base.title,
-            &theme.title,
-            30.0,
-            &font_family,
-            chart.base.margin.left,
-            inner_w,
-            cursor_y,
-        );
-    }
-
-    if !chart.base.sub_title.text.is_empty() {
-        draw_title_row(
-            canvas,
-            &chart.base.sub_title.text,
-            &chart.base.sub_title,
-            &theme.sub_title,
-            20.0,
-            &font_family,
-            chart.base.margin.left,
-            inner_w,
-            cursor_y,
-        );
-    }
+    draw_diagram_header(
+        canvas,
+        &chart.base,
+        &font_family,
+        title_text,
+        theme,
+        content_w,
+    );
 }
 
 pub(crate) fn create_scaled_canvas(
@@ -1110,29 +967,5 @@ pub(crate) fn create_scaled_canvas(
     content_w: f32,
     content_h: f32,
 ) -> (Canvas, f32, f32) {
-    let cw = content_w.max(1.0);
-    let ch = content_h.max(1.0);
-    let req_w = chart.base.width;
-    let req_h = chart.base.height;
-
-    let (out_w, out_h, view_box) = match (req_w > 0.0, req_h > 0.0) {
-        (false, false) => (cw, ch, None),
-        (true, false) => (req_w, (ch * (req_w / cw)).max(1.0), Some((cw, ch))),
-        (false, true) => ((cw * (req_h / ch)).max(1.0), req_h, Some((cw, ch))),
-        (true, true) => (req_w, req_h, Some((cw, ch))),
-    };
-
-    let mut canvas = Canvas::new_width_xy(out_w, out_h, chart.base.x, chart.base.y);
-    canvas.compact = chart.base.compact;
-    canvas.sketch = chart.base.sketch.clone();
-    canvas.view_box = view_box;
-    let texts: &[TextConfig] = &chart.base.texts;
-    if !texts.is_empty() {
-        canvas.set_texts(overlay_texts(
-            texts,
-            &chart.base.font_family,
-            chart.base.sub_title.font.color,
-        ));
-    }
-    (canvas, out_w, out_h)
+    create_scaled_diagram_canvas(&chart.base, content_w, content_h)
 }

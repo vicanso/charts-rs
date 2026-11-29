@@ -53,6 +53,8 @@ mod color;
 mod common;
 mod compact;
 mod component;
+#[cfg(feature = "dot")]
+mod dot;
 #[cfg(feature = "raster")]
 mod encoder;
 mod error;
@@ -123,6 +125,8 @@ pub use error::{Error, Result};
 pub use calendar_chart::CalendarChart;
 pub use candlestick_chart::{CandlestickChart, CandlestickStyle};
 pub use chord_chart::{ChordChart, ChordLink, ChordNode};
+#[cfg(feature = "dot")]
+pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
 pub use font::{
     DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_fonts, get_font_families, measure_text_width_family,
 };
@@ -251,5 +255,15 @@ impl Chart for MermaidChart {
     }
     fn from_json(json: &str) -> Result<Self> {
         MermaidChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "dot")]
+impl Chart for DotChart {
+    fn svg(&self) -> Result<String> {
+        DotChart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        DotChart::from_json(json)
     }
 }
