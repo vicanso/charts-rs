@@ -749,6 +749,8 @@ warning: unused import: `Error`
 3. Rust API 同步提供 `MermaidChart::theme_variables(HashMap<String, String>)`，JSON 入参支持 `theme_variables` 字段，并更新 [schema.rs](../src/charts/schema.rs) 中的 `MERMAID_FIELDS`。
 4. 识别 `theme: base`、`default`、`neutral`、`dark`、`forest`，映射到最接近的 charts-rs 主题（目前已部分映射），`base` 时以 `themeVariables` 为准。
 
+> 已排入 [roadmap.md](./roadmap.md#r-17-mermaid-themevariables-自定义主题变量) R-17（v2.6）。
+
 ---
 
 ### E-03 SVG 语义化结构（id / class / data-* 属性）
@@ -800,6 +802,8 @@ warning: unused import: `Error`
 3. 每个代码块独立报错，错误中带上 Markdown 文件中的绝对行号；可以选择"保留原代码块并插入错误注释"，而不是中断整个渲染。
 4. 不需要引入 Markdown 解析依赖：只处理围栏代码块，用一个简单的行状态机即可。
 
+> 已排入 [roadmap.md](./roadmap.md#r-09-markdown-文档批量渲染) R-09（v2.5）。
+
 ---
 
 ### E-07 命令行工具（`mmdc` 替代）
@@ -812,6 +816,8 @@ warning: unused import: `Error`
 3. `-i README.md -o out/` 时走 E-06 的 Markdown 批量模式。
 4. 支持 `--watch`（可选）和 `--check`（只校验语法，用于 CI 和 pre-commit hook）。
 5. 发布预编译二进制，可选提供 Homebrew 公式和 Docker 镜像。
+
+> 已排入 [roadmap.md](./roadmap.md#r-08-cli-命令行工具mmdc-替代--json-出图) R-08（v2.5，同时支持 JSON 图表）。
 
 ---
 
@@ -844,6 +850,8 @@ warning: unused import: `Error`
 | ZenUML | `zenuml` | 低 | 语法完全不同，建议不支持 | — |
 
 建议优先实现 **timeline、gitGraph、kanban、packet**：它们使用频率高或实现成本低，而且大多不依赖通用图布局，能快速提升覆盖率。
+
+> 版本排期见 [roadmap.md](./roadmap.md)：R-04–R-07（v2.5）、R-14–R-15（v2.6）；journey / C4 / requirement 在待定池。
 
 ---
 
@@ -950,6 +958,8 @@ warning: unused import: `Error`
 ### E-18 手绘风格（`look: handDrawn`）
 
 Mermaid v11 支持 `look: handDrawn`（基于 rough.js）。可以用纯 Rust 实现简化版：直线拆成带随机扰动的两段贝塞尔曲线，矩形用 4 段扰动线绘制，填充使用 hachure 斜线图案。随机数使用固定种子（基于源码哈希），保证输出确定。属于锦上添花的功能，优先级低。
+
+> 已排入 [roadmap.md](./roadmap.md#r-16-手绘风格-sketch-模式) R-16（v2.6，范围收窄）。
 
 ---
 
