@@ -846,7 +846,7 @@ warning: unused import: `Error`
 | Packet | `packet-beta` | 低 | 按位宽排布的定宽网格（每行 32 bit），纯计算布局（`packet-beta` 已由 R-06 实现） | S |
 | Kanban | `kanban` | 中 | 列 + 卡片 + 元数据（assigned、ticket、priority）；纯网格布局（`kanban` 已由 R-05 实现） | S–M |
 | Requirement | `requirementDiagram` | 低 | 带固定字段的卡片节点 + 关系边，复用 Sugiyama 和 class 的绘制方式 | M |
-| Architecture | `architecture-beta` | 中 | 分组 + 服务图标 + 指定方向的边（`L` / `R` / `T` / `B`）；需要基于约束的布局，并且依赖图标 | L |
+| Architecture | `architecture-beta` | 中 | 分组 + 服务图标 + 指定方向的边（`L` / `R` / `T` / `B`）；需要基于约束的布局，并且依赖图标（`architecture-beta` 已由 R-15 实现） | L |
 | C4 | `C4Context` / `C4Container` / `C4Component` / `C4Dynamic` / `C4Deployment` | 中 | 固定样式的 Person / System / Container 卡片 + 边界框 + 关系；可以复用 flowchart 的子图布局 | L |
 | Radar / Treemap | — | — | 已支持 | — |
 | ZenUML | `zenuml` | 低 | 语法完全不同，建议不支持 | — |

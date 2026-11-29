@@ -1,0 +1,97 @@
+<svg width="781" height="392" viewBox="0 0 781 392" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="781" height="392" fill="#FFFFFF"/>
+<rect x="286" y="21" width="474" height="350" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1.2" stroke-dasharray="5,4" fill="#FBFBFB"/>
+<path d="M 294.8 34.6 A 2.5 2.5 0 0 1 294.2 30 A 3.2 3.2 0 0 1 299.8 27.2 A 2.8 2.8 0 0 1 304.2 30.2 A 2.4 2.4 0 0 1 303.2 34.6 Z" transform="translate(5,5)" fill="#D3DAEE" stroke-width="1.1" stroke="#5470C6" stroke-linejoin="round"/>
+<text font-size="12.5" x="316" y="36" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Production VPC
+</text>
+<rect x="308" y="73" width="131" height="276" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1.2" stroke-dasharray="5,4" fill="#F9F9F9"/>
+<rect x="320.4" y="83.4" width="11.2" height="2.7" rx="0.8" ry="0.8" stroke="#5470C6" stroke-width="1" fill="#D1D8ED"/>
+<circle cx="322.2" cy="84.8" r="0.6" fill="#5470C6"/>
+<line stroke-width="0.9" x1="326.6" y1="84.8" x2="330" y2="84.8" stroke="#909090"/>
+<rect x="320.4" y="86.6" width="11.2" height="2.7" rx="0.8" ry="0.8" stroke="#5470C6" stroke-width="1" fill="#D1D8ED"/>
+<circle cx="322.2" cy="87.9" r="0.6" fill="#909090"/>
+<line stroke-width="0.9" x1="326.6" y1="87.9" x2="330" y2="87.9" stroke="#909090"/>
+<rect x="320.4" y="89.8" width="11.2" height="2.7" rx="0.8" ry="0.8" stroke="#5470C6" stroke-width="1" fill="#D1D8ED"/>
+<circle cx="322.2" cy="91.1" r="0.6" fill="#909090"/>
+<line stroke-width="0.9" x1="326.6" y1="91.1" x2="330" y2="91.1" stroke="#909090"/>
+<text font-size="12.5" x="338" y="88" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Compute Tier
+</text>
+<path d="M68 42 L148.5 42" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="153.5,47 145.6,50.8 145.6,43.2" fill="#999999"/>
+<path d="M200.5 42 L265.5 42 Q271.5 42,271.5 48 L271.5 140 Q271.5 146,277.5 146 L342.5 146" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="347.5,151 339.6,154.8 339.6,147.2" fill="#999999"/>
+<path d="M368.5 198 L368.5 247" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="373.5,252 369.7,244.1 377.3,244.1" fill="#999999"/>
+<path d="M394.5 146 L459 146 Q465 146,465 140 L465 100 Q465 94,471 94 L535.5 94" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M535.5 94 L659 94" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="664,99 656.1,102.8 656.1,95.2" fill="#999999"/>
+<path d="M535.5 94 L535.5 232" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="540.5,237 536.7,229.1 544.3,229.1" fill="#999999"/>
+<path d="M394.5 273 L446 273 Q452 273,452 267 L452 264 Q452 258,458 258 L509.5 258" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="514.5,263 506.6,266.8 506.6,259.2" fill="#999999"/>
+<path d="M561.5 258 L659 258" transform="translate(5,5)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="566.5,263 574.4,259.2 574.4,266.8" fill="#999999"/>
+<polygon points="664,263 656.1,266.8 656.1,259.2" fill="#999999"/>
+<circle cx="540.5" cy="99" r="4.2" stroke-width="1.5" stroke="#FFFFFF" fill="#999999"/>
+<rect x="21" y="21" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<circle cx="47" cy="47" r="10.7" stroke-width="1.7" stroke="#5470C6" fill="#CBD4EE"/>
+<line stroke-width="1.6" x1="36.3" y1="47" x2="57.7" y2="47" stroke="#5470C6"/>
+<path d="M 42 31.3 A 5 10.7 0 0 1 42 52.7 A 5 10.7 0 0 1 42 31.3" transform="translate(5,5)" fill="none" stroke-width="1.6" stroke="#5470C6"/>
+<text font-size="12" x="47" y="87.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Users
+</text>
+<rect x="153.5" y="21" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<polygon points="169.5,47 174.5,38.1 184.5,38.1 189.5,47 184.5,55.9 174.5,55.9" stroke="#5470C6" fill="#CBD4EE"/>
+<line stroke-width="1.7" x1="174.8" y1="43.8" x2="184.2" y2="43.8" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="181.6" y1="41.8" x2="184.5" y2="43.8" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="181.6" y1="46" x2="184.5" y2="43.8" stroke="#5470C6"/>
+<line stroke-width="1.7" x1="174.8" y1="50.2" x2="184.2" y2="50.2" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="177.4" y1="48" x2="174.5" y2="50.2" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="177.4" y1="52.2" x2="174.5" y2="50.2" stroke="#5470C6"/>
+<text font-size="12" x="179.5" y="87.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+API Gateway
+</text>
+<rect x="347.5" y="125" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<polygon points="363.5,151 368.5,142.1 378.5,142.1 383.5,151 378.5,159.9 368.5,159.9" stroke="#5470C6" fill="#CBD4EE"/>
+<line stroke-width="1.7" x1="368.8" y1="147.9" x2="378.2" y2="147.9" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="375.6" y1="145.8" x2="378.5" y2="147.9" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="375.6" y1="149.9" x2="378.5" y2="147.9" stroke="#5470C6"/>
+<line stroke-width="1.7" x1="368.8" y1="154.1" x2="378.2" y2="154.1" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="371.4" y1="152.1" x2="368.5" y2="154.1" stroke="#5470C6"/>
+<line stroke-width="1.6" x1="371.4" y1="156.2" x2="368.5" y2="154.1" stroke="#5470C6"/>
+<text font-size="12" x="373.5" y="191.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+API Service
+</text>
+<rect x="347.5" y="252" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<rect x="362.5" y="271.5" width="22" height="13" rx="6.3" ry="6.3" stroke="#5470C6" stroke-width="1.7" fill="#CBD4EE"/>
+<line stroke-width="1.7" x1="367.7" y1="274.4" x2="367.7" y2="281.6" stroke="#5470C6"/>
+<line stroke-width="1.7" x1="371.9" y1="274.4" x2="371.9" y2="281.6" stroke="#5470C6"/>
+<line stroke-width="1.7" x1="376.1" y1="274.4" x2="376.1" y2="281.6" stroke="#5470C6"/>
+<line stroke-width="1.7" x1="379.6" y1="275.3" x2="382.1" y2="278" stroke="#8C9ACA"/>
+<line stroke-width="1.7" x1="379.6" y1="280.7" x2="382.1" y2="278" stroke="#8C9ACA"/>
+<text font-size="12" x="373.5" y="318.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Event Worker
+</text>
+<rect x="664" y="73" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<polygon points="691.6,88.5 684.2,99.8 689.8,99.8 687.9,109.5 696.1,97.7 690.4,97.7" stroke="#5470C6" fill="#CBD4EE"/>
+<text font-size="12" x="690" y="139.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Redis Cache
+</text>
+<rect x="514.5" y="237" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<path d="M 526 251.7 A 9.4 3.4 0 0 1 545 251.7 L 545 264.3 A 9.4 3.4 0 0 1 526 264.3 Z" transform="translate(5,5)" fill="#CBD4EE" stroke-width="1.7" stroke="#5470C6"/>
+<path d="M 526 251.7 A 9.4 3.4 0 0 0 545 251.7" transform="translate(5,5)" fill="none" stroke-width="1.6" stroke="#5470C6"/>
+<path d="M 526 257.8 A 9.4 3.4 0 0 0 545 257.8" transform="translate(5,5)" fill="none" stroke-width="1.6" stroke="#5470C6"/>
+<text font-size="12" x="540.5" y="303.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Primary DB
+</text>
+<rect x="664" y="237" width="52" height="52" rx="11" ry="11" stroke="#8C9ACA" stroke-width="1.4" fill="#F1F4FA"/>
+<rect x="679.5" y="255.1" width="21" height="15.7" rx="2.7" ry="2.7" stroke="#5470C6" stroke-width="1.7" fill="#CBD4EE"/>
+<line stroke-width="1.7" x1="679.5" y1="264.6" x2="700.5" y2="264.6" stroke="#5470C6"/>
+<circle cx="696.1" cy="267.8" r="1.6" fill="#5470C6"/>
+<line stroke-width="1.6" x1="683.2" y1="267.8" x2="691.6" y2="267.8" stroke="#8C9ACA"/>
+<text font-size="12" x="690" y="303.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Object Storage
+</text>
+</svg>

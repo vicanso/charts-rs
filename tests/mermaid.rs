@@ -726,6 +726,83 @@ block
     }
 }
 
+#[test]
+fn architecture_diagram_full_features() {
+    let fixture =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/architecture.json")).unwrap();
+    let svg = fixture.svg().unwrap();
+    assert_valid_svg(&svg);
+    for label in [
+        "Users",
+        "API Gateway",
+        "Production VPC",
+        "Compute Tier",
+        "API Service",
+        "Event Worker",
+        "Redis Cache",
+        "Primary DB",
+        "Object Storage",
+    ] {
+        assert!(svg.contains(label), "missing `{label}` in {svg}");
+    }
+
+    // Exercise `architecture` alias, `{group}` modifier, Iconify fallback icons,
+    // all arrow variants, edge labels, and dark theme.
+    let rich = r#"
+architecture
+  title Edge & Group Features
+  group zone(cloud)[App Zone]
+  service edge(shield)[Auth Edge]
+  service api(lambda)[Handler] in zone
+  service rds(aws:rds)[Postgres] in zone
+  junction j in zone
+  service s3(disk)[Archive]
+  edge:R --> L:api{group}
+  api:R -.-> |SQL| L:rds
+  rds:B <--> T:j
+  j:B <-- T:s3
+"#;
+    let rich_svg = mermaid_to_svg_with_theme(rich, THEME_DARK).unwrap();
+    assert_valid_svg(&rich_svg);
+    for expected in [
+        "Edge &amp; Group Features",
+        "App Zone",
+        "Auth Edge",
+        "Postgres",
+        "SQL",
+    ] {
+        assert!(
+            rich_svg.contains(expected),
+            "missing `{expected}` in {rich_svg}"
+        );
+    }
+
+    // Reject malformed inputs with exact line-numbered Error::Mermaid.
+    let err_side =
+        mermaid_validate("architecture-beta\n  service a[A]\n  service b[B]\n  a:X --> L:b")
+            .unwrap_err();
+    assert!(
+        matches!(err_side, charts_rs::Error::Mermaid { line: Some(4), .. }),
+        "{err_side:?}"
+    );
+    let err_cycle =
+        mermaid_validate("architecture-beta\n  group a in b\n  group b in a").unwrap_err();
+    assert!(
+        matches!(err_cycle, charts_rs::Error::Mermaid { line: Some(_), .. }),
+        "{err_cycle:?}"
+    );
+    for bad in [
+        "architecture-beta",
+        "architecture-beta extra",
+        "architecture-beta\n  service a[A]\n  a:R --> L:missing",
+        "architecture-beta\n  service a[A] in ghost",
+        "architecture-beta\n  service a[A]\n  service b[B] in a",
+        "architecture-beta\n  service a[A]\n  service b[B]\n  a{group}:R --> L:b",
+    ] {
+        assert!(mermaid_validate(bad).is_err(), "expected error for: {bad}");
+    }
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -915,6 +992,13 @@ fn mermaid_snapshots() {
 
     let block = MermaidChart::from_json(include_str!("../asset/mermaid_chart/block.json")).unwrap();
     common::assert_snapshot!("mermaid_chart/block_json.svg", block.svg().unwrap());
+
+    let architecture =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/architecture.json")).unwrap();
+    common::assert_snapshot!(
+        "mermaid_chart/architecture_json.svg",
+        architecture.svg().unwrap()
+    );
 }
 
 #[test]

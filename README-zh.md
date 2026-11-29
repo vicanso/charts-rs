@@ -2,7 +2,7 @@
 
 [English](./README.md) · [图表一览](./docs/gallery.md) · [在线试用](https://charts.vicanso.dev/)
 
-**不依赖浏览器的 Rust 图表与 Mermaid 渲染库。** 几行 Rust 代码或一份 JSON，就能生成 31 种图表、18 种 Mermaid 图表（开启可选 `mermaid` feature）以及 `MultiChart` 组合图的 SVG，也可以导出 PNG、JPEG、WebP 或 AVIF，风格参考 Apache ECharts。
+**不依赖浏览器的 Rust 图表与 Mermaid 渲染库。** 几行 Rust 代码或一份 JSON，就能生成 31 种图表、19 种 Mermaid 图表（开启可选 `mermaid` feature）以及 `MultiChart` 组合图的 SVG，也可以导出 PNG、JPEG、WebP 或 AVIF，风格参考 Apache ECharts。
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
 
 - **只需要一个 crate。** 不用无头浏览器，也不用 Node.js：生成图表就是一次函数调用，返回 SVG。适合在服务端生成报表、邮件、机器人消息和看板。
 - **快。** 生成 SVG 远低于 1 毫秒，生成 PNG 只需几毫秒（见[性能](#性能)）。
-- **31 种图表 + `MultiChart` + 18 种 Mermaid 图表**，从柱状图、折线图、饼图，到蜡烛图、热力图、桑基图、甘特图、地图和流向线；开启可选 `mermaid` feature 即可零额外依赖纯 SVG 渲染 Mermaid，还可以把多个图表拼在一张图里。
+- **31 种图表 + `MultiChart` + 19 种 Mermaid 图表**，从柱状图、折线图、饼图，到蜡烛图、热力图、桑基图、甘特图、地图和流向线；开启可选 `mermaid` feature 即可零额外依赖纯 SVG 渲染 Mermaid，还可以把多个图表拼在一张图里。
 - **Rust 或 JSON。** 可以用类型化的 API，也可以传入参数相同的 JSON。每个参数都有[文档](./docs/json-zh.md)并经过校验：写错参数名会报错并给出提示，而不是悄悄被忽略。
 - **面向服务端、机器人与 AI / MCP。** 提供分档（`Essential` / `Full`）JSON Schema、`chart_catalog()`、结构化多错误校验（`validate_chart_json`）、`RenderLimits` 资源限制、命名地图注册（`register_geo_json`）与 [`llms.txt`](./llms.txt)，方便直接接入 LLM / MCP 工作流。
 - **主题与字体。** 内置十种主题，可自定义；支持加载自己的字体（TTF、OTF、TTC），包括中日韩字体，占用的内存只有字体文件本身大小。
@@ -143,7 +143,7 @@ let svg = mermaid_to_svg(src).unwrap();
 ## 功能一览
 
 - **图表**：柱状图、条形图、折线图、饼图、雷达图、散点图与气泡图、蜡烛图、表格（单元格可内嵌迷你图）、热力图、漏斗图、瀑布图、日历图、仪表盘、矩形树图、箱线图与小提琴图、旭日图、桑基图、树图、关系图、平行坐标图、主题河流图、直方图、极坐标柱状图、和弦图、甘特图、地图、流向线、子弹图、指标卡、时间轴、词云图，以及把多个图表拼在同一画布上、绘图区上下对齐的 `MultiChart`。
-- **Mermaid**（可选 `mermaid` feature）：零额外依赖、纯 Rust SVG 渲染与语法校验（`mermaid_validate`），覆盖 18 种 Mermaid 图表（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey`、`xychart`、`radar`、`treemap`、`timeline`、`packet`、`kanban`、`gitGraph`、`block`）。自动继承当前主题并可嵌入 `MultiChart`，支持圆角正交路由与子图独立 `direction`、frontmatter / `%%{init}%%` 配置透传、`accTitle` / `accDescr`、v11 节点形状与多行 Markdown 标签（[使用指南](./docs/guide-zh.md#mermaid-图表)、[架构设计](./docs/mermaid-design.md)）。
+- **Mermaid**（可选 `mermaid` feature）：零额外依赖、纯 Rust SVG 渲染与语法校验（`mermaid_validate`），覆盖 19 种 Mermaid 图表（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey`、`xychart`、`radar`、`treemap`、`timeline`、`packet`、`kanban`、`gitGraph`、`block`、`architecture`）。自动继承当前主题并可嵌入 `MultiChart`，支持圆角正交路由与子图独立 `direction`、frontmatter / `%%{init}%%` 配置透传、`accTitle` / `accDescr`、v11 节点形状与多行 Markdown 标签（[使用指南](./docs/guide-zh.md#mermaid-图表)、[架构设计](./docs/mermaid-design.md)）。
 - **系列**：堆叠与百分比堆叠、柱线混合、双 y 轴、平滑线与阶梯线、面积、区间带与误差线、标记线 / 标记点 / 标记区域、回归曲线、边际直方图、密度等高线、空值。
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。
 - **外观**：主题、渐变填充、图例可放在任意一侧、数据标签自动避让、SVG 动画、悬停提示，以及可放在任意位置的版权声明与水印。

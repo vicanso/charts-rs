@@ -336,3 +336,7 @@ every option is described in the [JSON reference](./json.md).
 <p align="center">
   <img src="../asset/image/mermaid-block.png" width="98%" alt="Mermaid block diagram">
 </p>
+
+<p align="center">
+  <img src="../asset/image/mermaid-architecture.png" width="98%" alt="Mermaid architecture diagram">
+</p>

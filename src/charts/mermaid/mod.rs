@@ -13,6 +13,7 @@
 //! Pure-Rust Mermaid diagram parser and SVG renderer.
 
 mod adapters;
+mod architecture;
 mod block;
 mod class;
 mod draw;
@@ -51,12 +52,14 @@ use preprocess::{DiagramKind, preprocess};
 /// `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`,
 /// `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`,
 /// `radar-beta` / `radar`, `treemap-beta` / `treemap`, `timeline`,
-/// `packet-beta` / `packet`, `kanban`, `gitGraph`, and `block-beta` / `block`,
-/// inheriting styling from the active `charts-rs` [`Theme`](crate::Theme).
+/// `packet-beta` / `packet`, `kanban`, `gitGraph`, `block-beta` / `block`,
+/// and `architecture-beta` / `architecture`, inheriting styling from the active
+/// `charts-rs` [`Theme`](crate::Theme).
 ///
 /// By default (`width == 0.0` and `height == 0.0`), graph/diagram engines
 /// (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`,
-/// `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`)
+/// `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`,
+/// `architecture-beta`)
 /// size their SVG canvas automatically to fit the
 /// laid-out diagram; setting `width` and/or `height` scales the diagram
 /// proportionally via `viewBox`.
@@ -320,6 +323,13 @@ impl MermaidChart {
                 &prep.init_config,
                 &prep.lines,
             ),
+            DiagramKind::Architecture => architecture::render(
+                chart_ref,
+                &effective_theme,
+                prep.title.as_deref(),
+                &prep.init_config,
+                &prep.lines,
+            ),
             DiagramKind::XyChart { horizontal } => adapters::xychart::render(
                 chart_ref,
                 &effective_theme,
@@ -571,7 +581,7 @@ fn inject_svg_accessibility(
 /// Validates a Mermaid diagram source string without returning the SVG output.
 ///
 /// Runs preprocessing, syntax parsing, and semantic checks (such as cycle
-/// detection in Sankey diagrams or all-zero Pie charts) for all 18 supported
+/// detection in Sankey diagrams or all-zero Pie charts) for all 19 supported
 /// diagram types, returning a line-numbered [`Error::Mermaid`] on failure.
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_validate(source: &str) -> Result<()> {
@@ -600,7 +610,7 @@ pub fn mermaid_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MermaidCapabilities {
-    /// Canonical diagram header keywords for the 18 implemented Mermaid
+    /// Canonical diagram header keywords for the 19 implemented Mermaid
     /// diagram types.
     pub supported_diagrams: &'static [&'static str],
     /// Supported alias -> canonical diagram header keyword pairs.
@@ -643,6 +653,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "kanban",
             "gitGraph",
             "block-beta",
+            "architecture-beta",
         ],
         diagram_aliases: &[
             ("graph", "flowchart"),
@@ -654,6 +665,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             ("treemap", "treemap-beta"),
             ("packet", "packet-beta"),
             ("block", "block-beta"),
+            ("architecture", "architecture-beta"),
         ],
         unsupported_diagrams: &[
             "journey",
@@ -662,7 +674,6 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "C4Component",
             "C4Dynamic",
             "C4Deployment",
-            "architecture-beta",
             "requirementDiagram",
             "zenuml",
         ],

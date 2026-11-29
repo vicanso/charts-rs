@@ -61,6 +61,7 @@ pub(crate) enum DiagramKind {
     Kanban,
     GitGraph,
     Block,
+    Architecture,
     XyChart {
         horizontal: bool,
     },
@@ -797,6 +798,15 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             }
             DiagramKind::Block
         }
+        "architecture-beta" | "architecture" => {
+            if let Some(tok) = parts.next() {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{tok}` in architecture-beta header"),
+                });
+            }
+            DiagramKind::Architecture
+        }
         "xychart-beta" | "xychart" => {
             let horizontal = match parts.next() {
                 Some(tok) if tok.eq_ignore_ascii_case("horizontal") => true,
@@ -952,6 +962,7 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "kanban",
         "gitGraph",
         "block-beta",
+        "architecture-beta",
         "xychart-beta",
     ];
     let lower = keyword.to_ascii_lowercase();

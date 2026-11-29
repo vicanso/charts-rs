@@ -1,0 +1,3 @@
+{
+  "source": "architecture-beta\n  service internet(internet)[Users]\n  service gw(gateway)[API Gateway]\n  group vpc(cloud)[Production VPC]\n  group compute(server)[Compute Tier] in vpc\n  service api(api)[API Service] in compute\n  service worker(queue)[Event Worker] in compute\n  junction hub in vpc\n  service cache(cache)[Redis Cache] in vpc\n  service db(database)[Primary DB] in vpc\n  service storage(disk)[Object Storage] in vpc\n  internet:R --> L:gw\n  gw:R --> L:api\n  api:B --> T:worker\n  api:R -- L:hub\n  hub:R --> L:cache\n  hub:B --> T:db\n  worker:R --> L:db\n  db:R <--> L:storage"
+}
