@@ -92,6 +92,7 @@ mod tree_chart;
 mod treemap_chart;
 mod util;
 mod waterfall_chart;
+mod word_cloud_chart;
 mod x_axis;
 
 pub use bar_chart::BarChart;
@@ -179,6 +180,7 @@ pub use treemap_chart::TreemapChart;
 pub use util::{AxisValues, convert_to_points, get_quadrant};
 pub use util::{Box, Margin, NIL_VALUE, Point, format_string};
 pub use waterfall_chart::{WaterfallChart, WaterfallData};
+pub use word_cloud_chart::{WordCloudChart, WordCloudItem};
 
 /// Behavior shared by every chart type, so mixed charts can be held and
 /// rendered uniformly (e.g. `Vec<Box<dyn Chart>>`).
@@ -237,6 +239,7 @@ impl_chart!(
     TreeChart,
     TreemapChart,
     WaterfallChart,
+    WordCloudChart,
 );
 
 #[cfg(feature = "mermaid")]

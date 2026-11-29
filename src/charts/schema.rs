@@ -29,7 +29,7 @@ use super::{
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, MultiChart, ParallelChart, PieChart, PolarBarChart,
     RadarChart, SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
-    TimelineChart, TreeChart, TreemapChart, WaterfallChart,
+    TimelineChart, TreeChart, TreemapChart, WaterfallChart, WordCloudChart,
 };
 
 /// Largest accepted split / tick count. Each tick costs a grid line and a
@@ -808,6 +808,22 @@ pub(crate) static WATERFALL_FIELDS: &[Field] = &[
     f("data", Kind::Items(&WATERFALL_DATUM)),
 ];
 
+static WORD_CLOUD_ITEM_FIELDS: &[Field] = &[
+    f("name", Kind::String),
+    f("value", Kind::Number),
+    f("color", Kind::Color),
+    f("category", Kind::String),
+];
+pub(crate) static WORD_CLOUD_FIELDS: &[Field] = &[
+    f("words", Kind::ArrayOf(WORD_CLOUD_ITEM_FIELDS)),
+    f("min_font_size", Kind::Number),
+    f("max_font_size", Kind::Number),
+    f("word_gap", Kind::Number),
+    f("rotation_angles", Kind::NumberArray),
+    f("seed", Kind::Uint),
+    f("font_weight", Kind::String),
+];
+
 pub(crate) static MULTI_FIELDS: &[Field] = &[
     f("theme", Kind::Theme),
     f("margin", Kind::Margin),
@@ -1409,6 +1425,7 @@ const CHART_TYPES: &[&str] = &[
     "tree",
     "treemap",
     "waterfall",
+    "word_cloud",
 ];
 
 /// All chart types that can be nested inside a `multi` chart's `child_charts`.
@@ -1445,12 +1462,13 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "tree",
     "treemap",
     "waterfall",
+    "word_cloud",
 ];
 
 /// Returns all supported chart type names in alphabetical order.
 ///
-/// Includes the 30 core chart types plus `"multi"` composition (31 default
-/// names), and `"mermaid"` (32 total) when the `mermaid` feature is enabled.
+/// Includes the 31 core chart types plus `"multi"` composition (32 default
+/// names), and `"mermaid"` (33 total) when the `mermaid` feature is enabled.
 /// Every returned name is accepted by [`chart_json_schema`] and
 /// [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
@@ -1664,6 +1682,12 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "Waterfall chart options",
             description: "Cumulative bridge / waterfall chart showing positive, negative, and total steps via `data`.",
             tables: vec![BASE_FIELDS, WATERFALL_FIELDS],
+            required: &[],
+        },
+        "word_cloud" => ChartSchemaMeta {
+            title: "Word cloud chart options",
+            description: "Deterministic spiral word cloud sizing words from `words` by weight.",
+            tables: vec![BASE_FIELDS, WORD_CLOUD_FIELDS],
             required: &[],
         },
         _ => return Err(unknown_chart_type(chart_type)),
@@ -1928,6 +1952,11 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "periods.events",
                 "periods.section",
             ],
+        ),
+        "word_cloud" => (
+            true,
+            &[],
+            &["words", "min_font_size", "max_font_size", "rotation_angles"],
         ),
         "histogram" => (
             true,
@@ -2546,6 +2575,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "tree" => TreeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
         "waterfall" => WaterfallChart::from_json(json)?.svg(),
+        "word_cloud" => WordCloudChart::from_json(json)?.svg(),
         _ => Err(unknown_chart_type(chart_type)),
     }
 }
@@ -3013,6 +3043,7 @@ mod tests {
             chart!("tree", TreeChart, BASE_FIELDS, TREE_FIELDS),
             chart!("treemap", TreemapChart, BASE_FIELDS, TREEMAP_FIELDS),
             chart!("waterfall", WaterfallChart, BASE_FIELDS, WATERFALL_FIELDS),
+            chart!("word_cloud", WordCloudChart, BASE_FIELDS, WORD_CLOUD_FIELDS),
             #[cfg(feature = "mermaid")]
             chart!("mermaid", MermaidChart, MERMAID_FIELDS),
         ]
@@ -3111,6 +3142,7 @@ mod tests {
             "indicators" => vec![json!({"name": "i", "max": 10})],
             "series_data" => vec![json!({"name": "n", "value": 1})],
             "points" => vec![json!({"coord": [0, 0]})],
+            "words" => vec![json!({"name": "rust", "value": 10})],
             "lines" => vec![
                 json!({"from": [0, 0], "to": [1, 1], "value": 1}),
                 json!({"coords": [[0, 0], [1, 1]], "value": 1}),
@@ -3421,6 +3453,11 @@ mod tests {
                 &[BASE_FIELDS, MAP_FIELDS],
                 r#"{"points": [{"coord": [1]}]}"#,
                 "points[0].coord",
+            ),
+            (
+                &[BASE_FIELDS, WORD_CLOUD_FIELDS],
+                r#"{"words": [{"name": "a", "value": "bad"}]}"#,
+                "words[0].value",
             ),
             (
                 &[BASE_FIELDS, HEATMAP_FIELDS],

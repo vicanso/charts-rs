@@ -33,10 +33,10 @@ cargo fmt --all --check
 
 ## Architecture
 
-**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 30 chart types plus `MultiChart` composition (31 default type names; 32 with the optional `mermaid` feature rendering 17 Mermaid diagram types) and 10 built-in themes, with an API inspired by Apache ECharts.
+**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 31 chart types plus `MultiChart` composition (32 default type names; 33 with the optional `mermaid` feature rendering 17 Mermaid diagram types) and 10 built-in themes, with an API inspired by Apache ECharts.
 
 ### Chart Types
-`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, plus `MermaidChart` (when `mermaid` feature is enabled)
+`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `WordCloudChart`, plus `MermaidChart` (when `mermaid` feature is enabled)
 
 ### Two Creation Paths
 

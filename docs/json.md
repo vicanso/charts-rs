@@ -14,7 +14,7 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 
 - [Value types](#value-types)
 - [Common options](#common-options)
-- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Mermaid](#mermaid), [Multi chart](#multi-chart)
+- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Word cloud](#word-cloud), [Mermaid](#mermaid), [Multi chart](#multi-chart)
 - [Keys for tools](#keys-for-tools)
 
 ## Value types
@@ -1540,6 +1540,48 @@ The names are written in the font of the x axis, and the scale below each row in
       }
     ]
   }
+}
+```
+
+## Word cloud
+
+`WordCloudChart::from_json` — A deterministic spiral word cloud packing weighted words without overlap. It takes no `series_list` or `x_axis_data`; sizes scale from `words[].value` between `min_font_size` and `max_font_size`.
+
+<!-- keys: word_cloud -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `words` | object[] |  | Words and weights to render in the cloud. See [`words[]`](#words). |
+| `min_font_size` | number | `14` | Font size in pixels for the smallest positive weight. |
+| `max_font_size` | number | `52` | Font size in pixels for the largest weight. |
+| `word_gap` | number | `4` | Minimum spacing in pixels preserved around each placed word's bounding box. |
+| `rotation_angles` | number[] | `[0]` | Candidate rotation angles in degrees sampled deterministically per word (e.g. `[0, -90]`). |
+| `seed` | integer | `42` | Deterministic seed controlling spiral starting angles and candidate orientation picks. |
+| `font_weight` | string |  | CSS `font-weight` applied to every word (e.g. `"bold"`); when omitted, the largest words render bold automatically. |
+
+### `words[]`
+
+<!-- keys: word_cloud.words -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string |  | Word or short phrase to draw. |
+| `value` | number |  | Relative frequency or importance weight (positive values are placed). |
+| `color` | color |  | Explicit fill color overriding palette and category colors. |
+| `category` | string | `""` | Group name colored from the theme palette and shown in the top legend. |
+
+<!-- example: word_cloud -->
+
+```json
+{
+  "rotation_angles": [0, 0, -90],
+  "words": [
+    {"name": "Rust", "value": 95},
+    {"name": "SVG", "value": 76},
+    {"name": "Mermaid", "value": 64},
+    {"name": "Schema", "value": 52},
+    {"name": "Themes", "value": 41}
+  ]
 }
 ```
 

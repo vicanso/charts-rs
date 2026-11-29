@@ -1,6 +1,6 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting and Mermaid diagram library: render 30 chart types plus `MultiChart` composition (31 default type names, 32 with `mermaid`) and 17 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting and Mermaid diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 33 with `mermaid`) and 17 Mermaid diagram types to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
 `charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
@@ -8,7 +8,7 @@
 
 ```toml
 [dependencies]
-# Core pure-Rust SVG rendering (30 chart types + MultiChart, minimal deps)
+# Core pure-Rust SVG rendering (31 chart types + MultiChart, minimal deps)
 charts-rs = "2"
 
 # Add pure-Rust Mermaid rendering (17 diagram types, zero extra dependencies)
@@ -18,7 +18,7 @@ charts-rs = { version = "2", features = ["mermaid"] }
 charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
-- `default` (none): 30 core chart types + `multi` composition (31 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
+- `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (17 canonical diagram types + 8 aliases, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
@@ -53,7 +53,7 @@ use charts_rs::{
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
 // render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`charts-rs`/`chart` fenced blocks.
 
-let types: &'static [&'static str] = list_chart_types(); // 31 default, 32 with `mermaid`
+let types: &'static [&'static str] = list_chart_types(); // 32 default, 33 with `mermaid`
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, example
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
 let fonts: Vec<String> = get_font_families()?;           // loaded font families
@@ -117,12 +117,13 @@ let safe_svg = chart.svg()?;
 | Roadmap / milestones / incident timeline | `timeline` | `periods` |
 | Geographic choropleth / scatter / bubble / flows | `map`, `lines` | `geo_json` (object or map name), `data`, `points` / `lines` |
 | Tabular data + inline sparklines | `table` | `data` (2D cell array) |
+| Keyword frequency / tag cloud | `word_cloud` | `words` (`{name, value}`) |
 | Stacked / aligned composite dashboard | `multi` | `child_charts` |
 | Flowcharts, sequence, ER, class, state, mindmap, etc. | `mermaid` | `source` |
 
 ## Minimal JSON Examples
 
-All 32 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
+All 33 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
 
 - `bar`: `{"title_text":"Visits","radius":3,"x_axis_data":["Mon","Tue","Wed"],"series_list":[{"name":"Email","data":[120,132,101],"label_show":true},{"name":"Search","data":[220,182,191],"category":"line"}]}`
 - `box_plot`: `{"x_axis_data":["Mon","Tue"],"box_series":[{"name":"Latency","data":[[655,850,940,980,1175],[672,800,845,885,1012]]}]}`
@@ -156,6 +157,7 @@ All 32 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 - `tree`: `{"orient":"TB","series_data":[{"name":"root","children":[{"name":"a","children":[{"name":"a1"},{"name":"a2"}]},{"name":"b"}]}]}`
 - `treemap`: `{"series_data":[{"name":"Docs","children":[{"name":"Guides","value":6},{"name":"API","value":4}]},{"name":"Media","value":5}]}`
 - `waterfall`: `{"x_axis_data":["Revenue","Cost","Tax","Profit"],"data":[[900,false],[-345,false],[-108,false],[0,true]]}`
+- `word_cloud`: `{"rotation_angles":[0,0,-90],"words":[{"name":"Rust","value":95},{"name":"SVG","value":76},{"name":"Mermaid","value":64},{"name":"Schema","value":52},{"name":"Themes","value":41}]}`
 
 ## Error Format & Self-Correction Loop
 
@@ -192,11 +194,11 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ## Chart Types & Themes
 
-### 32 Type Names (`list_chart_types()`)
+### 33 Type Names (`list_chart_types()`)
 
 - Cartesian & statistical: `bar`, `horizontal_bar`, `line`, `scatter`, `candlestick`, `histogram`, `box_plot`, `waterfall`, `theme_river`, `parallel`.
 - Part-to-whole & radial: `pie`, `polar_bar`, `radar`, `funnel`, `gauge`, `bullet`, `sunburst`, `treemap`.
-- Relational, hierarchy & matrix: `sankey`, `chord`, `graph`, `tree`, `heatmap`, `calendar`, `gantt`, `table`, `stat`, `timeline`.
+- Relational, hierarchy & matrix: `sankey`, `chord`, `graph`, `tree`, `heatmap`, `calendar`, `gantt`, `table`, `stat`, `timeline`, `word_cloud`.
 - Geospatial & flow: `map` (GeoJSON choropleth), `lines` (origin-destination flows, optional GeoJSON underlay).
 - Composition & diagrams: `multi` (`MultiChart`, stacks or positions multiple `child_charts` with optional `align_plots`), `mermaid` (requires `mermaid` feature).
 

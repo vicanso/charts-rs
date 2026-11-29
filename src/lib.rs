@@ -14,11 +14,12 @@
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-//! Charts supports thirty chart types plus `MultiChart` composition (31
+//! Charts supports thirty-one chart types plus `MultiChart` composition (32
 //! default type names): bar, horizontal bar, line, lines, pie, radar, scatter,
 //! candlestick, table, heatmap, funnel, waterfall, multi chart, calendar,
 //! gauge, bullet, stat, timeline, treemap, box plot, sunburst, sankey, tree,
-//! graph, parallel, theme river, histogram, polar bar, chord, gantt and map.
+//! graph, parallel, theme river, histogram, polar bar, chord, gantt, map and
+//! word cloud.
 //!
 //! With the optional `mermaid` feature enabled (zero extra dependencies), it
 //! also renders 17 Mermaid diagram types (`flowchart` / `graph`,

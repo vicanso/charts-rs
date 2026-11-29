@@ -32,6 +32,7 @@ fn render(chart: &str, json: &str) -> Result<String> {
         "heatmap" => HeatmapChart::from_json(json)?.svg(),
         "funnel" => FunnelChart::from_json(json)?.svg(),
         "waterfall" => WaterfallChart::from_json(json)?.svg(),
+        "word_cloud" => WordCloudChart::from_json(json)?.svg(),
         "calendar" => CalendarChart::from_json(json)?.svg(),
         "gauge" => GaugeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
@@ -62,11 +63,11 @@ fn reference_examples_render() {
         ("docs/json-zh.md", include_str!("../docs/json-zh.md")),
     ] {
         let examples = examples(page);
-        // One for each of the 32 JSON chart types (30 core charts + multi + mermaid).
+        // One for each of the 33 JSON chart types (31 core charts + multi + mermaid).
         let mut charts: Vec<&str> = examples.iter().map(|(chart, _)| *chart).collect();
         charts.sort_unstable();
         charts.dedup();
-        assert_eq!(32, charts.len(), "{name}: {charts:?}");
+        assert_eq!(33, charts.len(), "{name}: {charts:?}");
         for (chart, json) in examples {
             #[cfg(not(feature = "mermaid"))]
             if chart == "mermaid" {
@@ -82,10 +83,14 @@ fn reference_examples_render() {
                 "{name}: {chart}"
             );
             // The example shows data, not an empty frame.
-            let shapes = ["<rect", "<path", "<circle", "<polygon", "<polyline"]
-                .iter()
-                .map(|tag| svg.matches(tag).count())
-                .sum::<usize>();
+            let shapes = if chart == "word_cloud" {
+                svg.matches("<text").count()
+            } else {
+                ["<rect", "<path", "<circle", "<polygon", "<polyline"]
+                    .iter()
+                    .map(|tag| svg.matches(tag).count())
+                    .sum::<usize>()
+            };
             assert!(shapes > 3, "{name}: {chart} draws {shapes} shapes");
         }
     }

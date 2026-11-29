@@ -14,7 +14,7 @@
 
 - [值类型](#值类型)
 - [通用参数](#通用参数)
-- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
+- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Word cloud](#word-cloud)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
 - [供工具使用的键](#供工具使用的键)
 
 ## 值类型
@@ -1540,6 +1540,48 @@
       }
     ]
   }
+}
+```
+
+## Word cloud
+
+`WordCloudChart::from_json` — 确定性阿基米德螺旋词云图，按权重缩放字体并做防重叠排版。不使用 `series_list` 或 `x_axis_data`，直接读取 `words` 中的词条与权重。
+
+<!-- keys: word_cloud -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `words` | 对象数组 |  | 要排版绘制的词条列表，字段见 [`words[]`](#words)。 |
+| `min_font_size` | 数字 | `14` | 最小正权重词条的字号（像素）。 |
+| `max_font_size` | 数字 | `52` | 最大权重词条的字号（像素）。 |
+| `word_gap` | 数字 | `4` | 相邻词条包围盒之间保留的最小间距（像素）。 |
+| `rotation_angles` | 数字数组 | `[0]` | 供每个词条确定性抽取的旋转角度列表（单位为度，如 `[0, -90]`）。 |
+| `seed` | 整数 | `42` | 确定性伪随机种子，控制螺旋初始相位与旋转角度选择。 |
+| `font_weight` | 字符串 |  | 统一的 CSS `font-weight`（如 `"bold"`）；省略时高权重词自动加粗。 |
+
+### `words[]`
+
+<!-- keys: word_cloud.words -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `name` | 字符串 |  | 要显示的词语或短语。 |
+| `value` | 数字 |  | 词频或重要度权重（仅正有限值会被排版绘制）。 |
+| `color` | 颜色 |  | 单条词缀的自定义填充色，优先于分组与色板。 |
+| `category` | 字符串 | `""` | 分组名称，按主题色板配色并显示在顶部图例中。 |
+
+<!-- example: word_cloud -->
+
+```json
+{
+  "rotation_angles": [0, 0, -90],
+  "words": [
+    {"name": "Rust", "value": 95},
+    {"name": "SVG", "value": 76},
+    {"name": "Mermaid", "value": 64},
+    {"name": "Schema", "value": 52},
+    {"name": "Themes", "value": 41}
+  ]
 }
 ```
 

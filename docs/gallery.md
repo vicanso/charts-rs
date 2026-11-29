@@ -246,6 +246,12 @@ every option is described in the [JSON reference](./json.md).
   <img src="../asset/image/lines.png" width="49%" alt="Lines">
 </p>
 
+## Word cloud
+
+<p align="center">
+  <img src="../asset/image/word-cloud.png" width="49%" alt="Word cloud">
+</p>
+
 ## Mermaid
 
 <p align="center">

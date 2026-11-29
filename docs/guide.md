@@ -22,6 +22,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
   [timeline](#timeline-chart), [violin](#violin-plot),
   [slope chart](#slope-chart-and-endpoint-labels),
+  [word cloud](#word-cloud),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [Mermaid diagrams](#mermaid-diagrams)
@@ -862,6 +863,31 @@ chart.y_axis_hidden = true;
 chart.legend.show = Some(false);
 let svg = chart.svg().unwrap();
 assert!(svg.contains("PostgreSQL 49%"));
+```
+
+### Word cloud
+
+`WordCloudChart` places weighted terms along a deterministic Archimedean spiral
+without overlaps (`seed` pins layout repeatability, `rotation_angles` mixes
+horizontal and rotated labels, and mixed CJK + Latin strings share the same
+collision solver):
+
+<p align="center">
+  <img src="../asset/image/word-cloud.png" width="75%" alt="Rust and AI systems word cloud">
+</p>
+
+```rust
+use charts_rs::{WordCloudChart, WordCloudItem};
+
+let mut chart = WordCloudChart::new(vec![
+    WordCloudItem::new("Rust", 100.0),
+    WordCloudItem::new("SVG", 78.0),
+    WordCloudItem::new("Mermaid", 64.0),
+    WordCloudItem::new("Schema", 48.0),
+]);
+chart.rotation_angles = vec![0.0, -90.0];
+let svg = chart.svg().unwrap();
+assert!(svg.contains("Rust"));
 ```
 
 ### Sparklines in a table

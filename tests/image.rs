@@ -1391,6 +1391,15 @@ fn generate_image() {
                 .svg()
                 .unwrap(),
         ),
+        (
+            "word-cloud",
+            charts_rs::WordCloudChart::from_json(include_str!(
+                "../asset/word_cloud_chart/basic.json"
+            ))
+            .unwrap()
+            .svg()
+            .unwrap(),
+        ),
         ("sankey-vertical", {
             let mut chart = charts_rs::SankeyChart::from_json(include_str!(
                 "../asset/sankey_chart/integration.json"

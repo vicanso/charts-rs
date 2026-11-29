@@ -8,7 +8,7 @@ use charts_rs::{
     HistogramChart, HorizontalBarChart, LineChart, LinesChart, MapChart, MultiChart, ParallelChart,
     PieChart, PolarBarChart, RadarChart, SankeyChart, ScatterChart, Series, StatChart,
     SunburstChart, TableChart, TextConfig, ThemeRiverChart, TimelineChart, TreeChart, TreemapChart,
-    WaterfallChart, add_theme, get_theme, measure_text_width_family,
+    WaterfallChart, WordCloudChart, add_theme, get_theme, measure_text_width_family,
 };
 
 /// The `<text>` tag the given text is written in, without its content.
@@ -323,6 +323,12 @@ macro_rules! every_chart {
             "",
             r#""data": [["a", 3]], "geo_json": {"type": "Feature", "properties": {"name": "a"}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1]]]}}"#
         );
+        $chart!(
+            "word cloud",
+            WordCloudChart,
+            "",
+            r#""words": [{"name": "rust", "value": 10}, {"name": "svg", "value": 5}]"#
+        );
         $chart!("table", TableChart, r#""data": [["Name"], ["A"]]"#);
     };
 }
@@ -349,10 +355,10 @@ fn every_chart_writes_its_texts() {
         };
     }
     every_chart!(chart);
-    // All 30 of them, most of them empty as well.
+    // All 31 of them, most of them empty as well.
     let mut names: Vec<&str> = svgs.iter().map(|(name, _)| *name).collect();
     names.dedup();
-    assert_eq!(30, names.len(), "{names:?}");
+    assert_eq!(31, names.len(), "{names:?}");
     assert!(svgs.len() > 40, "{}", svgs.len());
 
     for (name, svg) in svgs.iter() {
@@ -788,7 +794,7 @@ fn every_chart_makes_room_for_its_texts() {
     }
     every_chart!(chart);
     names.dedup();
-    assert_eq!(29, names.len(), "{names:?}");
+    assert_eq!(30, names.len(), "{names:?}");
     assert!(drawn > 160, "{drawn}");
     moved.dedup();
     assert_eq!(names, moved);
