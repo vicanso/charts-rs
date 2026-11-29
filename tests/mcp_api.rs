@@ -218,12 +218,12 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    assert_eq!(caps.supported_diagrams.len(), 13);
+    assert_eq!(caps.supported_diagrams.len(), 14);
     assert_eq!(caps.diagram_aliases.len(), 7);
     assert!(
         json["supported_diagrams"]
             .as_array()
-            .is_some_and(|a| a.len() == 13)
+            .is_some_and(|a| a.len() == 14)
     );
     assert!(
         json["diagram_aliases"]
@@ -284,6 +284,7 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
                 format!("{kw}\n  axis a, b, c\n  curve s{{1, 2, 3}}")
             }
             "treemap-beta" | "treemap" => format!("{kw}\n\"Root\"\n  \"A\": 10"),
+            "timeline" => "timeline\n  2024 : Launch".to_string(),
             other => panic!("missing sample for supported Mermaid keyword `{other}`"),
         };
         mermaid_validate(&src)

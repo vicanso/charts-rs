@@ -1483,6 +1483,10 @@ fn generate_mermaid_image() {
             "mermaid-pie-many-slices",
             include_str!("../asset/mermaid_chart/pie_many_slices.json"),
         ),
+        (
+            "mermaid-timeline",
+            include_str!("../asset/mermaid_chart/timeline.json"),
+        ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();
         let buf = svg_to_png(&svg).unwrap();

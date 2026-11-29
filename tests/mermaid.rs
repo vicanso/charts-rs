@@ -3,7 +3,7 @@ mod common;
 
 use charts_rs::{
     BarChart, Chart, ChildChart, MermaidChart, MultiChart, THEME_DARK, THEME_GRAFANA, THEME_SHADCN,
-    mermaid_to_svg, mermaid_to_svg_with_theme,
+    mermaid_to_svg, mermaid_to_svg_with_theme, mermaid_validate,
 };
 
 fn assert_valid_svg(svg: &str) {
@@ -485,6 +485,45 @@ treemap-beta
     assert!(out.contains("Cold"));
 }
 
+#[test]
+fn timeline_diagram_full_features() {
+    use charts_rs::Error;
+
+    let src = r#"
+timeline
+  title History of Social Media Platform
+  section Early Days
+    2002 : LinkedIn
+    2004 : Facebook
+         : Google
+    2005 : YouTube
+  section Modern Era
+    2006 : Twitter
+    2010 : Instagram<br>Launch
+"#;
+    let out = mermaid_to_svg(src).unwrap();
+    assert_valid_svg(&out);
+    assert!(out.contains("History of Social Media Platform"));
+    assert!(out.contains("Early Days") && out.contains("Modern Era"));
+    assert!(out.contains("2002") && out.contains("2004") && out.contains("2010"));
+    assert!(out.contains("LinkedIn") && out.contains("Facebook") && out.contains("Google"));
+    assert!(out.contains("Instagram") && out.contains("Launch"));
+
+    let td = mermaid_to_svg("timeline TD\n  2024 : Kickoff\n  2025 : GA").unwrap();
+    assert_valid_svg(&td);
+    assert!(td.contains("Kickoff") && td.contains("GA"));
+
+    assert!(mermaid_validate("timeline XY\n  2024 : Kickoff").is_err());
+
+    let orphan_err = mermaid_validate("timeline\n  : orphan").unwrap_err();
+    assert!(
+        matches!(orphan_err, Error::Mermaid { line: Some(2), .. }),
+        "{orphan_err:?}"
+    );
+
+    assert!(mermaid_validate("timeline\n  title Only").is_err());
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -655,6 +694,10 @@ fn mermaid_snapshots() {
         "mermaid_chart/pie_many_slices_json.svg",
         pie_many_slices.svg().unwrap()
     );
+
+    let timeline =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/timeline.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/timeline_json.svg", timeline.svg().unwrap());
 }
 
 #[test]

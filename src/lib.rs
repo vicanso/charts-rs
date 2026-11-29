@@ -21,11 +21,11 @@
 //! graph, parallel, theme river, histogram, polar bar, chord, gantt and map.
 //!
 //! With the optional `mermaid` feature enabled (zero extra dependencies), it
-//! also renders 13 Mermaid diagram types (`flowchart` / `graph`,
+//! also renders 14 Mermaid diagram types (`flowchart` / `graph`,
 //! `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` /
 //! `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`,
-//! `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, and
-//! `treemap-beta` / `treemap`) to pure SVG via `MermaidChart`, `mermaid_to_svg`,
+//! `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, `treemap-beta` /
+//! `treemap`, and `timeline`) to pure SVG via `MermaidChart`, `mermaid_to_svg`,
 //! `mermaid_to_svg_with_theme`, and `mermaid_validate`. It supports YAML
 //! frontmatter / `%%{init}%%` configuration passthrough, `accTitle` /
 //! `accDescr` SVG accessibility metadata, safe `click` hyperlinks (controllable
@@ -436,7 +436,7 @@
 //!
 //! With the optional `mermaid` feature enabled (`charts-rs = { version = "2", features = ["mermaid"] }`),
 //! `mermaid_to_svg`, `mermaid_to_svg_with_theme`, `mermaid_validate`, and `MermaidChart` render
-//! and validate 13 Mermaid diagram types directly to pure SVG — including YAML frontmatter /
+//! and validate 14 Mermaid diagram types directly to pure SVG — including YAML frontmatter /
 //! `%%{init}%%` config passthrough (`fontFamily`, `flowchart.{curve,nodeSpacing,rankSpacing}`,
 //! `sequence.{mirrorActors,showSequenceNumbers}`, `xyChart.showLegend`), `accTitle` / `accDescr`
 //! accessibility tags, protocol-allowlisted `click` links (toggleable with
@@ -466,7 +466,7 @@
 //! two-tier Draft 2020-12 JSON Schemas (`Essential` and `Full`) populated
 //! from `docs/json.md`, structured multi-issue validation, and resource-bounded
 //! SVG rendering. With the `mermaid` feature enabled, [`mermaid_capabilities`]
-//! also returns a `Serialize`-able [`MermaidCapabilities`] summary of the 13
+//! also returns a `Serialize`-able [`MermaidCapabilities`] summary of the 14
 //! canonical diagrams, aliases, unsupported diagrams, v11 shapes, init config
 //! keys, features, and limitations:
 //! ```rust

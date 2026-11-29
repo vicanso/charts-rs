@@ -56,6 +56,7 @@ pub(crate) enum DiagramKind {
     },
     Gantt,
     Sankey,
+    Timeline,
     XyChart {
         horizontal: bool,
     },
@@ -726,6 +727,24 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
         }
         "gantt" => DiagramKind::Gantt,
         "sankey-beta" | "sankey" => DiagramKind::Sankey,
+        "timeline" => {
+            if let Some(tok) = parts.next()
+                && !tok.eq_ignore_ascii_case("lr")
+                && !tok.eq_ignore_ascii_case("td")
+            {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{tok}` in timeline header"),
+                });
+            }
+            if let Some(extra) = parts.next() {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{extra}` in timeline header"),
+                });
+            }
+            DiagramKind::Timeline
+        }
         "xychart-beta" | "xychart" => {
             let horizontal = match parts.next() {
                 Some(tok) if tok.eq_ignore_ascii_case("horizontal") => true,
@@ -876,6 +895,7 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "pie",
         "gantt",
         "sankey-beta",
+        "timeline",
         "xychart-beta",
     ];
     let lower = keyword.to_ascii_lowercase();
@@ -985,6 +1005,10 @@ flowchart LR; A --> B %% inline comment
         assert_eq!(
             DiagramKind::Treemap,
             preprocess("treemap\n  \"A\": 10").unwrap().kind
+        );
+        assert_eq!(
+            DiagramKind::Timeline,
+            preprocess("timeline\n  2024 : A").unwrap().kind
         );
     }
 }

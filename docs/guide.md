@@ -883,8 +883,8 @@ without scaling.
 Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
 (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`,
 `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`,
-`pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, and
-`treemap-beta` / `treemap`) to pure SVG without a browser:
+`pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`,
+`treemap-beta` / `treemap`, and `timeline`) to pure SVG without a browser:
 
 ```toml
 [dependencies]
@@ -937,7 +937,7 @@ let _themed_svg = chart.svg().unwrap();
   proportionally via `viewBox`.
 - **Validation & diagnostics**: `mermaid_validate(source)` runs preprocessing,
   syntax parsing, and semantic checks (such as Sankey cycle detection and
-  all-zero Pie validation) across all 13 diagram types, returning line-numbered
+  all-zero Pie validation) across all 14 diagram types, returning line-numbered
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,

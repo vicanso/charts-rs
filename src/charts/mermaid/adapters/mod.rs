@@ -11,12 +11,14 @@
 // limitations under the License.
 
 //! Adapters that translate data-oriented Mermaid diagrams (`pie`, `gantt`,
-//! `sankey-beta`, `xychart-beta`) into existing `charts-rs` chart types.
+//! `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`)
+//! into existing `charts-rs` chart types.
 
 pub(crate) mod gantt;
 pub(crate) mod pie;
 pub(crate) mod radar;
 pub(crate) mod sankey;
+pub(crate) mod timeline;
 pub(crate) mod treemap;
 pub(crate) mod xychart;
 

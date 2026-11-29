@@ -46,7 +46,7 @@ use preprocess::{DiagramKind, preprocess};
 /// Supports `flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` /
 /// `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`,
 /// `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`,
-/// `radar-beta` / `radar`, and `treemap-beta` / `treemap`, inheriting styling
+/// `radar-beta` / `radar`, `treemap-beta` / `treemap`, and `timeline`, inheriting styling
 /// from the active `charts-rs` [`Theme`](crate::Theme).
 ///
 /// By default (`width == 0.0` and `height == 0.0`), graph/diagram engines
@@ -278,6 +278,12 @@ impl MermaidChart {
                 &prep.lines,
             ),
             DiagramKind::Sankey => adapters::sankey::render(
+                chart_ref,
+                &effective_theme,
+                prep.title.as_deref(),
+                &prep.lines,
+            ),
+            DiagramKind::Timeline => adapters::timeline::render(
                 chart_ref,
                 &effective_theme,
                 prep.title.as_deref(),
@@ -534,7 +540,7 @@ fn inject_svg_accessibility(
 /// Validates a Mermaid diagram source string without returning the SVG output.
 ///
 /// Runs preprocessing, syntax parsing, and semantic checks (such as cycle
-/// detection in Sankey diagrams or all-zero Pie charts) for all 13 supported
+/// detection in Sankey diagrams or all-zero Pie charts) for all 14 supported
 /// diagram types, returning a line-numbered [`Error::Mermaid`] on failure.
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_validate(source: &str) -> Result<()> {
@@ -563,7 +569,7 @@ pub fn mermaid_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MermaidCapabilities {
-    /// Canonical diagram header keywords for the 13 implemented Mermaid
+    /// Canonical diagram header keywords for the 14 implemented Mermaid
     /// diagram types.
     pub supported_diagrams: &'static [&'static str],
     /// Supported alias -> canonical diagram header keyword pairs.
@@ -601,6 +607,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "xychart-beta",
             "radar-beta",
             "treemap-beta",
+            "timeline",
         ],
         diagram_aliases: &[
             ("graph", "flowchart"),
@@ -613,7 +620,6 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
         ],
         unsupported_diagrams: &[
             "gitGraph",
-            "timeline",
             "journey",
             "C4Context",
             "C4Container",
@@ -711,6 +717,7 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "Font Awesome icons (fa:fa-*) are stripped",
             "JavaScript click callbacks are ignored; only allowlisted URL links are emitted",
             "hand-drawn / rough look mode is not supported",
+            "timeline: the TD direction is accepted but rendered horizontally",
         ],
     }
 }
