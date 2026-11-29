@@ -524,6 +524,53 @@ timeline
     assert!(mermaid_validate("timeline\n  title Only").is_err());
 }
 
+#[test]
+fn packet_diagram_full_features() {
+    use charts_rs::Error;
+
+    let src = serde_json::from_str::<serde_json::Value>(include_str!(
+        "../asset/mermaid_chart/packet.json"
+    ))
+    .unwrap()["source"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = mermaid_to_svg(&src).unwrap();
+    assert_valid_svg(&out);
+    assert!(out.contains("TCP Packet"));
+    assert!(out.contains("Source Port"));
+    assert!(out.contains("URG") || out.contains("U…"));
+    assert!(out.contains("Window"));
+    assert_eq!(2, out.matches("Data (variable length)").count());
+
+    let plus = mermaid_to_svg("packet-beta\n  +16: \"A\"\n  +16: \"B\"").unwrap();
+    assert_valid_svg(&plus);
+    assert!(
+        plus.split("<text")
+            .skip(1)
+            .any(|t| t[t.find('>').unwrap() + 1..t.find("</text>").unwrap()].trim() == "16")
+    );
+
+    let alias = mermaid_to_svg("packet\n  0-7: \"X\"").unwrap();
+    assert_valid_svg(&alias);
+
+    let gap_err = mermaid_validate("packet-beta\n  0-15: \"A\"\n  20-31: \"B\"").unwrap_err();
+    assert!(
+        matches!(gap_err, Error::Mermaid { line: Some(3), .. }),
+        "{gap_err:?}"
+    );
+
+    for bad in [
+        "packet-beta\n  8-3: \"A\"",
+        "packet-beta\n  +0: \"A\"",
+        "packet-beta\n  title Only",
+        "packet-beta\n  0-70000: \"x\"",
+        "packet-beta\n  hello",
+    ] {
+        assert!(mermaid_validate(bad).is_err(), "expected error for: {bad}");
+    }
+}
+
 #[cfg(feature = "png")]
 #[test]
 fn rasterizes_mermaid_diagrams_to_png() {
@@ -698,6 +745,10 @@ fn mermaid_snapshots() {
     let timeline =
         MermaidChart::from_json(include_str!("../asset/mermaid_chart/timeline.json")).unwrap();
     common::assert_snapshot!("mermaid_chart/timeline_json.svg", timeline.svg().unwrap());
+
+    let packet =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/packet.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/packet_json.svg", packet.svg().unwrap());
 }
 
 #[test]

@@ -218,17 +218,17 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    assert_eq!(caps.supported_diagrams.len(), 14);
-    assert_eq!(caps.diagram_aliases.len(), 7);
+    assert_eq!(caps.supported_diagrams.len(), 15);
+    assert_eq!(caps.diagram_aliases.len(), 8);
     assert!(
         json["supported_diagrams"]
             .as_array()
-            .is_some_and(|a| a.len() == 14)
+            .is_some_and(|a| a.len() == 15)
     );
     assert!(
         json["diagram_aliases"]
             .as_array()
-            .is_some_and(|a| a.len() == 7)
+            .is_some_and(|a| a.len() == 8)
     );
     assert!(
         json["unsupported_diagrams"]
@@ -285,6 +285,9 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
             }
             "treemap-beta" | "treemap" => format!("{kw}\n\"Root\"\n  \"A\": 10"),
             "timeline" => "timeline\n  2024 : Launch".to_string(),
+            "packet-beta" | "packet" => {
+                format!("{kw}\n  0-15: \"Source Port\"\n  16-31: \"Destination Port\"")
+            }
             other => panic!("missing sample for supported Mermaid keyword `{other}`"),
         };
         mermaid_validate(&src)

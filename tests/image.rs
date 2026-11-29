@@ -1487,6 +1487,10 @@ fn generate_mermaid_image() {
             "mermaid-timeline",
             include_str!("../asset/mermaid_chart/timeline.json"),
         ),
+        (
+            "mermaid-packet",
+            include_str!("../asset/mermaid_chart/packet.json"),
+        ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();
         let buf = svg_to_png(&svg).unwrap();

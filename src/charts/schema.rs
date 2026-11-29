@@ -1540,7 +1540,7 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
         #[cfg(feature = "mermaid")]
         "mermaid" => ChartSchemaMeta {
             title: "Mermaid diagram options",
-            description: "Pure-Rust Mermaid diagram renderer supporting 14 diagram types from a Mermaid `source` string.",
+            description: "Pure-Rust Mermaid diagram renderer supporting 15 diagram types from a Mermaid `source` string.",
             tables: vec![MERMAID_FIELDS],
             required: &["source"],
         },
