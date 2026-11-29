@@ -65,6 +65,7 @@ mod heatmap_chart;
 mod histogram_chart;
 mod horizontal_bar_chart;
 mod kde;
+pub(crate) mod layout;
 mod line_chart;
 mod lines_chart;
 mod map_chart;

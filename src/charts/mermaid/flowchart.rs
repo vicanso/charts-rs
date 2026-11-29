@@ -1421,6 +1421,7 @@ pub(crate) fn render(
             from,
             to,
             has_label: e.label.as_ref().is_some_and(|l| !l.is_empty()),
+            label_size: None,
             min_len: e.min_len,
             hidden: e.stroke == EdgeStroke::Invisible,
         });
@@ -1442,6 +1443,7 @@ pub(crate) fn render(
         nodes: layout_nodes,
         edges: layout_edges,
         subgraphs: layout_subgraphs,
+        same_rank_groups: vec![],
     });
 
     // Reserve header room if a title or sub_title is present.

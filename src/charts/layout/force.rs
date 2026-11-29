@@ -1,0 +1,346 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Deterministic Fruchterman–Reingold force-directed and circular layout.
+
+use super::PositionedNode;
+
+const CANVAS_PAD: f32 = 24.0;
+
+/// Computes normalized `(xs, ys)` node positions inside `[0, cw] x [0, ch]`.
+///
+/// Seeds points deterministically around a circle, optionally runs
+/// Fruchterman–Reingold relaxation (capped cleanly on very large graphs), and
+/// scales the resulting bounding box into the padded content area.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_points(
+    n: usize,
+    edges: &[(usize, usize)],
+    cw: f32,
+    ch: f32,
+    max_r: f32,
+    label_reserve_h: f32,
+    circular: bool,
+    iterations: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut xs = vec![0.0_f32; n];
+    let mut ys = vec![0.0_f32; n];
+    if n == 0 {
+        return (xs, ys);
+    }
+
+    let cx = cw / 2.0;
+    let cy = ch / 2.0;
+    let init_r = (cw.min(ch) / 2.0 - max_r).max(1.0);
+    for i in 0..n {
+        let a = std::f32::consts::TAU * i as f32 / n as f32;
+        xs[i] = cx + init_r * a.cos();
+        ys[i] = cy + init_r * a.sin();
+    }
+
+    let capped_iters = if n > 1_200 {
+        iterations.min(20)
+    } else if n > 500 {
+        iterations.min(40)
+    } else {
+        iterations
+    };
+
+    if !circular && n > 1 {
+        let area = cw * ch;
+        let k = (area / n as f32).sqrt().max(1.0);
+        let mut dx = vec![0.0_f32; n];
+        let mut dy = vec![0.0_f32; n];
+        for iter in 0..capped_iters {
+            dx.iter_mut().for_each(|v| *v = 0.0);
+            dy.iter_mut().for_each(|v| *v = 0.0);
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let ddx = xs[i] - xs[j];
+                    let ddy = ys[i] - ys[j];
+                    let dist = ddx.hypot(ddy).max(0.01);
+                    let force = k * k / dist;
+                    let ux = ddx / dist * force;
+                    let uy = ddy / dist * force;
+                    dx[i] += ux;
+                    dy[i] += uy;
+                    dx[j] -= ux;
+                    dy[j] -= uy;
+                }
+            }
+            for &(a, b) in edges {
+                if a >= n || b >= n || a == b {
+                    continue;
+                }
+                let ddx = xs[a] - xs[b];
+                let ddy = ys[a] - ys[b];
+                let dist = ddx.hypot(ddy).max(0.01);
+                let force = dist * dist / k;
+                let ux = ddx / dist * force;
+                let uy = ddy / dist * force;
+                dx[a] -= ux;
+                dy[a] -= uy;
+                dx[b] += ux;
+                dy[b] += uy;
+            }
+            let temp = cw.max(ch) * 0.1 * (1.0 - iter as f32 / capped_iters.max(1) as f32);
+            for i in 0..n {
+                let d = dx[i].hypot(dy[i]);
+                if d > 0.0 {
+                    let step = d.min(temp);
+                    xs[i] += dx[i] / d * step;
+                    ys[i] += dy[i] / d * step;
+                }
+            }
+        }
+    }
+
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for i in 0..n {
+        min_x = min_x.min(xs[i]);
+        max_x = max_x.max(xs[i]);
+        min_y = min_y.min(ys[i]);
+        max_y = max_y.max(ys[i]);
+    }
+    let span_x = (max_x - min_x).max(1e-3);
+    let span_y = (max_y - min_y).max(1e-3);
+    let pad = max_r + 2.0;
+    let avail_w = (cw - 2.0 * pad).max(1.0);
+    let avail_h = (ch - 2.0 * pad - label_reserve_h).max(1.0);
+    let scale = (avail_w / span_x).min(avail_h / span_y);
+    let off_x = pad + (avail_w - span_x * scale) / 2.0;
+    let off_y = pad + (avail_h - span_y * scale) / 2.0;
+    for i in 0..n {
+        xs[i] = off_x + (xs[i] - min_x) * scale;
+        ys[i] = off_y + (ys[i] - min_y) * scale;
+    }
+
+    (xs, ys)
+}
+
+/// Result of deterministic box-aware undirected force layout.
+#[derive(Clone, Debug)]
+pub(crate) struct ForceBoxLayout {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) nodes: Vec<PositionedNode>,
+}
+
+/// Places box nodes `sizes` deterministically using Fruchterman–Reingold or
+/// circular placement, followed by AABB overlap removal so node boxes never
+/// collide.
+pub(crate) fn layout_boxes(
+    sizes: &[(f32, f32)],
+    edges: &[(usize, usize)],
+    node_sep: f32,
+    circular: bool,
+    iterations: usize,
+) -> ForceBoxLayout {
+    let n = sizes.len();
+    if n == 0 {
+        return ForceBoxLayout {
+            width: CANVAS_PAD * 2.0,
+            height: CANVAS_PAD * 2.0,
+            nodes: Vec::new(),
+        };
+    }
+    if n == 1 {
+        let (w, h) = sizes[0];
+        return ForceBoxLayout {
+            width: w + CANVAS_PAD * 2.0,
+            height: h + CANVAS_PAD * 2.0,
+            nodes: vec![PositionedNode {
+                cx: CANVAS_PAD + w * 0.5,
+                cy: CANVAS_PAD + h * 0.5,
+            }],
+        };
+    }
+
+    let gap = node_sep.max(16.0);
+    let avg_w = sizes.iter().map(|s| s.0).sum::<f32>() / n as f32 + gap;
+    let avg_h = sizes.iter().map(|s| s.1).sum::<f32>() / n as f32 + gap;
+    let side = ((n as f32).sqrt().ceil() * avg_w.max(avg_h) * 1.35).max(260.0);
+    let cw = side;
+    let ch = (side * 0.85).max(220.0);
+
+    let eff_iters = if n > 600 {
+        iterations.min(30)
+    } else if n > 250 {
+        iterations.min(60)
+    } else {
+        iterations
+    };
+
+    let (mut xs, mut ys) = layout_points(n, edges, cw, ch, 20.0, 0.0, circular, eff_iters);
+
+    if circular {
+        // Expand circular radius until adjacent rim boxes clear each other.
+        let mut req_r = 0.0_f32;
+        let step_angle = std::f32::consts::TAU / n as f32;
+        let chord_factor = (2.0 * (step_angle * 0.5).sin()).max(0.05);
+        for (i, &(w, h)) in sizes.iter().enumerate() {
+            let next = sizes[(i + 1) % n];
+            let need_chord = (w.hypot(h) + next.0.hypot(next.1)) * 0.35 + gap * 0.6;
+            req_r = req_r.max(need_chord / chord_factor);
+        }
+        let cx = req_r + CANVAS_PAD;
+        let cy = req_r + CANVAS_PAD;
+        for i in 0..n {
+            let a = std::f32::consts::TAU * i as f32 / n as f32;
+            xs[i] = cx + req_r * a.cos();
+            ys[i] = cy + req_r * a.sin();
+        }
+    }
+
+    // Iterative AABB de-overlap pass preserving layout symmetry.
+    let min_gap = gap * 0.65;
+    let overlap_iters = if n > 500 { 20 } else { 48 };
+    for _ in 0..overlap_iters {
+        let mut any = false;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let dx = xs[j] - xs[i];
+                let dy = ys[j] - ys[i];
+                let req_x = (sizes[i].0 + sizes[j].0) * 0.5 + min_gap;
+                let req_y = (sizes[i].1 + sizes[j].1) * 0.5 + min_gap;
+                let ox = req_x - dx.abs();
+                let oy = req_y - dy.abs();
+                if ox > 0.0 && oy > 0.0 {
+                    any = true;
+                    if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
+                        let angle = (i * 7 + j * 13) as f32 * 0.7;
+                        xs[i] -= angle.cos() * min_gap * 0.5;
+                        ys[i] -= angle.sin() * min_gap * 0.5;
+                        xs[j] += angle.cos() * min_gap * 0.5;
+                        ys[j] += angle.sin() * min_gap * 0.5;
+                    } else if ox <= oy {
+                        let sign = if dx >= 0.0 { 1.0 } else { -1.0 };
+                        let push = ox * 0.52 * sign;
+                        xs[i] -= push;
+                        xs[j] += push;
+                    } else {
+                        let sign = if dy >= 0.0 { 1.0 } else { -1.0 };
+                        let push = oy * 0.52 * sign;
+                        ys[i] -= push;
+                        ys[j] += push;
+                    }
+                }
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+
+    let mut min_x = f32::MAX;
+    let mut min_y = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut max_y = f32::MIN;
+    for i in 0..n {
+        let hw = sizes[i].0 * 0.5;
+        let hh = sizes[i].1 * 0.5;
+        min_x = min_x.min(xs[i] - hw);
+        min_y = min_y.min(ys[i] - hh);
+        max_x = max_x.max(xs[i] + hw);
+        max_y = max_y.max(ys[i] + hh);
+    }
+    let shift_x = CANVAS_PAD - min_x;
+    let shift_y = CANVAS_PAD - min_y;
+
+    let nodes = (0..n)
+        .map(|i| PositionedNode {
+            cx: xs[i] + shift_x,
+            cy: ys[i] + shift_y,
+        })
+        .collect();
+
+    ForceBoxLayout {
+        width: (max_x - min_x + CANVAS_PAD * 2.0).max(1.0),
+        height: (max_y - min_y + CANVAS_PAD * 2.0).max(1.0),
+        nodes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_boxes_is_deterministic_and_non_overlapping() {
+        let sizes = vec![(80.0, 36.0); 10];
+        let edges = vec![
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 4),
+            (0, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 4),
+        ];
+        let a = layout_boxes(&sizes, &edges, 24.0, false, 120);
+        let b = layout_boxes(&sizes, &edges, 24.0, false, 120);
+        assert_eq!(a.width, b.width);
+        assert_eq!(a.height, b.height);
+        for (na, nb) in a.nodes.iter().zip(b.nodes.iter()) {
+            assert_eq!(na.cx, nb.cx);
+            assert_eq!(na.cy, nb.cy);
+        }
+        for i in 0..sizes.len() {
+            for j in (i + 1)..sizes.len() {
+                let dx = (a.nodes[i].cx - a.nodes[j].cx).abs();
+                let dy = (a.nodes[i].cy - a.nodes[j].cy).abs();
+                let sep_x = (sizes[i].0 + sizes[j].0) * 0.5;
+                let sep_y = (sizes[i].1 + sizes[j].1) * 0.5;
+                assert!(dx >= sep_x || dy >= sep_y, "overlap {i} vs {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn layout_boxes_circular_and_edge_cases() {
+        let empty = layout_boxes(&[], &[], 20.0, false, 100);
+        assert!(empty.nodes.is_empty());
+        let single = layout_boxes(&[(100.0, 40.0)], &[], 20.0, false, 100);
+        assert_eq!(single.nodes.len(), 1);
+        assert!(single.nodes[0].cx.is_finite());
+
+        let sizes = vec![(70.0, 34.0); 6];
+        let circ = layout_boxes(
+            &sizes,
+            &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)],
+            20.0,
+            true,
+            0,
+        );
+        assert!(circ.width.is_finite() && circ.height.is_finite());
+        for i in 0..sizes.len() {
+            for j in (i + 1)..sizes.len() {
+                let dx = (circ.nodes[i].cx - circ.nodes[j].cx).abs();
+                let dy = (circ.nodes[i].cy - circ.nodes[j].cy).abs();
+                assert!(dx >= 70.0 || dy >= 34.0);
+            }
+        }
+    }
+
+    #[test]
+    fn layout_points_handles_large_graph() {
+        let edges: Vec<(usize, usize)> = (0..599).map(|i| (i, i + 1)).collect();
+        let (xs, ys) = layout_points(600, &edges, 800.0, 600.0, 12.0, 14.0, false, 120);
+        assert_eq!(xs.len(), 600);
+        assert_eq!(ys.len(), 600);
+        assert!(xs.iter().all(|v| v.is_finite()));
+        assert!(ys.iter().all(|v| v.is_finite()));
+    }
+}

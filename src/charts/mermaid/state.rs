@@ -1016,6 +1016,7 @@ pub(crate) fn render(
             from: primary_from,
             to: primary_to,
             has_label: e.label.as_ref().is_some_and(|l| !l.is_empty()),
+            label_size: None,
             min_len: 1,
             hidden: false,
         });
@@ -1031,6 +1032,7 @@ pub(crate) fn render(
                     from: f,
                     to: t,
                     has_label: false,
+                    label_size: None,
                     min_len: 1,
                     hidden: true,
                 });
@@ -1046,6 +1048,7 @@ pub(crate) fn render(
         nodes: layout_nodes,
         edges: layout_edges,
         subgraphs: layout_subgraphs,
+        same_rank_groups: vec![],
     });
 
     let title_text = if !chart.base.title.text.is_empty() {

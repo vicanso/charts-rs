@@ -575,6 +575,7 @@ pub(crate) fn render(
             from: r.from,
             to: r.to,
             has_label: r.label.is_some(),
+            label_size: None,
             min_len: 1,
             hidden: false,
         })
@@ -592,6 +593,7 @@ pub(crate) fn render(
         nodes: layout_nodes,
         edges: layout_edges,
         subgraphs: vec![],
+        same_rank_groups: vec![],
     });
 
     // Account for bottom-mounted self-loop clearance (loop depth + label pill).

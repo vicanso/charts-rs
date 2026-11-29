@@ -1286,6 +1286,12 @@ mod tests {
     }
 
     #[test]
+    fn cylinder_horizontal_ports_spread_while_vertical_converges() {
+        assert!(NodeShape::Cylinder.spreads_ports_in(true));
+        assert!(!NodeShape::Cylinder.spreads_ports_in(false));
+    }
+
+    #[test]
     fn nested_subgraphs_linear_renders() {
         let chart = MermaidChart::from_json(include_str!(
             "../../../asset/mermaid_chart/flowchart_nested_subgraphs.json"

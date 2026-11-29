@@ -755,7 +755,7 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
 
 /// Measures the exact horizontal pen advance of `text` in `font_family` at
 /// `font_size` without pixel-rounding padding, suitable for underline strokes.
-#[cfg(feature = "mermaid")]
+#[allow(dead_code)]
 pub(crate) fn measure_text_advance_family(
     font_family: &str,
     font_size: f32,

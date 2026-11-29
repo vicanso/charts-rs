@@ -11,11 +11,12 @@
 // limitations under the License.
 
 //! 4-stage deterministic Sugiyama layered graph layout with nested subgraph
-//! bounding boxes, multi-edge separation and self-loop routing.
+//! bounding boxes, same-rank constraints, multi-edge separation and self-loop
+//! routing.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::super::super::util::Point;
+use super::super::util::Point;
 use super::{
     EdgeRouting, LayeredGraph, LayeredLayout, LayeredNodeInput, LayoutDirection, NoteSide,
     PositionedNode, RoutedEdge, SubgraphBox,
@@ -149,8 +150,9 @@ fn break_cycles(graph: &LayeredGraph) -> (Vec<DagEdge>, Vec<usize>) {
     (dag_edges, self_loops)
 }
 
-/// Stage 2: Longest-path topological ranking + tightening pass.
-fn assign_ranks(n: usize, dag_edges: &[DagEdge]) -> Vec<usize> {
+/// Stage 2: Longest-path topological ranking, optional `same_rank_groups`
+/// alignment, and tightening pass.
+fn assign_ranks(n: usize, dag_edges: &[DagEdge], same_rank_groups: &[Vec<usize>]) -> Vec<usize> {
     let mut out_edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     let mut in_edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     let mut in_deg = vec![0usize; n];
@@ -180,15 +182,80 @@ fn assign_ranks(n: usize, dag_edges: &[DagEdge]) -> Vec<usize> {
     }
 
     let mut rank = vec![0usize; n];
-    for &u in &topo {
-        for &(v, len) in &out_edges[u] {
-            rank[v] = rank[v].max(rank[u] + len);
+    let propagate_forward = |rank: &mut [usize]| {
+        for &u in &topo {
+            for &(v, len) in &out_edges[u] {
+                rank[v] = rank[v].max(rank[u] + len);
+            }
+        }
+    };
+    propagate_forward(&mut rank);
+
+    // Constrain `same_rank_groups` nodes to share their highest compatible rank,
+    // skipping any node that has an intra-group directed path to another member.
+    let mut pinned = vec![false; n];
+    if !same_rank_groups.is_empty() {
+        let mut reaches_member = vec![false; n];
+        let passes = same_rank_groups.len().clamp(1, 4);
+        for _ in 0..passes {
+            let mut changed = false;
+            for group in same_rank_groups {
+                let mut members: Vec<usize> = group.iter().copied().filter(|&u| u < n).collect();
+                members.sort_unstable();
+                members.dedup();
+                if members.len() < 2 {
+                    continue;
+                }
+                let in_group: HashSet<usize> = members.iter().copied().collect();
+                // Check which members have a DAG path reaching another member.
+                for &start in &members {
+                    reaches_member[start] = false;
+                    let mut seen = HashSet::new();
+                    let mut q = VecDeque::new();
+                    seen.insert(start);
+                    q.push_back(start);
+                    while let Some(u) = q.pop_front() {
+                        for &(v, _) in &out_edges[u] {
+                            if in_group.contains(&v) {
+                                reaches_member[start] = true;
+                                break;
+                            }
+                            if seen.insert(v) {
+                                q.push_back(v);
+                            }
+                        }
+                        if reaches_member[start] {
+                            break;
+                        }
+                    }
+                }
+                let compat: Vec<usize> = members
+                    .into_iter()
+                    .filter(|&u| !reaches_member[u])
+                    .collect();
+                if compat.len() < 2 {
+                    continue;
+                }
+                let target_rank = compat.iter().map(|&u| rank[u]).max().unwrap_or(0);
+                for &u in &compat {
+                    pinned[u] = true;
+                    if rank[u] < target_rank {
+                        rank[u] = target_rank;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                propagate_forward(&mut rank);
+            } else {
+                break;
+            }
         }
     }
 
     // Pull source-like nodes closer to their successors so edges stay compact.
     for &u in topo.iter().rev() {
-        if out_edges[u].is_empty() {
+        if out_edges[u].is_empty() || pinned[u] {
             continue;
         }
         let max_allowed = out_edges[u]
@@ -300,6 +367,17 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
                 edge_slots.push(idx);
             }
         }
+        let sub_same_rank: Vec<Vec<usize>> = graph
+            .same_rank_groups
+            .iter()
+            .filter_map(|grp| {
+                let mapped: Vec<usize> = grp
+                    .iter()
+                    .filter_map(|u| node_map.get(u).copied())
+                    .collect();
+                (mapped.len() >= 2).then_some(mapped)
+            })
+            .collect();
         let sub = LayeredGraph {
             direction: sgs[c].direction.unwrap_or(graph.direction),
             routing: graph.routing,
@@ -326,6 +404,7 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
                     out
                 })
                 .collect(),
+            same_rank_groups: sub_same_rank,
         };
         let l = layout(&sub);
         let content_w = (l.width - CANVAS_PAD * 2.0).max(1.0);
@@ -397,6 +476,18 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
         outer_edge_of[idx] = Some(outer_edges.len());
         outer_edges.push(ne);
     }
+    let outer_same_rank: Vec<Vec<usize>> = graph
+        .same_rank_groups
+        .iter()
+        .filter_map(|grp| {
+            let mapped: Vec<usize> = grp
+                .iter()
+                .filter(|&&u| u < n && owner[u].is_none())
+                .map(|&u| outer_idx[u])
+                .collect();
+            (mapped.len() >= 2).then_some(mapped)
+        })
+        .collect();
     let outer = layout_flat(&LayeredGraph {
         direction: graph.direction,
         routing: graph.routing,
@@ -405,6 +496,7 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
         nodes: outer_nodes,
         edges: outer_edges,
         subgraphs: sgs.clone(),
+        same_rank_groups: outer_same_rank,
     });
 
     let mut nodes = vec![PositionedNode { cx: 0.0, cy: 0.0 }; n];
@@ -505,7 +597,7 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
     );
 
     let (dag_edges, _self_loops) = break_cycles(graph);
-    let mut node_ranks = assign_ranks(n, &dag_edges);
+    let mut node_ranks = assign_ranks(n, &dag_edges, &graph.same_rank_groups);
     for (u, node) in graph.nodes.iter().enumerate() {
         if let Some((target, _)) = node.attach_to
             && target < n
@@ -529,8 +621,9 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
         ranks[node_ranks[u]].push(id);
     }
 
-    // Chain of item IDs for every DagEdge.
+    // Chain of item IDs for every DagEdge (with optional dummy label sizing).
     let mut edge_chains: Vec<Vec<usize>> = Vec::with_capacity(dag_edges.len());
+    let mut dummy_label_span: HashMap<usize, f32> = HashMap::new();
     for e in &dag_edges {
         let r0 = node_ranks[e.src];
         let r1 = node_ranks[e.dst];
@@ -550,6 +643,13 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
             chain.push(dummy_id);
         }
         chain.push(real_to_item[e.dst]);
+        if chain.len() > 2
+            && let Some((lw, lh)) = graph.edges.get(e.orig_idx).and_then(|edge| edge.label_size)
+        {
+            let mid_dummy = chain[chain.len() / 2];
+            let cross = if is_horizontal { lh + 8.0 } else { lw + 12.0 };
+            dummy_label_span.insert(mid_dummy, cross.max(10.0));
+        }
         edge_chains.push(chain);
     }
 
@@ -669,7 +769,7 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                     (node.width, node.height)
                 }
             }
-            RankItem::Dummy(_) => (10.0, 0.0),
+            RankItem::Dummy(_) => (dummy_label_span.get(&id).copied().unwrap_or(10.0), 0.0),
         }
     };
 
@@ -685,16 +785,24 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
         .collect();
 
     // Check which rank transitions carry labeled edges or subgraph boundaries.
-    let mut rank_has_label = vec![false; max_rank + 1];
+    let mut rank_label_extra = vec![0.0_f32; max_rank + 1];
     for (slot, e) in dag_edges.iter().enumerate() {
-        if !e.has_label {
+        let label_sz = graph.edges.get(e.orig_idx).and_then(|edge| edge.label_size);
+        if !e.has_label && label_sz.is_none() {
             continue;
         }
         let chain = &edge_chains[slot];
         let mid_idx = chain.len() / 2;
         if mid_idx > 0 {
             let r = item_rank[chain[mid_idx - 1]];
-            rank_has_label[r] = true;
+            let extra = match label_sz {
+                Some((lw, lh)) => {
+                    let main_need = if is_horizontal { lw + 16.0 } else { lh + 12.0 };
+                    LABEL_RANK_EXTRA.max(main_need)
+                }
+                None => LABEL_RANK_EXTRA,
+            };
+            rank_label_extra[r] = rank_label_extra[r].max(extra);
         }
     }
 
@@ -715,10 +823,7 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
 
     let mut rank_y = vec![0.0_f32; max_rank + 1];
     for r in 0..max_rank {
-        let mut gap = BASE_RANK_SEP + graph.rank_sep_extra;
-        if rank_has_label[r] {
-            gap += LABEL_RANK_EXTRA;
-        }
+        let mut gap = BASE_RANK_SEP + graph.rank_sep_extra + rank_label_extra[r];
         let cur_sgs = rank_sg_set(r);
         let next_sgs = rank_sg_set(r + 1);
         let boundary = cur_sgs != next_sgs && (!cur_sgs.is_empty() || !next_sgs.is_empty());
@@ -1456,8 +1561,20 @@ fn reduce_crossings(
         c
     };
 
+    // Adaptive sweep/transpose budget so huge graphs (1,000+ items) finish in
+    // deterministic sub-second time without regressing medium diagrams.
+    let (max_sweeps, max_transpose) = if total_items > 3_000 {
+        (2usize, 0usize)
+    } else if total_items > 1_500 {
+        (4usize, 1usize)
+    } else if total_items > 500 {
+        (10usize, 3usize)
+    } else {
+        (24usize, 8usize)
+    };
+
     let mut stale = 0;
-    for iter in 0..24 {
+    for iter in 0..max_sweeps {
         let downward = iter % 2 == 0;
         let layer_ids: Vec<usize> = if downward {
             (1..ranks.len()).collect()
@@ -1472,7 +1589,7 @@ fn reduce_crossings(
             }
         }
         // Transpose adjacent same-group pairs while it strictly helps.
-        for _ in 0..8 {
+        for _ in 0..max_transpose {
             let mut improved = false;
             for layer in ranks.iter_mut() {
                 for i in 0..layer.len().saturating_sub(1) {
@@ -1540,6 +1657,7 @@ fn brandes_kopf(
     }
 
     // Type-1 conflicts: non-inner segments crossing inner segments.
+    // Type-2 conflicts: two crossing inner dummy-dummy segments.
     let mut conflicts: HashSet<(usize, usize)> = HashSet::new();
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
     for r in 1..ranks.len() {
@@ -1549,12 +1667,16 @@ fn brandes_kopf(
             continue;
         };
         let (mut k0, mut scan_pos) = (0usize, 0usize);
+        let mut inner_segs: Vec<(usize, usize, usize, usize)> = Vec::new();
         for (i, &v) in layer.iter().enumerate() {
             let w = if is_dummy(v) {
                 preds[v].iter().copied().find(|&u| is_dummy(u))
             } else {
                 None
             };
+            if let Some(u) = w {
+                inner_segs.push((order[u], i, u, v));
+            }
             let k1 = w.map_or(prev_len, |w| order[w]);
             if w.is_some() || v == last {
                 for &scan in &layer[scan_pos..=i] {
@@ -1567,6 +1689,14 @@ fn brandes_kopf(
                 }
                 scan_pos = i + 1;
                 k0 = k1;
+            }
+        }
+        for i in 0..inner_segs.len() {
+            let (pu1, pv1, _, _) = inner_segs[i];
+            for &(pu2, pv2, u2, v2) in &inner_segs[(i + 1)..] {
+                if (pu1 < pu2 && pv1 > pv2) || (pu1 > pu2 && pv1 < pv2) {
+                    conflicts.insert(key(u2, v2));
+                }
             }
         }
     }
@@ -1992,7 +2122,7 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
     // Straighten near-aligned orthogonal routes instead of jogging slightly or
     // detouring through intermediate dummy nodes.
     let mut straight_c: HashMap<usize, f32> = HashMap::new();
-    if orthogonal {
+    if orthogonal && slots <= 1_000 {
         let mut dummy_slot: HashMap<usize, usize> = HashMap::new();
         for (slot, ch) in inp.edge_chains.iter().enumerate() {
             if ch.len() > 2 {
@@ -2380,7 +2510,7 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::charts::mermaid::layout::{
+    use crate::charts::layout::{
         EdgeRouting, LayeredEdgeInput, LayeredNodeInput, LayeredSubgraphInput,
     };
 
@@ -2422,6 +2552,7 @@ mod tests {
                     from: 0,
                     to: 1,
                     has_label: false,
+                    label_size: None,
                     min_len: 1,
                     hidden: false,
                 },
@@ -2429,6 +2560,7 @@ mod tests {
                     from: 1,
                     to: 2,
                     has_label: true,
+                    label_size: None,
                     min_len: 1,
                     hidden: false,
                 },
@@ -2436,6 +2568,7 @@ mod tests {
                     from: 2,
                     to: 1,
                     has_label: false,
+                    label_size: None,
                     min_len: 1,
                     hidden: false,
                 },
@@ -2443,6 +2576,7 @@ mod tests {
                     from: 0,
                     to: 0,
                     has_label: false,
+                    label_size: None,
                     min_len: 1,
                     hidden: false,
                 },
@@ -2454,6 +2588,7 @@ mod tests {
                 concurrent_region: false,
                 direction: None,
             }],
+            same_rank_groups: vec![],
         };
 
         let l1 = layout(&g);
@@ -2479,6 +2614,7 @@ mod tests {
             from,
             to,
             has_label: false,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2499,6 +2635,7 @@ mod tests {
                 edge(4, 0),
             ],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         }
     }
 
@@ -2522,6 +2659,7 @@ mod tests {
             from,
             to,
             has_label: false,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2534,6 +2672,7 @@ mod tests {
             nodes: vec![node.clone(); 6],
             edges: vec![edge(0, 5), edge(0, 4), edge(1, 3), edge(1, 2)],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let l = layout(&g);
         let x = |i: usize| l.nodes[i].cx;
@@ -2562,6 +2701,7 @@ mod tests {
             from,
             to,
             has_label: false,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2581,6 +2721,7 @@ mod tests {
                 edge(5, 6),
             ],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let l = layout(&chain);
         let (a, b) = (l.nodes[2].cx, l.nodes[3].cx);
@@ -2596,6 +2737,7 @@ mod tests {
             nodes: (0..3).map(|_| node(80.0)).collect(),
             edges: vec![edge(0, 1), edge(0, 2)],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let t = layout(&tree);
         let mid = (t.nodes[1].cx + t.nodes[2].cx) * 0.5;
@@ -2688,6 +2830,7 @@ mod tests {
             from,
             to,
             has_label: true,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2700,6 +2843,7 @@ mod tests {
             nodes: vec![diamond, box_node.clone(), box_node],
             edges: vec![edge(0, 1), edge(0, 2)],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let l = layout(&g);
         let d = l.nodes[0];
@@ -2722,16 +2866,13 @@ mod tests {
     }
 
     #[test]
-    fn cylinder_horizontal_ports_spread_while_vertical_converges() {
-        use crate::charts::mermaid::draw::NodeShape;
-        assert!(NodeShape::Cylinder.spreads_ports_in(true));
-        assert!(!NodeShape::Cylinder.spreads_ports_in(false));
+    fn lr_flat_side_ports_spread() {
         let cyl = LayeredNodeInput {
             width: 100.0,
             height: 60.0,
             subgraph: None,
             attach_to: None,
-            center_port: !NodeShape::Cylinder.spreads_ports_in(true),
+            center_port: false,
             diamond_ports: false,
         };
         let target = LayeredNodeInput {
@@ -2746,6 +2887,7 @@ mod tests {
             from,
             to,
             has_label: true,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2757,6 +2899,7 @@ mod tests {
             nodes: vec![cyl, target.clone(), target],
             edges: vec![edge(0, 1), edge(0, 2)],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let l = layout(&g);
         let y0 = l.edges[0].waypoints[0].y;
@@ -2781,6 +2924,7 @@ mod tests {
             from,
             to,
             has_label: false,
+            label_size: None,
             min_len: 1,
             hidden: false,
         };
@@ -2792,6 +2936,7 @@ mod tests {
             nodes: vec![node(120.0), node(70.0), node(120.0)],
             edges: vec![edge(0, 1), edge(1, 2), edge(0, 2)],
             subgraphs: vec![],
+            same_rank_groups: vec![],
         };
         let l = layout(&g);
         let wps = &l.edges[2].waypoints;
@@ -2804,5 +2949,173 @@ mod tests {
             (wps[0].x - wps[1].x).abs() < 0.01,
             "expected vertical straight edge: {wps:?}"
         );
+    }
+
+    #[test]
+    fn same_rank_groups_pin_nodes_across_directions() {
+        let node = LayeredNodeInput {
+            width: 70.0,
+            height: 34.0,
+            subgraph: None,
+            attach_to: None,
+            center_port: false,
+            diamond_ports: false,
+        };
+        let edge = |from: usize, to: usize| LayeredEdgeInput {
+            from,
+            to,
+            has_label: false,
+            label_size: None,
+            min_len: 1,
+            hidden: false,
+        };
+        // 0 -> 1 -> 2, and 0 -> 3; constrain 2 and 3 to same rank.
+        let tb = LayeredGraph {
+            direction: LayoutDirection::TopBottom,
+            routing: EdgeRouting::Orthogonal,
+            rank_sep_extra: 0.0,
+            node_sep_extra: 0.0,
+            nodes: vec![node.clone(); 4],
+            edges: vec![edge(0, 1), edge(1, 2), edge(0, 3)],
+            subgraphs: vec![],
+            same_rank_groups: vec![vec![2, 3]],
+        };
+        let lt = layout(&tb);
+        assert!(
+            (lt.nodes[2].cy - lt.nodes[3].cy).abs() < 0.5,
+            "TB same-rank cy mismatch: {} vs {}",
+            lt.nodes[2].cy,
+            lt.nodes[3].cy
+        );
+
+        let lr = LayeredGraph {
+            direction: LayoutDirection::LeftRight,
+            ..tb
+        };
+        let ll = layout(&lr);
+        assert!(
+            (ll.nodes[2].cx - ll.nodes[3].cx).abs() < 0.5,
+            "LR same-rank cx mismatch: {} vs {}",
+            ll.nodes[2].cx,
+            ll.nodes[3].cx
+        );
+    }
+
+    #[test]
+    fn label_size_widens_corridors_and_rank_gaps() {
+        let node = LayeredNodeInput {
+            width: 70.0,
+            height: 34.0,
+            subgraph: None,
+            attach_to: None,
+            center_port: false,
+            diamond_ports: false,
+        };
+        let plain = LayeredGraph {
+            direction: LayoutDirection::TopBottom,
+            routing: EdgeRouting::Spline,
+            rank_sep_extra: 0.0,
+            node_sep_extra: 0.0,
+            nodes: vec![node.clone(); 4],
+            edges: vec![
+                LayeredEdgeInput {
+                    from: 0,
+                    to: 1,
+                    has_label: false,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                },
+                LayeredEdgeInput {
+                    from: 1,
+                    to: 2,
+                    has_label: false,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                },
+                LayeredEdgeInput {
+                    from: 0,
+                    to: 3,
+                    has_label: true,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                },
+                LayeredEdgeInput {
+                    from: 3,
+                    to: 2,
+                    has_label: false,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                },
+                LayeredEdgeInput {
+                    from: 0,
+                    to: 2,
+                    has_label: true,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                },
+            ],
+            subgraphs: vec![],
+            same_rank_groups: vec![],
+        };
+        let mut wide_lbl = plain.clone();
+        wide_lbl.edges[4].label_size = Some((140.0, 40.0));
+        wide_lbl.edges[2].label_size = Some((80.0, 42.0));
+        let lp = layout(&plain);
+        let lw = layout(&wide_lbl);
+        assert!(lw.width > lp.width, "expected wider label dummy corridor");
+        assert!(lw.height > lp.height, "expected taller labeled rank gap");
+    }
+
+    #[test]
+    fn type2_crossing_and_large_dag_remain_finite_and_fast() {
+        let node = LayeredNodeInput {
+            width: 60.0,
+            height: 30.0,
+            subgraph: None,
+            attach_to: None,
+            center_port: false,
+            diamond_ports: false,
+        };
+        // Cross two long inner dummy chains + 1,200-node layered DAG.
+        let mut edges = Vec::new();
+        for i in 0..1_199 {
+            edges.push(LayeredEdgeInput {
+                from: i,
+                to: i + 1,
+                has_label: false,
+                label_size: None,
+                min_len: 1,
+                hidden: false,
+            });
+            if i + 5 < 1_200 && i % 7 == 0 {
+                edges.push(LayeredEdgeInput {
+                    from: i,
+                    to: i + 5,
+                    has_label: false,
+                    label_size: None,
+                    min_len: 1,
+                    hidden: false,
+                });
+            }
+        }
+        let g = LayeredGraph {
+            direction: LayoutDirection::LeftRight,
+            routing: EdgeRouting::Spline,
+            rank_sep_extra: 0.0,
+            node_sep_extra: 0.0,
+            nodes: vec![node; 1_200],
+            edges,
+            subgraphs: vec![],
+            same_rank_groups: vec![],
+        };
+        let l = layout(&g);
+        assert_eq!(l.nodes.len(), 1_200);
+        assert!(l.width.is_finite() && l.height.is_finite());
+        assert!(l.nodes.iter().all(|n| n.cx.is_finite() && n.cy.is_finite()));
     }
 }

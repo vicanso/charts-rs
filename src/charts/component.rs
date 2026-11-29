@@ -491,13 +491,11 @@ pub enum Component {
     Ribbon(Ribbon),
     /// A filled shape of several outlines.
     Shape(Shape),
-    /// An arbitrary SVG path element (used by Mermaid diagrams).
-    #[cfg(feature = "mermaid")]
+    /// An arbitrary SVG path element (used by graph/diagram renderers).
     RawPath(RawPath),
-    /// Opens an SVG `<a href="...">` hyperlink wrapper (used by Mermaid `click` links).
-    #[cfg(feature = "mermaid")]
+    /// Opens an SVG `<a href="...">` hyperlink wrapper (used by node links).
     LinkOpen {
-        /// Target URL (already validated by the Mermaid allowlist).
+        /// Target URL (already validated by a protocol allowlist).
         href: String,
         /// Optional SVG link target (`_blank`, `_self`, `_parent`, `_top`).
         target: Option<String>,
@@ -505,11 +503,10 @@ pub enum Component {
         tooltip: Option<String>,
     },
     /// Closes an SVG `</a>` hyperlink wrapper.
-    #[cfg(feature = "mermaid")]
     LinkClose,
 }
 
-#[cfg(feature = "mermaid")]
+#[allow(dead_code)]
 pub(crate) fn write_link_open_svg(
     out: &mut String,
     href: &str,
@@ -534,8 +531,8 @@ pub(crate) fn write_link_open_svg(
     }
 }
 
-/// An arbitrary SVG path element (used internally by Mermaid diagrams).
-#[cfg(feature = "mermaid")]
+/// An arbitrary SVG path element (used internally by graph/diagram renderers).
+#[allow(dead_code)]
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct RawPath {
     pub(crate) d: String,
@@ -548,7 +545,7 @@ pub struct RawPath {
     pub(crate) offset: (f32, f32),
 }
 
-#[cfg(feature = "mermaid")]
+#[allow(dead_code)]
 impl RawPath {
     pub(crate) fn write_svg(&self, out: &mut String) {
         if self.d.is_empty() {

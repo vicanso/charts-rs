@@ -2,18 +2,15 @@ use super::color::Color;
 use super::common::{Fill, SketchConfig, Symbol};
 use super::component::{
     ATTR_CLASS, ATTR_D, ATTR_FILL, ATTR_FILL_OPACITY, ATTR_PATH_LENGTH, ATTR_STROKE,
-    ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH, ATTR_STYLE, Axis, Circle,
-    Component, Grid, LEGEND_HEIGHT, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend, LegendCategory, Line,
-    Pie, Polygon, Rect, Ribbon, Sector, Shape, TAG_GROUP, TAG_PATH, TagWriter, Text,
-    convert_opacity, fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points,
+    ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH, ATTR_STYLE, ATTR_TRANSFORM,
+    Axis, Circle, Component, Grid, LEGEND_HEIGHT, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend,
+    LegendCategory, Line, Pie, Polygon, RawPath, Rect, Ribbon, Sector, Shape, TAG_GROUP, TAG_PATH,
+    TagWriter, Text, convert_opacity, fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points,
+    write_link_open_svg,
 };
-#[cfg(feature = "mermaid")]
-use super::component::{ATTR_TRANSFORM, RawPath, write_link_open_svg};
 use super::error::Result;
 use super::path::SmoothCurve;
-#[cfg(feature = "mermaid")]
-use super::util::format_float;
-use super::util::{Point, write_float};
+use super::util::{Point, format_float, write_float};
 use std::collections::HashSet;
 
 struct SketchRng(u64);
@@ -1778,7 +1775,6 @@ fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut Ske
     }
 }
 
-#[cfg(feature = "mermaid")]
 fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mut SketchRng) {
     if r.d.is_empty() {
         return;
@@ -1984,15 +1980,12 @@ pub(crate) fn write_component_sketch(
         Component::Sector(s) => write_sketch_sector(out, s, grad_seen, roughness, &mut rng),
         Component::Ribbon(r) => write_sketch_ribbon(out, r, grad_seen, roughness, &mut rng),
         Component::Shape(s) => write_sketch_shape(out, s, roughness, &mut rng),
-        #[cfg(feature = "mermaid")]
         Component::RawPath(r) => write_sketch_raw_path(out, r, roughness, &mut rng),
-        #[cfg(feature = "mermaid")]
         Component::LinkOpen {
             href,
             target,
             tooltip,
         } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
-        #[cfg(feature = "mermaid")]
         Component::LinkClose => out.push_str("</a>"),
     }
     Ok(())

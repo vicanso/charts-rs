@@ -950,6 +950,7 @@ pub(crate) fn render(
             from: r.from,
             to: r.to,
             has_label: r.label.is_some() || r.card_left.is_some() || r.card_right.is_some(),
+            label_size: None,
             min_len: 1,
             hidden: false,
         })
@@ -963,6 +964,7 @@ pub(crate) fn render(
         nodes: layout_nodes,
         edges: layout_edges,
         subgraphs: layout_subgraphs,
+        same_rank_groups: vec![],
     });
 
     let title_text = if !chart.base.title.text.is_empty() {

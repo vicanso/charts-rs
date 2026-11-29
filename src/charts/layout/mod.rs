@@ -10,18 +10,42 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Reusable layered directed-graph layout primitives (Sugiyama framework).
+//! Shared internal graph layout primitives (layered Sugiyama and deterministic
+//! Fruchterman–Reingold force-directed layout).
 //!
-//! Decoupled from Mermaid syntax so `flowchart` (v1) and future node-link
-//! diagram types (`stateDiagram`, `classDiagram`, `erDiagram`) can share one
-//! deterministic layout engine.
+//! Decoupled from any specific diagram frontend so `GraphChart`, Mermaid
+//! node-link diagrams, and Graphviz DOT diagrams share the same deterministic
+//! layout engines regardless of active feature flags.
 
+#![allow(dead_code)]
+
+pub(crate) mod force;
 pub(crate) mod sugiyama;
 
-use super::super::util::Point;
-use super::preprocess::Direction;
+use super::util::Point;
 
-pub(crate) type LayoutDirection = Direction;
+/// Principal flow orientation for layered graph layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LayoutDirection {
+    #[default]
+    TopBottom,
+    BottomTop,
+    LeftRight,
+    RightLeft,
+}
+
+impl LayoutDirection {
+    /// Parses a standard short code (`TB`, `TD`, `BT`, `LR`, `RL`), case-insensitively.
+    pub(crate) fn from_token(token: &str) -> Option<Self> {
+        match token.trim().to_ascii_uppercase().as_str() {
+            "TB" | "TD" => Some(Self::TopBottom),
+            "BT" => Some(Self::BottomTop),
+            "LR" => Some(Self::LeftRight),
+            "RL" => Some(Self::RightLeft),
+            _ => None,
+        }
+    }
+}
 
 /// Preferred horizontal placement side for a note attached to another node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +76,9 @@ pub(crate) struct LayeredEdgeInput {
     pub(crate) from: usize,
     pub(crate) to: usize,
     pub(crate) has_label: bool,
+    /// Optional explicit label dimensions `(width, height)` for reserve sizing
+    /// along multi-rank dummy corridors and inter-rank gaps.
+    pub(crate) label_size: Option<(f32, f32)>,
     pub(crate) min_len: usize,
     /// Layout-only constraint edge that is never drawn (excluded from port
     /// assignment and channel routing).
@@ -65,8 +92,8 @@ pub(crate) struct LayeredSubgraphInput {
     pub(crate) title_width: f32,
     pub(crate) title_height: f32,
     pub(crate) concurrent_region: bool,
-    /// Own flow direction (`direction XX` inside a flowchart subgraph). When
-    /// it differs from the enclosing direction the subgraph is laid out as an
+    /// Own flow direction (e.g. `direction XX` inside a subgraph). When it
+    /// differs from the enclosing direction the subgraph is laid out as an
     /// independent composite block.
     pub(crate) direction: Option<LayoutDirection>,
 }
@@ -81,6 +108,8 @@ pub(crate) struct LayeredGraph {
     pub(crate) nodes: Vec<LayeredNodeInput>,
     pub(crate) edges: Vec<LayeredEdgeInput>,
     pub(crate) subgraphs: Vec<LayeredSubgraphInput>,
+    /// Groups of node indices constrained to share the same topological rank.
+    pub(crate) same_rank_groups: Vec<Vec<usize>>,
 }
 
 /// Edge routing style produced by the layout.

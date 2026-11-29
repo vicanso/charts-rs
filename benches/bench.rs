@@ -1,6 +1,6 @@
 use charts_rs::{
-    BarChart, Box, DEFAULT_FONT_FAMILY, LegendCategory, LineChart, PieChart, SankeyChart,
-    SeriesCategory, TableChart, measure_text_width_family,
+    BarChart, Box, DEFAULT_FONT_FAMILY, GraphChart, GraphLink, GraphNode, LegendCategory,
+    LineChart, PieChart, SankeyChart, SeriesCategory, TableChart, measure_text_width_family,
 };
 #[cfg(feature = "png")]
 use charts_rs::{svg_to_png, svg_to_png_with_size};
@@ -131,6 +131,34 @@ fn make_pie_chart() -> PieChart {
     chart
 }
 
+fn make_graph_chart() -> GraphChart {
+    let nodes: Vec<GraphNode> = (0..60)
+        .map(|i| GraphNode {
+            name: format!("N{i}"),
+            value: (i % 5 + 1) as f32,
+            ..Default::default()
+        })
+        .collect();
+    let mut links = Vec::new();
+    for i in 0..59 {
+        links.push(GraphLink {
+            source: format!("N{i}"),
+            target: format!("N{}", i + 1),
+            value: 1.0,
+        });
+        if i + 7 < 60 && i % 3 == 0 {
+            links.push(GraphLink {
+                source: format!("N{i}"),
+                target: format!("N{}", i + 7),
+                value: 2.0,
+            });
+        }
+    }
+    let mut chart = GraphChart::new(nodes, links);
+    chart.title.text = "Graph".to_string();
+    chart
+}
+
 const BAR_JSON: &str = r##"{
     "title_text": "Bar Chart",
     "legend_category": "rect",
@@ -168,6 +196,10 @@ fn svg_benchmarks(c: &mut Criterion) {
     let sankey = make_sankey_chart();
     c.bench_function("sankey chart svg (layout)", |b| {
         b.iter(|| black_box(&sankey).svg().unwrap())
+    });
+    let graph = make_graph_chart();
+    c.bench_function("graph chart svg (force layout)", |b| {
+        b.iter(|| black_box(&graph).svg().unwrap())
     });
     let pie = make_pie_chart();
     c.bench_function("pie chart svg (paths)", |b| {

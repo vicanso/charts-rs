@@ -313,91 +313,19 @@ impl GraphChart {
             .collect();
         let max_r = radii.iter().cloned().fold(self.symbol_size, f32::max);
 
-        // Initial positions: evenly on a circle (deterministic seed).
-        let mut xs = vec![0.0_f32; n];
-        let mut ys = vec![0.0_f32; n];
-        let cx = cw / 2.0;
-        let cy = ch / 2.0;
-        let init_r = (cw.min(ch) / 2.0 - max_r).max(1.0);
-        for i in 0..n {
-            let a = std::f32::consts::TAU * i as f32 / n as f32;
-            xs[i] = cx + init_r * a.cos();
-            ys[i] = cy + init_r * a.sin();
-        }
-
-        let circular = self.layout.as_deref() == Some("circular");
-        if !circular && n > 1 {
-            // Deterministic Fruchterman–Reingold force-directed layout.
-            let area = cw * ch;
-            let k = (area / n as f32).sqrt().max(1.0);
-            let mut dx = vec![0.0_f32; n];
-            let mut dy = vec![0.0_f32; n];
-            for iter in 0..FORCE_ITERATIONS {
-                dx.iter_mut().for_each(|v| *v = 0.0);
-                dy.iter_mut().for_each(|v| *v = 0.0);
-                // Repulsion between every pair.
-                for i in 0..n {
-                    for j in (i + 1)..n {
-                        let ddx = xs[i] - xs[j];
-                        let ddy = ys[i] - ys[j];
-                        let dist = ddx.hypot(ddy).max(0.01);
-                        let force = k * k / dist;
-                        let ux = ddx / dist * force;
-                        let uy = ddy / dist * force;
-                        dx[i] += ux;
-                        dy[i] += uy;
-                        dx[j] -= ux;
-                        dy[j] -= uy;
-                    }
-                }
-                // Attraction along edges.
-                for &(a, b) in &edges {
-                    let ddx = xs[a] - xs[b];
-                    let ddy = ys[a] - ys[b];
-                    let dist = ddx.hypot(ddy).max(0.01);
-                    let force = dist * dist / k;
-                    let ux = ddx / dist * force;
-                    let uy = ddy / dist * force;
-                    dx[a] -= ux;
-                    dy[a] -= uy;
-                    dx[b] += ux;
-                    dy[b] += uy;
-                }
-                // Cooling: limit each step to the current temperature.
-                let temp = cw.max(ch) * 0.1 * (1.0 - iter as f32 / FORCE_ITERATIONS as f32);
-                for i in 0..n {
-                    let d = dx[i].hypot(dy[i]);
-                    if d > 0.0 {
-                        let step = d.min(temp);
-                        xs[i] += dx[i] / d * step;
-                        ys[i] += dy[i] / d * step;
-                    }
-                }
-            }
-        }
-
-        // Normalize the laid-out positions into the content box, leaving room for
-        // node radii and the labels drawn just beneath each node.
+        // Compute node coordinates via the shared Fruchterman–Reingold / circular layout engine.
         let font_size = self.series.label.font.size.max(10.0);
-        let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for i in 0..n {
-            min_x = min_x.min(xs[i]);
-            max_x = max_x.max(xs[i]);
-            min_y = min_y.min(ys[i]);
-            max_y = max_y.max(ys[i]);
-        }
-        let span_x = (max_x - min_x).max(1e-3);
-        let span_y = (max_y - min_y).max(1e-3);
-        let pad = max_r + 2.0;
-        let avail_w = (cw - 2.0 * pad).max(1.0);
-        let avail_h = (ch - 2.0 * pad - font_size).max(1.0);
-        let scale = (avail_w / span_x).min(avail_h / span_y);
-        let off_x = pad + (avail_w - span_x * scale) / 2.0;
-        let off_y = pad + (avail_h - span_y * scale) / 2.0;
-        for i in 0..n {
-            xs[i] = off_x + (xs[i] - min_x) * scale;
-            ys[i] = off_y + (ys[i] - min_y) * scale;
-        }
+        let circular = self.layout.as_deref() == Some("circular");
+        let (xs, ys) = super::layout::force::layout_points(
+            n,
+            &edges,
+            cw,
+            ch,
+            max_r,
+            font_size,
+            circular,
+            FORCE_ITERATIONS,
+        );
 
         // ── Edges (drawn first, under the nodes) ──────────────────────────────
         for (&(a, b), &stroke_width) in edges.iter().zip(edge_widths.iter()) {

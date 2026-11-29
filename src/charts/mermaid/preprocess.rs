@@ -17,26 +17,7 @@
 use super::super::error::{Error, Result};
 use super::super::theme::{THEME_DARK, THEME_LIGHT, THEME_WALDEN};
 
-/// Layout direction for a flowchart diagram.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Direction {
-    TopBottom,
-    BottomTop,
-    LeftRight,
-    RightLeft,
-}
-
-impl Direction {
-    pub(crate) fn from_token(token: &str) -> Option<Self> {
-        match token.to_ascii_uppercase().as_str() {
-            "TB" | "TD" => Some(Self::TopBottom),
-            "BT" => Some(Self::BottomTop),
-            "LR" => Some(Self::LeftRight),
-            "RL" => Some(Self::RightLeft),
-            _ => None,
-        }
-    }
-}
+pub(crate) use super::super::layout::LayoutDirection as Direction;
 
 /// Detected Mermaid diagram type and header metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]

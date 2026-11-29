@@ -21,7 +21,6 @@ mod er;
 mod flowchart;
 mod git_graph;
 mod kanban;
-mod layout;
 mod mindmap;
 mod packet;
 mod preprocess;
@@ -30,6 +29,8 @@ mod sequence;
 mod state;
 mod style;
 mod text;
+
+pub(crate) use super::layout;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;

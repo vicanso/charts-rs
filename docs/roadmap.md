@@ -79,7 +79,7 @@
 | [R-15](#r-15-mermaid-architecture-beta-系统架构图) | v2.6 | Mermaid | Mermaid `architecture-beta` 系统架构图（对齐 [E-09](./mermaid-issues.md#e-09-新增图表类型)） | L | R-14 | 已完成 |
 | [R-16](#r-16-手绘风格-sketch-模式) | v2.6 | 渲染引擎 | 手绘风格 Sketch 模式（数据图 + Mermaid `look: handDrawn`；对应 [E-18](./mermaid-issues.md#e-18-手绘风格look-handdrawn)） | M–L | — | 已完成 |
 | [R-17](#r-17-mermaid-themevariables-自定义主题变量) | v2.6 | Mermaid | `themeVariables` 自定义主题变量（对应 [E-02](./mermaid-issues.md#e-02-themevariables-自定义主题变量)） | M | — | 已完成 |
-| [R-18](#r-18-内部布局层下沉与质量提升) | v2.7 | 内部重构 | 内部布局层下沉（抽离 Sugiyama 与力导向，解除 `mermaid` feature 绑定，顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升)） | L–XL | — | 待处理 |
+| [R-18](#r-18-内部布局层下沉与质量提升) | v2.7 | 内部重构 | 内部布局层下沉（抽离 Sugiyama 与力导向，解除 `mermaid` feature 绑定，顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升)） | L–XL | — | 已完成 |
 | [R-19](#r-19-graphviz-dot-子集渲染器) | v2.7 | 新 DSL | Graphviz DOT 子集渲染器（`dot` feature） | L | R-18 | 待处理 |
 
 ---
@@ -183,8 +183,8 @@
 
 #### R-18 内部布局层下沉与质量提升
 - **场景**：解除高质量有向分层与力导向布局对特定图表的绑定，为多 DSL 接入与图类增强提供共享底座。
-- **设计要点**：将 [layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs) 从 `mermaid` feature（[charts.rs:70](../src/charts.rs#L70)）下抽离至内部通用布局模块，并把 [graph_chart.rs:330](../src/charts/graph_chart.rs#L330) 的 Fruchterman–Reingold 力导向布局同步抽离；同时顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升) 中的交叉最小化、Brandes-Köpf 坐标对齐与正交路由优化。全为内部模块重组，不产生破坏性 API 变更。
-- **可复用代码**：复用现有 `mermaid/layout` 与 `GraphChart` 布局算法及现有回归快照用例。
+- **设计要点**：已将 Sugiyama 分层引擎抽离至内部共享模块 [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)，将力导向（Fruchterman–Reingold）与无重叠盒布局抽离至 [layout/force.rs](../src/charts/layout/force.rs)，解除与 `mermaid` feature 的绑定；同步落地 [E-14](./mermaid-issues.md#e-14-布局质量提升) 中的 `same_rank_groups` 同层约束、`label_size` 边标签通道预留、Brandes–Köpf Type-2 冲突标记与大图迭代预算上限。全为内部模块重组，不产生破坏性 API 变更。
+- **可复用代码**：统一复用 `charts::layout`（`sugiyama` + `force`）与现有回归快照用例。
 
 #### R-19 Graphviz DOT 子集渲染器
 - **场景**：在无系统级 `graphviz` 二进制的 CI、服务端与 Rust 工具链环境中直接渲染 Cargo 依赖树、编译器 CFG、数据库执行计划与 Agent 推理图。

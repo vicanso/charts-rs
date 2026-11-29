@@ -12,11 +12,10 @@
 
 use super::component::{
     Arrow, Axis, Bubble, Circle, Component, Grid, LEGEND_WIDTH, Legend, Line, Pie, Polygon,
-    Polyline, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
-    StraightLineFill, Text, write_svg_close, write_svg_open_with_view_box,
+    Polyline, RawPath, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill,
+    StraightLine, StraightLineFill, Text, write_link_open_svg, write_svg_close,
+    write_svg_open_with_view_box,
 };
-#[cfg(feature = "mermaid")]
-use super::component::{RawPath, write_link_open_svg};
 
 use super::common::TextConfig;
 use super::{measure_text_width_family, util::*};
@@ -514,14 +513,14 @@ impl Canvas {
         b
     }
     /// Appends a raw SVG path component to the canvas.
-    #[cfg(feature = "mermaid")]
+    #[allow(dead_code)]
     pub(crate) fn raw_path(&mut self, mut path: RawPath) {
         path.offset.0 += self.margin.left;
         path.offset.1 += self.margin.top;
         self.append(Component::RawPath(path));
     }
     /// Opens an SVG `<a href="...">` hyperlink wrapper around subsequent components.
-    #[cfg(feature = "mermaid")]
+    #[allow(dead_code)]
     pub(crate) fn push_link_open(
         &mut self,
         href: String,
@@ -535,7 +534,7 @@ impl Canvas {
         });
     }
     /// Closes the most recently opened SVG `<a>` hyperlink wrapper.
-    #[cfg(feature = "mermaid")]
+    #[allow(dead_code)]
     pub(crate) fn push_link_close(&mut self) {
         self.append(Component::LinkClose);
     }
@@ -635,15 +634,12 @@ fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<Stri
         Component::Sector(c) => out.push_str(&c.svg_with_grad_seen(Some(grad_seen))),
         Component::Ribbon(c) => out.push_str(&c.svg_with_grad_seen(Some(grad_seen))),
         Component::Shape(c) => c.write_svg(out),
-        #[cfg(feature = "mermaid")]
         Component::RawPath(c) => c.write_svg(out),
-        #[cfg(feature = "mermaid")]
         Component::LinkOpen {
             href,
             target,
             tooltip,
         } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
-        #[cfg(feature = "mermaid")]
         Component::LinkClose => out.push_str("</a>"),
     }
     Ok(())
