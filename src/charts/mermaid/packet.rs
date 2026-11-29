@@ -26,6 +26,7 @@ const ROW_H: f32 = 32.0;
 const BITNUM_H: f32 = 16.0;
 const LABEL_FONT: f32 = 12.0;
 const SMALL_FONT: f32 = 10.0;
+const TINY_FONT: f32 = 8.0;
 const MAX_BITS: u32 = 65_536;
 
 struct PacketField {
@@ -206,15 +207,21 @@ pub(crate) fn render(
 
             let label_avail = w - 6.0;
             if !field.label.is_empty() && label_avail > 0.0 {
-                let label_w = measure_text_width_family(&font_family, LABEL_FONT, &field.label)
-                    .map(|b| b.width())
-                    .unwrap_or(0.0);
-                let (size, shown) = if label_w <= label_avail {
+                let fits = |sz: f32| {
+                    measure_text_width_family(&font_family, sz, &field.label)
+                        .map(|b| b.width() <= label_avail)
+                        .unwrap_or(false)
+                };
+                let (size, shown) = if fits(LABEL_FONT) {
                     (LABEL_FONT, field.label.clone())
+                } else if fits(SMALL_FONT) {
+                    (SMALL_FONT, field.label.clone())
+                } else if fits(TINY_FONT) {
+                    (TINY_FONT, field.label.clone())
                 } else {
                     (
-                        SMALL_FONT,
-                        text_ellipsis(&font_family, SMALL_FONT, &field.label, label_avail),
+                        TINY_FONT,
+                        text_ellipsis(&font_family, TINY_FONT, &field.label, label_avail),
                     )
                 };
                 if !shown.is_empty() {
