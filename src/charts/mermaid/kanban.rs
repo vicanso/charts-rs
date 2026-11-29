@@ -16,11 +16,10 @@ use super::super::color::Color;
 use super::super::component::{Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::text_ellipsis;
-use super::super::theme::get_theme;
 use super::super::timeline_chart::wrap_text;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
-use super::style::{MermaidPalette, unquote_text};
+use super::style::{ensure_readable_text, unquote_text};
 
 const COL_W: f32 = 220.0;
 const COL_GAP: f32 = 16.0;
@@ -258,11 +257,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let columns = parse_kanban(lines)?;
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
 
     let title_text = if !chart.base.title.text.is_empty() {
@@ -336,6 +331,7 @@ pub(crate) fn render(
     let meta_max_w = (text_w * 0.5 - 4.0).max(1.0);
     for (i, (col, cards)) in columns.iter().zip(col_layouts.iter()).enumerate() {
         let x = i as f32 * (COL_W + COL_GAP);
+        let col_bg = palette.subgraph_fill(0);
         cc.rect(Rect {
             left: x,
             top: 0.0,
@@ -343,18 +339,23 @@ pub(crate) fn render(
             height: max_col_h,
             rx: Some(6.0),
             ry: Some(6.0),
-            fill: Some(palette.subgraph_fill(0).into()),
+            fill: Some(col_bg.into()),
             color: Some(palette.subgraph_stroke),
             stroke_width: Some(1.0),
             ..Default::default()
         });
 
+        let col_header_fg = if palette.subgraph_fill_override.is_some() {
+            ensure_readable_text(col_bg, palette.text_color)
+        } else {
+            palette.text_color
+        };
         let col_title = text_ellipsis(&font_family, FONT, &col.title, COL_W - 16.0);
         cc.text(Text {
             text: col_title,
             font_family: Some(font_family.clone()),
             font_size: Some(FONT),
-            font_color: Some(palette.text_color),
+            font_color: Some(col_header_fg),
             font_weight: Some("bold".to_string()),
             x: Some(x + COL_W * 0.5),
             y: Some(COL_HEADER_H * 0.5),

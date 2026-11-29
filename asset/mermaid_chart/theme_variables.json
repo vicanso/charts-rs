@@ -1,0 +1,8 @@
+{
+  "title_text": "Mermaid themeVariables (base theme)",
+  "theme_variables": {
+    "titleColor": "#312e81",
+    "clusterBorder": "#a5b4fc"
+  },
+  "source": "---\nconfig:\n  theme: base\n  themeVariables:\n    primaryColor: '#4f46e5'\n    secondaryColor: '#0ea5e9'\n    tertiaryColor: '#eef2ff'\n    lineColor: '#6366f1'\n    textColor: '#1e1b4b'\n    edgeLabelBackground: '#ffffff'\n---\nflowchart LR\n  subgraph Platform\n    A[API Gateway] -->|verify| B{Auth Service}\n    B -->|valid| C[(Primary DB)]\n  end\n  B -->|deny| D([Audit Log])"
+}

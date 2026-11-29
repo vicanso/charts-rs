@@ -13,7 +13,7 @@
 //! Theme-derived Mermaid palette and inline CSS style (`style` / `classDef` /
 //! `linkStyle`) parsing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::super::color::Color;
 use super::super::error::{Error, Result};
@@ -46,6 +46,7 @@ pub(crate) struct MermaidPalette {
     pub(crate) node_stroke: Color,
     pub(crate) edge_stroke: Color,
     pub(crate) text_color: Color,
+    pub(crate) node_text_color: Color,
     pub(crate) muted_text: Color,
     pub(crate) edge_label_bg: Color,
     pub(crate) edge_label_stroke: Color,
@@ -53,7 +54,11 @@ pub(crate) struct MermaidPalette {
     pub(crate) subgraph_stroke: Color,
     pub(crate) note_fill: Color,
     pub(crate) note_stroke: Color,
+    pub(crate) note_text_color: Color,
     pub(crate) activation_fill: Color,
+    pub(crate) secondary_fill: Color,
+    pub(crate) tertiary_fill: Color,
+    pub(crate) subgraph_fill_override: Option<Color>,
     pub(crate) accent: Color,
 }
 
@@ -66,6 +71,57 @@ pub(crate) fn mix_color(a: Color, b: Color, t: f32) -> Color {
         b: mix(a.b, b.b),
         a: mix(a.a, b.a),
     }
+}
+
+fn srgb_channel(c: u8) -> f32 {
+    let s = c as f32 / 255.0;
+    if s <= 0.03928 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(c: Color) -> f32 {
+    0.2126 * srgb_channel(c.r) + 0.7152 * srgb_channel(c.g) + 0.0722 * srgb_channel(c.b)
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let l1 = relative_luminance(a);
+    let l2 = relative_luminance(b);
+    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+}
+
+pub(crate) fn ensure_readable_text(bg: Color, preferred: Color) -> Color {
+    if bg.is_transparent() {
+        return preferred;
+    }
+    let eff_bg = bg.with_alpha(255);
+    if contrast_ratio(eff_bg, preferred.with_alpha(255)) >= 3.5 {
+        return preferred;
+    }
+    let dark: Color = (31, 35, 40).into();
+    let light: Color = (255, 255, 255).into();
+    if contrast_ratio(eff_bg, light) >= contrast_ratio(eff_bg, dark) {
+        light
+    } else {
+        dark
+    }
+}
+
+pub(crate) fn lookup_theme_var<'a>(
+    vars: &'a BTreeMap<String, String>,
+    key: &str,
+) -> Option<&'a str> {
+    vars.get(key).map(String::as_str).or_else(|| {
+        vars.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    })
+}
+
+pub(crate) fn lookup_theme_color(vars: &BTreeMap<String, String>, key: &str) -> Option<Color> {
+    lookup_theme_var(vars, key).and_then(parse_css_color)
 }
 
 impl MermaidPalette {
@@ -161,6 +217,12 @@ impl MermaidPalette {
         } else {
             mix_color(opaque_bg, accent, 0.28)
         };
+        let secondary_fill = if is_light {
+            mix_color(opaque_bg, accent, 0.14)
+        } else {
+            mix_color(opaque_bg, accent, 0.22)
+        };
+        let tertiary_fill = if is_light { m(0.04) } else { m(0.07) };
 
         Self {
             is_light,
@@ -171,6 +233,7 @@ impl MermaidPalette {
             node_stroke,
             edge_stroke,
             text_color: fg,
+            node_text_color: fg,
             muted_text,
             edge_label_bg: opaque_bg,
             edge_label_stroke,
@@ -178,13 +241,127 @@ impl MermaidPalette {
             subgraph_stroke,
             note_fill,
             note_stroke,
+            note_text_color: fg,
             activation_fill,
+            secondary_fill,
+            tertiary_fill,
+            subgraph_fill_override: None,
             accent,
+        }
+    }
+
+    pub(crate) fn apply_theme_variables(
+        &mut self,
+        vars: &BTreeMap<String, String>,
+        theme_is_base: bool,
+        keep_explicit_bg: bool,
+    ) {
+        if vars.is_empty() {
+            return;
+        }
+        if let Some(dm) = lookup_theme_var(vars, "darkMode") {
+            let trimmed = dm.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                self.is_light = false;
+            } else if trimmed.eq_ignore_ascii_case("false") {
+                self.is_light = true;
+            }
+        }
+        if !keep_explicit_bg && let Some(bg) = lookup_theme_color(vars, "background") {
+            self.bg = bg;
+            if !bg.is_transparent() {
+                self.opaque_bg = bg.with_alpha(255);
+                self.is_light = self.opaque_bg.is_light();
+                self.edge_label_bg = self.opaque_bg;
+            }
+        }
+
+        let explicit_text = lookup_theme_color(vars, "textColor")
+            .or_else(|| lookup_theme_color(vars, "signalTextColor"));
+        if let Some(tc) = explicit_text {
+            self.fg = tc;
+            self.text_color = tc;
+            self.node_text_color = tc;
+            self.note_text_color = tc;
+            self.muted_text = mix_color(self.opaque_bg, tc, 0.65);
+        }
+
+        let primary = lookup_theme_color(vars, "primaryColor")
+            .or_else(|| lookup_theme_color(vars, "mainBkg"));
+        let explicit_border = lookup_theme_color(vars, "primaryBorderColor")
+            .or_else(|| lookup_theme_color(vars, "nodeBorder"));
+
+        if let Some(p) = primary {
+            self.node_fill = p;
+            self.accent = p;
+            if theme_is_base || explicit_border.is_none() {
+                self.node_stroke = if self.is_light {
+                    mix_color(p, (20, 24, 31).into(), 0.28)
+                } else {
+                    mix_color(p, (240, 244, 250).into(), 0.28)
+                };
+            }
+            self.header_fill = mix_color(self.opaque_bg, p, 0.22);
+            self.activation_fill = mix_color(self.opaque_bg, p, 0.24);
+            self.subgraph_fill_override = Some(mix_color(self.opaque_bg, p, 0.10));
+            self.subgraph_stroke = mix_color(self.opaque_bg, self.node_stroke, 0.55);
+        }
+
+        if let Some(sc) = lookup_theme_color(vars, "secondaryColor") {
+            self.secondary_fill = sc;
+        }
+        if let Some(tc) = lookup_theme_color(vars, "tertiaryColor") {
+            self.tertiary_fill = tc;
+            if theme_is_base && primary.is_some() {
+                self.subgraph_fill_override = Some(tc);
+            }
+        }
+        if let Some(border) = explicit_border {
+            self.node_stroke = border;
+        }
+        if let Some(line) = lookup_theme_color(vars, "lineColor")
+            .or_else(|| lookup_theme_color(vars, "signalColor"))
+        {
+            self.edge_stroke = line;
+        }
+        if let Some(cb) = lookup_theme_color(vars, "clusterBkg") {
+            self.subgraph_fill_override = Some(cb);
+        }
+        if let Some(cb_border) = lookup_theme_color(vars, "clusterBorder") {
+            self.subgraph_stroke = cb_border;
+        }
+        if let Some(elb) = lookup_theme_color(vars, "edgeLabelBackground") {
+            self.edge_label_bg = elb;
+        }
+        let explicit_nb = lookup_theme_color(vars, "noteBkgColor");
+        if let Some(nb) = explicit_nb {
+            self.note_fill = nb;
+        }
+        if let Some(nb_border) = lookup_theme_color(vars, "noteBorderColor") {
+            self.note_stroke = nb_border;
+        }
+        let explicit_note_text = lookup_theme_color(vars, "noteTextColor");
+        if let Some(ntc) = explicit_note_text {
+            self.note_text_color = ntc;
+        } else if explicit_nb.is_some() {
+            self.note_text_color = ensure_readable_text(self.note_fill, self.note_text_color);
+        }
+        if let Some(ptc) = lookup_theme_color(vars, "primaryTextColor") {
+            self.node_text_color = ptc;
+        } else if primary.is_some() {
+            self.node_text_color = ensure_readable_text(self.node_fill, self.node_text_color);
         }
     }
 
     pub(crate) fn subgraph_fill(&self, depth: usize) -> Color {
         let d = depth.min(4) as f32;
+        if let Some(base) = self.subgraph_fill_override {
+            return if depth == 0 {
+                base
+            } else {
+                mix_color(base, self.fg, 0.02 * d)
+            };
+        }
         if self.is_light {
             mix_color(self.opaque_bg, self.fg, 0.02 + 0.015 * d)
         } else {

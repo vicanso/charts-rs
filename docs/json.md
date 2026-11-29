@@ -1635,6 +1635,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
+| `theme_variables` | object |  | Mermaid `themeVariables` overrides (`primaryColor`, `primaryTextColor`, `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`, `background`, `textColor`, `clusterBkg`, `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`, etc.), taking precedence over in-source frontmatter or `%%{init}%%` variables. |
 
 <!-- example: mermaid -->
 

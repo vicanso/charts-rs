@@ -18,15 +18,14 @@ use super::super::color::Color;
 use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::font::measure_text_width_family;
-use super::super::theme::get_theme;
 use super::MermaidChart;
 use super::draw::{EdgeMarker, build_routed_path, draw_edge_label, draw_edge_marker};
 use super::layout::{EdgeRouting, LayeredEdgeInput, LayeredGraph, LayeredNodeInput, sugiyama};
 use super::preprocess::{Direction, SourceLine};
 use super::style::{EDGE_STROKE_WIDTH, NODE_STROKE_WIDTH};
 use super::style::{
-    MermaidPalette, StyleDirective, StyleProps, mix_color, resolve_style, split_inline_classes,
-    try_parse_style_directive, unquote_text,
+    StyleDirective, StyleProps, ensure_readable_text, mix_color, resolve_style,
+    split_inline_classes, try_parse_style_directive, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
@@ -474,11 +473,7 @@ pub(crate) fn render(
         });
     }
 
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
     let title_font_size = 13.5_f32;
     let attr_font_size = 11.5_f32;
@@ -724,6 +719,11 @@ pub(crate) fn render(
 
         if ent.attrs.is_empty() {
             let card_fill = eff_style.fill.unwrap_or(palette.node_fill);
+            let card_text_color = eff_style.color.unwrap_or(if eff_style.fill.is_some() {
+                palette.text_color
+            } else {
+                palette.node_text_color
+            });
             cc.rect(Rect {
                 left: x,
                 top: y,
@@ -744,7 +744,7 @@ pub(crate) fn render(
                 &m.title_ft,
                 &font_family,
                 title_font_size,
-                text_color,
+                card_text_color,
                 "middle",
                 true,
             );
@@ -754,6 +754,12 @@ pub(crate) fn render(
         let header_fill = eff_style
             .fill
             .map_or(palette.header_fill, |f| mix_color(f, stroke, 0.16));
+        let header_text_color =
+            if eff_style.color.is_none() && palette.node_text_color != palette.text_color {
+                ensure_readable_text(header_fill, text_color)
+            } else {
+                text_color
+            };
         let zebra_fill = mix_color(
             base_fill,
             stroke,
@@ -810,7 +816,7 @@ pub(crate) fn render(
             &m.title_ft,
             &font_family,
             title_font_size,
-            text_color,
+            header_text_color,
             "middle",
             true,
         );

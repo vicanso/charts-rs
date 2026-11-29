@@ -1185,7 +1185,7 @@ pub(crate) fn draw_note_box(
         label,
         font_family,
         font_size,
-        palette.text_color,
+        palette.note_text_color,
         "middle",
         false,
     );

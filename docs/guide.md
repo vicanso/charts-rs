@@ -1082,12 +1082,20 @@ let _themed_svg = chart.svg().unwrap();
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
-  `config.theme`, `config.fontFamily`, `config.fontSize`, `config.look`
+  `config.theme` (`base` / `default` / `neutral` / `dark` / `forest`),
+  `config.themeVariables` (`primaryColor`, `primaryTextColor`,
+  `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`,
+  `textColor`, `titleColor`, `background`, `darkMode`, `clusterBkg`,
+  `clusterBorder`, `edgeLabelBackground`, `noteBkgColor`, `noteBorderColor`,
+  `noteTextColor`, plus `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`,
+  `actor*`, `quadrant*`), `config.fontFamily`, `config.fontSize`, `config.look`
   (`handDrawn` / `classic`), `config.handDrawnSeed`,
   `config.flowchart.{curve, nodeSpacing, rankSpacing}` (`basis` / `linear` /
   `step`), `config.sequence.{mirrorActors, showSequenceNumbers}`, and
-  `config.xyChart.showLegend`. Explicit Rust / JSON API options take
-  precedence over frontmatter and `%%{init}%%`.
+  `config.xyChart.showLegend`. When `theme: base` is used or only `primaryColor`
+  is set, borders, headers, cluster fills, and WCAG contrast-safe node text are
+  derived automatically; explicit Rust (`chart.theme_variables`) and JSON
+  (`"theme_variables"`) options take precedence over frontmatter and `%%{init}%%`.
 - **Edge routing**: flowchart, state, class and ER edges default to orthogonal
   routes with rounded corners. Edges leave and enter nodes through the sides
   facing the layout direction and are spread evenly along flat sides.

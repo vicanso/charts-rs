@@ -15,10 +15,9 @@
 use super::super::component::{Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
-use super::super::theme::get_theme;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
-use super::style::{MermaidPalette, unquote_text};
+use super::style::unquote_text;
 
 const BITS_PER_ROW: u32 = 32;
 const BIT_W: f32 = 24.0;
@@ -141,11 +140,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let (body_title, fields) = parse_packet(lines)?;
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
 
     let title_text = if !chart.base.title.text.is_empty() {
@@ -229,7 +224,7 @@ pub(crate) fn render(
                         text: shown,
                         font_family: Some(font_family.clone()),
                         font_size: Some(size),
-                        font_color: Some(palette.text_color),
+                        font_color: Some(palette.node_text_color),
                         x: Some(x + w * 0.5),
                         y: Some(y + ROW_H * 0.5),
                         text_anchor: Some("middle".to_string()),

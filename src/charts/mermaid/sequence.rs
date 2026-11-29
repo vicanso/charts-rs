@@ -18,12 +18,12 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::{Point, format_float};
 use super::MermaidChart;
 use super::preprocess::{MermaidInitConfig, SourceLine};
 use super::style::{
-    EDGE_STROKE_WIDTH, MermaidPalette, NODE_RADIUS, NODE_STROKE_WIDTH, mix_color, parse_css_color,
+    EDGE_STROKE_WIDTH, NODE_RADIUS, NODE_STROKE_WIDTH, ensure_readable_text, mix_color,
+    parse_css_color,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
@@ -751,11 +751,12 @@ fn draw_participant_box(
     ft: &FormattedText,
     pos: (f32, f32),
     size: (f32, f32),
-    palette: &MermaidPalette,
+    actor_colors: (Color, Color, Color, Color),
     font: (&str, f32),
 ) {
     let (cx, top_y) = pos;
     let (box_w, box_h) = size;
+    let (actor_fill, actor_stroke, participant_text, actor_label_text) = actor_colors;
     let (font_family, font_size) = font;
     match p.kind {
         ParticipantKind::Participant => {
@@ -766,8 +767,8 @@ fn draw_participant_box(
                 height: box_h,
                 rx: Some(NODE_RADIUS),
                 ry: Some(NODE_RADIUS),
-                fill: Some(palette.node_fill.into()),
-                color: Some(palette.node_stroke),
+                fill: Some(actor_fill.into()),
+                color: Some(actor_stroke),
                 stroke_width: Some(NODE_STROKE_WIDTH),
                 ..Default::default()
             });
@@ -778,13 +779,13 @@ fn draw_participant_box(
                 ft,
                 font_family,
                 font_size,
-                palette.text_color,
+                participant_text,
                 "middle",
                 false,
             );
         }
         ParticipantKind::Actor => {
-            draw_actor_icon(c, cx, top_y, palette.node_fill, palette.node_stroke);
+            draw_actor_icon(c, cx, top_y, actor_fill, actor_stroke);
             draw_multiline_text(
                 c,
                 cx,
@@ -792,7 +793,7 @@ fn draw_participant_box(
                 ft,
                 font_family,
                 font_size,
-                palette.text_color,
+                actor_label_text,
                 "middle",
                 false,
             );
@@ -885,11 +886,7 @@ pub(crate) fn render(
         });
     }
 
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
     let font_size = init_cfg.font_size.unwrap_or(13.5_f32);
     let msg_font_size = init_cfg
@@ -1542,12 +1539,15 @@ pub(crate) fn render(
     }
 
     // 3. Dashed lifelines.
+    let lifeline_color = chart
+        .theme_var_color("actorLineColor")
+        .unwrap_or(palette.edge_stroke);
     for i in 0..n {
         let start_y = lifeline_start[i];
         let end_y = destroyed_y[i].unwrap_or(lifeline_bottom);
         if end_y > start_y {
             content_canvas.line(Line {
-                color: Some(palette.edge_stroke),
+                color: Some(lifeline_color),
                 stroke_width: 1.0,
                 left: col_x[i],
                 top: start_y,
@@ -1559,6 +1559,12 @@ pub(crate) fn render(
     }
 
     // 4. Activation bars.
+    let act_fill = chart
+        .theme_var_color("activationBkgColor")
+        .unwrap_or(palette.activation_fill);
+    let act_stroke = chart
+        .theme_var_color("activationBorderColor")
+        .unwrap_or(palette.node_stroke);
     for span in &act_spans {
         let cx = col_x[span.participant] + span.level as f32 * ACT_OFFSET;
         content_canvas.rect(Rect {
@@ -1568,8 +1574,8 @@ pub(crate) fn render(
             height: span.end_y - span.start_y,
             rx: Some(2.0),
             ry: Some(2.0),
-            fill: Some(palette.activation_fill.into()),
-            color: Some(palette.node_stroke),
+            fill: Some(act_fill.into()),
+            color: Some(act_stroke),
             stroke_width: Some(1.0),
             ..Default::default()
         });
@@ -1813,6 +1819,21 @@ pub(crate) fn render(
     }
 
     // 7. Top, inline-created & bottom participant boxes / actors.
+    let explicit_actor_fill = chart.theme_var_color("actorBkg");
+    let actor_fill = explicit_actor_fill.unwrap_or(palette.node_fill);
+    let actor_stroke = chart
+        .theme_var_color("actorBorder")
+        .unwrap_or(palette.node_stroke);
+    let explicit_actor_text = chart.theme_var_color("actorTextColor");
+    let participant_text = explicit_actor_text.unwrap_or_else(|| {
+        if explicit_actor_fill.is_some() {
+            ensure_readable_text(actor_fill, palette.node_text_color)
+        } else {
+            palette.node_text_color
+        }
+    });
+    let actor_label_text = explicit_actor_text.unwrap_or(palette.text_color);
+    let actor_colors = (actor_fill, actor_stroke, participant_text, actor_label_text);
     for (i, p) in seq.participants.iter().enumerate() {
         let header_y = created_box_top[i].unwrap_or(top_participant_y);
         draw_participant_box(
@@ -1821,7 +1842,7 @@ pub(crate) fn render(
             &p_labels[i],
             (col_x[i], header_y),
             (p_widths[i], box_h),
-            &palette,
+            actor_colors,
             (&font_family, font_size),
         );
         if mirror_actors && destroyed_y[i].is_none() {
@@ -1831,7 +1852,7 @@ pub(crate) fn render(
                 &p_labels[i],
                 (col_x[i], lifeline_bottom),
                 (p_widths[i], box_h),
-                &palette,
+                actor_colors,
                 (&font_family, font_size),
             );
         }
@@ -1904,7 +1925,7 @@ pub(crate) fn render(
                 text,
                 &font_family,
                 note_font_size,
-                palette.text_color,
+                palette.note_text_color,
                 "middle",
                 false,
             );

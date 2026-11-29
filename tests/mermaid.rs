@@ -2,8 +2,9 @@
 mod common;
 
 use charts_rs::{
-    BarChart, Chart, ChildChart, MermaidChart, MultiChart, THEME_DARK, THEME_GRAFANA, THEME_SHADCN,
-    mermaid_to_svg, mermaid_to_svg_with_theme, mermaid_validate,
+    BarChart, Chart, ChildChart, Color, MermaidChart, MultiChart, THEME_DARK, THEME_GRAFANA,
+    THEME_SHADCN, mermaid_capabilities, mermaid_to_svg, mermaid_to_svg_with_theme,
+    mermaid_validate, validate_chart_json,
 };
 
 fn assert_valid_svg(svg: &str) {
@@ -2322,4 +2323,179 @@ fn mermaid_sketch_look_and_opt_out() {
     let pie_svg = mermaid_to_svg(pie_src).unwrap();
     assert_valid_svg(&pie_svg);
     assert!(pie_svg.contains(" C "));
+}
+
+#[test]
+fn mermaid_theme_variables() {
+    let contains_ci = |haystack: &str, hex: &str| {
+        haystack
+            .to_ascii_lowercase()
+            .contains(&hex.to_ascii_lowercase())
+    };
+
+    // 1. YAML frontmatter theme: base + JSON theme_variables override + WCAG contrast.
+    let json = include_str!("../asset/mermaid_chart/theme_variables.json");
+    let chart = MermaidChart::from_json(json).unwrap();
+    let svg = chart.svg().unwrap();
+    assert_valid_svg(&svg);
+    assert_eq!(svg, MermaidChart::from_json(json).unwrap().svg().unwrap());
+    assert!(
+        contains_ci(&svg, "#4f46e5"),
+        "expected primaryColor fill: {svg}"
+    );
+    assert!(
+        contains_ci(&svg, "#ffffff"),
+        "expected contrast-safe white node text on dark indigo fill: {svg}"
+    );
+    assert!(
+        contains_ci(&svg, "#eef2ff"),
+        "expected tertiaryColor subgraph fill: {svg}"
+    );
+    assert!(
+        contains_ci(&svg, "#a5b4fc"),
+        "expected clusterBorder stroke: {svg}"
+    );
+    assert!(
+        contains_ci(&svg, "#6366f1"),
+        "expected lineColor stroke: {svg}"
+    );
+    assert!(
+        contains_ci(&svg, "#312e81"),
+        "expected titleColor override: {svg}"
+    );
+    common::assert_snapshot!("mermaid_chart/theme_variables_json.svg", svg);
+
+    // 2. Light primaryColor keeps dark readable text (does not flip to white).
+    let light_src = r#"%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#fef3c7', 'lineColor': '#d97706'}}}%%
+flowchart LR
+  A[Warm Node] --> B[Target]"#;
+    let light_svg = mermaid_to_svg(light_src).unwrap();
+    assert_valid_svg(&light_svg);
+    assert!(
+        contains_ci(&light_svg, "#fef3c7"),
+        "expected light primary fill: {light_svg}"
+    );
+    assert!(
+        contains_ci(&light_svg, "#d97706"),
+        "expected lineColor: {light_svg}"
+    );
+    // Node text inside Warm Node should remain dark (not white `#FFFFFF`).
+    let warm_pos = light_svg.find("Warm Node").unwrap();
+    let warm_tag = &light_svg[light_svg[..warm_pos].rfind("<text").unwrap()..warm_pos];
+    assert!(
+        !contains_ci(warm_tag, "#ffffff"),
+        "expected dark text on light primaryColor #fef3c7: {warm_tag}"
+    );
+
+    // 3. Precedence: Rust/JSON theme_variables beat in-source themeVariables, while explicit
+    // chart.background_color still beats themeVariables.background.
+    let base_src = "---\nconfig:\n  theme: base\n  themeVariables:\n    primaryColor: '#111111'\n    background: '#fafafa'\n---\nflowchart LR\n  A --> B";
+    let mut over = MermaidChart::new(base_src);
+    over.theme_variables
+        .insert("primaryColor".to_string(), "#059669".to_string());
+    over.background_color = Color::from("#102030");
+    let over_svg = over.svg().unwrap();
+    assert!(
+        contains_ci(&over_svg, "#059669"),
+        "Rust theme_variables must win: {over_svg}"
+    );
+    assert!(!contains_ci(&over_svg, "#111111"));
+    assert!(
+        contains_ci(&over_svg, "#102030") && !contains_ci(&over_svg, "#fafafa"),
+        "explicit background_color must win over themeVariables.background: {over_svg}"
+    );
+
+    // 4. Zero regression: empty theme_variables matches default MermaidChart::new(src).
+    let plain_src = "flowchart LR\n  A --> B";
+    let mut empty_vars = MermaidChart::new(plain_src);
+    empty_vars.theme_variables.clear();
+    assert_eq!(
+        empty_vars.svg().unwrap(),
+        mermaid_to_svg(plain_src).unwrap()
+    );
+
+    // 5. darkMode + diagram-specific variables across adapters and native engines.
+    let pie_src = "---\nconfig:\n  theme: base\n  themeVariables:\n    pie1: '#e11d48'\n    pie2: '#0284c7'\n    pieLegendTextColor: '#14532d'\n---\npie title Metrics\n  \"Alpha\" : 65\n  \"Beta\" : 35";
+    let pie_svg = mermaid_to_svg(pie_src).unwrap();
+    assert_valid_svg(&pie_svg);
+    assert!(
+        contains_ci(&pie_svg, "#e11d48"),
+        "expected pie1 color: {pie_svg}"
+    );
+    assert!(
+        contains_ci(&pie_svg, "#0284c7"),
+        "expected pie2 color: {pie_svg}"
+    );
+    assert!(
+        contains_ci(&pie_svg, "#14532d"),
+        "expected pieLegendTextColor: {pie_svg}"
+    );
+
+    let git_src = "%%{init: {'theme': 'base', 'themeVariables': {'darkMode': true, 'git0': '#f43f5e', 'git1': '#10b981', 'tagLabelBackground': '#312e81', 'tagLabelColor': '#fef08a'}}}%%\ngitGraph\n  commit id: \"c1\" tag: \"v1.0\"\n  branch feat\n  commit id: \"c2\"";
+    let git_svg = mermaid_to_svg(git_src).unwrap();
+    assert_valid_svg(&git_svg);
+    assert!(
+        contains_ci(&git_svg, "#f43f5e"),
+        "expected git0 color: {git_svg}"
+    );
+    assert!(
+        contains_ci(&git_svg, "#10b981"),
+        "expected git1 color: {git_svg}"
+    );
+    assert!(
+        contains_ci(&git_svg, "#312e81"),
+        "expected tagLabelBackground: {git_svg}"
+    );
+    assert!(
+        contains_ci(&git_svg, "#fef08a"),
+        "expected tagLabelColor: {git_svg}"
+    );
+
+    let seq_src = "%%{init: {'theme': 'base', 'themeVariables': {'actorBkg': '#1e293b', 'actorBorder': '#38bdf8', 'actorTextColor': '#f8fafc', 'actorLineColor': '#94a3b8', 'activationBkgColor': '#bae6fd', 'noteBkgColor': '#fef08a'}}}%%\nsequenceDiagram\n  participant U as User\n  participant S as API\n  U->>+S: Call\n  Note right of S: Check\n  S-->>-U: OK";
+    let seq_svg = mermaid_to_svg(seq_src).unwrap();
+    assert_valid_svg(&seq_svg);
+    assert!(contains_ci(&seq_svg, "#1e293b"));
+    assert!(contains_ci(&seq_svg, "#38bdf8"));
+    assert!(contains_ci(&seq_svg, "#f8fafc"));
+    assert!(contains_ci(&seq_svg, "#94a3b8"));
+    assert!(contains_ci(&seq_svg, "#bae6fd"));
+    assert!(contains_ci(&seq_svg, "#fef08a"));
+
+    let quad_src = "%%{init: {'theme': 'base', 'themeVariables': {'quadrant1Fill': '#dcfce7', 'quadrant1TextFill': '#166534', 'quadrantPointFill': '#dc2626'}}}%%\nquadrantChart\n  quadrant-1 Leaders\n  P1: [0.8, 0.8]";
+    let quad_svg = mermaid_to_svg(quad_src).unwrap();
+    assert_valid_svg(&quad_svg);
+    assert!(contains_ci(&quad_svg, "#dcfce7"));
+    assert!(contains_ci(&quad_svg, "#166534"));
+    assert!(contains_ci(&quad_svg, "#dc2626"));
+
+    // 6. Capabilities and JSON Schema validation.
+    let caps = mermaid_capabilities();
+    assert!(caps.init_config_keys.contains(&"themeVariables"));
+    assert!(
+        !caps
+            .limitations
+            .iter()
+            .any(|l| l.contains("themeVariables color overrides"))
+    );
+
+    let ok_val = serde_json::json!({
+        "source": "flowchart LR\n  A --> B",
+        "theme_variables": {
+            "primaryColor": "#4f46e5",
+            "fontSize": 15,
+            "darkMode": false
+        }
+    });
+    assert!(validate_chart_json("mermaid", &ok_val).unwrap().is_empty());
+
+    let bad_val = serde_json::json!({
+        "source": "flowchart LR\n  A --> B",
+        "theme_variables": {
+            "primaryColor": {"nested": 1}
+        }
+    });
+    let issues = validate_chart_json("mermaid", &bad_val).unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].code, "invalid_type");
+    assert_eq!(issues[0].path, "theme_variables.primaryColor");
 }

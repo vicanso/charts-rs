@@ -20,7 +20,6 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::Point;
 use super::MermaidChart;
 use super::draw::{
@@ -31,7 +30,7 @@ use super::layout::EdgeRouting;
 use super::preprocess::{MermaidInitConfig, SourceLine};
 use super::style::{
     EDGE_STROKE_WIDTH, EDGE_THICK_STROKE_WIDTH, MermaidPalette, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS,
-    SUBGRAPH_STROKE_WIDTH, StyleProps, parse_style_props, unquote_text,
+    SUBGRAPH_STROKE_WIDTH, StyleProps, ensure_readable_text, parse_style_props, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
@@ -1752,11 +1751,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let parsed = parse_block_diagram(lines)?;
-    let theme = get_theme(effective_theme);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(effective_theme);
     let font_family = chart.resolved_font_family(&theme);
     let font_size = init_cfg.font_size.unwrap_or(13.0);
     let title_font_size = (font_size - 0.5).max(11.0);
@@ -1854,12 +1849,20 @@ pub(crate) fn render(
         let r = leaf_rects[idx];
         let stroke = leaf.inline_style.stroke.unwrap_or(palette.node_stroke);
         let stroke_w = leaf.inline_style.stroke_width.unwrap_or(NODE_STROKE_WIDTH);
-        let text_color = leaf.inline_style.color.unwrap_or(palette.text_color);
         let ft = &leaf_fts[idx];
 
         match leaf.kind {
             LeafKind::BlockArrow(dirs) => {
                 let fill = leaf.inline_style.fill.unwrap_or(palette.header_fill);
+                let text_color = leaf.inline_style.color.unwrap_or_else(|| {
+                    if leaf.inline_style.fill.is_none()
+                        && palette.node_text_color != palette.text_color
+                    {
+                        ensure_readable_text(fill, palette.text_color)
+                    } else {
+                        palette.text_color
+                    }
+                });
                 draw_block_arrow(
                     &mut cc,
                     r,
@@ -1875,6 +1878,14 @@ pub(crate) fn render(
             }
             LeafKind::Shape(shape) => {
                 let fill = leaf.inline_style.fill.unwrap_or(palette.node_fill);
+                let text_color =
+                    leaf.inline_style
+                        .color
+                        .unwrap_or(if leaf.inline_style.fill.is_some() {
+                            palette.text_color
+                        } else {
+                            palette.node_text_color
+                        });
                 let (w, h) = match shape {
                     NodeShape::Circle | NodeShape::DoubleCircle => {
                         let d = r.w.min(r.h);

@@ -1635,6 +1635,7 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `true` | 为 `true` 时，安全的 `click` / `link` 指令会将节点包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；渲染不可信输入时可设为 `false` 禁用全部超链接。 |
+| `theme_variables` | 对象 |  | Mermaid `themeVariables` 主题变量覆盖项（支持 `primaryColor`、`primaryTextColor`、`primaryBorderColor`、`secondaryColor`、`tertiaryColor`、`lineColor`、`background`、`textColor`、`clusterBkg`、`pie1`–`pie12`、`git0`–`git7`、`cScale0`–`cScale11` 等），优先级高于源码 frontmatter 或 `%%{init}%%` 中的同名变量。 |
 
 <!-- example: mermaid -->
 

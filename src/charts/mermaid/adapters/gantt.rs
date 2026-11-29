@@ -16,7 +16,6 @@ use super::super::super::color::{Color, get_color};
 use super::super::super::component::LegendCategory;
 use super::super::super::error::{Error, Result};
 use super::super::super::gantt_chart::{GanttChart, GanttMarker, GanttTask};
-use super::super::super::theme::get_theme;
 use super::super::super::x_axis::{days_from_civil, parse_time};
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
@@ -718,7 +717,7 @@ pub(crate) fn render(
             (lo.min(s), hi.max(e))
         });
 
-    let theme = get_theme(theme_name);
+    let (theme, _) = chart.resolve_theme_and_palette(theme_name);
     let bg = if theme.background_color.is_transparent() {
         Color::from((255, 255, 255))
     } else {

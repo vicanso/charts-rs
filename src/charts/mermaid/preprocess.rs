@@ -113,6 +113,8 @@ pub(crate) struct MermaidInitConfig {
     pub(crate) xychart_show_legend: Option<bool>,
     pub(crate) look: Option<String>,
     pub(crate) hand_drawn_seed: Option<u64>,
+    pub(crate) theme_is_base: bool,
+    pub(crate) theme_variables: std::collections::BTreeMap<String, String>,
 }
 
 /// Result of preprocessing a raw Mermaid document.
@@ -345,10 +347,25 @@ fn parse_directive(
     };
     let root = val.get("init").unwrap_or(&val);
 
-    if let Some(theme_name) = root.get("theme").and_then(|v| v.as_str())
-        && let Some(mapped) = map_mermaid_theme(theme_name)
-    {
-        *init_theme = Some(mapped);
+    if let Some(theme_name) = root.get("theme").and_then(|v| v.as_str()) {
+        init_config.theme_is_base = theme_name.trim().eq_ignore_ascii_case("base");
+        if let Some(mapped) = map_mermaid_theme(theme_name) {
+            *init_theme = Some(mapped);
+        }
+    }
+
+    if let Some(tv) = root.get("themeVariables").and_then(|v| v.as_object()) {
+        for (k, v) in tv {
+            let val = match v {
+                serde_json::Value::String(s) => s.trim().to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                _ => continue,
+            };
+            if !val.is_empty() {
+                init_config.theme_variables.insert(k.clone(), val);
+            }
+        }
     }
 
     if let Some(ff) = root
@@ -538,9 +555,19 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
                     if val.is_empty() {
                         sub_section = Some((key.to_ascii_lowercase(), indent));
                     } else if let Some((sec_name, _)) = &sub_section {
+                        if sec_name == "themevariables" {
+                            let cleaned = unquote_yaml(val);
+                            if !cleaned.is_empty() {
+                                init_config
+                                    .theme_variables
+                                    .insert(key.trim().to_string(), cleaned);
+                            }
+                        }
                         apply_config_kv(Some(sec_name.as_str()), key, val, &mut init_config);
                     } else if key.eq_ignore_ascii_case("theme") {
-                        if let Some(mapped) = map_mermaid_theme(&unquote_yaml(val)) {
+                        let cleaned = unquote_yaml(val);
+                        init_config.theme_is_base = cleaned.trim().eq_ignore_ascii_case("base");
+                        if let Some(mapped) = map_mermaid_theme(&cleaned) {
                             init_theme = Some(mapped);
                         }
                     } else {
@@ -859,6 +886,19 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             });
         }
     };
+
+    if (init_theme.is_none() || init_config.theme_is_base)
+        && let Some((_, dm)) = init_config
+            .theme_variables
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("darkMode"))
+    {
+        if dm.trim().eq_ignore_ascii_case("true") {
+            init_theme = Some(THEME_DARK.to_string());
+        } else if dm.trim().eq_ignore_ascii_case("false") {
+            init_theme = Some(THEME_LIGHT.to_string());
+        }
+    }
 
     Ok(Preprocessed {
         kind,

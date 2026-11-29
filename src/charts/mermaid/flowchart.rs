@@ -16,7 +16,6 @@ use std::collections::HashMap;
 
 use super::super::component::{RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::draw::{
     EdgeEnd, EdgeMarker, EdgeStroke, NodeShape, attach_edge_ends, build_routed_path,
     draw_edge_label, draw_edge_marker, draw_node,
@@ -29,7 +28,7 @@ use super::style::{
     EDGE_STROKE_WIDTH, EDGE_THICK_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS,
     SUBGRAPH_STROKE_WIDTH,
 };
-use super::style::{MermaidPalette, StyleProps, parse_style_props, unquote_text};
+use super::style::{StyleProps, parse_style_props, unquote_text};
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 use super::{ClickLink, MermaidChart, maybe_open_link, parse_click_link};
 
@@ -1316,11 +1315,7 @@ pub(crate) fn render(
         }
     }
 
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
     let font_size = init_cfg.font_size.unwrap_or(14.0_f32);
     let edge_font_size = init_cfg
@@ -1710,7 +1705,11 @@ pub(crate) fn render(
         let fill = style.fill.unwrap_or(palette.node_fill);
         let stroke = style.stroke.unwrap_or(palette.node_stroke);
         let stroke_w = style.stroke_width.unwrap_or(NODE_STROKE_WIDTH);
-        let txt_color = style.color.unwrap_or(palette.text_color);
+        let txt_color = style.color.unwrap_or(if style.fill.is_some() {
+            palette.text_color
+        } else {
+            palette.node_text_color
+        });
 
         let linked = maybe_open_link(&mut content_canvas, chart, fc.links.get(&n.id));
         draw_node(

@@ -18,11 +18,10 @@ use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
-use super::super::theme::get_theme;
 use super::super::util::format_float;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
-use super::style::{MermaidPalette, unquote_text};
+use super::style::unquote_text;
 
 const COMMIT_GAP: f32 = 80.0;
 const LANE_GAP: f32 = 64.0;
@@ -487,11 +486,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let parsed = parse_git_graph(lines)?;
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
 
     let title_text = if !chart.base.title.text.is_empty() {
@@ -534,11 +529,15 @@ pub(crate) fn render(
 
     let lane_colors: Vec<Color> = (0..shown_branches.len())
         .map(|lane| {
-            if theme.series.colors.is_empty() {
-                palette.accent
-            } else {
-                theme.series.colors[lane % theme.series.colors.len()]
-            }
+            chart
+                .theme_var_color(&format!("git{lane}"))
+                .unwrap_or_else(|| {
+                    if theme.series.colors.is_empty() {
+                        palette.accent
+                    } else {
+                        theme.series.colors[lane % theme.series.colors.len()]
+                    }
+                })
         })
         .collect();
 
@@ -610,11 +609,15 @@ pub(crate) fn render(
             fill: Some(lc.into()),
             ..Default::default()
         });
-        let fg = if lc.is_light() {
-            palette.text_color
-        } else {
-            Color::white()
-        };
+        let fg = chart
+            .theme_var_color(&format!("gitBranchLabel{lane}"))
+            .unwrap_or_else(|| {
+                if lc.is_light() {
+                    palette.text_color
+                } else {
+                    Color::white()
+                }
+            });
         cc.text(Text {
             text: parsed.branches[b_idx].name.clone(),
             font_family: Some(font_family.clone()),
@@ -785,6 +788,10 @@ pub(crate) fn render(
             let lw = measure_text_width_family(&font_family, LABEL_FONT, &shown)
                 .map(|b| b.width())
                 .unwrap_or(24.0);
+            let commit_lbl_bg = chart.theme_var_color("commitLabelBackground").unwrap_or(bg);
+            let commit_lbl_fg = chart
+                .theme_var_color("commitLabelColor")
+                .unwrap_or(palette.muted_text);
             cc.rect(Rect {
                 left: cx - lw * 0.5 - 3.0,
                 top: ly - LABEL_FONT * 0.5 - 1.5,
@@ -792,14 +799,14 @@ pub(crate) fn render(
                 height: LABEL_FONT + 3.0,
                 rx: Some(2.0),
                 ry: Some(2.0),
-                fill: Some(bg.into()),
+                fill: Some(commit_lbl_bg.into()),
                 ..Default::default()
             });
             cc.text(Text {
                 text: shown,
                 font_family: Some(font_family.clone()),
                 font_size: Some(LABEL_FONT),
-                font_color: Some(palette.muted_text),
+                font_color: Some(commit_lbl_fg),
                 x: Some(cx),
                 y: Some(ly),
                 text_anchor: Some("middle".to_string()),
@@ -808,6 +815,15 @@ pub(crate) fn render(
             });
         }
 
+        let tag_bg = chart
+            .theme_var_color("tagLabelBackground")
+            .unwrap_or(palette.note_fill);
+        let tag_border = chart
+            .theme_var_color("tagLabelBorder")
+            .unwrap_or(palette.note_stroke);
+        let tag_fg = chart
+            .theme_var_color("tagLabelColor")
+            .unwrap_or(palette.note_text_color);
         for (k, tag) in c.tags.iter().enumerate() {
             let tw = measure_text_width_family(&font_family, TAG_FONT, tag)
                 .map(|b| b.width())
@@ -820,8 +836,8 @@ pub(crate) fn render(
                 height: 15.0,
                 rx: Some(3.0),
                 ry: Some(3.0),
-                fill: Some(palette.note_fill.into()),
-                color: Some(palette.note_stroke),
+                fill: Some(tag_bg.into()),
+                color: Some(tag_border),
                 stroke_width: Some(1.0),
                 ..Default::default()
             });
@@ -829,7 +845,7 @@ pub(crate) fn render(
                 text: tag.clone(),
                 font_family: Some(font_family.clone()),
                 font_size: Some(TAG_FONT),
-                font_color: Some(palette.text_color),
+                font_color: Some(tag_fg),
                 x: Some(cx),
                 y: Some(rect_top + 7.5),
                 text_anchor: Some("middle".to_string()),

@@ -154,9 +154,7 @@ pub(crate) fn render(
 
     let mut pie = PieChart::new_with_theme(series_list, theme_name);
     let n = pie.series_list.len();
-    if !pie.series.colors.is_empty() && n > pie.series.colors.len() {
-        pie.series.colors = extend_palette(&pie.series.colors, n);
-    }
+    let orig_colors = pie.series.colors.clone();
     pie.rose_type = Some(false);
     pie.inner_radius = 0.0;
     pie.legend.show = Some(true);
@@ -186,6 +184,32 @@ pub(crate) fn render(
     }
     let default_width = (2.0 * (135.0 + 48.0 + max_label_w + 16.0)).clamp(640.0, 960.0);
     apply_base_options(chart, &mut pie.base, title.as_deref(), default_width, 400.0);
+    let pie_vars: Vec<_> = (1..=12)
+        .filter_map(|i| chart.theme_var_color(&format!("pie{i}")))
+        .collect();
+    if !pie_vars.is_empty() {
+        let mut combined = pie_vars;
+        for c in orig_colors {
+            if !combined.contains(&c) {
+                combined.push(c);
+            }
+        }
+        pie.series.colors = combined;
+    }
+    if let Some(tc) = chart.theme_var_color("pieTitleTextColor")
+        && chart.base.title.font.color.is_zero()
+    {
+        pie.title.font.color = tc;
+    }
+    if let Some(lc) = chart.theme_var_color("pieLegendTextColor") {
+        pie.legend.font.color = lc;
+    }
+    if let Some(sc) = chart.theme_var_color("pieSectionTextColor") {
+        pie.series.label.font.color = sc;
+    }
+    if !pie.series.colors.is_empty() && n > pie.series.colors.len() {
+        pie.series.colors = extend_palette(&pie.series.colors, n);
+    }
     let (w, h) = (pie.width, pie.height);
     Ok((pie.svg()?, w, h))
 }

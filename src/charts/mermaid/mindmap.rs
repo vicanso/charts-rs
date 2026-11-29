@@ -18,13 +18,11 @@ use std::fmt::Write as _;
 use super::super::color::Color;
 use super::super::component::{Circle, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::{format_float, write_float};
 use super::MermaidChart;
 use super::preprocess::SourceLine;
 use super::style::{
-    MermaidPalette, StyleDirective, StyleProps, mix_color, resolve_style,
-    try_parse_style_directive, unquote_text,
+    StyleDirective, StyleProps, mix_color, resolve_style, try_parse_style_directive, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
@@ -434,11 +432,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let mm = parse_mindmap(lines)?;
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
 
     let title_text = if !chart.base.title.text.is_empty() {

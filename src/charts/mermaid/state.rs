@@ -17,7 +17,6 @@ use std::collections::{HashMap, HashSet};
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::Point;
 use super::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, clip_point_to_rect,
@@ -30,8 +29,8 @@ use super::layout::{
 use super::preprocess::{Direction, SourceLine};
 use super::style::{EDGE_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH};
 use super::style::{
-    MermaidPalette, StyleDirective, StyleProps, resolve_style, split_inline_classes,
-    try_parse_style_directive, unquote_text,
+    StyleDirective, StyleProps, resolve_style, split_inline_classes, try_parse_style_directive,
+    unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 use super::{ClickLink, MermaidChart, maybe_open_link, parse_click_link};
@@ -834,11 +833,7 @@ pub(crate) fn render(
         }
     }
 
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
     let font_size = 13.5_f32;
     let desc_font_size = 12.0_f32;
@@ -1321,7 +1316,11 @@ pub(crate) fn render(
         let fill = eff_style.fill.unwrap_or(palette.node_fill);
         let stroke = eff_style.stroke.unwrap_or(palette.node_stroke);
         let stroke_w = eff_style.stroke_width.unwrap_or(NODE_STROKE_WIDTH);
-        let text_color = eff_style.color.unwrap_or(palette.text_color);
+        let text_color = eff_style.color.unwrap_or(if eff_style.fill.is_some() {
+            palette.text_color
+        } else {
+            palette.node_text_color
+        });
 
         let linked = maybe_open_link(&mut cc, chart, st.links.get(&n.id));
         match n.kind {

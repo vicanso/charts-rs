@@ -75,4 +75,54 @@ pub(crate) fn apply_base_options(
     if !src.base.texts.is_empty() {
         dst.texts = src.base.texts.clone();
     }
+
+    if !src.effective_theme_variables.is_empty() {
+        if !src.has_custom_background()
+            && let Some(bg) = src.theme_var_color("background")
+        {
+            dst.background_color = bg;
+        }
+        if let Some(tc) = src
+            .theme_var_color("textColor")
+            .or_else(|| src.theme_var_color("signalTextColor"))
+        {
+            if src.base.title.font.color.is_zero() {
+                dst.title.font.color = tc;
+            }
+            dst.sub_title.font.color = tc;
+            dst.legend.font.color = tc;
+            dst.x_axis.font.color = tc;
+            dst.series.label.font.color = tc;
+        }
+        if let Some(title_c) = src.theme_var_color("titleColor")
+            && src.base.title.font.color.is_zero()
+        {
+            dst.title.font.color = title_c;
+        }
+        if let Some(lc) = src
+            .theme_var_color("lineColor")
+            .or_else(|| src.theme_var_color("signalColor"))
+        {
+            dst.x_axis.stroke_color = lc;
+            dst.grid.stroke_color = lc.with_alpha(96);
+        }
+
+        let mut custom_colors: Vec<_> = (0..12)
+            .filter_map(|i| src.theme_var_color(&format!("cScale{i}")))
+            .collect();
+        if custom_colors.is_empty() {
+            custom_colors = ["primaryColor", "secondaryColor", "tertiaryColor"]
+                .into_iter()
+                .filter_map(|k| src.theme_var_color(k))
+                .collect();
+        }
+        if !custom_colors.is_empty() {
+            for c in &dst.series.colors {
+                if !custom_colors.contains(c) {
+                    custom_colors.push(*c);
+                }
+            }
+            dst.series.colors = custom_colors;
+        }
+    }
 }

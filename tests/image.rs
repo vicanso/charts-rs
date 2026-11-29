@@ -1548,6 +1548,10 @@ fn generate_mermaid_image() {
             "mermaid-sketch",
             include_str!("../asset/mermaid_chart/sketch_flowchart.json"),
         ),
+        (
+            "mermaid-theme-variables",
+            include_str!("../asset/mermaid_chart/theme_variables.json"),
+        ),
     ] {
         let svg = MermaidChart::from_json(json).unwrap().svg().unwrap();
         let buf = svg_to_png(&svg).unwrap();

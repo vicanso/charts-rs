@@ -1,0 +1,45 @@
+<svg width="645.7" height="314.2" viewBox="0 0 645.7 314.2" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="645.7" height="314.2" fill="#FFFFFF"/>
+<text font-size="18" x="159.3" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#312E81">
+Mermaid themeVariables (base theme)
+</text>
+<rect x="29" y="59" width="587.7" height="169.2" rx="8" ry="8" stroke="#A5B4FC" stroke-width="1" fill="#EEF2FF"/>
+<text font-size="12" x="39" y="77.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#6D6B8A">
+Platform
+</text>
+<path d="M154 148.5 L230 148.5" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#6366F1" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="235,183.5 227.3,187.2 227.3,179.8" fill="#6366F1"/>
+<path d="M310.3 119.8 L310.3 94.5 Q310.3 88.5,316.3 88.5 L490.6 88.5" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#6366F1" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="495.6,123.5 487.9,127.2 487.9,119.8" fill="#6366F1"/>
+<path d="M310.3 177.2 L310.3 224.7 Q310.3 230.7,316.3 230.7 L494.2 230.7" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#6366F1" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="499.2,265.7 491.4,269.4 491.4,262" fill="#6366F1"/>
+<rect x="174" y="172.5" width="46" height="22" rx="9" ry="9" stroke="#E6E6F0" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="197" y="183.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E1B4B">
+verify
+</text>
+<rect x="370.4" y="112.5" width="39" height="22" rx="9" ry="9" stroke="#E6E6F0" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="389.9" y="123.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E1B4B">
+valid
+</text>
+<rect x="360" y="254.7" width="41" height="22" rx="9" ry="9" stroke="#E6E6F0" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="380.5" y="265.7" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E1B4B">
+deny
+</text>
+<rect x="47" y="164" width="112" height="39" rx="3" ry="3" stroke="#3E39AE" stroke-width="1" fill="#4F46E5"/>
+<text font-size="14" x="103" y="183.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#FFFFFF">
+API Gateway
+</text>
+<polygon points="315.3,154.8 395.7,183.5 315.3,212.2 235,183.5" stroke="#3E39AE" fill="#4F46E5"/>
+<text font-size="14" x="315.3" y="183.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#FFFFFF">
+Auth Service
+</text>
+<path d="M490.7 70.1 A 51.5 7.1 0 0 1 593.7 70.1 L 593.7 106.9 A 51.5 7.1 0 0 1 490.7 106.9 Z" transform="translate(5,35)" fill="#4F46E5" stroke-width="1" stroke="#3E39AE"/>
+<path d="M 490.7 70.1 A 51.5 7.1 0 0 0 593.7 70.1" transform="translate(5,35)" fill="none" stroke-width="1" stroke="#3E39AE"/>
+<text font-size="14" x="547.2" y="125.6" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#FFFFFF">
+Primary DB
+</text>
+<rect x="499.2" y="246.2" width="96" height="39" rx="19.5" ry="19.5" stroke="#3E39AE" stroke-width="1" fill="#4F46E5"/>
+<text font-size="14" x="547.2" y="265.7" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#FFFFFF">
+Audit Log
+</text>
+</svg>

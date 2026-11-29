@@ -692,7 +692,7 @@ warning: unused import: `Error`
 | ID | 方向 | 标题 | 价值 | 工作量 | 状态 |
 |---|---|---|---|---|---|
 | [E-01](#e-01-配置项透传frontmatter--init) | 配置 | frontmatter / `%%{init}%%` 配置项透传（目前只识别 `theme`） | 高 | M | 已完成 (`579773b`) |
-| [E-02](#e-02-themevariables-自定义主题变量) | 配置 | `themeVariables` 自定义主题变量 | 高 | M | 待处理 |
+| [E-02](#e-02-themevariables-自定义主题变量) | 配置 | `themeVariables` 自定义主题变量 | 高 | M | 已完成 |
 | [E-03](#e-03-svg-语义化结构idclassdata-属性) | 输出 | SVG 语义化结构（id / class / data-* 属性） | 高 | M | 待处理 |
 | [E-04](#e-04-可访问性acctitle--accdescr) | 输出 | 可访问性：`accTitle` / `accDescr` 输出为 `<title>` / `<desc>` | 中 | S | 已完成 (`820103e`) |
 | [E-05](#e-05-click--链接交互) | 输出 | `click` / 链接，输出为 SVG `<a>` | 中 | S–M | 已完成 (`c76b6a4`, `11ae027`) |

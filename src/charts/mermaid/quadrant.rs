@@ -17,11 +17,10 @@ use std::collections::HashMap;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect, Text};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::format_float;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
-use super::style::{MermaidPalette, mix_color, parse_css_color, unquote_text};
+use super::style::{mix_color, parse_css_color, unquote_text};
 use super::text::{draw_multiline_text, format_and_measure};
 
 #[derive(Clone, Debug, Default)]
@@ -372,11 +371,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let q = parse_quadrant(lines)?;
-    let theme = get_theme(theme_name);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
 
     let title_text = if !chart.base.title.text.is_empty() {
@@ -459,8 +454,12 @@ pub(crate) fn render(
     let quad_label_color = mix_color(palette.text_color, palette.bg, 0.25);
 
     for (q_idx, qx, qy, qw, qh) in quad_rects {
-        let base_tint = series_palette[q_idx % series_palette.len()];
-        let q_fill = mix_color(palette.opaque_bg, base_tint, tint);
+        let q_fill = chart
+            .theme_var_color(&format!("quadrant{}Fill", q_idx + 1))
+            .unwrap_or_else(|| {
+                let base_tint = series_palette[q_idx % series_palette.len()];
+                mix_color(palette.opaque_bg, base_tint, tint)
+            });
         cc.rect(Rect {
             left: qx,
             top: qy,
@@ -475,6 +474,9 @@ pub(crate) fn render(
             let ft = format_and_measure(label, &font_family, 13.0);
             let lx = qx + qw * 0.5;
             let ly = qy + 18.0;
+            let q_label_color = chart
+                .theme_var_color(&format!("quadrant{}TextFill", q_idx + 1))
+                .unwrap_or(quad_label_color);
             draw_multiline_text(
                 &mut cc,
                 lx,
@@ -482,7 +484,7 @@ pub(crate) fn render(
                 &ft,
                 &font_family,
                 13.0,
-                quad_label_color,
+                q_label_color,
                 "middle",
                 true,
             );
@@ -644,7 +646,10 @@ pub(crate) fn render(
         let px = plot_left + pt.x * plot_w;
         let py = plot_bottom - pt.y * plot_h;
         let r = eff.radius.unwrap_or(6.5);
-        let fill = eff.color.unwrap_or(palette.accent);
+        let fill = eff
+            .color
+            .or_else(|| chart.theme_var_color("quadrantPointFill"))
+            .unwrap_or(palette.accent);
         let stroke = eff.stroke_color.unwrap_or(palette.opaque_bg);
         let stroke_w = eff.stroke_width.unwrap_or(1.8);
 

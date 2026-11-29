@@ -223,12 +223,12 @@ Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, 
 
 ### Supported Frontmatter / `%%{init}%%` Keys (`init_config_keys`)
 
-`theme` (`dark`, `forest`, `default`/`base`/`neutral`), `fontFamily`, `fontSize`, `flowchart.curve` (`step`/orthogonal default, `basis`/`smooth`, `linear`), `flowchart.nodeSpacing`, `flowchart.rankSpacing`, `sequence.mirrorActors`, `sequence.showSequenceNumbers`, `xyChart.showLegend`, `look` (`classic`/`handDrawn`), `handDrawnSeed`.
+`theme` (`dark`, `forest`, `default`/`base`/`neutral`), `themeVariables`, `fontFamily`, `fontSize`, `flowchart.curve` (`step`/orthogonal default, `basis`/`smooth`, `linear`), `flowchart.nodeSpacing`, `flowchart.rankSpacing`, `sequence.mirrorActors`, `sequence.showSequenceNumbers`, `xyChart.showLegend`, `look` (`classic`/`handDrawn`), `handDrawnSeed`.
 
 ### Key Mermaid Features & Limitations
 
-- Supported: default orthogonal rounded edge routing with side ports (`flowchart`, `stateDiagram-v2`, `classDiagram`, `erDiagram`); per-subgraph `direction` (when isolated from outer node edges); `accTitle` / `accDescr` SVG `<title>`/`<desc>` + ARIA attributes; `click` links with protocol allowlist (`http://`, `https://`, `mailto:`, relative; disable via `allow_links: false`); multiline Markdown strings (`` "`...`" ``); nested subgraphs, `classDef`/`class`/`style`; sequence `create`/`destroy`, `box`, `autonumber`; gantt `excludes`/`includes`/`vert`; hand-drawn sketch look mode (`look: handDrawn`, `handDrawnSeed`, or JSON `"sketch"` on any chart).
-- Limitations: subgraph-level `direction` inside flowcharts is ignored when an edge directly connects an inner node to the outside (matching Mermaid); `themeVariables` color overrides are not supported (only `fontFamily` and `fontSize`); no HTML `<foreignObject>` (HTML tags stripped to plain SVG text); Font Awesome icons (`fa:fa-*`) are stripped; JS `click` callbacks are ignored; per-shape sketch hachure fills are not yet supported.
+- Supported: default orthogonal rounded edge routing with side ports (`flowchart`, `stateDiagram-v2`, `classDiagram`, `erDiagram`); per-subgraph `direction` (when isolated from outer node edges); `themeVariables` color & palette customization (with `theme: base` auto-derivation and JSON `"theme_variables"` overrides); `accTitle` / `accDescr` SVG `<title>`/`<desc>` + ARIA attributes; `click` links with protocol allowlist (`http://`, `https://`, `mailto:`, relative; disable via `allow_links: false`); multiline Markdown strings (`` "`...`" ``); nested subgraphs, `classDef`/`class`/`style`; sequence `create`/`destroy`, `box`, `autonumber`; gantt `excludes`/`includes`/`vert`; hand-drawn sketch look mode (`look: handDrawn`, `handDrawnSeed`, or JSON `"sketch"` on any chart).
+- Limitations: subgraph-level `direction` inside flowcharts is ignored when an edge directly connects an inner node to the outside (matching Mermaid); no HTML `<foreignObject>` (HTML tags stripped to plain SVG text); Font Awesome icons (`fa:fa-*`) are stripped; JS `click` callbacks are ignored; per-shape sketch hachure fills are not yet supported.
 
 ## Docs
 
@@ -1339,12 +1339,20 @@ let _themed_svg = chart.svg().unwrap();
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
-  `config.theme`, `config.fontFamily`, `config.fontSize`, `config.look`
+  `config.theme` (`base` / `default` / `neutral` / `dark` / `forest`),
+  `config.themeVariables` (`primaryColor`, `primaryTextColor`,
+  `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`,
+  `textColor`, `titleColor`, `background`, `darkMode`, `clusterBkg`,
+  `clusterBorder`, `edgeLabelBackground`, `noteBkgColor`, `noteBorderColor`,
+  `noteTextColor`, plus `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`,
+  `actor*`, `quadrant*`), `config.fontFamily`, `config.fontSize`, `config.look`
   (`handDrawn` / `classic`), `config.handDrawnSeed`,
   `config.flowchart.{curve, nodeSpacing, rankSpacing}` (`basis` / `linear` /
   `step`), `config.sequence.{mirrorActors, showSequenceNumbers}`, and
-  `config.xyChart.showLegend`. Explicit Rust / JSON API options take
-  precedence over frontmatter and `%%{init}%%`.
+  `config.xyChart.showLegend`. When `theme: base` is used or only `primaryColor`
+  is set, borders, headers, cluster fills, and WCAG contrast-safe node text are
+  derived automatically; explicit Rust (`chart.theme_variables`) and JSON
+  (`"theme_variables"`) options take precedence over frontmatter and `%%{init}%%`.
 - **Edge routing**: flowchart, state, class and ER edges default to orthogonal
   routes with rounded corners. Edges leave and enter nodes through the sides
   facing the layout direction and are spread evenly along flat sides.
@@ -3121,6 +3129,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
+| `theme_variables` | object |  | Mermaid `themeVariables` overrides (`primaryColor`, `primaryTextColor`, `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`, `background`, `textColor`, `clusterBkg`, `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`, etc.), taking precedence over in-source frontmatter or `%%{init}%%` variables. |
 
 <!-- example: mermaid -->
 

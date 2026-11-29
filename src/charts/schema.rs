@@ -101,6 +101,8 @@ pub(crate) enum Kind {
     /// An array of objects with the same fields as the enclosing object
     /// (tree children).
     SelfArray,
+    /// An object mapping keys to string, number, or boolean values.
+    ScalarMap,
 }
 
 /// One accepted key and the shape of its value.
@@ -788,6 +790,7 @@ pub(crate) static MERMAID_FIELDS: &[Field] = &[
     f("compact", Kind::Bool),
     f("sketch", SKETCH_KIND),
     f("allow_links", Kind::Bool),
+    f("theme_variables", Kind::ScalarMap),
 ];
 
 pub(crate) static THEME_RIVER_FIELDS: &[Field] = &[f("stream_opacity", Kind::Number)];
@@ -1369,6 +1372,32 @@ fn collect_value(
         Kind::ArrayOf(fields) => collect_array_of(v, &[fields], name, issues, limit),
         // Resolved by `collect_object`, which knows the enclosing tables.
         Kind::SelfArray => {}
+        Kind::ScalarMap => match v.as_object() {
+            Some(map) => {
+                for (k, val) in map {
+                    if issues.len() >= limit {
+                        break;
+                    }
+                    let valid_scalar = val.is_string()
+                        || val.is_boolean()
+                        || val.as_f64().is_some_and(f64::is_finite);
+                    if !valid_scalar {
+                        issues.push(ValidationIssue {
+                            code: "invalid_type",
+                            path: format!("{name}.{k}"),
+                            message: format!("{name}.{k} must be a string, number, or boolean"),
+                            expected: Some("a string, number, or boolean".to_string()),
+                            suggestion: None,
+                            line: None,
+                        });
+                    }
+                }
+            }
+            None => push_expect(
+                "invalid_type",
+                "an object mapping variable names to string, number, or boolean values".to_string(),
+            ),
+        },
     }
 }
 
@@ -2021,6 +2050,7 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "height",
                 "title_text",
                 "allow_links",
+                "theme_variables",
             ],
         ),
         "multi" => (false, &[], &["theme", "gap", "child_charts", "align_plots"]),
@@ -2250,6 +2280,10 @@ impl SchemaBuilder<'_> {
                 self.uses_tree_node = true;
                 serde_json::json!({"type": "array", "items": {"$ref": "#/$defs/tree_node"}})
             }
+            Kind::ScalarMap => serde_json::json!({
+                "type": "object",
+                "additionalProperties": {"type": ["string", "number", "boolean"]}
+            }),
         }
     }
 }
@@ -3124,6 +3158,7 @@ mod tests {
                 .iter()
                 .flat_map(|k| samples(chart, path, *k))
                 .collect(),
+            Kind::ScalarMap => vec![json!({"primaryColor": "#4f46e5"})],
             Kind::GeoJson | Kind::Array | Kind::Object(_) | Kind::ArrayOf(_) | Kind::SelfArray => {
                 panic!("{chart}: no sample for {path}")
             }

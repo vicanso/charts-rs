@@ -20,7 +20,6 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::theme::get_theme;
 use super::super::util::{Point, write_float};
 use super::MermaidChart;
 use super::block::{GridCellPlacement, pack_row_major};
@@ -29,8 +28,8 @@ use super::draw::{
 };
 use super::preprocess::{MermaidInitConfig, SourceLine};
 use super::style::{
-    EDGE_STROKE_WIDTH, MermaidPalette, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH, mix_color,
-    unquote_text,
+    EDGE_STROKE_WIDTH, MermaidPalette, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH,
+    ensure_readable_text, mix_color, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
@@ -2296,11 +2295,7 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
     let parsed = parse_architecture(lines)?;
-    let theme = get_theme(effective_theme);
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = MermaidPalette::from_theme(&theme, bg_override);
+    let (theme, palette) = chart.resolve_theme_and_palette(effective_theme);
     let font_family = chart.resolved_font_family(&theme);
     let font_size = init_cfg.font_size.unwrap_or(12.0);
     let group_title_fs = (font_size + 0.5).clamp(11.5, 14.0);
@@ -2545,6 +2540,20 @@ pub(crate) fn render(
     }
 
     // 4. Draw service badges, vector glyphs, and centered multiline labels below each badge.
+    let glyph_accent = if chart.theme_var_color("primaryColor").is_some()
+        || chart.theme_var_color("mainBkg").is_some()
+    {
+        ensure_readable_text(palette.node_fill, palette.node_stroke)
+    } else {
+        palette.accent
+    };
+    let glyph_stroke = if chart.theme_var_color("primaryColor").is_some()
+        || chart.theme_var_color("mainBkg").is_some()
+    {
+        glyph_accent
+    } else {
+        palette.node_stroke
+    };
     for (sidx, svc) in parsed.services.iter().enumerate() {
         let ps = placed_svcs[sidx];
         cc.rect(Rect {
@@ -2565,8 +2574,8 @@ pub(crate) fn render(
             ps.badge_x + ICON_SIZE * 0.5,
             ps.badge_y + ICON_SIZE * 0.5,
             1.05,
-            palette.node_stroke,
-            palette.accent,
+            glyph_stroke,
+            glyph_accent,
             palette.node_fill,
         );
         let ft = &svc_fts[sidx];
