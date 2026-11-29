@@ -1,0 +1,66 @@
+{
+    "columns": 2,
+    "width": 900,
+    "gap": 12,
+    "background_color": "#fff",
+    "child_charts": [
+        {
+            "type": "line",
+            "col_span": 2,
+            "height": 260,
+            "title_text": "Weekly Traffic",
+            "title_align": "left",
+            "legend_align": "right",
+            "x_axis_data": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            "series_list": [
+                {
+                    "name": "Web",
+                    "smooth": true,
+                    "data": [120, 182, 191, 234, 290, 330, 310]
+                },
+                {
+                    "name": "Mobile",
+                    "smooth": true,
+                    "data": [220, 240, 201, 254, 310, 360, 380]
+                }
+            ]
+        },
+        {
+            "type": "pie",
+            "height": 280,
+            "title_text": "Channel Share",
+            "title_align": "left",
+            "legend_align": "right",
+            "radius": 85,
+            "series_list": [
+                {"name": "Search", "data": [45]},
+                {"name": "Direct", "data": [28]},
+                {"name": "Social", "data": [17]},
+                {"name": "Email", "data": [10]}
+            ]
+        },
+        {
+            "type": "bar",
+            "height": 280,
+            "title_text": "Conversion by Region",
+            "title_align": "left",
+            "legend_show": false,
+            "x_axis_data": ["North", "South", "East", "West"],
+            "series_list": [
+                {"name": "Orders", "label_show": true, "data": [180, 240, 310, 215]}
+            ]
+        },
+        {
+            "type": "table",
+            "col_span": 2,
+            "title_text": "Top Endpoints",
+            "title_align": "left",
+            "data": [
+                ["Endpoint", "Requests", "Avg Latency"],
+                ["/api/orders", "42,180", "24ms"],
+                ["/api/users", "31,940", "18ms"],
+                ["/api/search", "19,520", "41ms"]
+            ]
+        }
+    ]
+}

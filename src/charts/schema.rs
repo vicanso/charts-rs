@@ -739,6 +739,10 @@ pub(crate) static MULTI_FIELDS: &[Field] = &[
     f("compact", Kind::Bool),
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("align_plots", Kind::Bool),
+    f("columns", Kind::Count),
+    f("width", Kind::Number),
+    f("row_gap", Kind::Number),
+    f("column_gap", Kind::Number),
 ];
 
 /// Fields a multi chart child carries on top of its own chart's fields.
@@ -746,6 +750,8 @@ pub(crate) static CHILD_CHART_FIELDS: &[Field] = &[
     f("type", Kind::String),
     f("x", Kind::Number),
     f("y", Kind::Number),
+    f("col_span", Kind::Count),
+    f("row_span", Kind::Count),
 ];
 
 /// Keys that tools around the library put next to the chart options, such

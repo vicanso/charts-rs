@@ -801,6 +801,33 @@ below those. The bars of the volumes and of the MACD are red or green with
 the day (`colors` of a series, a color for each bar), and the first color
 of the palette, that of the candles and the bars in the legend, is a grey.
 
+### Grid layout
+
+Set `columns` on a `MultiChart` to arrange its children in a declarative grid
+with optional `width`, `row_gap`, and `column_gap`, while each child can span
+multiple columns or rows via `col_span` and `row_span`. Grid cells override each
+child's `width`, `align_plots` is ignored, children with explicit `x` or `y` stay
+at their fixed positions, and Mermaid diagrams wider than their cells overflow
+without scaling.
+
+<p align="center">
+  <img src="../asset/image/multi-grid.png" width="75%" alt="Multi chart arranged in a two-column grid">
+</p>
+
+```json
+{
+  "columns": 2,
+  "width": 900,
+  "gap": 12,
+  "child_charts": [
+    {"type": "line", "col_span": 2, "height": 260, "x_axis_data": ["Mon", "Tue", "Wed"],
+     "series_list": [{"name": "Web", "data": [120, 182, 191]}]},
+    {"type": "pie", "height": 280, "series_list": [{"name": "Search", "data": [45]}, {"name": "Direct", "data": [28]}]},
+    {"type": "bar", "height": 280, "x_axis_data": ["N", "S"], "series_list": [{"name": "Orders", "data": [180, 240]}]}
+  ]
+}
+```
+
 ### Mermaid diagrams
 
 Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams

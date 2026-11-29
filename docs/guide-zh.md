@@ -596,6 +596,28 @@ Rust：`table.sparklines.push(TableSparkline { indexes: vec![1, 2], values: vec!
 
 图库中的完整示例见 `asset/multi_chart/aligned.json`：一个月的价格和均线、下方的成交量、再下方的 MACD。成交量柱和 MACD 柱按当天涨跌着红色或绿色（系列的 `colors`，每根柱一个颜色），调色板第一个颜色（图例里 K 线和柱子用的颜色）设为灰色。
 
+### 网格布局
+
+在 `MultiChart` 顶层设置 `columns`（可搭配 `width`、`row_gap`、`column_gap`），并在子图表上指定 `col_span` 和 `row_span`，即可按网格自动排布一页纸报表。网格模式下将忽略 `align_plots` 并以单元格宽度覆盖子图表自身的 `width`；带有显式 `x`、`y` 的子图表仍停留在固定位置；Mermaid 子图表若超出单元格宽度则直接溢出而不缩放。
+
+<p align="center">
+  <img src="../asset/image/multi-grid.png" width="75%" alt="两列网格排布的多图表组合">
+</p>
+
+```json
+{
+  "columns": 2,
+  "width": 900,
+  "gap": 12,
+  "child_charts": [
+    {"type": "line", "col_span": 2, "height": 260, "x_axis_data": ["Mon", "Tue", "Wed"],
+     "series_list": [{"name": "Web", "data": [120, 182, 191]}]},
+    {"type": "pie", "height": 280, "series_list": [{"name": "Search", "data": [45]}, {"name": "Direct", "data": [28]}]},
+    {"type": "bar", "height": 280, "x_axis_data": ["N", "S"], "series_list": [{"name": "Orders", "data": [180, 240]}]}
+  ]
+}
+```
+
 ### Mermaid 图表
 
 在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染 Mermaid 图表（支持 `flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta` / `radar` 与 `treemap-beta` / `treemap`）：
