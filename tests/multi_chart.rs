@@ -530,3 +530,101 @@ fn multi_chart_grid_dark_theme_fills_background() {
     let prefix: String = explicit.lines().take(3).collect::<Vec<_>>().join("\n");
     assert!(prefix.contains("fill=\"#112233\""), "{prefix}");
 }
+
+#[cfg(feature = "dot")]
+#[test]
+fn multi_chart_grid_omitted_width_measures_auto_dot_child() {
+    fn root_width(svg: &str) -> f32 {
+        let tag = svg.split("<svg").nth(1).unwrap().split('>').next().unwrap();
+        let start = tag.find(" width=\"").unwrap() + 8;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+    }
+
+    let dot_src = "digraph G {\n  rankdir=LR;\n  Client -> Gateway -> Auth -> Database;\n}";
+    let expected_dot = charts_rs::DotChart::new(dot_src).svg().unwrap();
+    let expected_dot_w = root_width(&expected_dot);
+    assert!(
+        expected_dot_w > 150.0,
+        "expected auto dot width > 150, got {expected_dot_w}"
+    );
+
+    let json = r#"{
+        "columns": 2,
+        "column_gap": 16,
+        "child_charts": [
+            {
+                "type": "dot",
+                "source": "digraph G {\n  rankdir=LR;\n  Client -> Gateway -> Auth -> Database;\n}"
+            },
+            {
+                "type": "dot",
+                "source": "digraph B {\n  X -> Y;\n}"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    let total_w = root_width(&svg);
+    let boxes = child_svgs(&svg);
+    assert_eq!(2, boxes.len(), "{svg}");
+    assert!(
+        (boxes[0].2 - expected_dot_w).abs() < 1.0,
+        "auto-sized dot child collapsed: got {}, expected {expected_dot_w}\n{svg}",
+        boxes[0].2
+    );
+    assert!(
+        total_w >= expected_dot_w * 2.0 + 16.0,
+        "multi chart total width collapsed: total_w={total_w}, expected_dot_w={expected_dot_w}\n{svg}"
+    );
+    assert!(boxes[1].0 > boxes[0].0 + boxes[0].2, "{boxes:?}");
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn multi_chart_grid_omitted_width_measures_auto_mermaid_child() {
+    fn root_width(svg: &str) -> f32 {
+        let tag = svg.split("<svg").nth(1).unwrap().split('>').next().unwrap();
+        let start = tag.find(" width=\"").unwrap() + 8;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+    }
+
+    let mm_src = "flowchart LR\n  Client --> Gateway --> Service --> Store";
+    let expected_mm = charts_rs::MermaidChart::new(mm_src).svg().unwrap();
+    let expected_mm_w = root_width(&expected_mm);
+    assert!(
+        expected_mm_w > 150.0,
+        "expected auto mermaid width > 150, got {expected_mm_w}"
+    );
+
+    let mut multi = MultiChart::new();
+    multi.columns = 2;
+    multi.column_gap = Some(12.0);
+    multi.add_with_span(
+        ChildChart::Mermaid(charts_rs::MermaidChart::new(mm_src), None),
+        2,
+        1,
+    );
+    multi.add(ChildChart::Mermaid(
+        charts_rs::MermaidChart::new("flowchart TD\n  A --> B"),
+        None,
+    ));
+
+    let svg = multi.svg().unwrap();
+    let total_w = root_width(&svg);
+    let boxes = child_svgs(&svg);
+    assert_eq!(2, boxes.len(), "{svg}");
+    assert!(
+        (boxes[0].2 - expected_mm_w).abs() < 1.0,
+        "col_span=2 auto mermaid child collapsed: got {}, expected {expected_mm_w}\n{svg}",
+        boxes[0].2
+    );
+    assert!(
+        total_w >= expected_mm_w + 19.0,
+        "multi chart total width collapsed: total_w={total_w}, expected_mm_w={expected_mm_w}\n{svg}"
+    );
+    assert!(
+        boxes[1].2 > 100.0,
+        "row 2 mermaid child collapsed: {boxes:?}"
+    );
+}

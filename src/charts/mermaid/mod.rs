@@ -1008,21 +1008,28 @@ pub(crate) fn compute_canvas_width(
     theme: &Arc<Theme>,
     diagram_w: f32,
 ) -> (f32, f32) {
+    let font_family = chart.resolved_font_family(theme);
+    let header_min_w = compute_header_min_width(
+        &font_family,
+        &chart.base.title,
+        title_text,
+        &chart.base.sub_title,
+        theme.title.font.size,
+        theme.sub_title.font.size,
+    );
+    let margins = chart.base.margin.left + chart.base.margin.right;
     let min_header_w = if chart.base.width > 0.0 {
-        0.0
+        if diagram_w + margins < chart.base.width {
+            let max_inner = (chart.base.width - margins).max(0.0);
+            header_min_w.min(max_inner)
+        } else {
+            0.0
+        }
     } else {
-        let font_family = chart.resolved_font_family(theme);
-        compute_header_min_width(
-            &font_family,
-            &chart.base.title,
-            title_text,
-            &chart.base.sub_title,
-            theme.title.font.size,
-            theme.sub_title.font.size,
-        )
+        header_min_w
     };
     let inner_w = diagram_w.max(min_header_w);
-    let content_w = (inner_w + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let content_w = (inner_w + margins).max(1.0);
     let center_shift = (inner_w - diagram_w).max(0.0) * 0.5;
     (content_w, center_shift)
 }

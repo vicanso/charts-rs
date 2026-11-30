@@ -3083,3 +3083,670 @@ kanban
         "sharp rect priority stripe must not be emitted: {svg}"
     );
 }
+
+#[test]
+fn p1_explicit_light_theme_dark_background_adapters_contrast() {
+    let text_tag = |svg: &str, needle: &str| -> String {
+        let pos = svg
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in {svg}"));
+        let start = svg[..pos].rfind("<text").unwrap();
+        svg[start..pos].to_string()
+    };
+
+    let assert_light_fill = |svg: &str, needle: &str| {
+        let tag = text_tag(svg, needle);
+        let s = tag.find("fill=\"").expect("missing fill attr") + 6;
+        let e = s + tag[s..].find('"').unwrap();
+        let c = Color::parse(&tag[s..e]).unwrap();
+        assert!(
+            c.is_light(),
+            "expected light text color for `{needle}` on #0f172a, got {} ({tag})",
+            c.hex()
+        );
+    };
+
+    // 1. Pie: explicit theme="light" + dark themeVariables.background.
+    let pie_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "light",
+        "title_text": "Explicit Light Theme Dark BG Pie",
+        "theme_variables": {
+            "background": "#0f172a",
+            "pie1": "#3b82f6",
+            "pie2": "#10b981"
+        },
+        "source": "pie\n  \"Core\" : 60\n  \"Cache\" : 40"
+    });
+    let pie_svg = MermaidChart::from_json(&pie_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&pie_svg);
+    for needle in [
+        "Explicit Light Theme Dark BG Pie",
+        "Core: 60%",
+        "Cache: 40%",
+    ] {
+        assert_light_fill(&pie_svg, needle);
+    }
+
+    // Explicit readable title color still upgrades pie outer labels.
+    let pie_titled_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "light",
+        "title_text": "Custom Title Color Pie",
+        "title_font_color": "#38bdf8",
+        "theme_variables": {
+            "background": "#0f172a",
+            "pie1": "#3b82f6",
+            "pie2": "#10b981"
+        },
+        "source": "pie\n  \"Core\" : 60\n  \"Cache\" : 40"
+    });
+    let pie_titled_svg = MermaidChart::from_json(&pie_titled_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&pie_titled_svg);
+    assert!(
+        text_tag(&pie_titled_svg, "Custom Title Color Pie").contains("fill=\"#38BDF8\""),
+        "{pie_titled_svg}"
+    );
+    assert_light_fill(&pie_titled_svg, "Core: 60%");
+
+    // 2. Radar: explicit theme="light" + dark themeVariables.background keeps axis & legend labels light.
+    let radar_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "light",
+        "title_text": "Explicit Light Theme Dark BG Radar",
+        "theme_variables": {
+            "background": "#0f172a"
+        },
+        "source": "radar-beta\n  axis s[\"speed\"], c[\"sec\"], r[\"rel\"]\n  curve a[\"Alpha\"]{80, 70, 90}\n  curve b[\"Beta\"]{60, 85, 75}"
+    });
+    let radar_svg = MermaidChart::from_json(&radar_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&radar_svg);
+    for needle in [
+        "Explicit Light Theme Dark BG Radar",
+        "speed",
+        "sec",
+        "rel",
+        "Alpha",
+        "Beta",
+    ] {
+        assert_light_fill(&radar_svg, needle);
+    }
+
+    // 3. XYChart & Gantt: y_axis_configs and x_axis labels also upgrade on dark background.
+    let xy_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "light",
+        "title_text": "Explicit Light Theme Dark BG XY",
+        "theme_variables": { "background": "#0f172a" },
+        "source": "xychart-beta\n  x-axis [Q1, Q2, Q3]\n  y-axis 0 --> 100\n  bar [40, 70, 90]"
+    });
+    let xy_svg = MermaidChart::from_json(&xy_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&xy_svg);
+    for needle in ["Explicit Light Theme Dark BG XY", "Q1", "100"] {
+        assert_light_fill(&xy_svg, needle);
+    }
+
+    let gantt_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "light",
+        "title_text": "Explicit Light Theme Dark BG Gantt",
+        "theme_variables": { "background": "#0f172a" },
+        "source": "gantt\n  dateFormat YYYY-MM-DD\n  TaskAlpha :a1, 2026-01-01, 4d"
+    });
+    let gantt_svg = MermaidChart::from_json(&gantt_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&gantt_svg);
+    assert_light_fill(&gantt_svg, "TaskAlpha");
+
+    // 4. Reverse polarity: explicit theme="dark" + light themeVariables.background.
+    let rev_pie_json = serde_json::json!({
+        "type": "mermaid",
+        "theme": "dark",
+        "title_text": "Dark Theme Light BG Pie",
+        "theme_variables": { "background": "#f8fafc" },
+        "source": "pie\n  \"Core\" : 60\n  \"Cache\" : 40"
+    });
+    let rev_pie_svg = MermaidChart::from_json(&rev_pie_json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&rev_pie_svg);
+    assert!(
+        text_tag(&rev_pie_svg, "Core: 60%").contains("fill=\"#464646\""),
+        "{rev_pie_svg}"
+    );
+}
+
+#[test]
+fn p2_state_note_on_composite_state_no_duplicate_node() {
+    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
+        let get = |k: &str| -> f32 {
+            let pat = format!("{k}=\"");
+            let s = line.find(&pat).unwrap() + pat.len();
+            let e = s + line[s..].find('"').unwrap();
+            line[s..e].parse().unwrap()
+        };
+        (get("x"), get("y"), get("width"), get("height"))
+    };
+
+    // 1. Post-definition notes on composite state (left & right).
+    let src = r#"
+stateDiagram-v2
+  [*] --> Processing
+  state Processing {
+    [*] --> Auth
+    Auth --> Paid
+  }
+  note right of Processing : Payment flow
+  note left of Processing : Entry point
+  Processing --> Done
+"#;
+    let svg = mermaid_to_svg(src).unwrap();
+    assert_valid_svg(&svg);
+    assert_eq!(
+        svg.lines().filter(|l| *l == "Processing").count(),
+        1,
+        "composite state `Processing` must appear only once (no duplicate leaf node): {svg}"
+    );
+    assert!(svg.contains("Payment flow"), "{svg}");
+    assert!(svg.contains("Entry point"), "{svg}");
+
+    let sg_line = svg
+        .lines()
+        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
+        .unwrap();
+    let (sx, _, sw, _) = parse_rect(sg_line);
+    let note_xs: Vec<f32> = svg
+        .lines()
+        .filter(|l| *l == "Payment flow" || *l == "Entry point")
+        .map(|lbl| {
+            let idx = svg.lines().position(|l| l == lbl).unwrap();
+            let tline = svg.lines().nth(idx - 1).unwrap();
+            let xs = tline.find("x=\"").unwrap() + 3;
+            let xe = xs + tline[xs..].find('"').unwrap();
+            tline[xs..xe].parse::<f32>().unwrap()
+        })
+        .collect();
+    assert!(
+        note_xs[0] > sx + sw,
+        "right note must sit right of composite ({} vs {}..{}): {svg}",
+        note_xs[0],
+        sx,
+        sx + sw
+    );
+    assert!(
+        note_xs[1] < sx,
+        "left note must sit left of composite ({} vs {}..{}): {svg}",
+        note_xs[1],
+        sx,
+        sx + sw
+    );
+
+    // 2. Forward-referenced multiline note on concurrent composite state (must not land inside).
+    let fwd_src = r#"
+stateDiagram-v2
+  note right of AsyncPool
+    Background workers
+  end note
+  [*] --> AsyncPool
+  state AsyncPool {
+    [*] --> WorkerA
+    WorkerA --> DoneA
+    --
+    [*] --> WorkerB
+    WorkerB --> DoneB
+  }
+"#;
+    let fwd_svg = mermaid_to_svg(fwd_src).unwrap();
+    assert_valid_svg(&fwd_svg);
+    assert_eq!(
+        fwd_svg.lines().filter(|l| *l == "AsyncPool").count(),
+        1,
+        "forward-referenced composite must not spawn duplicate standalone node: {fwd_svg}"
+    );
+    let fwd_sg = fwd_svg
+        .lines()
+        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
+        .unwrap();
+    let (fsx, _, fsw, _) = parse_rect(fwd_sg);
+    let idx = fwd_svg
+        .lines()
+        .position(|l| l == "Background workers")
+        .unwrap();
+    let tline = fwd_svg.lines().nth(idx - 1).unwrap();
+    let xs = tline.find("x=\"").unwrap() + 3;
+    let xe = xs + tline[xs..].find('"').unwrap();
+    let note_x: f32 = tline[xs..xe].parse().unwrap();
+    assert!(
+        note_x > fsx + fsw,
+        "right note on concurrent composite must stay outside box ({note_x} vs {}): {fwd_svg}",
+        fsx + fsw
+    );
+
+    // 3. Empty composite state + LR composite state note.
+    for extra in [
+        "stateDiagram-v2\n  state EmptyBox {\n  }\n  note right of EmptyBox : Empty note",
+        "stateDiagram-v2\n  direction LR\n  state CompLR {\n    [*] --> Step1\n  }\n  note right of CompLR : LR note",
+    ] {
+        let esvg = mermaid_to_svg(extra).unwrap();
+        assert_valid_svg(&esvg);
+        assert!(esvg.contains("note"), "{esvg}");
+    }
+}
+
+#[test]
+fn p2_narrow_mermaid_in_multichart_widens_header_without_truncation() {
+    let title = "Comprehensive End-to-End Microservice Topology";
+    let sub_title = "Auto-widened narrow canvas preserving centered layout";
+    let json = serde_json::json!({
+        "type": "multi",
+        "columns": 2,
+        "width": 960,
+        "column_gap": 20,
+        "row_gap": 20,
+        "child_charts": [
+            {
+                "type": "mermaid",
+                "title_text": title,
+                "sub_title_text": sub_title,
+                "source": "flowchart TD\n  A[Node A] --> B[Node B]"
+            },
+            {
+                "type": "mermaid",
+                "title_text": title,
+                "sub_title_text": sub_title,
+                "source": "stateDiagram-v2\n  [*] --> Idle"
+            }
+        ]
+    });
+    let svg = MultiChart::from_json(&json.to_string())
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_valid_svg(&svg);
+    assert_eq!(
+        svg.matches(title).count(),
+        2,
+        "both narrow MultiChart Mermaid cells must render untruncated titles: {svg}"
+    );
+    assert_eq!(
+        svg.matches(sub_title).count(),
+        2,
+        "both narrow MultiChart Mermaid cells must render untruncated subtitles: {svg}"
+    );
+    assert!(
+        !svg.contains("..."),
+        "narrow titled Mermaid cells in MultiChart must not ellipsize: {svg}"
+    );
+
+    // Check child SVG viewBox widths widened beyond the ~130px raw flowchart width (avoiding 3.5x upscale).
+    let child_viewboxes: Vec<f32> = svg
+        .lines()
+        .skip(1)
+        .filter(|l| l.starts_with("<svg ") && l.contains("viewBox=\"0 0 "))
+        .map(|line| {
+            let s = line.find("viewBox=\"0 0 ").unwrap() + 12;
+            let e = s + line[s..].find('"').unwrap();
+            let vb_parts: Vec<f32> = line[s..e]
+                .split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .collect();
+            vb_parts[0]
+        })
+        .collect();
+    assert_eq!(child_viewboxes.len(), 2, "{svg}");
+    for vb_w in child_viewboxes {
+        assert!(
+            vb_w > 350.0 && vb_w <= 465.0,
+            "expected widened viewBox width in (350..=465], got {vb_w} in `{svg}`"
+        );
+    }
+
+    // Titles wider than cell width cap viewBox at cell width (1:1 scale, never shrinking diagram).
+    let mut capped = MermaidChart::new("flowchart TD\n  A --> B");
+    capped.width = 300.0;
+    capped.title.text =
+        "Extremely Long Title That Exceeds The Three Hundred Pixel Cell Width Budget".to_string();
+    let capped_svg = capped.svg().unwrap();
+    assert_valid_svg(&capped_svg);
+    assert!(
+        capped_svg.contains("viewBox=\"0 0 300 "),
+        "viewBox must cap at explicit width 300: {capped_svg}"
+    );
+}
+
+#[test]
+fn p2_class_parallel_edge_pills_no_overlap_tb_and_lr() {
+    let attr = |line: &str, k: &str| -> f32 {
+        let pat = format!("{k}=\"");
+        let s = line.find(&pat).unwrap() + pat.len();
+        let e = s + line[s..].find('"').unwrap();
+        line[s..e].parse().unwrap()
+    };
+    let pill_rects = |svg: &str| -> Vec<(f32, f32, f32, f32)> {
+        svg.lines()
+            .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
+            .map(|l| {
+                let x = attr(l, "x");
+                let y = attr(l, "y");
+                (x, y, x + attr(l, "width"), y + attr(l, "height"))
+            })
+            .collect()
+    };
+    let assert_no_pill_overlap = |svg: &str, expected_count: usize| {
+        let pills = pill_rects(svg);
+        assert_eq!(pills.len(), expected_count, "{svg}");
+        for i in 0..pills.len() {
+            for j in (i + 1)..pills.len() {
+                let a = pills[i];
+                let b = pills[j];
+                let overlap = a.2 > b.0 && b.2 > a.0 && a.3 > b.1 && b.3 > a.1;
+                assert!(
+                    !overlap,
+                    "overlapping edge label pills {i}={a:?} and {j}={b:?} in:\n{svg}"
+                );
+            }
+        }
+    };
+
+    // 3 vertical parallel relations in TB (including reversed direction).
+    let tb_src = r#"
+classDiagram
+  class Client {
+    +id UUID
+  }
+  class Service {
+    +handle() void
+  }
+  Client --> Service : creates
+  Service --> Client : responds
+  Client ..> Service : notifies
+"#;
+    let tb_svg = mermaid_to_svg(tb_src).unwrap();
+    assert_valid_svg(&tb_svg);
+    assert_no_pill_overlap(&tb_svg, 3);
+
+    // 3 horizontal parallel relations in LR on compact classes.
+    let lr_src = r#"
+classDiagram
+  direction LR
+  class Gateway
+  class Backend
+  Gateway --> Backend : reads
+  Backend --> Gateway : writes
+  Gateway ..> Backend : syncs
+"#;
+    let lr_svg = mermaid_to_svg(lr_src).unwrap();
+    assert_valid_svg(&lr_svg);
+    assert_no_pill_overlap(&lr_svg, 3);
+}
+
+#[test]
+fn p2_class_lr_and_rl_top_self_loop_clears_outgoing_edges_and_notes() {
+    let attr = |line: &str, k: &str| -> f32 {
+        let pat = format!("{k}=\"");
+        let s = line.find(&pat).unwrap() + pat.len();
+        let e = s + line[s..].find('"').unwrap();
+        line[s..e].parse().unwrap()
+    };
+
+    let lr_src = r#"
+classDiagram
+  direction LR
+  class Order {
+    +UUID id
+    +total() Decimal
+  }
+  class OrderItem {
+    +String sku
+  }
+  Order --> Order : parent
+  Order "1" *-- "1..*" OrderItem : contains
+  Order ..> OrderItem : notifies
+  Order --> OrderItem : audits
+  note for Order "Aggregate root"
+"#;
+    let lr_svg = mermaid_to_svg(lr_src).unwrap();
+    assert_valid_svg(&lr_svg);
+    assert!(lr_svg.contains("parent"), "{lr_svg}");
+    assert!(lr_svg.contains("Aggregate root"), "{lr_svg}");
+
+    // Locate Order card rect (first rounded rect rx="4" with stroke).
+    let lines: Vec<&str> = lr_svg.lines().collect();
+    let order_line = lines
+        .iter()
+        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"4\"") && l.contains("fill=\"none\""))
+        .unwrap();
+    let order_x = attr(order_line, "x");
+    let order_y = attr(order_line, "y");
+    let order_w = attr(order_line, "width");
+    let order_right = order_x + order_w;
+
+    // Self-loop path is the first edge <path>; verify its endpoints sit on Order's TOP
+    // edge (y == order_y) and arch above order_y rather than exiting Order's right edge.
+    let loop_path = lines
+        .iter()
+        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+        .unwrap();
+    let ds = loop_path.find("d=\"").unwrap() + 3;
+    let de = ds + loop_path[ds..].find('"').unwrap();
+    let ts = loop_path.find("translate(").unwrap() + 10;
+    let te = ts + loop_path[ts..].find(')').unwrap();
+    let (tx_s, ty_s) = loop_path[ts..te].split_once(',').unwrap();
+    let tx: f32 = tx_s.trim().parse().unwrap();
+    let ty: f32 = ty_s.trim().parse().unwrap();
+    let nums: Vec<f32> = loop_path[ds..de]
+        .split_whitespace()
+        .filter_map(|tok| {
+            tok.trim_start_matches(['M', 'L', 'Q', 'C'])
+                .trim_end_matches(',')
+                .parse::<f32>()
+                .ok()
+        })
+        .collect();
+    let xs: Vec<f32> = nums.iter().step_by(2).map(|x| x + tx).collect();
+    let ys: Vec<f32> = nums.iter().skip(1).step_by(2).map(|y| y + ty).collect();
+    assert!(
+        (ys[0] - order_y).abs() < 1.0 && (*ys.last().unwrap() - order_y).abs() < 1.0,
+        "expected LR self-loop endpoints on top edge y={order_y}, got ys={ys:?}: {lr_svg}"
+    );
+    assert!(
+        ys.iter().any(|&y| y < order_y - 20.0),
+        "expected LR self-loop to arch above top edge y={order_y}, got ys={ys:?}: {lr_svg}"
+    );
+    assert!(
+        xs.iter().all(|&x| x < order_right - 1.0),
+        "expected LR self-loop to stay clear of right edge x={order_right}, got xs={xs:?}: {lr_svg}"
+    );
+
+    // Self-loop pill ("parent") sits cleanly inside top canvas bounds and does not overlap any other pill.
+    let pills: Vec<(f32, f32, f32, f32)> = lines
+        .iter()
+        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
+        .map(|l| {
+            let x = attr(l, "x");
+            let y = attr(l, "y");
+            (x, y, x + attr(l, "width"), y + attr(l, "height"))
+        })
+        .collect();
+    assert_eq!(pills.len(), 4, "{lr_svg}");
+    assert!(
+        pills[0].1 >= 4.0,
+        "self-loop pill clipped at top: {:?}\n{lr_svg}",
+        pills[0]
+    );
+    for i in 0..pills.len() {
+        for j in (i + 1)..pills.len() {
+            let (a, b) = (pills[i], pills[j]);
+            assert!(
+                !(a.2 > b.0 && b.2 > a.0 && a.3 > b.1 && b.3 > a.1),
+                "overlapping pills {i}={a:?} and {j}={b:?} in:\n{lr_svg}"
+            );
+        }
+    }
+
+    // RL with sibling note above and namespace wrapping must also render cleanly without clipping.
+    let rl_src = r#"
+classDiagram
+  direction RL
+  namespace Ops {
+    class Worker {
+      +run() void
+    }
+  }
+  class Queue
+  Worker --> Worker : retry
+  Worker --> Queue : ack
+  note for Worker "Worker pool"
+"#;
+    let rl_svg = mermaid_to_svg(rl_src).unwrap();
+    assert_valid_svg(&rl_svg);
+    assert!(rl_svg.contains("retry"), "{rl_svg}");
+    assert!(rl_svg.contains("Worker pool"), "{rl_svg}");
+}
+
+#[test]
+fn p2_block_non_adjacent_edges_detour_around_intermediate_blocks() {
+    let attr = |line: &str, k: &str| -> f32 {
+        let pat = format!("{k}=\"");
+        let s = line.find(&pat).unwrap() + pat.len();
+        let e = s + line[s..].find('"').unwrap();
+        line[s..e].parse().unwrap()
+    };
+
+    // Same-row col 0 -> col 2 detouring cleanly around col 1 (db).
+    let row_src = r#"
+block-beta
+  columns 3
+  api["API"]
+  db["DB"]
+  cache["Cache"]
+  api -- "bypass" --> cache
+"#;
+    let row_svg = mermaid_to_svg(row_src).unwrap();
+    assert_valid_svg(&row_svg);
+    let lines: Vec<&str> = row_svg.lines().collect();
+    let box_rects: Vec<(f32, f32, f32, f32)> = lines
+        .iter()
+        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
+        .map(|l| {
+            (
+                attr(l, "x"),
+                attr(l, "y"),
+                attr(l, "width"),
+                attr(l, "height"),
+            )
+        })
+        .collect();
+    assert_eq!(box_rects.len(), 3, "{row_svg}");
+    let db = box_rects[1];
+
+    let edge_path = lines
+        .iter()
+        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+        .unwrap();
+    let ds = edge_path.find("d=\"").unwrap() + 3;
+    let de = ds + edge_path[ds..].find('"').unwrap();
+    let ts = edge_path.find("translate(").unwrap() + 10;
+    let te = ts + edge_path[ts..].find(')').unwrap();
+    let (tx_s, ty_s) = edge_path[ts..te].split_once(',').unwrap();
+    let tx: f32 = tx_s.trim().parse().unwrap();
+    let ty: f32 = ty_s.trim().parse().unwrap();
+    let nums: Vec<f32> = edge_path[ds..de]
+        .split_whitespace()
+        .filter_map(|tok| {
+            tok.trim_start_matches(['M', 'L', 'Q', 'C'])
+                .trim_end_matches(',')
+                .parse::<f32>()
+                .ok()
+        })
+        .collect();
+    let ys: Vec<f32> = nums.iter().skip(1).step_by(2).map(|y| y + ty).collect();
+    let _ = tx;
+    assert!(
+        ys.iter().any(|&y| y < db.1 - 6.0 || y > db.1 + db.3 + 6.0),
+        "expected same-row edge to detour outside db ({}..{}), got ys={ys:?}:\n{row_svg}",
+        db.1,
+        db.1 + db.3
+    );
+
+    // Pill "bypass" must also sit outside db and within top/bottom SVG bounds.
+    let pill_line = lines
+        .iter()
+        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
+        .unwrap();
+    let pill_y = attr(pill_line, "y");
+    let pill_h = attr(pill_line, "height");
+    assert!(
+        pill_y >= 2.0 && (pill_y + pill_h < db.1 || pill_y > db.1 + db.3),
+        "expected detour pill outside db and inside canvas: pill_y={pill_y}, db={db:?}:\n{row_svg}"
+    );
+
+    // Same-column row 0 -> row 2 detouring around row 1.
+    let col_src = r#"
+block-beta
+  columns 1
+  api["API"]
+  db["DB"]
+  cache["Cache"]
+  api --> cache
+"#;
+    let col_svg = mermaid_to_svg(col_src).unwrap();
+    assert_valid_svg(&col_svg);
+    let col_lines: Vec<&str> = col_svg.lines().collect();
+    let col_boxes: Vec<(f32, f32, f32, f32)> = col_lines
+        .iter()
+        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
+        .map(|l| {
+            (
+                attr(l, "x"),
+                attr(l, "y"),
+                attr(l, "width"),
+                attr(l, "height"),
+            )
+        })
+        .collect();
+    assert_eq!(col_boxes.len(), 3, "{col_svg}");
+    let col_db = col_boxes[1];
+    let col_path = col_lines
+        .iter()
+        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+        .unwrap();
+    let cds = col_path.find("d=\"").unwrap() + 3;
+    let cde = cds + col_path[cds..].find('"').unwrap();
+    let cts = col_path.find("translate(").unwrap() + 10;
+    let cte = cts + col_path[cts..].find(')').unwrap();
+    let (ctx_s, _) = col_path[cts..cte].split_once(',').unwrap();
+    let ctx: f32 = ctx_s.trim().parse().unwrap();
+    let cnums: Vec<f32> = col_path[cds..cde]
+        .split_whitespace()
+        .filter_map(|tok| {
+            tok.trim_start_matches(['M', 'L', 'Q', 'C'])
+                .trim_end_matches(',')
+                .parse::<f32>()
+                .ok()
+        })
+        .collect();
+    let cxs: Vec<f32> = cnums.iter().step_by(2).map(|x| x + ctx).collect();
+    assert!(
+        cxs.iter()
+            .any(|&x| x < col_db.0 - 6.0 || x > col_db.0 + col_db.2 + 6.0),
+        "expected same-col edge to detour outside col_db ({}..{}), got cxs={cxs:?}:\n{col_svg}",
+        col_db.0,
+        col_db.0 + col_db.2
+    );
+}

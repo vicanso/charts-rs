@@ -145,6 +145,7 @@ pub(crate) fn render(
     apply_base_options(
         chart,
         &mut tl.base,
+        &mut [],
         title.as_deref(),
         (n as f32 * 150.0).clamp(640.0, 1600.0),
         1.0,

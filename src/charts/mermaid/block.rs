@@ -249,7 +249,7 @@ enum ScopeItem {
     Space(usize),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TargetRef {
     Leaf(usize),
     Composite(usize),
@@ -1810,12 +1810,240 @@ pub(crate) fn render(
         &mut scope_rects,
     );
 
-    let diag_w = root_w + OUTER_PAD * 2.0;
+    // Pre-compute parent scope relationships so each edge only treats non-ancestor,
+    // non-descendant sibling leaves and composites as routing obstacles.
+    let mut leaf_parent = vec![0usize; parsed.leaves.len()];
+    let mut scope_parent = vec![None::<usize>; parsed.scopes.len()];
+    for (sidx, scope) in parsed.scopes.iter().enumerate() {
+        for item in &scope.items {
+            match *item {
+                ScopeItem::Leaf(lidx) => leaf_parent[lidx] = sidx,
+                ScopeItem::Composite(cidx) => scope_parent[cidx] = Some(sidx),
+                ScopeItem::Space(_) => {}
+            }
+        }
+    }
+
+    let edge_lbl_fs = (font_size - 1.5).max(10.0);
+    struct PreparedBlockEdge {
+        pts: Vec<Point>,
+        start_marker: EdgeMarker,
+        end_marker: EdgeMarker,
+        stroke: EdgeStroke,
+        label_ft: Option<FormattedText>,
+    }
+
+    // Clip endpoints precisely to non-rectangular leaf shapes while preserving
+    // straight orthogonal projections onto flat Stadium top/bottom spans.
+    let clip_grid_endpoint =
+        |kind: &LeafKind, rect: PlacedRect, pt: Point, neighbor: Point| -> Point {
+            let LeafKind::Shape(shape) = *kind else {
+                return pt;
+            };
+            match shape {
+                NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine => pt,
+                NodeShape::Stadium => {
+                    let rx = (rect.h * 0.5).min(rect.w * 0.5);
+                    let cx = rect.x + rect.w * 0.5;
+                    let cy = rect.y + rect.h * 0.5;
+                    if (pt.x - neighbor.x).abs() < 0.5 {
+                        if pt.x >= rect.x + rx && pt.x <= rect.x + rect.w - rx {
+                            pt
+                        } else {
+                            let dx = if pt.x < rect.x + rx {
+                                (rect.x + rx) - pt.x
+                            } else {
+                                pt.x - (rect.x + rect.w - rx)
+                            };
+                            let dy = (rx * rx - dx * dx).max(0.0).sqrt();
+                            let y = if pt.y >= cy { cy + dy } else { cy - dy };
+                            Point::from((pt.x, y))
+                        }
+                    } else if (pt.y - neighbor.y).abs() < 0.5 {
+                        let dy = (pt.y - cy).abs().min(rx);
+                        let dx = (rx * rx - dy * dy).max(0.0).sqrt();
+                        let x = if pt.x >= cx {
+                            rect.x + rect.w - rx + dx
+                        } else {
+                            rect.x + rx - dx
+                        };
+                        Point::from((x, pt.y))
+                    } else {
+                        clip_point_to_shape(shape, cx, cy, rect.w, rect.h, neighbor)
+                    }
+                }
+                NodeShape::Circle | NodeShape::DoubleCircle => {
+                    let d = rect.w.min(rect.h);
+                    clip_point_to_shape(
+                        shape,
+                        rect.x + rect.w * 0.5,
+                        rect.y + rect.h * 0.5,
+                        d,
+                        d,
+                        neighbor,
+                    )
+                }
+                _ => clip_point_to_shape(
+                    shape,
+                    rect.x + rect.w * 0.5,
+                    rect.y + rect.h * 0.5,
+                    rect.w,
+                    rect.h,
+                    neighbor,
+                ),
+            }
+        };
+
+    // Route obstacle-free edges first so obstacle-detouring edges avoid crossing
+    // or overlapping existing direct routes.
+    let mut slots: Vec<Option<PreparedBlockEdge>> = (0..parsed.edges.len()).map(|_| None).collect();
+    let mut deferred_detours = Vec::new();
+    let mut placed_segments: Vec<(Point, Point)> = Vec::new();
+    let root_bounds = scope_rects[0];
+
+    for (edge_idx, edge) in parsed.edges.iter().enumerate() {
+        if edge.stroke == EdgeStroke::Invisible {
+            continue;
+        }
+        let sr = target_rect(edge.from, &leaf_rects, &scope_rects);
+        let dr = target_rect(edge.to, &leaf_rects, &scope_rects);
+        let mut pts = route_grid_box_edge((sr.x, sr.y, sr.w, sr.h), (dr.x, dr.y, dr.w, dr.h), 0.0);
+        if pts.len() < 2 {
+            continue;
+        }
+
+        let label_ft = edge
+            .label
+            .as_deref()
+            .map(|lbl| format_and_measure(lbl, &font_family, edge_lbl_fs));
+
+        let obstacles = collect_edge_obstacles(
+            edge.from,
+            edge.to,
+            &leaf_rects,
+            &scope_rects,
+            &leaf_parent,
+            &scope_parent,
+        );
+        if polyline_hits_obstacles(&pts, &obstacles, 2.0) {
+            deferred_detours.push((edge_idx, edge, sr, dr, pts, obstacles, label_ft));
+            continue;
+        }
+
+        if let TargetRef::Leaf(idx) = edge.from {
+            pts[0] = clip_grid_endpoint(&parsed.leaves[idx].kind, sr, pts[0], pts[1]);
+        }
+        let n = pts.len();
+        if let TargetRef::Leaf(idx) = edge.to {
+            pts[n - 1] = clip_grid_endpoint(&parsed.leaves[idx].kind, dr, pts[n - 1], pts[n - 2]);
+        }
+        for w in pts.windows(2) {
+            placed_segments.push((w[0], w[1]));
+        }
+        slots[edge_idx] = Some(PreparedBlockEdge {
+            pts,
+            start_marker: edge.start_marker,
+            end_marker: edge.end_marker,
+            stroke: edge.stroke,
+            label_ft,
+        });
+    }
+
+    for (edge_idx, edge, sr, dr, base_pts, obstacles, label_ft) in deferred_detours {
+        let title_avoid = common_titled_header(
+            edge.from,
+            edge.to,
+            &leaf_parent,
+            &scope_parent,
+            &scope_rects,
+            &scope_titles,
+        );
+        let mut pts = detour_grid_edge(
+            sr,
+            dr,
+            &obstacles,
+            &placed_segments,
+            root_bounds,
+            title_avoid,
+            label_ft.as_ref(),
+        )
+        .unwrap_or(base_pts);
+
+        if let TargetRef::Leaf(idx) = edge.from {
+            pts[0] = clip_grid_endpoint(&parsed.leaves[idx].kind, sr, pts[0], pts[1]);
+        }
+        let n = pts.len();
+        if let TargetRef::Leaf(idx) = edge.to {
+            pts[n - 1] = clip_grid_endpoint(&parsed.leaves[idx].kind, dr, pts[n - 1], pts[n - 2]);
+        }
+        for w in pts.windows(2) {
+            placed_segments.push((w[0], w[1]));
+        }
+        slots[edge_idx] = Some(PreparedBlockEdge {
+            pts,
+            start_marker: edge.start_marker,
+            end_marker: edge.end_marker,
+            stroke: edge.stroke,
+            label_ft,
+        });
+    }
+
+    let mut prepared_edges: Vec<PreparedBlockEdge> = slots.into_iter().flatten().collect();
+
+    // Expand canvas bounds only when an outer detour channel extends outside the grid.
+    let mut min_x = OUTER_PAD;
+    let mut min_y = OUTER_PAD;
+    let mut max_x = OUTER_PAD + root_w;
+    let mut max_y = OUTER_PAD + root_h;
+    for pe in &prepared_edges {
+        for &pt in &pe.pts {
+            min_x = min_x.min(pt.x - 4.0);
+            min_y = min_y.min(pt.y - 4.0);
+            max_x = max_x.max(pt.x + 4.0);
+            max_y = max_y.max(pt.y + 4.0);
+        }
+        if let Some(ref ft) = pe.label_ft {
+            let (_, mid, _, _) = build_orthogonal_edge_path(&pe.pts, ORTHO_RADIUS);
+            let hw = ft.width * 0.5 + 7.0 + 4.0;
+            let hh = ft.height * 0.5 + 2.5 + 4.0;
+            min_x = min_x.min(mid.x - hw);
+            min_y = min_y.min(mid.y - hh);
+            max_x = max_x.max(mid.x + hw);
+            max_y = max_y.max(mid.y + hh);
+        }
+    }
+    let extra_left = if min_x < OUTER_PAD {
+        OUTER_PAD - min_x
+    } else {
+        0.0
+    };
+    let extra_top = if min_y < OUTER_PAD {
+        OUTER_PAD - min_y
+    } else {
+        0.0
+    };
+    if extra_left > 0.0 || extra_top > 0.0 {
+        for r in &mut leaf_rects {
+            r.x += extra_left;
+            r.y += extra_top;
+        }
+        for r in &mut scope_rects {
+            r.x += extra_left;
+            r.y += extra_top;
+        }
+        for pe in &mut prepared_edges {
+            for pt in &mut pe.pts {
+                pt.x += extra_left;
+                pt.y += extra_top;
+            }
+        }
+    }
+
+    let diag_w = (root_w + OUTER_PAD * 2.0).max(max_x + extra_left + OUTER_PAD);
+    let diag_h = (root_h + OUTER_PAD * 2.0).max(max_y + extra_top + OUTER_PAD);
     let (content_w, center_shift) =
         super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
-    let content_h =
-        (root_h + OUTER_PAD * 2.0 + header_h + chart.base.margin.top + chart.base.margin.bottom)
-            .max(1.0);
+    let content_h = (diag_h + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
     if !palette.bg.is_transparent() {
@@ -1921,91 +2149,14 @@ pub(crate) fn render(
 
     // 3. Draw edges and pill labels on top of blocks.
     let mut deferred_labels = Vec::new();
-    for edge in &parsed.edges {
-        if edge.stroke == EdgeStroke::Invisible {
-            continue;
-        }
-        let sr = target_rect(edge.from, &leaf_rects, &scope_rects);
-        let dr = target_rect(edge.to, &leaf_rects, &scope_rects);
-        let mut pts = route_grid_box_edge((sr.x, sr.y, sr.w, sr.h), (dr.x, dr.y, dr.w, dr.h), 0.0);
-        if pts.len() < 2 {
-            continue;
-        }
-        // Clip endpoints precisely to non-rectangular leaf shapes while preserving
-        // straight orthogonal projections onto flat Stadium top/bottom spans.
-        let clip_grid_endpoint =
-            |kind: &LeafKind, rect: PlacedRect, pt: Point, neighbor: Point| -> Point {
-                let LeafKind::Shape(shape) = *kind else {
-                    return pt;
-                };
-                match shape {
-                    NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine => pt,
-                    NodeShape::Stadium => {
-                        let rx = (rect.h * 0.5).min(rect.w * 0.5);
-                        let cx = rect.x + rect.w * 0.5;
-                        let cy = rect.y + rect.h * 0.5;
-                        if (pt.x - neighbor.x).abs() < 0.5 {
-                            if pt.x >= rect.x + rx && pt.x <= rect.x + rect.w - rx {
-                                pt
-                            } else {
-                                let dx = if pt.x < rect.x + rx {
-                                    (rect.x + rx) - pt.x
-                                } else {
-                                    pt.x - (rect.x + rect.w - rx)
-                                };
-                                let dy = (rx * rx - dx * dx).max(0.0).sqrt();
-                                let y = if pt.y >= cy { cy + dy } else { cy - dy };
-                                Point::from((pt.x, y))
-                            }
-                        } else if (pt.y - neighbor.y).abs() < 0.5 {
-                            let dy = (pt.y - cy).abs().min(rx);
-                            let dx = (rx * rx - dy * dy).max(0.0).sqrt();
-                            let x = if pt.x >= cx {
-                                rect.x + rect.w - rx + dx
-                            } else {
-                                rect.x + rx - dx
-                            };
-                            Point::from((x, pt.y))
-                        } else {
-                            clip_point_to_shape(shape, cx, cy, rect.w, rect.h, neighbor)
-                        }
-                    }
-                    NodeShape::Circle | NodeShape::DoubleCircle => {
-                        let d = rect.w.min(rect.h);
-                        clip_point_to_shape(
-                            shape,
-                            rect.x + rect.w * 0.5,
-                            rect.y + rect.h * 0.5,
-                            d,
-                            d,
-                            neighbor,
-                        )
-                    }
-                    _ => clip_point_to_shape(
-                        shape,
-                        rect.x + rect.w * 0.5,
-                        rect.y + rect.h * 0.5,
-                        rect.w,
-                        rect.h,
-                        neighbor,
-                    ),
-                }
-            };
-        if let TargetRef::Leaf(idx) = edge.from {
-            pts[0] = clip_grid_endpoint(&parsed.leaves[idx].kind, sr, pts[0], pts[1]);
-        }
-        let n = pts.len();
-        if let TargetRef::Leaf(idx) = edge.to {
-            pts[n - 1] = clip_grid_endpoint(&parsed.leaves[idx].kind, dr, pts[n - 1], pts[n - 2]);
-        }
-
-        let (d, mid, start_dir, end_dir) = build_orthogonal_edge_path(&pts, ORTHO_RADIUS);
-        let stroke_width = match edge.stroke {
+    for pe in &prepared_edges {
+        let (d, mid, start_dir, end_dir) = build_orthogonal_edge_path(&pe.pts, ORTHO_RADIUS);
+        let stroke_width = match pe.stroke {
             EdgeStroke::Thick => EDGE_THICK_STROKE_WIDTH,
             EdgeStroke::Solid | EdgeStroke::Dotted => EDGE_STROKE_WIDTH,
             EdgeStroke::Invisible => 0.0,
         };
-        let dash = (edge.stroke == EdgeStroke::Dotted).then(|| "5,4".to_string());
+        let dash = (pe.stroke == EdgeStroke::Dotted).then(|| "5,4".to_string());
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -2018,8 +2169,8 @@ pub(crate) fn render(
         });
         draw_edge_marker(
             &mut cc,
-            edge.start_marker,
-            pts[0],
+            pe.start_marker,
+            pe.pts[0],
             (-start_dir.0, -start_dir.1),
             palette.edge_stroke,
             palette.opaque_bg,
@@ -2027,20 +2178,18 @@ pub(crate) fn render(
         );
         draw_edge_marker(
             &mut cc,
-            edge.end_marker,
-            pts[pts.len() - 1],
+            pe.end_marker,
+            pe.pts[pe.pts.len() - 1],
             end_dir,
             palette.edge_stroke,
             palette.opaque_bg,
             stroke_width,
         );
-        if let Some(ref lbl) = edge.label {
-            let ft = format_and_measure(lbl, &font_family, (font_size - 1.5).max(10.0));
+        if let Some(ref ft) = pe.label_ft {
             deferred_labels.push((mid, ft));
         }
     }
 
-    let edge_lbl_fs = (font_size - 1.5).max(10.0);
     for (mid, ft) in &deferred_labels {
         draw_edge_label(
             &mut cc,
@@ -2056,6 +2205,612 @@ pub(crate) fn render(
     let _ = EdgeRouting::Orthogonal;
     let svg = canvas.svg()?;
     Ok((svg, out_w, out_h))
+}
+
+fn is_scope_ancestor(
+    ancestor: usize,
+    target: TargetRef,
+    leaf_parent: &[usize],
+    scope_parent: &[Option<usize>],
+) -> bool {
+    let mut cur = Some(match target {
+        TargetRef::Leaf(idx) => leaf_parent[idx],
+        TargetRef::Composite(sidx) => sidx,
+    });
+    let mut guard = 0;
+    while let Some(s) = cur {
+        if s == ancestor {
+            return true;
+        }
+        cur = scope_parent[s];
+        guard += 1;
+        if guard > scope_parent.len() {
+            break;
+        }
+    }
+    false
+}
+
+fn collect_edge_obstacles(
+    from: TargetRef,
+    to: TargetRef,
+    leaf_rects: &[PlacedRect],
+    scope_rects: &[PlacedRect],
+    leaf_parent: &[usize],
+    scope_parent: &[Option<usize>],
+) -> Vec<PlacedRect> {
+    let is_descendant = |cand: TargetRef| -> bool {
+        let check = |end: TargetRef| match end {
+            TargetRef::Composite(s) => is_scope_ancestor(s, cand, leaf_parent, scope_parent),
+            TargetRef::Leaf(_) => false,
+        };
+        check(from) || check(to)
+    };
+    let mut obs = Vec::with_capacity(leaf_rects.len() + scope_rects.len());
+    for (idx, &r) in leaf_rects.iter().enumerate() {
+        let tr = TargetRef::Leaf(idx);
+        if tr == from || tr == to || is_descendant(tr) {
+            continue;
+        }
+        obs.push(r);
+    }
+    for (sidx, &r) in scope_rects.iter().enumerate().skip(1) {
+        let tr = TargetRef::Composite(sidx);
+        if tr == from
+            || tr == to
+            || is_scope_ancestor(sidx, from, leaf_parent, scope_parent)
+            || is_scope_ancestor(sidx, to, leaf_parent, scope_parent)
+            || is_descendant(tr)
+        {
+            continue;
+        }
+        obs.push(r);
+    }
+    obs
+}
+
+fn common_titled_header(
+    from: TargetRef,
+    to: TargetRef,
+    leaf_parent: &[usize],
+    scope_parent: &[Option<usize>],
+    scope_rects: &[PlacedRect],
+    scope_titles: &[Option<FormattedText>],
+) -> Option<PlacedRect> {
+    let p_from = match from {
+        TargetRef::Leaf(i) => Some(leaf_parent[i]),
+        TargetRef::Composite(s) => scope_parent[s],
+    }?;
+    let p_to = match to {
+        TargetRef::Leaf(i) => Some(leaf_parent[i]),
+        TargetRef::Composite(s) => scope_parent[s],
+    }?;
+    if p_from != p_to || p_from == 0 {
+        return None;
+    }
+    let ft = scope_titles[p_from].as_ref()?;
+    let b = scope_rects[p_from];
+    let h = (ft.height + 12.0).max(GROUP_HEADER_H) + 2.0;
+    Some(PlacedRect {
+        x: b.x,
+        y: b.y,
+        w: b.w,
+        h,
+    })
+}
+
+fn segment_hits_rect(a: Point, b: Point, r: PlacedRect, pad: f32) -> bool {
+    let x0 = r.x - pad;
+    let y0 = r.y - pad;
+    let x1 = r.x + r.w + pad;
+    let y1 = r.y + r.h + pad;
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    for (p, q) in [
+        (-dx, a.x - x0),
+        (dx, x1 - a.x),
+        (-dy, a.y - y0),
+        (dy, y1 - a.y),
+    ] {
+        if p.abs() < 1e-6 {
+            if q <= 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    t0 < t1 - 1e-4
+}
+
+fn polyline_hits_obstacles(pts: &[Point], obstacles: &[PlacedRect], pad: f32) -> bool {
+    pts.windows(2).any(|w| {
+        obstacles
+            .iter()
+            .any(|&ob| segment_hits_rect(w[0], w[1], ob, pad))
+    })
+}
+
+fn polyline_len(pts: &[Point]) -> f32 {
+    pts.windows(2)
+        .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
+        .sum()
+}
+
+fn simplify_ortho_pts(pts: &mut Vec<Point>) {
+    let mut out: Vec<Point> = Vec::with_capacity(pts.len());
+    for &p in pts.iter() {
+        if let Some(&last) = out.last()
+            && (last.x - p.x).abs() < 0.05
+            && (last.y - p.y).abs() < 0.05
+        {
+            continue;
+        }
+        while out.len() >= 2 {
+            let a = out[out.len() - 2];
+            let b = out[out.len() - 1];
+            let same_x = (a.x - b.x).abs() < 0.05 && (b.x - p.x).abs() < 0.05;
+            let same_y = (a.y - b.y).abs() < 0.05 && (b.y - p.y).abs() < 0.05;
+            if same_x || same_y {
+                out.pop();
+            } else {
+                break;
+            }
+        }
+        out.push(p);
+    }
+    *pts = out;
+}
+
+fn dedup_sorted(vals: &mut Vec<f32>) {
+    vals.sort_by(f32::total_cmp);
+    vals.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+}
+
+fn build_gap_channels(intervals: &[(f32, f32)], outer_pad: f32) -> Vec<f32> {
+    let mut coords = Vec::with_capacity(intervals.len() * 2);
+    let mut min_v = f32::MAX;
+    let mut max_v = f32::MIN;
+    for &(lo, hi) in intervals {
+        min_v = min_v.min(lo);
+        max_v = max_v.max(hi);
+        coords.push(lo);
+        coords.push(hi);
+    }
+    dedup_sorted(&mut coords);
+    let mut channels = Vec::new();
+    for w in coords.windows(2) {
+        let gap = w[1] - w[0];
+        if gap >= 8.0 {
+            let mid = (w[0] + w[1]) * 0.5;
+            if !intervals
+                .iter()
+                .any(|&(lo, hi)| mid > lo - 2.0 && mid < hi + 2.0)
+            {
+                channels.push(mid);
+                if gap >= 22.0 {
+                    channels.push(mid - 7.0);
+                    channels.push(mid + 7.0);
+                }
+            }
+        }
+    }
+    if min_v.is_finite() && max_v.is_finite() {
+        channels.push(min_v - outer_pad);
+        channels.push(min_v - outer_pad - 12.0);
+        channels.push(max_v + outer_pad);
+        channels.push(max_v + outer_pad + 12.0);
+    }
+    dedup_sorted(&mut channels);
+    channels
+}
+
+fn count_edge_interactions(cand: &[Point], placed: &[(Point, Point)]) -> (usize, usize) {
+    let mut crosses = 0usize;
+    let mut overlaps = 0usize;
+    for w in cand.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let a_horiz = (a.y - b.y).abs() < 0.5;
+        let a_vert = (a.x - b.x).abs() < 0.5;
+        for &(c, d) in placed {
+            let c_horiz = (c.y - d.y).abs() < 0.5;
+            let c_vert = (c.x - d.x).abs() < 0.5;
+            if a_horiz && c_horiz {
+                if (a.y - c.y).abs() < 5.0 {
+                    let ov = a.x.max(b.x).min(c.x.max(d.x)) - a.x.min(b.x).max(c.x.min(d.x));
+                    if ov > 4.0 {
+                        overlaps += 1;
+                    }
+                }
+            } else if a_vert && c_vert {
+                if (a.x - c.x).abs() < 5.0 {
+                    let ov = a.y.max(b.y).min(c.y.max(d.y)) - a.y.min(b.y).max(c.y.min(d.y));
+                    if ov > 4.0 {
+                        overlaps += 1;
+                    }
+                }
+            } else if a_horiz && c_vert {
+                let y = a.y;
+                let x = c.x;
+                if x > a.x.min(b.x) + 2.0
+                    && x < a.x.max(b.x) - 2.0
+                    && y > c.y.min(d.y) + 2.0
+                    && y < c.y.max(d.y) - 2.0
+                {
+                    crosses += 1;
+                }
+            } else if a_vert && c_horiz {
+                let x = a.x;
+                let y = c.y;
+                if x > c.x.min(d.x) + 2.0
+                    && x < c.x.max(d.x) - 2.0
+                    && y > a.y.min(b.y) + 2.0
+                    && y < a.y.max(b.y) - 2.0
+                {
+                    crosses += 1;
+                }
+            }
+        }
+    }
+    (crosses, overlaps)
+}
+
+fn detour_grid_edge(
+    sr: PlacedRect,
+    dr: PlacedRect,
+    obstacles: &[PlacedRect],
+    placed_segments: &[(Point, Point)],
+    root_bounds: PlacedRect,
+    title_avoid: Option<PlacedRect>,
+    label_ft: Option<&FormattedText>,
+) -> Option<Vec<Point>> {
+    let mut y_intervals: Vec<(f32, f32)> = obstacles.iter().map(|r| (r.y, r.y + r.h)).collect();
+    y_intervals.push((sr.y, sr.y + sr.h));
+    y_intervals.push((dr.y, dr.y + dr.h));
+    let mut x_intervals: Vec<(f32, f32)> = obstacles.iter().map(|r| (r.x, r.x + r.w)).collect();
+    x_intervals.push((sr.x, sr.x + sr.w));
+    x_intervals.push((dr.x, dr.x + dr.w));
+
+    let outer_pad = if label_ft.is_some() { 24.0 } else { 20.0 };
+    let y_channels = build_gap_channels(&y_intervals, outer_pad);
+    let x_channels = build_gap_channels(&x_intervals, outer_pad);
+
+    let pill_hits_boxes = |cand: &[Point]| -> bool {
+        let Some(ft) = label_ft else {
+            return false;
+        };
+        let (_, mid, _, _) = build_orthogonal_edge_path(cand, ORTHO_RADIUS);
+        let hw = ft.width * 0.5 + 7.0;
+        let hh = ft.height * 0.5 + 2.5;
+        let overlap = |r: PlacedRect| {
+            mid.x + hw + 1.0 > r.x
+                && r.x + r.w + 1.0 > mid.x - hw
+                && mid.y + hh + 1.0 > r.y
+                && r.y + r.h + 1.0 > mid.y - hh
+        };
+        overlap(sr) || overlap(dr) || obstacles.iter().any(|&ob| overlap(ob))
+    };
+
+    let score_candidate = |cand: &[Point], dir_bias: f32| -> f32 {
+        let len = polyline_len(cand);
+        let outside = cand.iter().any(|p| {
+            p.x < root_bounds.x - 1.0
+                || p.x > root_bounds.x + root_bounds.w + 1.0
+                || p.y < root_bounds.y - 1.0
+                || p.y > root_bounds.y + root_bounds.h + 1.0
+        });
+        let outer_pen = if outside { 45.0 } else { 0.0 };
+        let (crosses, overlaps) = count_edge_interactions(cand, placed_segments);
+        let title_pen = if title_avoid.is_some_and(|tb| polyline_hits_obstacles(cand, &[tb], 1.0)) {
+            140.0
+        } else {
+            0.0
+        };
+        let pill_pen = if pill_hits_boxes(cand) { 220.0 } else { 0.0 };
+        len + outer_pen
+            + crosses as f32 * 70.0
+            + overlaps as f32 * 180.0
+            + title_pen
+            + pill_pen
+            + dir_bias
+    };
+
+    let mut best: Option<(f32, Vec<Point>)> = None;
+    let mut consider = |cand: Vec<Point>, dir_bias: f32| {
+        if polyline_hits_obstacles(&cand, obstacles, 3.0) {
+            return;
+        }
+        let s = score_candidate(&cand, dir_bias);
+        if best.as_ref().is_none_or(|(bs, _)| s < *bs) {
+            best = Some((s, cand));
+        }
+    };
+
+    let horiz_sep = dr.x >= sr.x + sr.w - 1.0 || sr.x >= dr.x + dr.w - 1.0;
+    let vert_sep = dr.y >= sr.y + sr.h - 1.0 || sr.y >= dr.y + dr.h - 1.0;
+
+    // Tier 1A: 4-point horizontal U-detour (e.g. same-row col 0 -> col 2 over/under col 1).
+    if horiz_sep {
+        let xa = sr.x + sr.w * 0.5;
+        let xb = dr.x + dr.w * 0.5;
+        for &lane_y in &y_channels {
+            let exit_y = if lane_y <= sr.y - 8.0 {
+                sr.y
+            } else if lane_y >= sr.y + sr.h + 8.0 {
+                sr.y + sr.h
+            } else {
+                continue;
+            };
+            let enter_y = if lane_y <= dr.y - 8.0 {
+                dr.y
+            } else if lane_y >= dr.y + dr.h + 8.0 {
+                dr.y + dr.h
+            } else {
+                continue;
+            };
+            let cand = vec![
+                Point::from((xa, exit_y)),
+                Point::from((xa, lane_y)),
+                Point::from((xb, lane_y)),
+                Point::from((xb, enter_y)),
+            ];
+            let bias = if lane_y < sr.y { -4.0 } else { 0.0 };
+            consider(cand, bias);
+        }
+    }
+
+    // Tier 1B: 4-point vertical C-detour (e.g. same-column row 0 -> row 2 beside row 1).
+    if vert_sep {
+        let ya = sr.y + sr.h * 0.5;
+        let yb = dr.y + dr.h * 0.5;
+        for &lane_x in &x_channels {
+            let exit_x = if lane_x <= sr.x - 8.0 {
+                sr.x
+            } else if lane_x >= sr.x + sr.w + 8.0 {
+                sr.x + sr.w
+            } else {
+                continue;
+            };
+            let enter_x = if lane_x <= dr.x - 8.0 {
+                dr.x
+            } else if lane_x >= dr.x + dr.w + 8.0 {
+                dr.x + dr.w
+            } else {
+                continue;
+            };
+            let cand = vec![
+                Point::from((exit_x, ya)),
+                Point::from((lane_x, ya)),
+                Point::from((lane_x, yb)),
+                Point::from((enter_x, yb)),
+            ];
+            let bias = if lane_x > sr.x + sr.w { -4.0 } else { 0.0 };
+            consider(cand, bias);
+        }
+    }
+
+    if let Some((_, pts)) = best {
+        return Some(pts);
+    }
+
+    // Tier 2: Hanan-grid orthogonal shortest-path fallback across multi-row/col obstacles.
+    hanan_grid_detour(sr, dr, obstacles, &x_channels, &y_channels)
+}
+
+fn hanan_grid_detour(
+    sr: PlacedRect,
+    dr: PlacedRect,
+    obstacles: &[PlacedRect],
+    x_channels: &[f32],
+    y_channels: &[f32],
+) -> Option<Vec<Point>> {
+    use std::cmp::Ordering;
+    use std::collections::BinaryHeap;
+
+    #[derive(Copy, Clone)]
+    struct State {
+        cost: f32,
+        node: usize,
+        dir: u8, // 0 = start, 1 = horiz, 2 = vert
+    }
+    impl PartialEq for State {
+        fn eq(&self, other: &Self) -> bool {
+            self.cost == other.cost && self.node == other.node && self.dir == other.dir
+        }
+    }
+    impl Eq for State {}
+    impl Ord for State {
+        fn cmp(&self, other: &Self) -> Ordering {
+            other.cost.total_cmp(&self.cost)
+        }
+    }
+    impl PartialOrd for State {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    let mut xs = x_channels.to_vec();
+    xs.push(sr.x + sr.w * 0.5);
+    xs.push(dr.x + dr.w * 0.5);
+    dedup_sorted(&mut xs);
+
+    let mut ys = y_channels.to_vec();
+    ys.push(sr.y + sr.h * 0.5);
+    ys.push(dr.y + dr.h * 0.5);
+    dedup_sorted(&mut ys);
+
+    let mut points: Vec<Point> = Vec::with_capacity(xs.len() * ys.len() + 8);
+    let nx = xs.len();
+    let ny = ys.len();
+    let mut grid_to_node = vec![vec![None::<usize>; ny]; nx];
+
+    let inside_any = |p: Point| -> bool {
+        let in_box = |r: PlacedRect, pad: f32| {
+            p.x > r.x - pad && p.x < r.x + r.w + pad && p.y > r.y - pad && p.y < r.y + r.h + pad
+        };
+        in_box(sr, 0.0) || in_box(dr, 0.0) || obstacles.iter().any(|&ob| in_box(ob, 2.0))
+    };
+
+    for (ix, &x) in xs.iter().enumerate() {
+        for (iy, &y) in ys.iter().enumerate() {
+            let p = Point::from((x, y));
+            if !inside_any(p) {
+                let id = points.len();
+                points.push(p);
+                grid_to_node[ix][iy] = Some(id);
+            }
+        }
+    }
+
+    let add_ports = |r: PlacedRect, points: &mut Vec<Point>| -> Vec<(usize, Point)> {
+        let cx = r.x + r.w * 0.5;
+        let cy = r.y + r.h * 0.5;
+        let candidates = [
+            Point::from((cx, r.y)),
+            Point::from((cx, r.y + r.h)),
+            Point::from((r.x, cy)),
+            Point::from((r.x + r.w, cy)),
+        ];
+        candidates
+            .into_iter()
+            .filter_map(|p| {
+                if obstacles.iter().any(|&ob| {
+                    p.x > ob.x - 2.0
+                        && p.x < ob.x + ob.w + 2.0
+                        && p.y > ob.y - 2.0
+                        && p.y < ob.y + ob.h + 2.0
+                }) {
+                    return None;
+                }
+                let id = points.len();
+                points.push(p);
+                Some((id, p))
+            })
+            .collect()
+    };
+
+    let starts = add_ports(sr, &mut points);
+    let goals = add_ports(dr, &mut points);
+    if starts.is_empty() || goals.is_empty() {
+        return None;
+    }
+
+    let n_pts = points.len();
+    let mut adj: Vec<Vec<(usize, u8, f32)>> = vec![Vec::new(); n_pts];
+    let seg_clear = |a: Point, b: Point| -> bool {
+        !obstacles.iter().any(|&ob| segment_hits_rect(a, b, ob, 2.5))
+            && !segment_hits_rect(a, b, sr, -0.5)
+            && !segment_hits_rect(a, b, dr, -0.5)
+    };
+
+    for ix in 0..nx {
+        for iy in 0..ny {
+            let Some(u) = grid_to_node[ix][iy] else {
+                continue;
+            };
+            if ix + 1 < nx
+                && let Some(v) = grid_to_node[ix + 1][iy]
+                && seg_clear(points[u], points[v])
+            {
+                let d = (points[v].x - points[u].x).abs();
+                adj[u].push((v, 1, d));
+                adj[v].push((u, 1, d));
+            }
+            if iy + 1 < ny
+                && let Some(v) = grid_to_node[ix][iy + 1]
+                && seg_clear(points[u], points[v])
+            {
+                let d = (points[v].y - points[u].y).abs();
+                adj[u].push((v, 2, d));
+                adj[v].push((u, 2, d));
+            }
+        }
+    }
+
+    let grid_nodes: Vec<(usize, Point)> = grid_to_node
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|&id| (id, points[id]))
+        .collect();
+    for &(sid, sp) in &starts {
+        for &(gid, gp) in &grid_nodes {
+            let same_x = (sp.x - gp.x).abs() < 0.5;
+            let same_y = (sp.y - gp.y).abs() < 0.5;
+            if (same_x || same_y) && seg_clear(sp, gp) {
+                let d = (gp.x - sp.x).hypot(gp.y - sp.y);
+                let dir = if same_y { 1 } else { 2 };
+                adj[sid].push((gid, dir, d));
+            }
+        }
+    }
+    for &(gid, gp) in &goals {
+        for &(nid, np) in &grid_nodes {
+            let same_x = (gp.x - np.x).abs() < 0.5;
+            let same_y = (gp.y - np.y).abs() < 0.5;
+            if (same_x || same_y) && seg_clear(np, gp) {
+                let d = (gp.x - np.x).hypot(gp.y - np.y);
+                let dir = if same_y { 1 } else { 2 };
+                adj[nid].push((gid, dir, d));
+            }
+        }
+    }
+
+    let is_goal = |node: usize| goals.iter().any(|&(gid, _)| gid == node);
+    let mut dist = vec![[f32::MAX; 3]; n_pts];
+    let mut prev = vec![[None::<(usize, u8)>; 3]; n_pts];
+    let mut heap = BinaryHeap::new();
+    for &(sid, _) in &starts {
+        dist[sid][0] = 0.0;
+        heap.push(State {
+            cost: 0.0,
+            node: sid,
+            dir: 0,
+        });
+    }
+
+    let mut end_state = None;
+    while let Some(State { cost, node, dir }) = heap.pop() {
+        if cost > dist[node][dir as usize] + 1e-4 {
+            continue;
+        }
+        if is_goal(node) {
+            end_state = Some((node, dir));
+            break;
+        }
+        for &(next, ndir, w) in &adj[node] {
+            let bend = if dir != 0 && dir != ndir { 25.0 } else { 0.0 };
+            let ncost = cost + w + bend;
+            if ncost + 1e-4 < dist[next][ndir as usize] {
+                dist[next][ndir as usize] = ncost;
+                prev[next][ndir as usize] = Some((node, dir));
+                heap.push(State {
+                    cost: ncost,
+                    node: next,
+                    dir: ndir,
+                });
+            }
+        }
+    }
+
+    let (mut cur, mut cdir) = end_state?;
+    let mut path = vec![points[cur]];
+    while let Some((pn, pd)) = prev[cur][cdir as usize] {
+        path.push(points[pn]);
+        cur = pn;
+        cdir = pd;
+    }
+    path.reverse();
+    simplify_ortho_pts(&mut path);
+    (path.len() >= 2).then_some(path)
 }
 
 #[allow(clippy::too_many_arguments)]

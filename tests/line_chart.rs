@@ -394,3 +394,200 @@ fn line_chart_sketch_area_fills_and_bands_perturbed() {
     let svg = grad_chart.svg().unwrap();
     assert!(!svg.contains("NaN") && !svg.contains("inf"));
 }
+
+#[test]
+fn line_chart_end_label_clears_x_axis_and_diverging_strokes() {
+    fn attr(tag: &str, name: &str) -> f32 {
+        let key = format!(" {name}=\"");
+        let padded = format!(" {tag}");
+        let start = padded.find(&key).unwrap() + key.len();
+        let end = start + padded[start..].find('"').unwrap();
+        padded[start..end].parse().unwrap()
+    }
+    fn seg_hits_rect(
+        p0: (f32, f32),
+        p1: (f32, f32),
+        rx0: f32,
+        ry0: f32,
+        rx1: f32,
+        ry1: f32,
+    ) -> bool {
+        if p0.0.max(p1.0) < rx0 || p0.0.min(p1.0) > rx1 {
+            return false;
+        }
+        let dx = p1.0 - p0.0;
+        let (t0, t1) = if dx.abs() <= 1e-4 {
+            (0.0_f32, 1.0_f32)
+        } else {
+            let ta = ((rx0 - p0.0) / dx).clamp(0.0, 1.0);
+            let tb = ((rx1 - p0.0) / dx).clamp(0.0, 1.0);
+            if ta <= tb { (ta, tb) } else { (tb, ta) }
+        };
+        let y0 = p0.1 + (p1.1 - p0.1) * t0;
+        let y1 = p0.1 + (p1.1 - p0.1) * t1;
+        y0.min(y1) <= ry1 && y0.max(y1) >= ry0
+    }
+
+    let svg = LineChart::from_json(
+        r#"{
+            "width": 680,
+            "height": 420,
+            "legend_show": false,
+            "y_axis_hidden": false,
+            "x_boundary_gap": false,
+            "end_label": "both",
+            "end_label_formatter": "{a}: {c}",
+            "x_axis_data": ["Q1", "Q2", "Q3", "Q4", "Q5"],
+            "series_list": [
+                {"name": "Alpha", "data": [10.0, 25.0, null, 48.0, 50.2]},
+                {"name": "Beta", "data": [10.3, -15.0, -5.0, 49.0, 50.5]},
+                {"name": "Gamma", "data": [10.6, 5.0, 20.0, null, 50.8]},
+                {"name": "LateStart", "data": [null, -30.0, 12.0, 35.0, null]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    // Bottom horizontal x-axis line.
+    let x_axis_y = svg
+        .split("<line ")
+        .skip(1)
+        .filter_map(|t| {
+            let tag = t.split("/>").next()?;
+            let x1 = attr(tag, "x1");
+            let y1 = attr(tag, "y1");
+            let x2 = attr(tag, "x2");
+            let y2 = attr(tag, "y2");
+            ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 100.0).then_some(y1)
+        })
+        .fold(f32::MIN, f32::max);
+
+    // LateStart (-30) sits inside plot area in outside_left, clamped cleanly above x-axis line.
+    let late_tag = svg
+        .split("<text ")
+        .skip(1)
+        .find(|t| t.contains("LateStart: -30"))
+        .expect("missing LateStart: -30 label");
+    let late_y = attr(late_tag, "y");
+    assert!(
+        late_y <= x_axis_y - 4.0,
+        "LateStart: -30 baseline y={late_y} touches x-axis y={x_axis_y}\n{svg}"
+    );
+    assert!(
+        svg.contains(r##"stroke="#EE6666""##),
+        "expected LateStart leader line\n{svg}"
+    );
+
+    // Collect every line segment from rendered <path d="M ... L ..."> series paths.
+    let mut segments = Vec::new();
+    for path in svg.split("<path d=\"M ").skip(1) {
+        let d = path.split('"').next().unwrap();
+        let pts: Vec<(f32, f32)> = d
+            .split(" L ")
+            .map(|pair| {
+                let (x, y) = pair.split_once(' ').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect();
+        for win in pts.windows(2) {
+            segments.push((win[0], win[1]));
+        }
+    }
+    assert!(segments.len() >= 4, "expected line segments: {segments:?}");
+
+    // None of the clustered Q1 inside_left labels may overlap each other or intersect any segment.
+    let mut q1_ys = Vec::new();
+    for (needle, est_w) in [
+        ("Alpha: 10", 60.0),
+        ("Beta: 10.3", 66.0),
+        ("Gamma: 10.6", 78.0),
+    ] {
+        let tag = svg
+            .split("<text ")
+            .skip(1)
+            .find(|t| t.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle}"));
+        let lx = attr(tag, "x");
+        let ly = attr(tag, "y");
+        let center_y = ly - 14.0 * 0.35;
+        let ry0 = center_y - 9.0;
+        let ry1 = center_y + 9.0;
+        for &(p0, p1) in &segments {
+            assert!(
+                !seg_hits_rect(p0, p1, lx, ry0, lx + est_w, ry1),
+                "Q1 label `{needle}` [{lx}..{}, {ry0}..{ry1}] crossed by segment {p0:?}->{p1:?}",
+                lx + est_w
+            );
+        }
+        q1_ys.push(center_y);
+    }
+    q1_ys.sort_by(f32::total_cmp);
+    assert!(
+        q1_ys[1] - q1_ys[0] >= 16.5 && q1_ys[2] - q1_ys[1] >= 16.5,
+        "Q1 labels overlapped: {q1_ys:?}"
+    );
+
+    // Tight headroom above a rising line forces re-ordering / downward packing without hitting strokes.
+    let tight_top_svg = LineChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "legend_show": false,
+            "y_axis_hidden": false,
+            "x_boundary_gap": false,
+            "end_label": "start",
+            "x_axis_data": ["T1", "T2", "T3"],
+            "y_axis_configs": [{"axis_min": 0, "axis_max": 100}],
+            "series_list": [
+                {"name": "Up", "data": [85.0, 99.0, 99.0]},
+                {"name": "Mid", "data": [85.5, 65.0, 50.0]},
+                {"name": "Down", "data": [86.0, 20.0, 10.0]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    let mut tight_segs = Vec::new();
+    for path in tight_top_svg.split("<path d=\"M ").skip(1) {
+        let d = path.split('"').next().unwrap();
+        let pts: Vec<(f32, f32)> = d
+            .split(" L ")
+            .map(|pair| {
+                let (x, y) = pair.split_once(' ').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect();
+        for win in pts.windows(2) {
+            tight_segs.push((win[0], win[1]));
+        }
+    }
+    let mut tight_ys = Vec::new();
+    for (needle, est_w) in [("Up 85", 40.0), ("Mid 85.5", 56.0), ("Down 86", 54.0)] {
+        let tag = tight_top_svg
+            .split("<text ")
+            .skip(1)
+            .find(|t| t.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle}"));
+        let lx = attr(tag, "x");
+        let ly = attr(tag, "y");
+        let center_y = ly - 14.0 * 0.35;
+        let ry0 = center_y - 9.0;
+        let ry1 = center_y + 9.0;
+        for &(p0, p1) in &tight_segs {
+            assert!(
+                !seg_hits_rect(p0, p1, lx, ry0, lx + est_w, ry1),
+                "tight-top `{needle}` [{lx}..{}, {ry0}..{ry1}] crossed by {p0:?}->{p1:?}",
+                lx + est_w
+            );
+        }
+        tight_ys.push(center_y);
+    }
+    tight_ys.sort_by(f32::total_cmp);
+    assert!(
+        tight_ys[1] - tight_ys[0] >= 16.5 && tight_ys[2] - tight_ys[1] >= 16.5,
+        "tight-top labels overlapped: {tight_ys:?}"
+    );
+}

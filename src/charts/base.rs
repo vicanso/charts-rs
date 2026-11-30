@@ -2304,6 +2304,7 @@ impl ChartBase {
         let mut stack_acc: Vec<(String, Vec<f32>)> = vec![];
         let mut left_items: Vec<EndpointItem> = vec![];
         let mut right_items: Vec<EndpointItem> = vec![];
+        let mut visible_segments: Vec<(Point, Point)> = vec![];
 
         for (index, series) in series_list.iter().enumerate() {
             let y_axis_values = if series.y_axis_index >= y_axis_values_list.len() {
@@ -2328,6 +2329,7 @@ impl ChartBase {
 
             let mut first_pt: Option<(Point, usize, f32)> = None;
             let mut second_pt: Option<Point> = None;
+            let mut prev_pt: Option<Point> = None;
             let mut last_pt: Option<(Point, usize, f32)> = None;
 
             for (i, value) in series.iter_values().enumerate() {
@@ -2340,6 +2342,7 @@ impl ChartBase {
                         .map(|x_value| scale.px(x_value))
                 });
                 if value == NIL_VALUE || continuous_x == Some(None) {
+                    prev_pt = None;
                     continue;
                 }
                 if actual_i >= series_data_count {
@@ -2365,11 +2368,15 @@ impl ChartBase {
                 };
                 let y = y_axis_values.get_offset_height(effective_value, max_height);
                 let pt: Point = (x, y).into();
+                if let Some(p0) = prev_pt {
+                    visible_segments.push((p0, pt));
+                }
                 if first_pt.is_none() {
                     first_pt = Some((pt, actual_i, value));
-                } else if second_pt.is_none() {
+                } else if second_pt.is_none() && prev_pt.is_some() {
                     second_pt = Some(pt);
                 }
+                prev_pt = Some(pt);
                 last_pt = Some((pt, actual_i, value));
             }
 
@@ -2457,17 +2464,29 @@ impl ChartBase {
         }
 
         if !outside_left.is_empty() {
+            let inside_plot_bottom = (axis_height - font_size * 0.45 - 4.0).max(top_bound);
+            let out_bottom =
+                if !self.y_axis_hidden && outside_left.iter().any(|item| item.pt.x > 4.0) {
+                    inside_plot_bottom
+                } else {
+                    bottom_bound
+                };
             let mut ys: Vec<(usize, f32)> = outside_left
                 .iter()
                 .enumerate()
                 .map(|(i, item)| (i, item.pt.y))
                 .collect();
             if avoid_overlap && ys.len() > 1 {
-                relax_end_labels(&mut ys, min_step, top_bound, bottom_bound);
+                relax_end_labels(&mut ys, min_step, top_bound, out_bottom);
             }
             let mut placed_ys = vec![0.0_f32; outside_left.len()];
             for (idx, y) in ys {
                 placed_ys[idx] = y;
+            }
+            for (item, placed_y) in outside_left.iter().zip(&mut placed_ys) {
+                if !self.y_axis_hidden && item.pt.x > 4.0 {
+                    *placed_y = placed_y.min(inside_plot_bottom);
+                }
             }
             for (item, &placed_y) in outside_left.iter().zip(&placed_ys) {
                 let avail_l = if self.y_axis_hidden {
@@ -2516,8 +2535,16 @@ impl ChartBase {
             let clearance = sym_r + 6.0 + font_size * 0.5;
             let in_top = font_size * 0.5 + 1.0;
             let in_bottom = (axis_height - font_size * 0.5 - 3.0).max(in_top);
+            let avoid_half_h = font_size * 0.5 + 2.0 + (self.series.stroke_width * 0.5).max(1.0);
+            let tight_half_h = font_size * 0.5 + 2.0;
 
-            let mut prepared: Vec<(String, f32)> = Vec::with_capacity(inside_left.len());
+            struct InsidePrepared {
+                text: String,
+                target_y: f32,
+                safe_intervals: Vec<(f32, f32)>,
+            }
+
+            let mut prepared: Vec<InsidePrepared> = Vec::with_capacity(inside_left.len());
             for item in &inside_left {
                 let label_x = item.pt.x + END_LABEL_GAP;
                 let avail_in = (c.width() - label_x - 2.0).max(20.0);
@@ -2525,7 +2552,25 @@ impl ChartBase {
                 let text_w = measure_text_width_family(&self.font_family, font_size, &text)
                     .map(|b| b.width())
                     .unwrap_or_default();
-                let target_y = if let Some(next) = item.next_pt {
+                let rx0 = label_x;
+                let rx1 = label_x + text_w.max(4.0);
+                let y_spans: Vec<(f32, f32)> = visible_segments
+                    .iter()
+                    .filter_map(|&(p0, p1)| segment_y_span_over_x(p0, p1, rx0, rx1))
+                    .collect();
+                let build_safe = |pad: f32| -> Vec<(f32, f32)> {
+                    let blockers: Vec<(f32, f32)> = y_spans
+                        .iter()
+                        .map(|&(lo, hi)| (lo - pad, hi + pad))
+                        .collect();
+                    subtract_intervals(&[(in_top, in_bottom)], &blockers)
+                };
+                let mut safe_intervals = build_safe(avoid_half_h);
+                if safe_intervals.is_empty() {
+                    safe_intervals = build_safe(tight_half_h);
+                }
+
+                let pref_y = if let Some(next) = item.next_pt {
                     let dx = next.x - item.pt.x;
                     let line_y_at = |x: f32| -> f32 {
                         if dx.abs() <= 1e-3 {
@@ -2558,23 +2603,42 @@ impl ChartBase {
                 } else {
                     (item.pt.y + clearance).clamp(in_top, in_bottom)
                 };
-                prepared.push((text, target_y));
+                let target_y =
+                    if safe_intervals.is_empty() || intervals_contain(&safe_intervals, pref_y) {
+                        pref_y
+                    } else {
+                        nearest_in_intervals(&safe_intervals, pref_y).unwrap_or(pref_y)
+                    };
+                prepared.push(InsidePrepared {
+                    text,
+                    target_y,
+                    safe_intervals,
+                });
             }
 
             let mut ys: Vec<(usize, f32)> = prepared
                 .iter()
                 .enumerate()
-                .map(|(i, (_, y))| (i, *y))
+                .map(|(i, p)| (i, p.target_y))
                 .collect();
             if avoid_overlap && ys.len() > 1 {
                 relax_end_labels(&mut ys, min_step, in_top, in_bottom);
+                let safe_sets: Vec<&[(f32, f32)]> = prepared
+                    .iter()
+                    .map(|p| p.safe_intervals.as_slice())
+                    .collect();
+                let pt_ys: Vec<f32> = inside_left.iter().map(|it| it.pt.y).collect();
+                let target_ys: Vec<f32> = prepared.iter().map(|p| p.target_y).collect();
+                resolve_inside_left_slots(
+                    &mut ys, &safe_sets, &pt_ys, &target_ys, min_step, in_top, in_bottom,
+                );
             }
             let mut placed_ys = vec![0.0_f32; inside_left.len()];
             for (idx, y) in ys {
                 placed_ys[idx] = y;
             }
-            for ((item, (text, _)), &placed_y) in inside_left.iter().zip(prepared).zip(&placed_ys) {
-                if (placed_y - item.pt.y).abs() > clearance + font_size * 0.6 {
+            for ((item, prep), &placed_y) in inside_left.iter().zip(prepared).zip(&placed_ys) {
+                if (placed_y - item.pt.y).abs() > clearance + font_size * 0.35 {
                     c.line(Line {
                         color: Some(item.color.with_alpha(160)),
                         stroke_width: 1.0,
@@ -2586,7 +2650,7 @@ impl ChartBase {
                     });
                 }
                 c.text_unmeasured(Text {
-                    text,
+                    text: prep.text,
                     font_family: Some(self.font_family.clone()),
                     font_size: Some(font_size),
                     font_color: Some(self.series.label.font.color),
@@ -2754,7 +2818,12 @@ impl ChartBase {
                             (dot.cx - r - 5.0 - width).max(left_limit)
                         };
                         series_labels.push(SeriesLabel {
-                            point: (label_left + width / 2.0, dot.y + font_size * 0.35 + 8.0)
+                            point: (
+                                label_left + width / 2.0,
+                                // `render_series_label` applies `dy = -8.0`, so `+ 4.0` places the
+                                // baseline 4px above the x-axis line at `max_height`.
+                                (dot.y + font_size * 0.35 + 8.0).min(max_height + 4.0),
+                            )
                                 .into(),
                             text: label,
                         });
@@ -3640,6 +3709,193 @@ impl ChartBase {
         }
         series_labels_list
     }
+}
+
+fn segment_y_span_over_x(p0: Point, p1: Point, rx0: f32, rx1: f32) -> Option<(f32, f32)> {
+    if p0.x.max(p1.x) < rx0 || p0.x.min(p1.x) > rx1 {
+        return None;
+    }
+    let dx = p1.x - p0.x;
+    if dx.abs() <= 1e-4 {
+        return Some((p0.y.min(p1.y), p0.y.max(p1.y)));
+    }
+    let ta = ((rx0 - p0.x) / dx).clamp(0.0, 1.0);
+    let tb = ((rx1 - p0.x) / dx).clamp(0.0, 1.0);
+    let (t0, t1) = if ta <= tb { (ta, tb) } else { (tb, ta) };
+    let y0 = p0.y + (p1.y - p0.y) * t0;
+    let y1 = p0.y + (p1.y - p0.y) * t1;
+    Some((y0.min(y1), y0.max(y1)))
+}
+
+fn subtract_intervals(base: &[(f32, f32)], blockers: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut cur = base.to_vec();
+    for &(blo, bhi) in blockers {
+        if bhi <= blo {
+            continue;
+        }
+        let mut next = Vec::with_capacity(cur.len() + 1);
+        for (alo, ahi) in cur {
+            if bhi <= alo || blo >= ahi {
+                next.push((alo, ahi));
+            } else {
+                if blo > alo + 0.05 {
+                    next.push((alo, blo));
+                }
+                if bhi < ahi - 0.05 {
+                    next.push((bhi, ahi));
+                }
+            }
+        }
+        cur = next;
+    }
+    cur
+}
+
+fn intervals_contain(intervals: &[(f32, f32)], y: f32) -> bool {
+    intervals
+        .iter()
+        .any(|&(lo, hi)| y >= lo - 0.05 && y <= hi + 0.05)
+}
+
+fn nearest_in_intervals(intervals: &[(f32, f32)], target: f32) -> Option<f32> {
+    intervals
+        .iter()
+        .map(|&(lo, hi)| target.clamp(lo, hi))
+        .min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs()))
+}
+
+fn resolve_inside_left_slots(
+    ys: &mut [(usize, f32)],
+    safe_sets: &[&[(f32, f32)]],
+    pt_ys: &[f32],
+    target_ys: &[f32],
+    min_step: f32,
+    in_top: f32,
+    in_bottom: f32,
+) {
+    let n = ys.len();
+    let count_violations = |cand: &[(usize, f32)]| -> (usize, f32) {
+        let mut sorted = cand.to_vec();
+        sorted.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut viol = 0usize;
+        for (k, &(idx, y)) in sorted.iter().enumerate() {
+            if !safe_sets[idx].is_empty() && !intervals_contain(safe_sets[idx], y) {
+                viol += 1;
+            }
+            if k > 0 && sorted[k].1 - sorted[k - 1].1 < min_step - 0.5 {
+                viol += 1;
+            }
+        }
+        let dist: f32 = sorted.iter().map(|&(idx, y)| (y - pt_ys[idx]).abs()).sum();
+        (viol, dist)
+    };
+
+    if count_violations(ys).0 == 0 {
+        return;
+    }
+
+    // Tier 1: Preserve vertical ordering by packing collided clusters upward or downward out of
+    // whichever segment band `relax_end_labels` pushed them into.
+    let mut best = ys.to_vec();
+    let mut best_score = count_violations(&best);
+
+    for _ in 0..n * 2 {
+        let mut cur = best.clone();
+        cur.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let Some(bad_pos) = cur.iter().position(|&(idx, y)| {
+            !safe_sets[idx].is_empty() && !intervals_contain(safe_sets[idx], y)
+        }) else {
+            break;
+        };
+        let bad_idx = cur[bad_pos].0;
+        let bad_y = cur[bad_pos].1;
+        let up_edge = safe_sets[bad_idx]
+            .iter()
+            .filter(|&&(_, hi)| hi < bad_y)
+            .map(|&(_, hi)| hi)
+            .next_back();
+        let down_edge = safe_sets[bad_idx]
+            .iter()
+            .filter(|&&(lo, _)| lo > bad_y)
+            .map(|&(lo, _)| lo)
+            .next();
+
+        let mut improved = false;
+        if let Some(edge) = up_edge {
+            let mut trial = cur.clone();
+            trial[bad_pos].1 = edge.clamp(in_top, in_bottom);
+            for m in (0..bad_pos).rev() {
+                trial[m].1 = trial[m].1.min(trial[m + 1].1 - min_step).max(in_top);
+            }
+            for m in (bad_pos + 1)..n {
+                trial[m].1 = trial[m].1.max(trial[m - 1].1 + min_step).min(in_bottom);
+            }
+            let sc = count_violations(&trial);
+            if sc < best_score {
+                best = trial;
+                best_score = sc;
+                improved = true;
+            }
+        }
+        if let Some(edge) = down_edge {
+            let mut trial = cur;
+            trial[bad_pos].1 = edge.clamp(in_top, in_bottom);
+            for m in (bad_pos + 1)..n {
+                trial[m].1 = trial[m].1.max(trial[m - 1].1 + min_step).min(in_bottom);
+            }
+            for m in (0..bad_pos).rev() {
+                trial[m].1 = trial[m].1.min(trial[m + 1].1 - min_step).max(in_top);
+            }
+            let sc = count_violations(&trial);
+            if sc < best_score {
+                best = trial;
+                best_score = sc;
+                improved = true;
+            }
+        }
+        if !improved || best_score.0 == 0 {
+            break;
+        }
+    }
+
+    // Tier 2: If preserving order still hits another line or runs out of one side's space,
+    // allow re-ordering into non-intersecting vertical slots (most constrained labels first).
+    if best_score.0 > 0 {
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| {
+            let span_a: f32 = safe_sets[a].iter().map(|&(l, h)| h - l).sum();
+            let span_b: f32 = safe_sets[b].iter().map(|&(l, h)| h - l).sum();
+            span_a
+                .total_cmp(&span_b)
+                .then_with(|| pt_ys[a].total_cmp(&pt_ys[b]))
+                .then_with(|| a.cmp(&b))
+        });
+        let mut greedy: Vec<(usize, f32)> = Vec::with_capacity(n);
+        for idx in order {
+            let blockers: Vec<(f32, f32)> = greedy
+                .iter()
+                .map(|&(_, py)| (py - min_step, py + min_step))
+                .collect();
+            let base: Vec<(f32, f32)> = if safe_sets[idx].is_empty() {
+                vec![(in_top, in_bottom)]
+            } else {
+                safe_sets[idx].to_vec()
+            };
+            let free = subtract_intervals(&base, &blockers);
+            let chosen = nearest_in_intervals(&free, target_ys[idx])
+                .or_else(|| {
+                    let any_free = subtract_intervals(&[(in_top, in_bottom)], &blockers);
+                    nearest_in_intervals(&any_free, target_ys[idx])
+                })
+                .unwrap_or_else(|| target_ys[idx].clamp(in_top, in_bottom));
+            greedy.push((idx, chosen));
+        }
+        if count_violations(&greedy) < best_score {
+            best = greedy;
+        }
+    }
+
+    ys.copy_from_slice(&best);
 }
 
 fn relax_end_labels(ys: &mut [(usize, f32)], min_step: f32, top_bound: f32, bottom_bound: f32) {

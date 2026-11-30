@@ -1771,6 +1771,7 @@ pub(crate) fn render(
         prepare_edges(
             graph,
             &visuals,
+            &cluster_boxes,
             &routed_by_edge_idx,
             &splines_attr,
             rankdir,
@@ -1885,7 +1886,8 @@ pub(crate) fn render(
         v.cy += offset_y;
     }
 
-    let (mut canvas, _, _) = create_scaled_diagram_canvas(&chart.base, content_w, content_h);
+    let (mut canvas, out_w, out_h) =
+        create_scaled_diagram_canvas(&chart.base, content_w, content_h);
     let canvas_bg = if chart.has_custom_background() {
         chart.base.background_color
     } else if let Some(bg) = dot_bg {
@@ -1979,7 +1981,7 @@ pub(crate) fn render(
         );
     }
 
-    Ok((canvas.svg()?, content_w, content_h))
+    Ok((canvas.svg()?, out_w, out_h))
 }
 
 fn graph_label_w(lines: &[TextLine], font_family: &str, fs: f32) -> f32 {
@@ -2435,7 +2437,10 @@ fn apply_layout_force(
             }
         }
     }
-    let node_sep = (DEFAULT_NODE_SEP + node_sep_extra).max(16.0);
+    let mut node_sep = (DEFAULT_NODE_SEP + node_sep_extra).max(16.0);
+    if circular && !graph.clusters.is_empty() {
+        node_sep = node_sep.max(76.0);
+    }
     let fl = force::layout_boxes(&sizes, &edge_pairs, node_sep, circular, 220);
     for (i, pos) in fl.nodes.iter().enumerate() {
         visuals[i].cx = pos.cx;
@@ -2586,8 +2591,8 @@ fn apply_layout_force(
         }
     }
 
-    // Keep unclustered free nodes outside widened cluster boxes in force layout.
-    if !circular && !top_clusters.is_empty() {
+    // Keep unclustered free nodes outside widened cluster boxes in force/circular layout.
+    if !top_clusters.is_empty() {
         let in_cluster_tree = |ni: usize, target: usize| -> bool {
             let mut cur = node_cluster[ni];
             let mut guard = 0usize;
@@ -2603,7 +2608,7 @@ fn apply_layout_force(
             }
             false
         };
-        let clearance = 14.0_f32;
+        let clearance = if circular { 32.0_f32 } else { 28.0_f32 };
         for (ni, v) in visuals.iter_mut().enumerate() {
             if v.style.invis || node_cluster[ni].is_some() {
                 continue;
@@ -2684,6 +2689,65 @@ fn apply_layout_force(
 
     let routed = vec![None; graph.edges.len()];
     (max_x - min_x, max_y - min_y, cluster_boxes, routed)
+}
+
+struct ClusterLabelLayout {
+    lines: Vec<TextLine>,
+    font_family: String,
+    font_size: f32,
+    tw: f32,
+    th: f32,
+    label_x: f32,
+    label_y: f32,
+}
+
+fn cluster_label_layout(
+    cluster: &DotCluster,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    base_font_family: &str,
+) -> Option<ClusterLabelLayout> {
+    let label_val = cluster.attrs.get("label")?;
+    let lines = parse_plain_lines(label_val, None, None);
+    if lines.is_empty() {
+        return None;
+    }
+    let font_family = attr_plain(&cluster.attrs, "fontname")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| base_font_family.to_string());
+    let font_size = attr_f32(&cluster.attrs, "fontsize")
+        .unwrap_or(CLUSTER_FONT_SIZE)
+        .clamp(7.0, 32.0);
+    let (tw, th) = measure_text_lines(&lines, &font_family, font_size);
+    let just = attr_plain(&cluster.attrs, "labeljust")
+        .unwrap_or_else(|| "c".to_string())
+        .trim()
+        .to_ascii_lowercase();
+    let loc = attr_plain(&cluster.attrs, "labelloc")
+        .unwrap_or_else(|| "t".to_string())
+        .trim()
+        .to_ascii_lowercase();
+    let label_x = match just.as_str() {
+        "l" => x + 12.0 + tw * 0.5,
+        "r" => (x + w - 12.0 - tw * 0.5).max(x + 12.0 + tw * 0.5),
+        _ => x + w * 0.5,
+    };
+    let label_y = if loc == "b" {
+        (y + h - th - 6.0).max(y + 6.0)
+    } else {
+        y + 6.0
+    };
+    Some(ClusterLabelLayout {
+        lines,
+        font_family,
+        font_size,
+        tw,
+        th,
+        label_x,
+        label_y,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2769,44 +2833,25 @@ fn draw_clusters(
             });
         }
 
-        if let Some(label_val) = cluster.attrs.get("label") {
-            let lines = parse_plain_lines(label_val, None, None);
-            if !lines.is_empty() {
-                let font_family = attr_plain(&cluster.attrs, "fontname")
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| base_font_family.to_string());
-                let fs = attr_f32(&cluster.attrs, "fontsize")
-                    .unwrap_or(CLUSTER_FONT_SIZE)
-                    .clamp(7.0, 32.0);
-                let eff_bg = if fill.is_transparent() {
-                    palette.opaque_bg
-                } else {
-                    fill
-                };
-                let fg = attr_str(&cluster.attrs, "fontcolor")
-                    .and_then(resolve_dot_color)
-                    .unwrap_or_else(|| ensure_readable_text(eff_bg, palette.cluster_text));
-                let (tw, th) = measure_text_lines(&lines, &font_family, fs);
-                let just = attr_plain(&cluster.attrs, "labeljust")
-                    .unwrap_or_else(|| "c".to_string())
-                    .trim()
-                    .to_ascii_lowercase();
-                let loc = attr_plain(&cluster.attrs, "labelloc")
-                    .unwrap_or_else(|| "t".to_string())
-                    .trim()
-                    .to_ascii_lowercase();
-                let label_x = match just.as_str() {
-                    "l" => x + 12.0 + tw * 0.5,
-                    "r" => (x + w - 12.0 - tw * 0.5).max(x + 12.0 + tw * 0.5),
-                    _ => x + w * 0.5,
-                };
-                let label_y = if loc == "b" {
-                    (y + h - th - 6.0).max(y + 6.0)
-                } else {
-                    y + 6.0
-                };
-                draw_lines_centered(canvas, &lines, label_x, label_y, tw, &font_family, fs, fg);
-            }
+        if let Some(layout) = cluster_label_layout(cluster, x, y, w, h, base_font_family) {
+            let eff_bg = if fill.is_transparent() {
+                palette.opaque_bg
+            } else {
+                fill
+            };
+            let fg = attr_str(&cluster.attrs, "fontcolor")
+                .and_then(resolve_dot_color)
+                .unwrap_or_else(|| ensure_readable_text(eff_bg, palette.cluster_text));
+            draw_lines_centered(
+                canvas,
+                &layout.lines,
+                layout.label_x,
+                layout.label_y,
+                layout.tw,
+                &layout.font_family,
+                layout.font_size,
+                fg,
+            );
         }
 
         if link_url.is_some() {
@@ -3023,14 +3068,78 @@ fn measure_pill(
     }
 }
 
-fn pill_overlap_area(a: &PreparedPill, b: (f32, f32, f32, f32)) -> f32 {
-    let ax0 = a.cx - a.rw * 0.5 - 3.0;
-    let ax1 = a.cx + a.rw * 0.5 + 3.0;
-    let ay0 = a.cy - a.rh * 0.5 - 3.0;
-    let ay1 = a.cy + a.rh * 0.5 + 3.0;
+fn pill_overlap_area_pad(a: &PreparedPill, b: (f32, f32, f32, f32), pad: f32) -> f32 {
+    let ax0 = a.cx - a.rw * 0.5 - pad;
+    let ax1 = a.cx + a.rw * 0.5 + pad;
+    let ay0 = a.cy - a.rh * 0.5 - pad;
+    let ay1 = a.cy + a.rh * 0.5 + pad;
     let ox = (ax1.min(b.2) - ax0.max(b.0)).max(0.0);
     let oy = (ay1.min(b.3) - ay0.max(b.1)).max(0.0);
     ox * oy
+}
+
+fn pill_overlap_area(a: &PreparedPill, b: (f32, f32, f32, f32)) -> f32 {
+    pill_overlap_area_pad(a, b, 3.0)
+}
+
+fn push_pill_rect(placed: &mut Vec<(f32, f32, f32, f32)>, pill: &PreparedPill) {
+    placed.push((
+        pill.cx - pill.rw * 0.5,
+        pill.cy - pill.rh * 0.5,
+        pill.cx + pill.rw * 0.5,
+        pill.cy + pill.rh * 0.5,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_clear_pill(
+    lines: Vec<TextLine>,
+    pts: &[Point],
+    curved: bool,
+    font_family: &str,
+    fs: f32,
+    fg: Color,
+    candidates: impl IntoIterator<Item = f32>,
+    placed_pills: &[(f32, f32, f32, f32)],
+    node_obstacles: &[(f32, f32, f32, f32)],
+    cluster_header_obstacles: &[(f32, f32, f32, f32)],
+    cluster_border_obstacles: &[(f32, f32, f32, f32)],
+) -> Option<PreparedPill> {
+    let mut best_pill = None;
+    let mut best_overlap = f32::INFINITY;
+    for t in candidates {
+        let (pt, _) = path_point_and_normal_at(pts, curved, t);
+        let cand = measure_pill(lines.clone(), pt.x, pt.y, font_family, fs, fg);
+        let raw_hard: f32 = placed_pills
+            .iter()
+            .chain(node_obstacles.iter())
+            .chain(cluster_header_obstacles.iter())
+            .map(|&other| pill_overlap_area_pad(&cand, other, 0.0))
+            .sum();
+        let pad_hard: f32 = placed_pills
+            .iter()
+            .chain(node_obstacles.iter())
+            .chain(cluster_header_obstacles.iter())
+            .map(|&other| pill_overlap_area(&cand, other))
+            .sum();
+        let raw_border: f32 = cluster_border_obstacles
+            .iter()
+            .map(|&border| pill_overlap_area_pad(&cand, border, 0.0))
+            .sum();
+        let pad_border: f32 = cluster_border_obstacles
+            .iter()
+            .map(|&border| pill_overlap_area(&cand, border))
+            .sum();
+        let score = raw_hard * 100.0 + pad_hard * 4.0 + raw_border * 20.0 + pad_border;
+        if score < 0.5 {
+            return Some(cand);
+        }
+        if score < best_overlap {
+            best_overlap = score;
+            best_pill = Some(cand);
+        }
+    }
+    best_pill
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3373,6 +3482,7 @@ fn build_top_self_loop(src_v: &NodeVisual, edge: &DotEdge, rx: f32, ry_out: f32)
 fn prepare_edges(
     graph: &DotGraph,
     visuals: &[NodeVisual],
+    cluster_boxes: &[SubgraphBox],
     routed_by_edge_idx: &[Option<Vec<Point>>],
     splines_attr: &str,
     rankdir: LayoutDirection,
@@ -3481,9 +3591,63 @@ fn prepare_edges(
     let mut loop_seen: HashMap<usize, usize> = HashMap::new();
     let mut loop_max_ry_out: HashMap<usize, f32> = HashMap::new();
     let mut loop_prev_top_y: HashMap<usize, f32> = HashMap::new();
-    let mut placed_circ_pills: Vec<(f32, f32, f32, f32)> = Vec::new();
-    let mut placed_pair_pills: HashMap<EndpointPairKey<'_>, Vec<(f32, f32, f32, f32)>> =
-        HashMap::new();
+    let mut placed_pills: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let node_obstacles: Vec<(f32, f32, f32, f32)> = visuals
+        .iter()
+        .filter(|v| !v.style.invis)
+        .map(|v| {
+            (
+                v.cx - v.width * 0.5,
+                v.cy - v.height * 0.5,
+                v.cx + v.width * 0.5,
+                v.cy + v.height * 0.5,
+            )
+        })
+        .collect();
+    let cluster_header_obstacles: Vec<(f32, f32, f32, f32)> = graph
+        .clusters
+        .iter()
+        .enumerate()
+        .filter_map(|(cid, cluster)| {
+            let b = cluster_boxes.get(cid).copied()?;
+            if !b.visible || parse_style_flags(attr_str(&cluster.attrs, "style")).invis {
+                return None;
+            }
+            let layout =
+                cluster_label_layout(cluster, b.x, b.y, b.width, b.height, base_font_family)?;
+            Some((
+                layout.label_x - layout.tw * 0.5,
+                layout.label_y,
+                layout.label_x + layout.tw * 0.5,
+                layout.label_y + layout.th,
+            ))
+        })
+        .collect();
+    let mut cluster_border_obstacles: Vec<(f32, f32, f32, f32)> = Vec::new();
+    if is_circular {
+        for (cid, cluster) in graph.clusters.iter().enumerate() {
+            let Some(b) = cluster_boxes.get(cid).copied() else {
+                continue;
+            };
+            if !b.visible || parse_style_flags(attr_str(&cluster.attrs, "style")).invis {
+                continue;
+            }
+            cluster_border_obstacles.push((b.x, b.y - 1.5, b.x + b.width, b.y + 1.5));
+            cluster_border_obstacles.push((
+                b.x,
+                b.y + b.height - 1.5,
+                b.x + b.width,
+                b.y + b.height + 1.5,
+            ));
+            cluster_border_obstacles.push((b.x - 1.5, b.y, b.x + 1.5, b.y + b.height));
+            cluster_border_obstacles.push((
+                b.x + b.width - 1.5,
+                b.y,
+                b.x + b.width + 1.5,
+                b.y + b.height,
+            ));
+        }
+    }
     let mut prepared = Vec::with_capacity(graph.edges.len());
 
     for (ei, edge) in graph.edges.iter().enumerate() {
@@ -4004,87 +4168,74 @@ fn prepare_edges(
                 });
             } else if is_circular && edge_chord_slot.contains_key(&ei) {
                 let chord_idx = edge_chord_slot[&ei];
-                let candidates = [0.35_f32, 0.65, 0.26, 0.74, 0.42, 0.58];
-                let mut best_pill = None;
-                let mut best_overlap = f32::INFINITY;
-                for k in 0..candidates.len() {
-                    let t = candidates[(chord_idx + k) % candidates.len()];
-                    let (pt, _) = path_point_and_normal_at(&pts, curved, t);
-                    let cand = measure_pill(lines.clone(), pt.x, pt.y, &font_family, fs, fg);
-                    let overlap: f32 = placed_circ_pills
-                        .iter()
-                        .map(|&other| pill_overlap_area(&cand, other))
-                        .sum();
-                    if overlap < 0.5 {
-                        best_pill = Some(cand);
-                        break;
-                    }
-                    if overlap < best_overlap {
-                        best_overlap = overlap;
-                        best_pill = Some(cand);
-                    }
-                }
-                if let Some(p) = best_pill {
-                    placed_circ_pills.push((
-                        p.cx - p.rw * 0.5,
-                        p.cy - p.rh * 0.5,
-                        p.cx + p.rw * 0.5,
-                        p.cy + p.rh * 0.5,
-                    ));
-                    main_pill = Some(p);
-                }
+                let primary: &[f32] = &[0.35, 0.65, 0.26, 0.74, 0.42, 0.58];
+                let fallback: &[f32] = &[
+                    0.20, 0.80, 0.30, 0.70, 0.46, 0.54, 0.16, 0.84, 0.23, 0.77, 0.13, 0.87,
+                ];
+                let n_prim = primary.len();
+                let candidates = (0..n_prim)
+                    .map(|k| primary[(chord_idx + k) % n_prim])
+                    .chain(fallback.iter().copied());
+                main_pill = select_clear_pill(
+                    lines,
+                    &pts,
+                    curved,
+                    &font_family,
+                    fs,
+                    fg,
+                    candidates,
+                    &placed_pills,
+                    &node_obstacles,
+                    &cluster_header_obstacles,
+                    &cluster_border_obstacles,
+                );
+            } else if total_same_pair == 1 {
+                let candidates = [
+                    0.5_f32, 0.36, 0.64, 0.28, 0.72, 0.42, 0.58, 0.22, 0.78, 0.47, 0.53, 0.45,
+                    0.55, 0.32, 0.68, 0.25, 0.75, 0.18, 0.82, 0.13, 0.87, 0.09, 0.91,
+                ];
+                main_pill = select_clear_pill(
+                    lines,
+                    &pts,
+                    curved,
+                    &font_family,
+                    fs,
+                    fg,
+                    candidates,
+                    &placed_pills,
+                    &node_obstacles,
+                    &cluster_header_obstacles,
+                    &cluster_border_obstacles,
+                );
             } else {
-                let pill = if total_same_pair == 1 {
-                    let (pt, _) = path_point_and_normal_at(&pts, curved, 0.5);
-                    measure_pill(lines, pt.x, pt.y, &font_family, fs, fg)
+                let primary: &[f32] = if total_same_pair == 2 {
+                    &[0.36, 0.64, 0.28, 0.72, 0.44, 0.56]
                 } else {
-                    let candidates = if total_same_pair == 2 {
-                        [0.36_f32, 0.64, 0.28, 0.72, 0.44, 0.56]
-                    } else {
-                        [0.34_f32, 0.66, 0.26, 0.74, 0.42, 0.58]
-                    };
-                    let same_orient = edge.from == pair_key.0.0
-                        && edge.from_port.as_deref() == pair_key.0.1
-                        && edge.from_compass.as_deref() == pair_key.0.2;
-                    let placed = placed_pair_pills.entry(pair_key).or_default();
-                    let mut best_pill = None;
-                    let mut best_overlap = f32::INFINITY;
-                    for k in 0..candidates.len() {
-                        let t_canon = candidates[(slot + k) % candidates.len()];
-                        let t = if same_orient { t_canon } else { 1.0 - t_canon };
-                        let (pt, _) = path_point_and_normal_at(&pts, curved, t);
-                        let cand = measure_pill(lines.clone(), pt.x, pt.y, &font_family, fs, fg);
-                        let overlap: f32 = placed
-                            .iter()
-                            .map(|&other| pill_overlap_area(&cand, other))
-                            .sum();
-                        if overlap < 0.5 {
-                            best_pill = Some(cand);
-                            break;
-                        }
-                        if overlap < best_overlap {
-                            best_overlap = overlap;
-                            best_pill = Some(cand);
-                        }
-                    }
-                    let chosen = best_pill.unwrap();
-                    placed.push((
-                        chosen.cx - chosen.rw * 0.5,
-                        chosen.cy - chosen.rh * 0.5,
-                        chosen.cx + chosen.rw * 0.5,
-                        chosen.cy + chosen.rh * 0.5,
-                    ));
-                    chosen
+                    &[0.34, 0.66, 0.26, 0.74, 0.42, 0.58]
                 };
-                if is_circular {
-                    placed_circ_pills.push((
-                        pill.cx - pill.rw * 0.5,
-                        pill.cy - pill.rh * 0.5,
-                        pill.cx + pill.rw * 0.5,
-                        pill.cy + pill.rh * 0.5,
-                    ));
-                }
-                main_pill = Some(pill);
+                let fallback: &[f32] =
+                    &[0.22, 0.78, 0.30, 0.70, 0.46, 0.54, 0.18, 0.82, 0.14, 0.86];
+                let same_orient = edge.from == pair_key.0.0
+                    && edge.from_port.as_deref() == pair_key.0.1
+                    && edge.from_compass.as_deref() == pair_key.0.2;
+                let n_prim = primary.len();
+                let candidates = (0..n_prim)
+                    .map(|k| primary[(slot + k) % n_prim])
+                    .chain(fallback.iter().copied())
+                    .map(|t_canon| if same_orient { t_canon } else { 1.0 - t_canon });
+                main_pill = select_clear_pill(
+                    lines,
+                    &pts,
+                    curved,
+                    &font_family,
+                    fs,
+                    fg,
+                    candidates,
+                    &placed_pills,
+                    &node_obstacles,
+                    &cluster_header_obstacles,
+                    &cluster_border_obstacles,
+                );
             }
         }
 
@@ -4102,6 +4253,9 @@ fn prepare_edges(
                 measure_pill(lines, px, py, &font_family, (fs - 1.0).max(8.0), fg)
             })
         });
+        for pill in [&main_pill, &head_pill, &tail_pill].into_iter().flatten() {
+            push_pill_rect(&mut placed_pills, pill);
+        }
 
         let link_url = attr_plain(&edge.attrs, "url")
             .or_else(|| attr_plain(&edge.attrs, "href"))
@@ -5617,66 +5771,110 @@ fn draw_node_shape(
             let rx = w * 0.5;
             let body_top = y + cap_ry;
             let body_bot = y + h - cap_ry;
-            let mut d = String::new();
-            let _ = write!(d, "M");
-            write_float(&mut d, x);
-            d.push(' ');
-            write_float(&mut d, body_top);
-            d.push_str(" A");
-            write_float(&mut d, rx);
-            d.push(',');
-            write_float(&mut d, cap_ry);
-            d.push_str(" 0 0,1 ");
-            write_float(&mut d, x + w);
-            d.push(' ');
-            write_float(&mut d, body_top);
-            d.push_str(" L");
-            write_float(&mut d, x + w);
-            d.push(' ');
-            write_float(&mut d, body_bot);
-            d.push_str(" A");
-            write_float(&mut d, rx);
-            d.push(',');
-            write_float(&mut d, cap_ry);
-            d.push_str(" 0 0,1 ");
-            write_float(&mut d, x);
-            d.push(' ');
-            write_float(&mut d, body_bot);
-            d.push_str(" Z");
-            canvas.raw_path(RawPath {
-                d,
-                fill: v.fill,
-                stroke: v.stroke,
-                stroke_width: v.stroke_width,
-                stroke_dash_array: dash.map(str::to_string),
-                stroke_linecap: None,
-                stroke_linejoin: None,
-                offset: (0.0, 0.0),
-            });
-            // Lower curve of top lid
-            let mut lid = String::new();
-            let _ = write!(lid, "M");
-            write_float(&mut lid, x);
-            lid.push(' ');
-            write_float(&mut lid, body_top);
-            lid.push_str(" A");
-            write_float(&mut lid, rx);
-            lid.push(',');
-            write_float(&mut lid, cap_ry);
-            lid.push_str(" 0 0,0 ");
-            write_float(&mut lid, x + w);
-            lid.push(' ');
-            write_float(&mut lid, body_top);
-            canvas.raw_path(RawPath {
-                d: lid,
-                fill: None,
-                stroke: v.stroke,
-                stroke_width: v.stroke_width,
-                stroke_dash_array: dash.map(str::to_string),
-                stroke_linecap: None,
-                stroke_linejoin: None,
-                offset: (0.0, 0.0),
-            });
+            if v.sketch {
+                const STEPS: usize = 18;
+                let mut body_pts = Vec::with_capacity((STEPS + 1) * 2);
+                for i in 0..=STEPS {
+                    let theta = i as f32 * (std::f32::consts::PI / STEPS as f32);
+                    body_pts.push(Point {
+                        x: v.cx - rx * theta.cos(),
+                        y: body_top - cap_ry * theta.sin(),
+                    });
+                }
+                for i in 0..=STEPS {
+                    let theta = i as f32 * (std::f32::consts::PI / STEPS as f32);
+                    body_pts.push(Point {
+                        x: v.cx + rx * theta.cos(),
+                        y: body_bot + cap_ry * theta.sin(),
+                    });
+                }
+                draw_polygon_path(canvas, &body_pts, v.fill, v.stroke, v.stroke_width, dash);
+                let mut lid = String::new();
+                for i in 0..=STEPS {
+                    let theta = i as f32 * (std::f32::consts::PI / STEPS as f32);
+                    let px = v.cx - rx * theta.cos();
+                    let py = body_top + cap_ry * theta.sin();
+                    if i == 0 {
+                        lid.push('M');
+                    } else {
+                        lid.push_str(" L");
+                    }
+                    write_float(&mut lid, px);
+                    lid.push(' ');
+                    write_float(&mut lid, py);
+                }
+                canvas.raw_path(RawPath {
+                    d: lid,
+                    fill: None,
+                    stroke: v.stroke,
+                    stroke_width: v.stroke_width,
+                    stroke_dash_array: dash.map(str::to_string),
+                    stroke_linecap: None,
+                    stroke_linejoin: Some("round"),
+                    offset: (0.0, 0.0),
+                });
+            } else {
+                let mut d = String::new();
+                let _ = write!(d, "M");
+                write_float(&mut d, x);
+                d.push(' ');
+                write_float(&mut d, body_top);
+                d.push_str(" A");
+                write_float(&mut d, rx);
+                d.push(',');
+                write_float(&mut d, cap_ry);
+                d.push_str(" 0 0,1 ");
+                write_float(&mut d, x + w);
+                d.push(' ');
+                write_float(&mut d, body_top);
+                d.push_str(" L");
+                write_float(&mut d, x + w);
+                d.push(' ');
+                write_float(&mut d, body_bot);
+                d.push_str(" A");
+                write_float(&mut d, rx);
+                d.push(',');
+                write_float(&mut d, cap_ry);
+                d.push_str(" 0 0,1 ");
+                write_float(&mut d, x);
+                d.push(' ');
+                write_float(&mut d, body_bot);
+                d.push_str(" Z");
+                canvas.raw_path(RawPath {
+                    d,
+                    fill: v.fill,
+                    stroke: v.stroke,
+                    stroke_width: v.stroke_width,
+                    stroke_dash_array: dash.map(str::to_string),
+                    stroke_linecap: None,
+                    stroke_linejoin: None,
+                    offset: (0.0, 0.0),
+                });
+                // Lower curve of top lid
+                let mut lid = String::new();
+                let _ = write!(lid, "M");
+                write_float(&mut lid, x);
+                lid.push(' ');
+                write_float(&mut lid, body_top);
+                lid.push_str(" A");
+                write_float(&mut lid, rx);
+                lid.push(',');
+                write_float(&mut lid, cap_ry);
+                lid.push_str(" 0 0,0 ");
+                write_float(&mut lid, x + w);
+                lid.push(' ');
+                write_float(&mut lid, body_top);
+                canvas.raw_path(RawPath {
+                    d: lid,
+                    fill: None,
+                    stroke: v.stroke,
+                    stroke_width: v.stroke_width,
+                    stroke_dash_array: dash.map(str::to_string),
+                    stroke_linecap: None,
+                    stroke_linejoin: None,
+                    offset: (0.0, 0.0),
+                });
+            }
         }
         ShapeKind::Note => {
             let fold = 10.0_f32.min(w * 0.25).min(h * 0.3);
@@ -5906,6 +6104,17 @@ fn draw_html_table(
         ..Default::default()
     });
 
+    let composite_over = |base: Color, top: Color| -> Color {
+        if top.a < 255 {
+            mix_color(base, top.with_alpha(255), top.a as f32 / 255.0)
+        } else {
+            top
+        }
+    };
+    let table_backdrop = tbl_fill
+        .filter(|col| !col.is_transparent())
+        .map(|col| composite_over(palette.opaque_bg, col));
+
     for c in &tbl.cells {
         let cx = v.cx + c.rel_x;
         let cy = v.cy + c.rel_y;
@@ -5934,17 +6143,11 @@ fn draw_html_table(
         }
         let eff_bg = cell_fill
             .filter(|col| !col.is_transparent())
-            .or_else(|| tbl_fill.filter(|col| !col.is_transparent()));
-        let fg = if let Some(bg) = eff_bg {
-            let resolved_bg = if bg.a < 255 {
-                mix_color(palette.opaque_bg, bg.with_alpha(255), bg.a as f32 / 255.0)
-            } else {
-                bg
-            };
-            ensure_readable_text(resolved_bg, v.font_color)
-        } else {
-            v.font_color
-        };
+            .map(|col| composite_over(table_backdrop.unwrap_or(palette.opaque_bg), col))
+            .or(table_backdrop);
+        let fg = eff_bg
+            .map(|bg| ensure_readable_text(bg, v.font_color))
+            .unwrap_or(v.font_color);
         let (tw, th) = measure_text_lines(&c.lines, &v.font_family, v.font_size);
         let text_cx = match c.align {
             Align::Left => cx + tbl.cellpadding + tw * 0.5,

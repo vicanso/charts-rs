@@ -246,8 +246,30 @@ impl ChildChart {
         }
     }
 
-    fn base_width(&self) -> f32 {
-        with_child_base!(self, c, c.width)
+    fn measure_width(&self, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
+        let width = with_child_base!(self, c, c.width);
+        if width > 0.0 {
+            return Ok(width);
+        }
+        #[cfg(any(feature = "mermaid", feature = "dot"))]
+        {
+            let item = self.with_inherited_sketch(sketch);
+            match item.as_ref() {
+                #[cfg(feature = "mermaid")]
+                ChildChart::Mermaid(c, _) => {
+                    let (_, w, _) = c.render()?;
+                    return Ok(w);
+                }
+                #[cfg(feature = "dot")]
+                ChildChart::Dot(c, _) => {
+                    let (_, w, _) = c.render()?;
+                    return Ok(w);
+                }
+                _ => {}
+            }
+        }
+        let _ = sketch;
+        Ok(width)
     }
 
     fn with_inherited_sketch<'a>(
@@ -652,7 +674,8 @@ impl MultiChart {
         } else {
             let mut max_w = 0.0_f32;
             for &(i, span_c, _) in &grid_indices {
-                let w = (self.charts[i].base_width() - cg * (span_c - 1) as f32) / span_c as f32;
+                let child_w = self.charts[i].measure_width(&self.sketch)?;
+                let w = (child_w - cg * (span_c - 1) as f32) / span_c as f32;
                 max_w = max_w.max(w);
             }
             max_w.max(1.0)

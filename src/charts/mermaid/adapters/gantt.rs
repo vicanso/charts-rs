@@ -814,6 +814,7 @@ pub(crate) fn render(
     apply_base_options(
         chart,
         &mut gantt.base,
+        &mut gantt.y_axis_configs,
         title.as_deref(),
         680.0,
         default_height,

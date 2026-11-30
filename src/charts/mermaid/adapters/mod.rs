@@ -23,7 +23,9 @@ pub(crate) mod treemap;
 pub(crate) mod xychart;
 
 use super::super::base::ChartBase;
-use super::super::color::{contrast_ratio, ensure_readable_text};
+use super::super::color::ensure_readable_text;
+use super::super::common::YAxisConfig;
+use super::super::theme::{THEME_DARK, THEME_LIGHT, get_theme};
 use super::MermaidChart;
 
 /// Copies `MermaidChart`'s shared options (size, position, margins, font,
@@ -32,6 +34,7 @@ use super::MermaidChart;
 pub(crate) fn apply_base_options(
     src: &MermaidChart,
     dst: &mut ChartBase,
+    y_axis_configs: &mut [YAxisConfig],
     parsed_title: Option<&str>,
     default_width: f32,
     default_height: f32,
@@ -115,6 +118,28 @@ pub(crate) fn apply_base_options(
         {
             dst.background_color = bg;
         }
+        if !dst.background_color.is_transparent() {
+            let bg = dst.background_color;
+            let bg_is_light = bg.is_light();
+            if bg_is_light != dst.is_light {
+                let polar_theme = get_theme(if bg_is_light { THEME_LIGHT } else { THEME_DARK });
+                dst.is_light = bg_is_light;
+                if src.base.title.font.color.is_transparent() {
+                    dst.title.font.color = polar_theme.title.font.color;
+                }
+                if src.base.sub_title.font.color.is_transparent() {
+                    dst.sub_title.font.color = polar_theme.sub_title.font.color;
+                }
+                dst.legend.font.color = polar_theme.legend.font.color;
+                dst.x_axis.font.color = polar_theme.x_axis.font.color;
+                for ax in y_axis_configs.iter_mut() {
+                    ax.font.color = polar_theme.y_axis.font.color;
+                }
+                dst.series.label.font.color = polar_theme.series.label.font.color;
+                dst.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
+                dst.grid.stroke_color = polar_theme.grid.stroke_color;
+            }
+        }
         let explicit_text = src
             .theme_var_color("textColor")
             .or_else(|| src.theme_var_color("signalTextColor"));
@@ -128,12 +153,10 @@ pub(crate) fn apply_base_options(
             dst.legend.font.color = tc;
             dst.x_axis.font.color = tc;
             dst.series.label.font.color = tc;
-        } else if !dst.background_color.is_transparent()
-            && contrast_ratio(
-                dst.background_color.with_alpha(255),
-                dst.title.font.color.with_alpha(255),
-            ) < 3.5
-        {
+            for ax in y_axis_configs.iter_mut() {
+                ax.font.color = tc;
+            }
+        } else if !dst.background_color.is_transparent() {
             let bg = dst.background_color;
             if src.base.title.font.color.is_transparent() {
                 dst.title.font.color = ensure_readable_text(bg, dst.title.font.color);
@@ -143,6 +166,10 @@ pub(crate) fn apply_base_options(
             }
             dst.legend.font.color = ensure_readable_text(bg, dst.legend.font.color);
             dst.x_axis.font.color = ensure_readable_text(bg, dst.x_axis.font.color);
+            dst.series.label.font.color = ensure_readable_text(bg, dst.series.label.font.color);
+            for ax in y_axis_configs.iter_mut() {
+                ax.font.color = ensure_readable_text(bg, ax.font.color);
+            }
         }
         if let Some(title_c) = src.theme_var_color("titleColor")
             && src.base.title.font.color.is_transparent()

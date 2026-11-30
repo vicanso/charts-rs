@@ -307,3 +307,124 @@ fn horizontal_bar_chart_lollipop_negative_and_edge_labels() {
         }
     }
 }
+
+#[test]
+fn horizontal_bar_chart_lollipop_negative_floor_oscillation_covers_max() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    for inverse in [false, true] {
+        let mut chart = HorizontalBarChart::from_json(
+            r#"{
+                "width": 560,
+                "height": 340,
+                "bar_style": "lollipop",
+                "x_axis_data": ["Deep Neg", "Small Neg", "Mid Pos", "Peak Pos"],
+                "series_list": [{
+                    "name": "Delta",
+                    "label_show": true,
+                    "data": [-120.0, -35.0, 65.0, 180.0]
+                }]
+            }"#,
+        )
+        .unwrap();
+        chart.y_axis_configs[0].inverse = inverse;
+        let svg = chart.svg().unwrap();
+
+        let grid_lines: Vec<(f32, f32, f32, f32)> = svg
+            .split("<line")
+            .skip(1)
+            .filter_map(|part| {
+                let tag = &part[..part.find('>').unwrap()];
+                let x1 = parse_attr(tag, "x1")?;
+                let y1 = parse_attr(tag, "y1")?;
+                let x2 = parse_attr(tag, "x2")?;
+                let y2 = parse_attr(tag, "y2")?;
+                if (x1 - x2).abs() < 0.1 && (y2 - y1).abs() > 50.0 {
+                    Some((x1, y1, x2, y2))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let plot_left = grid_lines.iter().map(|l| l.0).fold(f32::MAX, f32::min);
+        let plot_right = grid_lines.iter().map(|l| l.0).fold(f32::MIN, f32::max);
+        assert!(plot_right > plot_left + 100.0, "{grid_lines:?}");
+
+        let dots: Vec<(f32, f32, f32)> = svg
+            .split("<circle")
+            .skip(1)
+            .filter_map(|part| {
+                let tag = &part[..part.find('>').unwrap()];
+                if !tag.contains("data-series=") {
+                    return None;
+                }
+                Some((
+                    parse_attr(tag, "cx")?,
+                    parse_attr(tag, "cy")?,
+                    parse_attr(tag, "r")?,
+                ))
+            })
+            .collect();
+        assert_eq!(4, dots.len(), "{svg}");
+
+        for &(cx, _, _) in &dots {
+            assert!(
+                cx >= plot_left - 0.1 && cx <= plot_right + 0.1,
+                "dot cx={cx} outside plot [{plot_left}..{plot_right}] (inverse={inverse})\n{svg}"
+            );
+            assert!(
+                (0.0..=560.0).contains(&cx),
+                "dot cx={cx} outside 560px canvas (inverse={inverse})\n{svg}"
+            );
+        }
+        if inverse {
+            assert!(
+                dots[3].0 < dots[2].0,
+                "180 must sit left of 65 when inverse"
+            );
+        } else {
+            assert!(dots[3].0 > dots[2].0, "180 must sit right of 65");
+        }
+
+        for label_str in ["-120", "-35", "65", "180"] {
+            let text_part = svg
+                .split("<text")
+                .skip(1)
+                .find(|p| {
+                    let h = p.find('>').unwrap();
+                    let c = p.find("</text>").unwrap();
+                    p[h + 1..c].trim() == label_str && !p[..h].contains(r##"fill="#6E7079""##)
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing value label `{label_str}` (inverse={inverse})\n{svg}")
+                });
+            let tag = &text_part[..text_part.find('>').unwrap()];
+            let lx = parse_attr(tag, "x").unwrap() + parse_attr(tag, "dx").unwrap_or(0.0);
+            let font_size = parse_attr(tag, "font-size").unwrap_or(14.0);
+            let label_w = charts_rs::measure_text_width_family("Roboto", font_size, label_str)
+                .unwrap()
+                .width();
+            assert!(
+                lx >= -0.1 && lx + label_w <= 560.1,
+                "value label {label_str} clipped: lx={lx}, right={}, inverse={inverse}\n{svg}",
+                lx + label_w
+            );
+        }
+
+        for tick in ["-120", "0", "180", "240"] {
+            assert!(
+                svg.split("<text").skip(1).any(|p| {
+                    let h = p.find('>').unwrap();
+                    let c = p.find("</text>").unwrap();
+                    p[h + 1..c].trim() == tick
+                }),
+                "missing tick `{tick}` (inverse={inverse})\n{svg}"
+            );
+        }
+    }
+}

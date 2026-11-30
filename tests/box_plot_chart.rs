@@ -225,3 +225,77 @@ fn box_plot_violin_extreme_outlier_tapers_and_zero_variance_trigger() {
         );
     }
 }
+
+#[test]
+fn box_plot_violin_negative_floor_oscillation_covers_outliers() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    let svg = BoxPlotChart::from_json(
+        r#"{
+            "width": 520,
+            "height": 340,
+            "x_axis_data": ["Low Outlier", "High Outlier"],
+            "violin_series": [{
+                "name": "Latency",
+                "data": [
+                    [-160, 10, 11, 12, 13, 14, 15, 16],
+                    [10, 11, 12, 13, 14, 15, 16, 250]
+                ]
+            }]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    let h_lines: Vec<f32> = svg
+        .split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find('>').unwrap()];
+            let x1 = parse_attr(tag, "x1")?;
+            let y1 = parse_attr(tag, "y1")?;
+            let x2 = parse_attr(tag, "x2")?;
+            let y2 = parse_attr(tag, "y2")?;
+            if (y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0 {
+                Some(y1)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let grid_top = h_lines.iter().copied().fold(f32::MAX, f32::min);
+    let grid_bottom = h_lines.iter().copied().fold(f32::MIN, f32::max);
+    assert!(grid_bottom > grid_top + 50.0, "{h_lines:?}");
+
+    let polys: Vec<_> = svg.split("<polygon").skip(1).collect();
+    assert_eq!(2, polys.len(), "{svg}");
+    for poly in polys {
+        let pts_start = poly.find("points=\"").unwrap() + 8;
+        let pts_end = pts_start + poly[pts_start..].find('"').unwrap();
+        for pair in poly[pts_start..pts_end].split_whitespace() {
+            let (_, y_str) = pair.split_once(',').unwrap();
+            let y: f32 = y_str.parse().unwrap();
+            assert!(
+                y >= grid_top - 0.5 && y <= grid_bottom + 0.5,
+                "violin vertex y={y} outside plot grid [{grid_top}..{grid_bottom}]\n{svg}"
+            );
+        }
+    }
+
+    for tick in ["-160", "0", "320"] {
+        assert!(
+            svg.split("<text").skip(1).any(|p| {
+                let h = p.find('>').unwrap();
+                let c = p.find("</text>").unwrap();
+                p[h + 1..c].trim() == tick
+            }),
+            "missing tick `{tick}`\n{svg}"
+        );
+    }
+}

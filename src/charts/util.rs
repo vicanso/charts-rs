@@ -629,16 +629,61 @@ pub(crate) fn get_axis_values(params: AxisValueParams) -> AxisValues {
     // lands exactly on a tick (the bar baseline and the grid line coincide).
     // Snapping widens the range, which may call for a larger step, which may
     // move the snapped floor again; this converges in a couple of rounds.
-    if !is_custom_min && !is_custom_max && min < 0.0 && unit > 0.0 {
+    if !is_custom_min
+        && !is_custom_max
+        && min < 0.0
+        && unit > 0.0
+        && (split_number >= 2 || max <= 0.0)
+    {
         let data_min = min;
         let mut snapped = (data_min / unit).floor() * unit;
+        let mut seen = [unit, 0.0, 0.0, 0.0, 0.0];
+        let mut seen_len = 1usize;
         for _ in 0..4 {
             let next = nice_unit(max - snapped);
             if next == unit {
                 break;
             }
+            let next_snapped = (data_min / next).floor() * next;
+            // Avoid shrinking back into a step that oscillates or drops the
+            // axis ceiling below `max`.
+            if next < unit
+                && snapped + unit * (split_number as f32) >= max
+                && (next_snapped + next * (split_number as f32) < max
+                    || seen[..seen_len].contains(&next))
+            {
+                break;
+            }
             unit = next;
-            snapped = (data_min / unit).floor() * unit;
+            snapped = next_snapped;
+            if seen_len < seen.len() {
+                seen[seen_len] = unit;
+                seen_len += 1;
+            }
+        }
+        // If 4 rounds still left the ceiling below `max` (e.g. small
+        // `split_number` or steady upward drift), advance `unit` until both
+        // bounds fit.
+        if split_number >= 2 {
+            for iter in 0..32 {
+                if snapped + unit * (split_number as f32) >= max {
+                    break;
+                }
+                let next = nice_unit(max - snapped);
+                if iter < 8 && next > unit {
+                    unit = next;
+                } else {
+                    let req =
+                        (-data_min).max(max / (split_number - 1) as f32) * (split_number as f32);
+                    let jumped = nice_unit(req);
+                    unit = if iter == 8 && jumped > unit {
+                        jumped
+                    } else {
+                        unit * 2.0
+                    };
+                }
+                snapped = (data_min / unit).floor() * unit;
+            }
         }
         min = snapped;
     }
@@ -863,6 +908,64 @@ mod tests {
         });
         assert_eq!(0.0, values.max);
         assert!(values.min <= -5.0);
+
+        // Negative-floor snapping must never oscillate back into a step that
+        // leaves the axis ceiling below `max`, and must preserve fixed points.
+        let v1 = get_axis_values(AxisValueParams {
+            data_list: vec![-120.0, -35.0, 65.0, 180.0],
+            ..Default::default()
+        });
+        assert_eq!(-120.0, v1.min);
+        assert_eq!(240.0, v1.max);
+        assert_eq!(vec!["-120", "-60", "0", "60", "120", "180", "240"], v1.data);
+
+        let v2 = get_axis_values(AxisValueParams {
+            data_list: vec![-160.0, 10.0, 250.0],
+            ..Default::default()
+        });
+        assert_eq!(-160.0, v2.min);
+        assert_eq!(320.0, v2.max);
+        assert_eq!(vec!["-160", "-80", "0", "80", "160", "240", "320"], v2.data);
+
+        let v3 = get_axis_values(AxisValueParams {
+            data_list: vec![-119.0, 180.0],
+            ..Default::default()
+        });
+        assert_eq!(-120.0, v3.min);
+        assert!(v3.max >= 180.0);
+        assert!(v3.data.contains(&"0".to_string()), "{:?}", v3.data);
+
+        // Non-oscillating split_number=3 case still converges to the tightest fixed point.
+        let v4 = get_axis_values(AxisValueParams {
+            data_list: vec![-249.0, 110.0],
+            split_number: 3,
+            ..Default::default()
+        });
+        assert_eq!(-280.0, v4.min);
+        assert_eq!(140.0, v4.max);
+
+        // Slow upward growth on split_number=2 still advances until max fits.
+        let v5 = get_axis_values(AxisValueParams {
+            data_list: vec![-13000.0, 100.0],
+            split_number: 2,
+            ..Default::default()
+        });
+        assert!(v5.min <= -13000.0 && v5.max >= 100.0, "{v5:?}");
+        assert!(v5.data.contains(&"0".to_string()), "{:?}", v5.data);
+
+        // split_number=1: mixed-sign skips impossible zero-tick snapping; all-negative still snaps to 0.
+        let v6 = get_axis_values(AxisValueParams {
+            data_list: vec![-5.0, 3.0],
+            split_number: 1,
+            ..Default::default()
+        });
+        assert!(v6.min <= -5.0 && v6.max >= 3.0, "{v6:?}");
+        let v7 = get_axis_values(AxisValueParams {
+            data_list: vec![-5.0, -3.0],
+            split_number: 1,
+            ..Default::default()
+        });
+        assert!(v7.min <= -5.0 && v7.max == 0.0, "{v7:?}");
     }
 
     #[test]

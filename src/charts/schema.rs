@@ -2276,7 +2276,8 @@ impl SchemaBuilder<'_> {
                 "col_span".to_string(),
                 serde_json::json!({
                     "type": "integer",
-                    "minimum": 1,
+                    "minimum": 0,
+                    "maximum": MAX_COUNT,
                     "default": 1,
                     "description": describe("col_span"),
                 }),
@@ -2285,7 +2286,8 @@ impl SchemaBuilder<'_> {
                 "row_span".to_string(),
                 serde_json::json!({
                     "type": "integer",
-                    "minimum": 1,
+                    "minimum": 0,
+                    "maximum": MAX_COUNT,
                     "default": 1,
                     "description": describe("row_span"),
                 }),

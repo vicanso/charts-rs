@@ -1094,3 +1094,429 @@ fn sketch_ellipses_and_circles_keep_aligned_fill_and_stroke() {
         );
     }
 }
+
+#[test]
+fn scaled_dot_chart_returns_scaled_dimensions_in_multichart() {
+    let mc_json = r##"{
+      "type": "multi",
+      "theme": "dark",
+      "columns": 2,
+      "row_gap": 16,
+      "column_gap": 16,
+      "width": 800,
+      "child_charts": [
+        {
+          "type": "dot",
+          "title_text": "Row 1 Tall Neato",
+          "source": "graph T1 {\n layout=neato;\n subgraph cluster_a { label=\"Wide Cluster Title 1\"; a -- b -- c; }\n }"
+        },
+        {
+          "type": "dot",
+          "title_text": "Row 1 Short LR",
+          "source": "digraph T2 { rankdir=LR; x -> y; }"
+        },
+        {
+          "type": "dot",
+          "title_text": "Row 2 Left",
+          "source": "digraph T3 { rankdir=LR; p -> q -> r; }"
+        },
+        {
+          "type": "dot",
+          "title_text": "Row 2 Right",
+          "source": "digraph T4 { rankdir=TB; m -> n -> o; }"
+        }
+      ]
+    }"##;
+    let svg = render_chart_from_json("multi", mc_json).unwrap();
+    assert_valid_svg(&svg);
+
+    let root_tag = svg.split('>').next().unwrap();
+    let root_h = parse_attr_f32(root_tag, "height").unwrap();
+
+    let child_svgs: Vec<(f32, f32, f32, f32)> = svg
+        .split("<svg ")
+        .skip(2)
+        .filter_map(|part| part.split('>').next())
+        .map(|tag| {
+            (
+                parse_attr_f32(&format!(" {tag}"), " x").unwrap(),
+                parse_attr_f32(&format!(" {tag}"), " y").unwrap(),
+                parse_attr_f32(tag, "width").unwrap(),
+                parse_attr_f32(tag, "height").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(child_svgs.len(), 4, "expected 4 child svgs: {svg}");
+
+    // Row 1 height must account for the scaled tall panel so Row 2 clears Row 1 + row_gap.
+    let row1_bottom = (child_svgs[0].1 + child_svgs[0].3).max(child_svgs[1].1 + child_svgs[1].3);
+    let row2_top = child_svgs[2].1.min(child_svgs[3].1);
+    assert!(
+        row2_top >= row1_bottom + 15.5,
+        "Row 2 ({row2_top}) overlaps Row 1 ({row1_bottom}): {child_svgs:?}"
+    );
+
+    // Root height must contain the tallest scaled Row 2 child (`m -> n -> o`) without clipping.
+    let max_child_bottom = child_svgs.iter().map(|c| c.1 + c.3).fold(0.0_f32, f32::max);
+    assert!(
+        root_h >= max_child_bottom - 0.5,
+        "root svg height {root_h} clips scaled child bottom {max_child_bottom}: {child_svgs:?}"
+    );
+
+    // Downscaled wide DOT child followed by a second row must also return exact scaled height.
+    let wide_mc_json = r##"{
+      "type": "multi",
+      "columns": 1,
+      "row_gap": 12,
+      "width": 320,
+      "child_charts": [
+        {
+          "type": "dot",
+          "source": "digraph Wide { rankdir=LR; A -> B -> C -> D -> E -> F; }"
+        },
+        {
+          "type": "dot",
+          "source": "digraph Next { X -> Y; }"
+        }
+      ]
+    }"##;
+    let wide_svg = render_chart_from_json("multi", wide_mc_json).unwrap();
+    assert_valid_svg(&wide_svg);
+    let wide_children: Vec<(f32, f32, f32, f32)> = wide_svg
+        .split("<svg ")
+        .skip(2)
+        .filter_map(|part| part.split('>').next())
+        .map(|tag| {
+            (
+                parse_attr_f32(&format!(" {tag}"), " x").unwrap(),
+                parse_attr_f32(&format!(" {tag}"), " y").unwrap(),
+                parse_attr_f32(tag, "width").unwrap(),
+                parse_attr_f32(tag, "height").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(wide_children.len(), 2);
+    assert!(
+        (wide_children[1].1 - (wide_children[0].1 + wide_children[0].3 + 12.0)).abs() < 1.0,
+        "downscaled DOT child row spacing mismatch: {wide_children:?}"
+    );
+}
+
+#[test]
+fn html_table_translucent_td_over_table_bgcolor_uses_readable_contrast() {
+    let src = r##"digraph TranslucentTd {
+        rankdir=LR;
+        n_box [shape=box, label=<
+            <table border="0" cellborder="1" cellpadding="5" bgcolor="#ffffff" color="#475569">
+                <tr><td>Default Ink</td><td bgcolor="rgba(16,185,129,0.28)">Alpha Tint</td></tr>
+                <tr><td colspan="2" bgcolor="rgba(15,23,42,0.85)">Dark Tint</td></tr>
+            </table>
+        >];
+        n_bare [shape=none, label=<
+            <table border="1" cellborder="1" cellpadding="5">
+                <tr><td bgcolor="rgba(16,185,129,0.28)">Canvas Tint</td></tr>
+            </table>
+        >];
+    }"##;
+
+    for theme in [THEME_GRAFANA, THEME_DARK, "chalk"] {
+        let svg = dot_to_svg_with_theme(src, theme).unwrap();
+        assert_valid_svg(&svg);
+
+        let (alpha_tag, _, _) = extract_text_attrs(&svg, "Alpha Tint");
+        assert_eq!(
+            parse_attr(&alpha_tag, "fill").as_deref(),
+            Some("#1F2328"),
+            "{theme}: light mint over white table needs dark text, got {alpha_tag}"
+        );
+
+        let (default_tag, _, _) = extract_text_attrs(&svg, "Default Ink");
+        assert_eq!(
+            parse_attr(&default_tag, "fill").as_deref(),
+            Some("#1F2328"),
+            "{theme}: unfilled cell over white table needs dark text, got {default_tag}"
+        );
+
+        let (dark_tag, _, _) = extract_text_attrs(&svg, "Dark Tint");
+        let dark_fill = parse_attr(&dark_tag, "fill").unwrap();
+        assert_ne!(
+            dark_fill, "#1F2328",
+            "{theme}: dark translucent cell needs light text, got {dark_tag}"
+        );
+
+        // Without table bgcolor on a dark canvas, 28% green composites dark and keeps light text.
+        let (canvas_tag, _, _) = extract_text_attrs(&svg, "Canvas Tint");
+        let canvas_fill = parse_attr(&canvas_tag, "fill").unwrap();
+        assert_ne!(
+            canvas_fill, "#1F2328",
+            "{theme}: translucent cell over dark canvas needs light text, got {canvas_tag}"
+        );
+    }
+}
+
+#[test]
+fn single_edge_and_constraint_false_pills_avoid_collisions_and_node_occlusion() {
+    for (rankdir, splines) in [
+        ("LR", "spline"),
+        ("TB", "ortho"),
+        ("LR", "polyline"),
+        ("TB", "line"),
+    ] {
+        let src = format!(
+            r##"digraph ClusterPills_{rankdir}_{splines} {{
+                rankdir={rankdir};
+                splines={splines};
+                nodesep=0.45;
+                ranksep=0.75;
+                edge_in [label="Ingress"];
+                subgraph cluster_platform {{
+                    label="Platform Cluster (Outer)";
+                    gw [label="Gateway"];
+                    subgraph cluster_compute {{
+                        label="Nested Compute Tier";
+                        svc1 [label="OrderSvc"];
+                        svc2 [label="PaySvc"];
+                        svc1 -> svc2 [label="rpc"];
+                    }}
+                    cache [label="Redis"];
+                    gw -> svc1 [label="route"];
+                    svc2 -> cache [label="cache"];
+                }}
+                subgraph sg_sibling {{
+                    cluster=true;
+                    label="Sibling cluster=true Analytics";
+                    ingest [label="Kafka"];
+                    warehouse [label="ClickHouse"];
+                    ingest -> warehouse [label="batch"];
+                }}
+                free_audit [label="Free Audit", shape=note];
+                edge_in -> gw [label="https"];
+                svc1 -> ingest [label="cross"];
+                warehouse -> gw [constraint=false, color="#dc2626", label="back_feedback"];
+                svc2 -> free_audit [constraint=false, color="#7c3aed", label="audit_tap"];
+            }}"##
+        );
+        let svg = dot_to_svg(&src).unwrap();
+        assert_valid_svg(&svg);
+
+        let labels = [
+            "rpc",
+            "route",
+            "cache",
+            "batch",
+            "https",
+            "cross",
+            "back_feedback",
+            "audit_tap",
+        ];
+        let pills: Vec<SvgRect> = labels
+            .iter()
+            .map(|lbl| extract_pill_rect_for_label(&svg, lbl))
+            .collect();
+        for i in 0..pills.len() {
+            for j in (i + 1)..pills.len() {
+                assert!(
+                    !rects_overlap(pills[i], pills[j]),
+                    "{rankdir}/{splines}: pills `{}` {:?} and `{}` {:?} overlap",
+                    labels[i],
+                    pills[i],
+                    labels[j],
+                    pills[j]
+                );
+            }
+        }
+    }
+
+    // Back-edge from interior port across a wide record node must place its pill in clear gap.
+    let rec_src = r##"digraph BackPortClear {
+        rankdir=LR;
+        nodesep=0.55;
+        ranksep=0.9;
+        n1 [shape=record, label="{ TopSpan Wide Header | { <p0> left_a\llong_left_b\l | <mid> center_1\nright_align\rLiteral\\nBreak | <p2> \<escaped_port\> } | Bottom Footer }"];
+        n2 [shape=Mrecord, label="{ MRecord Outer | { <l> L_guard | { <inner> Inner\nTarget | <sub2> Sub2\lleft_s\l } | <r> R_guard } }"];
+        n3 [shape=record, label="{ <top> Upper | <bot> Lower\rRightJustified\r }"];
+        n1:mid:e -> n2:inner:w [label="n1:mid:e->n2:inner:w"];
+        n1:p0:s -> n3:bot:n [label="n1:p0:s->n3:bot:n"];
+        n2:inner:e -> n1:mid:w [constraint=false, label="back_port"];
+    }"##;
+    let rec_svg = dot_to_svg(rec_src).unwrap();
+    assert_valid_svg(&rec_svg);
+    let back_pill = extract_pill_rect_for_label(&rec_svg, "back_port");
+    let fwd_pill = extract_pill_rect_for_label(&rec_svg, "n1:mid:e-&gt;n2:inner:w");
+    let bot_pill = extract_pill_rect_for_label(&rec_svg, "n1:p0:s-&gt;n3:bot:n");
+    assert!(!rects_overlap(back_pill, fwd_pill));
+    assert!(!rects_overlap(back_pill, bot_pill));
+
+    // Check against n1, n2, n3 node bounding boxes.
+    let node_rects: Vec<SvgRect> = rec_svg
+        .split("<rect ")
+        .skip(1)
+        .filter_map(|s| s.split("/>").next())
+        .filter(|tag| parse_attr(tag, "stroke").is_some())
+        .map(|tag| SvgRect {
+            x: parse_attr_f32(tag, "x").unwrap(),
+            y: parse_attr_f32(tag, "y").unwrap(),
+            w: parse_attr_f32(tag, "width").unwrap(),
+            h: parse_attr_f32(tag, "height").unwrap(),
+        })
+        .collect();
+    assert_eq!(node_rects.len(), 3);
+    for nr in &node_rects {
+        assert!(
+            !rects_overlap(back_pill, *nr),
+            "back_port pill {back_pill:?} occluded by node rect {nr:?}"
+        );
+    }
+}
+
+#[test]
+fn circo_free_nodes_clear_widened_cluster_and_sketch_cylinder_aligns() {
+    let circo_src = r##"graph CircoClusterFree {
+        layout=circo;
+        node [shape=circle];
+        subgraph cluster_ring_top {
+            label="Circo Cluster With Long Title Over Nodes";
+            A; B;
+        }
+        C; D; E; F; G; H;
+        free_obs [label="Observer", shape=note];
+        A -- B -- C -- D -- E -- F -- G -- H -- A;
+        A -- E [label="chord_AE_1"];
+        A -- E [label="chord_AE_2"];
+        B -- F [label="chord_BF"];
+        C -- G [label="chord_CG"];
+        D -- H [label="chord_DH"];
+        free_obs -- A [label="watch"];
+    }"##;
+    let circo_svg = dot_to_svg(circo_src).unwrap();
+    assert_valid_svg(&circo_svg);
+
+    let cluster_rect = circo_svg
+        .split("<rect ")
+        .skip(1)
+        .filter_map(|s| s.split("/>").next())
+        .filter(|tag| parse_attr(tag, "stroke").is_some())
+        .map(|tag| SvgRect {
+            x: parse_attr_f32(tag, "x").unwrap(),
+            y: parse_attr_f32(tag, "y").unwrap(),
+            w: parse_attr_f32(tag, "width").unwrap(),
+            h: parse_attr_f32(tag, "height").unwrap(),
+        })
+        .next()
+        .expect("missing circo cluster rect");
+    let obs_path = circo_svg
+        .split("<path ")
+        .skip(1)
+        .filter_map(|s| s.split("/>").next())
+        .last()
+        .expect("missing Observer note path");
+    let obs_rect = path_bbox(&parse_attr(obs_path, "d").unwrap());
+    assert!(
+        !rects_overlap(obs_rect, cluster_rect),
+        "Observer {obs_rect:?} overlaps widened circo cluster {cluster_rect:?}"
+    );
+    let obs_gap = (cluster_rect.y - (obs_rect.y + obs_rect.h))
+        .max(obs_rect.y - (cluster_rect.y + cluster_rect.h))
+        .max(cluster_rect.x - (obs_rect.x + obs_rect.w))
+        .max(obs_rect.x - (cluster_rect.x + cluster_rect.w));
+    assert!(
+        obs_gap >= 28.0,
+        "Observer {obs_rect:?} too close ({obs_gap:.1}px < 28px) to circo cluster {cluster_rect:?}"
+    );
+
+    let labels = [
+        "chord_AE_1",
+        "chord_AE_2",
+        "chord_BF",
+        "chord_CG",
+        "chord_DH",
+        "watch",
+    ];
+    let pills: Vec<SvgRect> = labels
+        .iter()
+        .map(|lbl| extract_pill_rect_for_label(&circo_svg, lbl))
+        .collect();
+    let cluster_borders = [
+        SvgRect {
+            x: cluster_rect.x,
+            y: cluster_rect.y - 0.5,
+            w: cluster_rect.w,
+            h: 1.0,
+        },
+        SvgRect {
+            x: cluster_rect.x,
+            y: cluster_rect.y + cluster_rect.h - 0.5,
+            w: cluster_rect.w,
+            h: 1.0,
+        },
+        SvgRect {
+            x: cluster_rect.x - 0.5,
+            y: cluster_rect.y,
+            w: 1.0,
+            h: cluster_rect.h,
+        },
+        SvgRect {
+            x: cluster_rect.x + cluster_rect.w - 0.5,
+            y: cluster_rect.y,
+            w: 1.0,
+            h: cluster_rect.h,
+        },
+    ];
+    for (lbl, pill) in labels.iter().zip(&pills) {
+        for border in &cluster_borders {
+            assert!(
+                !rects_overlap(*pill, *border),
+                "circo pill `{lbl}` {pill:?} straddles cluster border {border:?}"
+            );
+        }
+    }
+    for i in 0..pills.len() {
+        for j in (i + 1)..pills.len() {
+            assert!(
+                !rects_overlap(pills[i], pills[j]),
+                "circo pills `{}` {:?} and `{}` {:?} overlap",
+                labels[i],
+                pills[i],
+                labels[j],
+                pills[j]
+            );
+        }
+    }
+
+    // Sketch cylinder should emit polyline arcs (no `A` mismatch) with aligned fill & stroke.
+    let cyl_json = r##"{
+        "type": "dot",
+        "theme": "dark",
+        "sketch": true,
+        "source": "digraph Cyl { db [shape=cylinder, style=filled, fillcolor=\"#1e293b\", color=\"#38bdf8\", label=\"cylinder\"]; }"
+    }"##;
+    let cyl_svg1 = render_chart_from_json("dot", cyl_json).unwrap();
+    let cyl_svg2 = render_chart_from_json("dot", cyl_json).unwrap();
+    assert_valid_svg(&cyl_svg1);
+    assert_eq!(cyl_svg1, cyl_svg2);
+
+    let fill_tag = cyl_svg1
+        .split("<path ")
+        .skip(1)
+        .filter_map(|s| s.split("/>").next())
+        .find(|tag| parse_attr(tag, "fill").as_deref() == Some("#1E293B"))
+        .expect("missing cylinder fill path");
+    let stroke_tag = cyl_svg1
+        .split("<path ")
+        .skip(1)
+        .filter_map(|s| s.split("/>").next())
+        .find(|tag| parse_attr(tag, "stroke").as_deref() == Some("#38BDF8"))
+        .expect("missing cylinder body stroke path");
+    let fill_d = parse_attr(fill_tag, "d").unwrap();
+    let stroke_d = parse_attr(stroke_tag, "d").unwrap();
+    assert!(!fill_d.contains(" A ") && !stroke_d.contains(" A "));
+    let fb = path_bbox(&fill_d);
+    let sb = path_bbox(&stroke_d);
+    assert!(
+        (fb.x - sb.x).abs() <= 1.2
+            && (fb.y - sb.y).abs() <= 1.2
+            && (fb.w - sb.w).abs() <= 1.5
+            && (fb.h - sb.h).abs() <= 1.5,
+        "cylinder fill bbox {fb:?} separated from stroke bbox {sb:?}"
+    );
+}

@@ -272,7 +272,14 @@ pub(crate) fn render(
             hbar.y_axis_configs[0].min = Some(min);
             hbar.y_axis_configs[0].max = Some(max);
         }
-        apply_base_options(chart, &mut hbar.base, title.as_deref(), 640.0, 400.0);
+        apply_base_options(
+            chart,
+            &mut hbar.base,
+            &mut hbar.y_axis_configs,
+            title.as_deref(),
+            640.0,
+            400.0,
+        );
         if hbar.margin.right < 24.0 {
             hbar.margin.right = 24.0;
         }
@@ -321,7 +328,14 @@ pub(crate) fn render(
             bar.y_axis_configs[0].split_number = 5;
         }
     }
-    apply_base_options(chart, &mut bar.base, title.as_deref(), 640.0, 400.0);
+    apply_base_options(
+        chart,
+        &mut bar.base,
+        &mut bar.y_axis_configs,
+        title.as_deref(),
+        640.0,
+        400.0,
+    );
     let (w, h) = (bar.width, bar.height);
     Ok((bar.svg()?, w, h))
 }

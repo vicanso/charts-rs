@@ -414,13 +414,161 @@ fn bar_chart_dumbbell_lower_label_at_axis_min_avoids_x_axis() {
         .expect("missing Alpha category label");
     let alpha_y = parse_attr(&alpha[..alpha.find('>').unwrap()], "y").unwrap();
 
-    // Label sits beside the lower dot and well above the x-axis category label.
+    let x_axis_y = svg
+        .split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find('>').unwrap()];
+            let x1 = parse_attr(tag, "x1")?;
+            let y1 = parse_attr(tag, "y1")?;
+            let x2 = parse_attr(tag, "x2")?;
+            let y2 = parse_attr(tag, "y2")?;
+            ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0).then_some(y1)
+        })
+        .fold(f32::MIN, f32::max);
+
+    // Label sits beside the lower dot, cleanly above the x-axis stroke and category label.
     assert!(
         lx >= dot_cx + dot_r - 1.0,
         "expected label beside dot cx={dot_cx} r={dot_r}, got lx={lx}\n{svg}"
     );
     assert!(
+        ly <= x_axis_y - 3.5,
+        "label baseline y={ly} touches x-axis y={x_axis_y}\n{svg}"
+    );
+    assert!(
         ly < alpha_y - 14.0,
         "label y={ly} too close to x-axis category Alpha y={alpha_y}\n{svg}"
     );
+}
+
+#[test]
+fn bar_chart_dumbbell_negative_axis_min_side_label_clears_x_axis() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    let svg = BarChart::from_json(
+        r#"{
+            "width": 680,
+            "height": 410,
+            "bar_style": "dumbbell",
+            "x_axis_data": ["Min->Max", "Neg->Pos", "Reversed", "BothNeg", "Zero->Pos"],
+            "y_axis_configs": [{"axis_min": -100, "axis_max": 200}],
+            "series_list": [
+                {"name": "Before", "label_show": true, "data": [-100, -80, 180, -90, 0]},
+                {"name": "After", "label_show": true, "data": [200, 95, -40, -20, 200]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    let x_axis_y = svg
+        .split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find('>').unwrap()];
+            let x1 = parse_attr(tag, "x1")?;
+            let y1 = parse_attr(tag, "y1")?;
+            let x2 = parse_attr(tag, "x2")?;
+            let y2 = parse_attr(tag, "y2")?;
+            ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 100.0).then_some(y1)
+        })
+        .fold(f32::MIN, f32::max);
+
+    let label = svg
+        .split("<text")
+        .skip(1)
+        .find(|p| {
+            let h = p.find('>').unwrap();
+            let c = p.find("</text>").unwrap();
+            p[h + 1..c].trim() == "-100" && !p[..h].contains(r##"fill="#6E7079""##)
+        })
+        .expect("missing lower dumbbell -100 value label");
+    let label_tag = &label[..label.find('>').unwrap()];
+    let baseline_y =
+        parse_attr(label_tag, "y").unwrap() + parse_attr(label_tag, "dy").unwrap_or(0.0);
+    assert!(
+        baseline_y <= x_axis_y - 3.5,
+        "-100 label baseline y={baseline_y} touches x-axis y={x_axis_y}\n{svg}"
+    );
+}
+
+#[test]
+fn bar_chart_negative_floor_oscillation_covers_max() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    let svg = BarChart::from_json(
+        r#"{
+            "width": 520,
+            "height": 340,
+            "x_axis_data": ["A", "B", "C", "D"],
+            "series_list": [{"name": "Delta", "data": [-120.0, -35.0, 65.0, 180.0]}]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    let h_lines: Vec<f32> = svg
+        .split("<line")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find('>').unwrap()];
+            let x1 = parse_attr(tag, "x1")?;
+            let y1 = parse_attr(tag, "y1")?;
+            let x2 = parse_attr(tag, "x2")?;
+            let y2 = parse_attr(tag, "y2")?;
+            if (y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0 {
+                Some(y1)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let grid_top = h_lines.iter().copied().fold(f32::MAX, f32::min);
+    let grid_bottom = h_lines.iter().copied().fold(f32::MIN, f32::max);
+    assert!(grid_bottom > grid_top + 50.0, "{h_lines:?}");
+
+    let bars: Vec<(f32, f32)> = svg
+        .split("<rect")
+        .skip(2)
+        .filter_map(|part| {
+            let tag = &part[..part.find('>').unwrap()];
+            if !tag.contains("data-series=") {
+                return None;
+            }
+            let y = parse_attr(tag, "y")?;
+            let h = parse_attr(tag, "height")?;
+            Some((y, y + h))
+        })
+        .collect();
+    assert_eq!(4, bars.len(), "{svg}");
+    for (top, bottom) in bars {
+        assert!(
+            top >= grid_top - 0.5 && bottom <= grid_bottom + 0.5,
+            "bar [{top}..{bottom}] escaped plot grid [{grid_top}..{grid_bottom}]\n{svg}"
+        );
+    }
+
+    for tick in ["-120", "0", "180", "240"] {
+        assert!(
+            svg.split("<text").skip(1).any(|p| {
+                let h = p.find('>').unwrap();
+                let c = p.find("</text>").unwrap();
+                p[h + 1..c].trim() == tick
+            }),
+            "missing tick `{tick}`\n{svg}"
+        );
+    }
 }
