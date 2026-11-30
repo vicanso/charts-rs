@@ -247,13 +247,22 @@ impl MermaidChart {
                 .clone()
                 .unwrap_or_else(get_default_theme_name),
         };
-        if (self.theme_name.as_deref().unwrap_or("").is_empty() || prep.init_config.theme_is_base)
-            && let Some(dm) = style::lookup_theme_var(&merged_vars, "darkMode")
-        {
-            if dm.trim().eq_ignore_ascii_case("true") {
-                effective_theme = THEME_DARK.to_string();
-            } else if dm.trim().eq_ignore_ascii_case("false") {
-                effective_theme = THEME_LIGHT.to_string();
+        if self.theme_name.as_deref().unwrap_or("").is_empty() || prep.init_config.theme_is_base {
+            if let Some(dm) = style::lookup_theme_var(&merged_vars, "darkMode") {
+                if dm.trim().eq_ignore_ascii_case("true") {
+                    effective_theme = THEME_DARK.to_string();
+                } else if dm.trim().eq_ignore_ascii_case("false") {
+                    effective_theme = THEME_LIGHT.to_string();
+                }
+            } else if !self.has_custom_background()
+                && let Some(bg) = style::lookup_theme_color(&merged_vars, "background")
+                && !bg.is_transparent()
+            {
+                effective_theme = if bg.is_light() {
+                    THEME_LIGHT.to_string()
+                } else {
+                    THEME_DARK.to_string()
+                };
             }
         }
         check_theme_name(&effective_theme)?;
@@ -502,18 +511,44 @@ impl MermaidChart {
         }
 
         let mut resolved = (*base_theme).clone();
+        let mut explicit_dark_mode: Option<bool> = None;
         if let Some(dm) = self.theme_var("darkMode") {
             let trimmed = dm.trim();
             if trimmed.eq_ignore_ascii_case("true") {
                 resolved.is_light = false;
+                explicit_dark_mode = Some(true);
             } else if trimmed.eq_ignore_ascii_case("false") {
                 resolved.is_light = true;
+                explicit_dark_mode = Some(false);
             }
         }
         if !self.has_custom_background()
             && let Some(bg) = self.theme_var_color("background")
         {
             resolved.background_color = bg;
+            if explicit_dark_mode.is_none() && !bg.is_transparent() {
+                resolved.is_light = bg.is_light();
+            }
+        } else if let Some(bg) = bg_override
+            && explicit_dark_mode.is_none()
+            && !bg.is_transparent()
+        {
+            resolved.is_light = bg.is_light();
+        }
+        if resolved.is_light != base_theme.is_light {
+            let polar_theme = get_theme(if resolved.is_light {
+                THEME_LIGHT
+            } else {
+                THEME_DARK
+            });
+            resolved.title.font.color = polar_theme.title.font.color;
+            resolved.sub_title.font.color = polar_theme.sub_title.font.color;
+            resolved.legend.font.color = polar_theme.legend.font.color;
+            resolved.x_axis.font.color = polar_theme.x_axis.font.color;
+            resolved.y_axis.font.color = polar_theme.y_axis.font.color;
+            resolved.series.label.font.color = polar_theme.series.label.font.color;
+            resolved.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
+            resolved.grid.stroke_color = polar_theme.grid.stroke_color;
         }
         if let Some(tc) = self
             .theme_var_color("textColor")
@@ -934,6 +969,62 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "gitGraph: only left-to-right layout (TB/BT are accepted but rendered left-to-right); mainBranchName, showBranches, showCommitLabel, rotateCommitLabel and parallelCommits config are not supported; auto-generated commit ids are not labeled",
         ],
     }
+}
+
+pub(crate) fn compute_header_min_width(
+    font_family: &str,
+    title: &super::common::TitleConfig,
+    title_text: Option<&str>,
+    sub_title: &super::common::TitleConfig,
+    default_title_size: f32,
+    default_sub_title_size: f32,
+) -> f32 {
+    let mut min_w = 0.0_f32;
+    let mut consider = |text: &str, cfg: &super::common::TitleConfig, fallback_size: f32| {
+        if text.is_empty() {
+            return;
+        }
+        let size = if cfg.font.size > 0.0 {
+            cfg.font.size
+        } else {
+            fallback_size
+        };
+        let m = cfg.margin.unwrap_or_default();
+        let tw = super::font::measure_text_width_family(font_family, size, text)
+            .map(|b| b.width())
+            .unwrap_or_default();
+        min_w = min_w.max(tw + m.left + m.right + 16.0);
+    };
+    if let Some(t) = title_text {
+        consider(t, title, default_title_size);
+    }
+    consider(&sub_title.text, sub_title, default_sub_title_size);
+    min_w
+}
+
+pub(crate) fn compute_canvas_width(
+    chart: &MermaidChart,
+    title_text: Option<&str>,
+    theme: &Arc<Theme>,
+    diagram_w: f32,
+) -> (f32, f32) {
+    let min_header_w = if chart.base.width > 0.0 {
+        0.0
+    } else {
+        let font_family = chart.resolved_font_family(theme);
+        compute_header_min_width(
+            &font_family,
+            &chart.base.title,
+            title_text,
+            &chart.base.sub_title,
+            theme.title.font.size,
+            theme.sub_title.font.size,
+        )
+    };
+    let inner_w = diagram_w.max(min_header_w);
+    let content_w = (inner_w + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let center_shift = (inner_w - diagram_w).max(0.0) * 0.5;
+    (content_w, center_shift)
 }
 
 pub(crate) fn compute_header_height(

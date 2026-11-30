@@ -502,7 +502,10 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
         }
 
         // Notes: `Note left of A: ...`, `Note right of A: ...`, `Note over A[,B]: ...`
-        if lower.starts_with("note ") {
+        if text
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("note "))
+        {
             let after_note = text[4..].trim();
             let Some((placement, note_body)) = after_note.split_once(':') else {
                 return Err(Error::Mermaid {
@@ -511,12 +514,20 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 });
             };
             let p_trim = placement.trim();
-            let p_lower = p_trim.to_ascii_lowercase();
-            let (pos, target_str) = if p_lower.starts_with("left of ") {
+            let (pos, target_str) = if p_trim
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("left of "))
+            {
                 (NotePos::LeftOf, p_trim[8..].trim())
-            } else if p_lower.starts_with("right of ") {
+            } else if p_trim
+                .get(..9)
+                .is_some_and(|p| p.eq_ignore_ascii_case("right of "))
+            {
                 (NotePos::RightOf, p_trim[9..].trim())
-            } else if p_lower.starts_with("over ") {
+            } else if p_trim
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("over "))
+            {
                 (NotePos::Over, p_trim[5..].trim())
             } else {
                 return Err(Error::Mermaid {
@@ -1450,7 +1461,8 @@ pub(crate) fn render(
         seq.title.clone().or_else(|| fm_title.map(str::to_string))
     };
     let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
-    let content_w = (layout_w + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, layout_w);
     let content_h =
         (layout_h + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
@@ -1469,7 +1481,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut content_canvas = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,

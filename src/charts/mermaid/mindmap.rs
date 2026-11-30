@@ -105,22 +105,18 @@ fn strip_icons(raw: &str) -> String {
 }
 
 fn split_mind_classes(raw: &str) -> (&str, Vec<String>) {
-    let bytes = raw.as_bytes();
     let mut in_quotes = false;
     let mut in_ticks = false;
-    let mut i = 0;
     let mut found = None;
-    while i + 2 < bytes.len() {
-        let ch = bytes[i];
-        if ch == b'"' && !in_ticks {
+    for (i, ch) in raw.char_indices() {
+        if ch == '"' && !in_ticks {
             in_quotes = !in_quotes;
-        } else if ch == b'`' && !in_quotes {
+        } else if ch == '`' && !in_quotes {
             in_ticks = !in_ticks;
-        } else if !in_quotes && !in_ticks && bytes[i..].starts_with(b":::") {
+        } else if !in_quotes && !in_ticks && raw[i..].starts_with(":::") {
             found = Some(i);
             break;
         }
-        i += 1;
     }
     let Some(pos) = found else {
         return (raw.trim(), Vec::new());
@@ -641,7 +637,8 @@ pub(crate) fn render(
     let shift_x = pad - min_x;
     let shift_y = pad - min_y;
 
-    let content_w = (graph_w + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, graph_w);
     let content_h =
         (graph_h + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
@@ -658,7 +655,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,

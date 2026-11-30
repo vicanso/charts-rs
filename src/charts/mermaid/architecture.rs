@@ -144,29 +144,26 @@ struct ParsedArchitecture {
 
 fn split_semicolons(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let bytes = line.as_bytes();
     let mut start = 0usize;
-    let mut i = 0usize;
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut depth = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        match b {
-            b'"' => in_quotes = true,
-            b'[' | b'(' | b'{' => depth += 1,
-            b']' | b')' | b'}' => depth = depth.saturating_sub(1),
-            b';' if depth == 0 => {
+        match ch {
+            '"' => in_quotes = true,
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => {
                 let piece = line[start..i].trim();
                 if !piece.is_empty() {
                     out.push(piece);
@@ -175,7 +172,6 @@ fn split_semicolons(line: &str) -> Vec<&str> {
             }
             _ => {}
         }
-        i += 1;
     }
     let tail = line[start..].trim();
     if !tail.is_empty() {
@@ -358,36 +354,30 @@ fn find_arrow_op(stmt: &str) -> Option<(usize, usize, EdgeStroke, EdgeMarker, Ed
         ("--", EdgeStroke::Solid, EdgeMarker::None, EdgeMarker::None),
     ];
 
-    let bytes = stmt.as_bytes();
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut brace = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in stmt.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
-        if b == b'{' {
+        if ch == '{' {
             brace += 1;
-            i += 1;
             continue;
         }
-        if b == b'}' {
+        if ch == '}' {
             brace = brace.saturating_sub(1);
-            i += 1;
             continue;
         }
         if brace == 0 {
@@ -396,9 +386,9 @@ fn find_arrow_op(stmt: &str) -> Option<(usize, usize, EdgeStroke, EdgeMarker, Ed
                 if tail.starts_with(op) {
                     // Require `--` / `---` not be embedded inside a hyphenated id like `my-service:R`.
                     if matches!(op, "--" | "---") {
-                        let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
-                        let next_ok = i + op.len() >= bytes.len()
-                            || bytes[i + op.len()].is_ascii_whitespace();
+                        let prev_ok = i == 0 || stmt[..i].ends_with(char::is_whitespace);
+                        let next_ok = i + op.len() >= stmt.len()
+                            || stmt[i + op.len()..].starts_with(char::is_whitespace);
                         if !prev_ok && !next_ok {
                             continue;
                         }
@@ -407,7 +397,6 @@ fn find_arrow_op(stmt: &str) -> Option<(usize, usize, EdgeStroke, EdgeMarker, Ed
                 }
             }
         }
-        i += 1;
     }
     None
 }
@@ -2043,13 +2032,21 @@ fn segment_hits_box(a: Point, b: Point, r: RectF, pad: f32) -> bool {
     max_x > rx0 && min_x < rx1 && max_y > ry0 && min_y < ry1
 }
 
+#[derive(Clone, Copy)]
+struct PortRouteEnd {
+    point: Point,
+    side: PortSide,
+    box_rect: Option<RectF>,
+}
+
 fn route_port_edge(
-    p0: Point,
-    s0: PortSide,
-    p1: Point,
-    s1: PortSide,
+    from: PortRouteEnd,
+    to: PortRouteEnd,
     obstacles: &[RectF],
+    detour_obstacles: &[RectF],
 ) -> Vec<Point> {
+    let (p0, s0, src_box) = (from.point, from.side, from.box_rect);
+    let (p1, s1, dst_box) = (to.point, to.side, to.box_rect);
     let (ux0, uy0) = s0.unit_normal();
     let (ux1, uy1) = s1.unit_normal();
 
@@ -2133,24 +2130,70 @@ fn route_port_edge(
         }
     }
 
-    // 3. General stubbed orthogonal detour avoiding node obstacles.
-    let e0 = Point::from((p0.x + ux0 * STUB_LEN, p0.y + uy0 * STUB_LEN));
-    let e1 = Point::from((p1.x + ux1 * STUB_LEN, p1.y + uy1 * STUB_LEN));
+    // 3. General stubbed orthogonal detour avoiding node obstacles (including
+    //    endpoint boxes for the intermediate span, exempting outer port stubs).
+    let mut e0 = Point::from((p0.x + ux0 * STUB_LEN, p0.y + uy0 * STUB_LEN));
+    let mut e1 = Point::from((p1.x + ux1 * STUB_LEN, p1.y + uy1 * STUB_LEN));
+    let push_stub_outside_wide_box =
+        |stub: &mut Point, ux: f32, bx: Option<RectF>, target_y: f32| {
+            if let Some(b) = bx
+                && target_y > b.y + b.h * 0.5
+                && stub.x > b.x - 4.0
+                && stub.x < b.x + b.w + 4.0
+            {
+                stub.x = if ux < 0.0 {
+                    stub.x.min(b.x - 10.0)
+                } else {
+                    stub.x.max(b.x + b.w + 10.0)
+                };
+            }
+        };
 
     if h0 && h1 {
         let mut lane_y = (e0.y + e1.y) * 0.5;
         let x_lo = e0.x.min(e1.x);
         let x_hi = e0.x.max(e1.x);
-        if obstacles.iter().any(|ob| {
-            ob.x + ob.w > x_lo && ob.x < x_hi && lane_y > ob.y - 6.0 && lane_y < ob.y + ob.h + 6.0
-        }) {
-            let min_top = obstacles
+        let span_obs: Vec<RectF> = detour_obstacles
+            .iter()
+            .copied()
+            .filter(|ob| ob.x + ob.w > x_lo && ob.x < x_hi)
+            .collect();
+        let hits_span = |y: f32| {
+            span_obs
                 .iter()
-                .filter(|ob| ob.x + ob.w > x_lo && ob.x < x_hi)
-                .map(|ob| ob.y)
-                .fold(f32::MAX, f32::min);
-            lane_y = min_top - 16.0;
+                .any(|ob| y > ob.y - 6.0 && y < ob.y + ob.h + 6.0)
+        };
+        if hits_span(lane_y) {
+            let mut candidates: Vec<f32> = Vec::with_capacity(span_obs.len() * 2 + 2);
+            let mut min_top = f32::MAX;
+            let mut max_bot = f32::MIN;
+            for ob in &span_obs {
+                min_top = min_top.min(ob.y);
+                max_bot = max_bot.max(ob.y + ob.h);
+                candidates.push(ob.y - 16.0);
+                candidates.push(ob.y + ob.h + 16.0);
+            }
+            if min_top.is_finite() {
+                candidates.push(min_top - 16.0);
+            }
+            if max_bot.is_finite() {
+                candidates.push(max_bot + 16.0);
+            }
+            if let Some(best_y) =
+                candidates
+                    .into_iter()
+                    .filter(|&y| !hits_span(y))
+                    .min_by(|&a, &b| {
+                        let ca = (a - e0.y).abs() + (a - e1.y).abs();
+                        let cb = (b - e0.y).abs() + (b - e1.y).abs();
+                        ca.total_cmp(&cb).then_with(|| a.total_cmp(&b))
+                    })
+            {
+                lane_y = best_y;
+            }
         }
+        push_stub_outside_wide_box(&mut e0, ux0, src_box, lane_y);
+        push_stub_outside_wide_box(&mut e1, ux1, dst_box, lane_y);
         return vec![
             p0,
             e0,
@@ -2165,15 +2208,44 @@ fn route_port_edge(
         let mut lane_x = (e0.x + e1.x) * 0.5;
         let y_lo = e0.y.min(e1.y);
         let y_hi = e0.y.max(e1.y);
-        if obstacles.iter().any(|ob| {
-            ob.y + ob.h > y_lo && ob.y < y_hi && lane_x > ob.x - 6.0 && lane_x < ob.x + ob.w + 6.0
-        }) {
-            let max_right = obstacles
+        let span_obs: Vec<RectF> = detour_obstacles
+            .iter()
+            .copied()
+            .filter(|ob| ob.y + ob.h > y_lo && ob.y < y_hi)
+            .collect();
+        let hits_span = |x: f32| {
+            span_obs
                 .iter()
-                .filter(|ob| ob.y + ob.h > y_lo && ob.y < y_hi)
-                .map(|ob| ob.x + ob.w)
-                .fold(f32::MIN, f32::max);
-            lane_x = max_right + 16.0;
+                .any(|ob| x > ob.x - 6.0 && x < ob.x + ob.w + 6.0)
+        };
+        if hits_span(lane_x) {
+            let mut candidates: Vec<f32> = Vec::with_capacity(span_obs.len() * 2 + 2);
+            let mut min_left = f32::MAX;
+            let mut max_right = f32::MIN;
+            for ob in &span_obs {
+                min_left = min_left.min(ob.x);
+                max_right = max_right.max(ob.x + ob.w);
+                candidates.push(ob.x - 16.0);
+                candidates.push(ob.x + ob.w + 16.0);
+            }
+            if min_left.is_finite() {
+                candidates.push(min_left - 16.0);
+            }
+            if max_right.is_finite() {
+                candidates.push(max_right + 16.0);
+            }
+            if let Some(best_x) =
+                candidates
+                    .into_iter()
+                    .filter(|&x| !hits_span(x))
+                    .min_by(|&a, &b| {
+                        let ca = (a - e0.x).abs() + (a - e1.x).abs();
+                        let cb = (b - e0.x).abs() + (b - e1.x).abs();
+                        ca.total_cmp(&cb).then_with(|| b.total_cmp(&a))
+                    })
+            {
+                lane_x = best_x;
+            }
         }
         return vec![
             p0,
@@ -2186,8 +2258,10 @@ fn route_port_edge(
     }
 
     if h0 {
+        push_stub_outside_wide_box(&mut e0, ux0, src_box, e1.y);
         vec![p0, e0, Point::from((e0.x, e1.y)), e1, p1]
     } else {
+        push_stub_outside_wide_box(&mut e1, ux1, dst_box, e0.y);
         vec![p0, e0, Point::from((e1.x, e0.y)), e1, p1]
     }
 }
@@ -2250,6 +2324,11 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
             ..Default::default()
         });
         let mut title_x = b.x + 12.0;
+        let group_title_color = if ctx.palette.subgraph_fill_override.is_some() {
+            ensure_readable_text(fill, ctx.palette.text_color)
+        } else {
+            ctx.palette.text_color
+        };
         if let Some(icon_name) = &g.icon {
             draw_icon_glyph(
                 cc,
@@ -2257,7 +2336,11 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
                 b.x + 18.0,
                 b.y + 15.0,
                 0.56,
-                ctx.palette.muted_text,
+                if ctx.palette.subgraph_fill_override.is_some() {
+                    ensure_readable_text(fill, ctx.palette.muted_text)
+                } else {
+                    ctx.palette.muted_text
+                },
                 ctx.palette.accent,
                 fill,
             );
@@ -2271,7 +2354,7 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
                 ft,
                 ctx.font_family,
                 ctx.title_font_size,
-                ctx.palette.text_color,
+                group_title_color,
                 "start",
                 true,
             );
@@ -2424,6 +2507,14 @@ pub(crate) fn render(
             &junction_centers,
         );
 
+        let src_box = match edge.from {
+            ArchTarget::Service(idx) => Some(all_svc_boxes[idx]),
+            _ => None,
+        };
+        let dst_box = match edge.to {
+            ArchTarget::Service(idx) => Some(all_svc_boxes[idx]),
+            _ => None,
+        };
         let obstacles: Vec<RectF> = all_svc_boxes
             .iter()
             .enumerate()
@@ -2433,7 +2524,20 @@ pub(crate) fn render(
             .map(|(_, r)| *r)
             .collect();
 
-        let mut pts = route_port_edge(p0, edge.from_side, p1, edge.to_side, &obstacles);
+        let mut pts = route_port_edge(
+            PortRouteEnd {
+                point: p0,
+                side: edge.from_side,
+                box_rect: src_box,
+            },
+            PortRouteEnd {
+                point: p1,
+                side: edge.to_side,
+                box_rect: dst_box,
+            },
+            &obstacles,
+            &all_svc_boxes,
+        );
         trim_end_marker_on_junction(&mut pts, true, edge.from, edge.start_marker);
         trim_end_marker_on_junction(&mut pts, false, edge.to, edge.end_marker);
         for p in &pts {
@@ -2450,7 +2554,8 @@ pub(crate) fn render(
     let diag_w = (extra_max_x + shift_x).max(root_w + OUTER_PAD * 2.0);
     let diag_h = (extra_max_y + shift_y).max(root_h + OUTER_PAD * 2.0);
 
-    let content_w = (diag_w + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
     let content_h = (diag_h + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
@@ -2467,7 +2572,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left + shift_x,
+        left: chart.base.margin.left + shift_x + center_shift,
         top: chart.base.margin.top + header_h + shift_y,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,

@@ -30,8 +30,8 @@ use super::layout::{
 use super::preprocess::{Direction, SourceLine};
 use super::style::{EDGE_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH};
 use super::style::{
-    StyleDirective, StyleProps, mix_color, resolve_style, split_inline_classes,
-    try_parse_style_directive, unquote_text,
+    StyleDirective, StyleProps, ensure_readable_text, mix_color, resolve_style,
+    split_inline_classes, try_parse_style_directive, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 use super::{ClickLink, MermaidChart, maybe_open_link, parse_click_link};
@@ -256,18 +256,20 @@ impl ParsedClassDiagram {
 fn extract_leading_quoted(s: &str) -> (Option<String>, &str) {
     let t = s.trim_start();
     if let Some(after_q) = t.strip_prefix('"') {
-        let bytes = after_q.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                i += 2;
+        let mut escaped = false;
+        for (i, ch) in after_q.char_indices() {
+            if escaped {
+                escaped = false;
                 continue;
             }
-            if bytes[i] == b'"' {
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
                 let card = after_q[..i].replace("\\\"", "\"");
                 return (Some(card), after_q[i + 1..].trim());
             }
-            i += 1;
         }
     }
     (None, t)
@@ -325,34 +327,30 @@ fn parse_right_rel_marker(raw: &str) -> (EdgeMarker, &str) {
 }
 
 fn find_rel_stem(line: &str) -> Option<(usize, bool)> {
-    let bytes = line.as_bytes();
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut bracket = 0i32;
     let mut tilde = 0usize;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
-        if b == b'[' {
+        if ch == '[' {
             bracket += 1;
-        } else if b == b']' {
+        } else if ch == ']' {
             bracket = (bracket - 1).max(0);
-        } else if b == b'~' {
+        } else if ch == '~' {
             if tilde == 0 && i > 0 {
                 tilde += 1;
             } else if tilde > 0 {
@@ -366,41 +364,35 @@ fn find_rel_stem(line: &str) -> Option<(usize, bool)> {
                 return Some((i, true));
             }
         }
-        i += 1;
     }
     None
 }
 
 fn split_label_outside_quotes(s: &str) -> (&str, Option<String>) {
-    let bytes = s.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
-        if b == b':' && !s[i..].starts_with(":::") {
+        if ch == ':' && !s[i..].starts_with(":::") {
             let lbl = unquote_text(&s[i + 1..]);
             return (
                 s[..i].trim(),
                 (!lbl.is_empty()).then_some(format_generics(&lbl)),
             );
         }
-        i += 1;
     }
     (s.trim(), None)
 }
@@ -946,13 +938,23 @@ pub(crate) fn render(
     let layout_edges: Vec<LayeredEdgeInput> = cd
         .relations
         .iter()
-        .map(|r| LayeredEdgeInput {
-            from: r.from,
-            to: r.to,
-            has_label: r.label.is_some() || r.card_left.is_some() || r.card_right.is_some(),
-            label_size: None,
-            min_len: 1,
-            hidden: false,
+        .map(|r| {
+            let label_size = if r.from == r.to {
+                r.label.as_deref().map(|lbl| {
+                    let ft = format_and_measure(lbl, &font_family, edge_font_size);
+                    (ft.width + 14.0, ft.height + 5.0)
+                })
+            } else {
+                None
+            };
+            LayeredEdgeInput {
+                from: r.from,
+                to: r.to,
+                has_label: r.label.is_some() || r.card_left.is_some() || r.card_right.is_some(),
+                label_size,
+                min_len: 1,
+                hidden: false,
+            }
         })
         .collect();
 
@@ -967,13 +969,29 @@ pub(crate) fn render(
         same_rank_groups: vec![],
     });
 
+    let mut layout_w = layout.width;
+    for r in &cd.relations {
+        if r.from == r.to {
+            let p = layout.nodes[r.from];
+            let m = &measured[r.from];
+            let lbl_half = r
+                .label
+                .as_deref()
+                .map(|lbl| format_and_measure(lbl, &font_family, edge_font_size).width * 0.5 + 7.0)
+                .unwrap_or(0.0);
+            let loop_right = p.cx + m.w * 0.5 + 28.0 + lbl_half + 16.0;
+            layout_w = layout_w.max(loop_right);
+        }
+    }
+
     let title_text = if !chart.base.title.text.is_empty() {
         Some(chart.base.title.text.clone())
     } else {
         fm_title.map(str::to_string)
     };
     let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
-    let content_w = (layout.width + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, layout_w);
     let content_h =
         (layout.height + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
@@ -991,7 +1009,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -1012,7 +1030,13 @@ pub(crate) fn render(
             .inline_style
             .stroke_width
             .unwrap_or(SUBGRAPH_STROKE_WIDTH);
-        let text_color = ns.inline_style.color.unwrap_or(palette.muted_text);
+        let text_color = ns.inline_style.color.unwrap_or_else(|| {
+            if ns.inline_style.fill.is_some() || palette.subgraph_fill_override.is_some() {
+                ensure_readable_text(fill, palette.muted_text)
+            } else {
+                palette.muted_text
+            }
+        });
 
         cc.rect(Rect {
             left: b.x,

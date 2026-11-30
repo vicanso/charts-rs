@@ -242,22 +242,28 @@ impl LabelBoxes {
             boxes: vec![],
         }
     }
-    /// Records the box and returns true, unless it overlaps a recorded one.
-    pub fn try_place(&mut self, left: f32, top: f32, width: f32, height: f32) -> bool {
+    /// Returns true if the box does not overlap any already recorded box.
+    pub fn fits(&self, left: f32, top: f32, width: f32, height: f32) -> bool {
         if !self.enabled {
             return true;
         }
         let (right, bottom) = (left + width, top + height);
         // Labels that merely touch read as one number; keep a small gap.
         const GAP: f32 = 2.0;
-        let overlaps = self
+        !self
             .boxes
             .iter()
-            .any(|&(l, t, r, b)| left - GAP < r && l < right + GAP && top < b && t < bottom);
-        if !overlaps {
-            self.boxes.push((left, top, right, bottom));
+            .any(|&(l, t, r, b)| left - GAP < r && l < right + GAP && top < b && t < bottom)
+    }
+    /// Records the box and returns true, unless it overlaps a recorded one.
+    pub fn try_place(&mut self, left: f32, top: f32, width: f32, height: f32) -> bool {
+        if !self.fits(left, top, width, height) {
+            return false;
         }
-        !overlaps
+        if self.enabled {
+            self.boxes.push((left, top, left + width, top + height));
+        }
+        true
     }
 }
 
@@ -1123,6 +1129,27 @@ impl ChartBase {
             top += unit_height;
         }
         max_width + margin_width + LEGEND_MARGIN
+    }
+    /// Computes the height consumed by `title` and `sub_title` including margins
+    /// for auto-sized charts (`StatChart`, `TimelineChart`).
+    pub(crate) fn header_title_height(&self) -> f32 {
+        let mut title_height = 0.0;
+        if !self.title.text.is_empty() {
+            title_height += self.title.height.max(self.title.font.size);
+            if let Some(value) = self.title.margin {
+                title_height += value.top + value.bottom;
+            }
+        }
+        if !self.sub_title.text.is_empty() {
+            if self.title.text.is_empty() {
+                title_height += self.title.height.max(self.title.font.size);
+            }
+            title_height += self.sub_title.height.max(self.sub_title.font.size);
+            if let Some(value) = self.sub_title.margin {
+                title_height += value.top + value.bottom;
+            }
+        }
+        title_height
     }
     /// Sets the margin of the canvas of a chart — its own, and around that
     /// the room its texts reserve — and renders the title within it. The
@@ -2269,6 +2296,7 @@ impl ChartBase {
 
         struct EndpointItem {
             pt: Point,
+            next_pt: Option<Point>,
             text: String,
             color: Color,
         }
@@ -2299,6 +2327,7 @@ impl ChartBase {
             };
 
             let mut first_pt: Option<(Point, usize, f32)> = None;
+            let mut second_pt: Option<Point> = None;
             let mut last_pt: Option<(Point, usize, f32)> = None;
 
             for (i, value) in series.iter_values().enumerate() {
@@ -2338,6 +2367,8 @@ impl ChartBase {
                 let pt: Point = (x, y).into();
                 if first_pt.is_none() {
                     first_pt = Some((pt, actual_i, value));
+                } else if second_pt.is_none() {
+                    second_pt = Some(pt);
                 }
                 last_pt = Some((pt, actual_i, value));
             }
@@ -2347,6 +2378,7 @@ impl ChartBase {
                 if matches!(end_label, EndLabelPosition::End | EndLabelPosition::Both) {
                     right_items.push(EndpointItem {
                         pt: pt1,
+                        next_pt: None,
                         text: self.format_end_label(series, i1, v1, formatter),
                         color,
                     });
@@ -2356,6 +2388,7 @@ impl ChartBase {
                 {
                     left_items.push(EndpointItem {
                         pt: pt0,
+                        next_pt: second_pt,
                         text: self.format_end_label(series, i0, v0, formatter),
                         color,
                     });
@@ -2413,9 +2446,30 @@ impl ChartBase {
             });
         }
 
-        let left_ys = place_ys(&left_items);
-        for (item, &placed_y) in left_items.iter().zip(&left_ys) {
+        let mut outside_left: Vec<&EndpointItem> = vec![];
+        let mut inside_left: Vec<&EndpointItem> = vec![];
+        for item in &left_items {
             if self.y_axis_hidden || item.pt.x - END_LABEL_GAP >= 24.0 {
+                outside_left.push(item);
+            } else {
+                inside_left.push(item);
+            }
+        }
+
+        if !outside_left.is_empty() {
+            let mut ys: Vec<(usize, f32)> = outside_left
+                .iter()
+                .enumerate()
+                .map(|(i, item)| (i, item.pt.y))
+                .collect();
+            if avoid_overlap && ys.len() > 1 {
+                relax_end_labels(&mut ys, min_step, top_bound, bottom_bound);
+            }
+            let mut placed_ys = vec![0.0_f32; outside_left.len()];
+            for (idx, y) in ys {
+                placed_ys[idx] = y;
+            }
+            for (item, &placed_y) in outside_left.iter().zip(&placed_ys) {
                 let avail_l = if self.y_axis_hidden {
                     (item.pt.x - END_LABEL_GAP + c.margin.left - 2.0).max(20.0)
                 } else {
@@ -2444,9 +2498,93 @@ impl ChartBase {
                     text_anchor: Some("end".to_string()),
                     ..Default::default()
                 });
-            } else {
-                let avail_in = (c.width() - (item.pt.x + END_LABEL_GAP) - 2.0).max(20.0);
+            }
+        }
+
+        if !inside_left.is_empty() {
+            let sym_r = match self.series.symbol {
+                Some(Symbol::Circle(r, _))
+                | Some(Symbol::Rect(r, _))
+                | Some(Symbol::Triangle(r, _))
+                | Some(Symbol::Diamond(r, _))
+                    if r.is_finite() && r > 0.0 =>
+                {
+                    r
+                }
+                _ => self.series.stroke_width.max(2.0),
+            };
+            let clearance = sym_r + 6.0 + font_size * 0.5;
+            let in_top = font_size * 0.5 + 1.0;
+            let in_bottom = (axis_height - font_size * 0.5 - 3.0).max(in_top);
+
+            let mut prepared: Vec<(String, f32)> = Vec::with_capacity(inside_left.len());
+            for item in &inside_left {
+                let label_x = item.pt.x + END_LABEL_GAP;
+                let avail_in = (c.width() - label_x - 2.0).max(20.0);
                 let text = text_ellipsis(&self.font_family, font_size, &item.text, avail_in);
+                let text_w = measure_text_width_family(&self.font_family, font_size, &text)
+                    .map(|b| b.width())
+                    .unwrap_or_default();
+                let target_y = if let Some(next) = item.next_pt {
+                    let dx = next.x - item.pt.x;
+                    let line_y_at = |x: f32| -> f32 {
+                        if dx.abs() <= 1e-3 {
+                            item.pt.y
+                        } else {
+                            let t = ((x - item.pt.x) / dx).clamp(0.0, 1.0);
+                            item.pt.y + (next.y - item.pt.y) * t
+                        }
+                    };
+                    if next.y < item.pt.y - 1.0 {
+                        // Line rises from the start point: place below if room, otherwise clear above the segment.
+                        if item.pt.y + clearance <= in_bottom {
+                            item.pt.y + clearance
+                        } else {
+                            let seg_y = line_y_at((label_x + text_w * 0.75).min(next.x));
+                            (seg_y.min(item.pt.y) - sym_r - 5.0 - font_size * 0.5)
+                                .clamp(in_top, in_bottom)
+                        }
+                    } else if item.pt.y - clearance >= in_top {
+                        item.pt.y - clearance
+                    } else if next.y > item.pt.y + 1.0 {
+                        let seg_y = line_y_at((label_x + text_w * 0.75).min(next.x));
+                        (seg_y.max(item.pt.y) + sym_r + 5.0 + font_size * 0.5)
+                            .clamp(in_top, in_bottom)
+                    } else {
+                        (item.pt.y + clearance).clamp(in_top, in_bottom)
+                    }
+                } else if item.pt.y - clearance >= in_top {
+                    item.pt.y - clearance
+                } else {
+                    (item.pt.y + clearance).clamp(in_top, in_bottom)
+                };
+                prepared.push((text, target_y));
+            }
+
+            let mut ys: Vec<(usize, f32)> = prepared
+                .iter()
+                .enumerate()
+                .map(|(i, (_, y))| (i, *y))
+                .collect();
+            if avoid_overlap && ys.len() > 1 {
+                relax_end_labels(&mut ys, min_step, in_top, in_bottom);
+            }
+            let mut placed_ys = vec![0.0_f32; inside_left.len()];
+            for (idx, y) in ys {
+                placed_ys[idx] = y;
+            }
+            for ((item, (text, _)), &placed_y) in inside_left.iter().zip(prepared).zip(&placed_ys) {
+                if (placed_y - item.pt.y).abs() > clearance + font_size * 0.6 {
+                    c.line(Line {
+                        color: Some(item.color.with_alpha(160)),
+                        stroke_width: 1.0,
+                        left: item.pt.x + 2.0,
+                        top: item.pt.y,
+                        right: item.pt.x + END_LABEL_GAP - 2.0,
+                        bottom: placed_y,
+                        stroke_dash_array: None,
+                    });
+                }
                 c.text_unmeasured(Text {
                     text,
                     font_family: Some(self.font_family.clone()),
@@ -2454,7 +2592,7 @@ impl ChartBase {
                     font_color: Some(self.series.label.font.color),
                     font_weight: self.series.label.font.weight.clone(),
                     x: Some(item.pt.x + END_LABEL_GAP),
-                    y: Some(placed_y - 4.0),
+                    y: Some(placed_y + font_size * 0.35),
                     text_anchor: Some("start".to_string()),
                     ..Default::default()
                 });
@@ -2604,15 +2742,33 @@ impl ChartBase {
                 self.render_bar_dot(&mut c1, dot.cx, dot.y, r, color, tooltip_text, dataset);
                 if dot.series.label_show {
                     let is_bottom = bottom_series[dot.actual_i] == Some(dot.series_idx);
-                    let label_y = if is_bottom {
-                        dot.y + r + font_size + 8.0
+                    if is_bottom && dot.y + r + font_size > max_height - 2.0 {
+                        let width = measure_text_width_family(&self.font_family, font_size, &label)
+                            .map(|b| b.width())
+                            .unwrap_or_default();
+                        let right_limit = c1.width() + c1.margin.right - 2.0;
+                        let left_limit = -c1.margin.left + 2.0;
+                        let label_left = if dot.cx + r + 5.0 + width <= right_limit {
+                            dot.cx + r + 5.0
+                        } else {
+                            (dot.cx - r - 5.0 - width).max(left_limit)
+                        };
+                        series_labels.push(SeriesLabel {
+                            point: (label_left + width / 2.0, dot.y + font_size * 0.35 + 8.0)
+                                .into(),
+                            text: label,
+                        });
                     } else {
-                        dot.y - r
-                    };
-                    series_labels.push(SeriesLabel {
-                        point: (dot.cx, label_y).into(),
-                        text: label,
-                    });
+                        let label_y = if is_bottom {
+                            dot.y + r + font_size + 8.0
+                        } else {
+                            dot.y - r
+                        };
+                        series_labels.push(SeriesLabel {
+                            point: (dot.cx, label_y).into(),
+                            text: label,
+                        });
+                    }
                 }
             }
             if label_show {

@@ -140,3 +140,88 @@ fn box_plot_violin_options_and_builder() {
     assert!(!degenerate.contains("NaN"));
     assert!(degenerate.starts_with("<svg"));
 }
+
+#[test]
+fn box_plot_violin_extreme_outlier_tapers_and_zero_variance_trigger() {
+    let outlier_svg = BoxPlotChart::from_json(
+        r#"{
+            "width": 460,
+            "height": 340,
+            "x_axis_data": ["Skewed"],
+            "violin_series": [{"name": "Latency", "data": [[10, 11, 12, 13, 14, 15, 16, 17, 250]]}]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    let poly = outlier_svg
+        .split("<polygon")
+        .nth(1)
+        .expect("expected violin polygon");
+    let pts_start = poly.find("points=\"").unwrap() + 8;
+    let pts_end = pts_start + poly[pts_start..].find('"').unwrap();
+    let pts: Vec<(f32, f32)> = poly[pts_start..pts_end]
+        .split_whitespace()
+        .map(|pair| {
+            let (x, y) = pair.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect();
+    let min_y = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let top_xs: Vec<f32> = pts
+        .iter()
+        .filter(|p| (p.1 - min_y).abs() < 0.2)
+        .map(|p| p.0)
+        .collect();
+    let tip_span = top_xs.iter().copied().fold(f32::MIN, f32::max)
+        - top_xs.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        tip_span <= 1.0,
+        "extreme outlier tip should taper cleanly instead of flat triangle cap: tip_span={tip_span}, top_xs={top_xs:?}"
+    );
+    let near_top_xs: Vec<f32> = pts
+        .iter()
+        .filter(|p| p.1 <= min_y + 18.0)
+        .map(|p| p.0)
+        .collect();
+    let tail_span = near_top_xs.iter().copied().fold(f32::MIN, f32::max)
+        - near_top_xs.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        tail_span <= 6.0,
+        "extreme outlier tail should be slender: tail_span={tail_span}"
+    );
+
+    // Zero-variance and 1-point violins with tooltip_show=true must emit .ct-trigger directly before .ct-tip.
+    let zero_var_svg = BoxPlotChart::from_json(
+        r#"{
+            "tooltip_show": true,
+            "x_axis_data": ["Const", "Single"],
+            "violin_series": [{"name": "Flat", "data": [[10, 10, 10], [42]]}]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert_eq!(
+        2,
+        zero_var_svg.matches("class=\"ct-trigger\"").count(),
+        "{zero_var_svg}"
+    );
+    assert_eq!(
+        2,
+        zero_var_svg.matches("class=\"ct-tip\"").count(),
+        "{zero_var_svg}"
+    );
+    for chunk in zero_var_svg.split("class=\"ct-trigger\"").skip(1) {
+        let after_rect = chunk.split("</rect>").nth(1).unwrap_or("").trim_start();
+        assert!(
+            after_rect.starts_with("<text")
+                && after_rect
+                    .split('>')
+                    .next()
+                    .unwrap_or("")
+                    .contains("class=\"ct-tip\""),
+            "ct-tip must immediately follow ct-trigger for hover CSS: {chunk}"
+        );
+    }
+}

@@ -78,7 +78,15 @@ fn cli_help_and_version() {
 
     let help = bin().arg("--help").output().unwrap();
     assert!(help.status.success());
-    assert!(String::from_utf8_lossy(&help.stdout).contains("-i, --input"));
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(help_text.contains("-i, --input"));
+    if cfg!(feature = "dot") {
+        assert!(help_text.contains("Mermaid/DOT"));
+        assert!(help_text.contains("DOT (.dot/.gv)"));
+    } else {
+        assert!(!help_text.contains("DOT"));
+        assert!(!help_text.contains(".dot"));
+    }
 }
 
 #[test]
@@ -651,4 +659,224 @@ fn cli_dot_files_stdin_disambiguation_check_and_markdown() {
             .count(),
         2
     );
+}
+
+fn parse_png_size(bytes: &[u8]) -> (u32, u32) {
+    assert!(bytes.starts_with(b"\x89PNG"));
+    assert!(bytes.len() >= 24);
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    (w, h)
+}
+
+fn extract_md_image_path(md: &str, prefix: &str) -> String {
+    let start = md.find(prefix).expect("expected image link in markdown");
+    let end = start + md[start..].find(')').expect("closing link paren");
+    md[start..end].to_string()
+}
+
+#[test]
+fn cli_utf8_bom_json_stdin_and_file_and_config() {
+    let dir = tmp("bom_json");
+    let bom = "\u{feff}";
+
+    let stdin_bom = run_with_stdin(
+        &["-i", "-", "-o", "-"],
+        Some(&format!("{bom}{}", bar_json(true))),
+    );
+    assert!(
+        stdin_bom.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stdin_bom.stderr)
+    );
+    let stdin_svg = String::from_utf8(stdin_bom.stdout).unwrap();
+    assert!(stdin_svg.starts_with("<svg"));
+    assert!(stdin_svg.contains("Email"));
+
+    let stdin_ws_bom = run_with_stdin(
+        &["-i", "-", "--type", "bar", "-o", "-"],
+        Some(&format!("{bom}  {}", bar_json(false))),
+    );
+    assert!(
+        stdin_ws_bom.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stdin_ws_bom.stderr)
+    );
+    assert!(
+        String::from_utf8(stdin_ws_bom.stdout)
+            .unwrap()
+            .starts_with("<svg")
+    );
+
+    let check_bom = run_with_stdin(&["--check", "-"], Some(&format!("{bom}{}", bar_json(true))));
+    assert!(
+        check_bom.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&check_bom.stderr)
+    );
+    assert!(String::from_utf8_lossy(&check_bom.stderr).contains("<stdin>: ok"));
+
+    let json_file = write_file(&dir.0, "bom.json", &format!("{bom}{}", bar_json(true)));
+    let file_res = bin()
+        .args(["-i", json_file.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        file_res.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&file_res.stderr)
+    );
+    assert_eq!(String::from_utf8(file_res.stdout).unwrap(), stdin_svg);
+
+    let bom_cfg = write_file(&dir.0, "cfg.json", &format!("{bom}{{\"theme\":\"dark\"}}"));
+    let cfg_res = bin()
+        .args([
+            "-i",
+            json_file.to_str().unwrap(),
+            "-c",
+            bom_cfg.to_str().unwrap(),
+            "-o",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cfg_res.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&cfg_res.stderr)
+    );
+    let dark_res = bin()
+        .args(["-i", json_file.to_str().unwrap(), "-t", "dark", "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(dark_res.status.success());
+    assert_eq!(cfg_res.stdout, dark_res.stdout);
+}
+
+#[test]
+fn cli_markdown_external_raster_cache_respects_scale_and_fonts() {
+    let dir = tmp("md_cache_scale");
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let out_dir = dir.0.join("site");
+    let out_arg = format!("{}/", out_dir.display());
+    let doc_s = doc.to_str().unwrap();
+
+    // 1x explicit scale
+    let run_1x = bin()
+        .args([
+            "-i", doc_s, "-o", &out_arg, "-a", "img", "-e", "png", "-s", "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_1x.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_1x.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run_1x.stderr).contains("1 written, 0 cached"));
+    let md_1x = fs::read_to_string(out_dir.join("doc.md")).unwrap();
+    let rel_1x = extract_md_image_path(&md_1x, "img/mermaid-");
+    let (w1, h1) = parse_png_size(&fs::read(out_dir.join(&rel_1x)).unwrap());
+
+    // 2x scale must produce a distinct filename and 2x pixel dimensions (never reuse 1x cache)
+    let run_2x = bin()
+        .args([
+            "-i", doc_s, "-o", &out_arg, "-a", "img", "-e", "png", "-s", "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_2x.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_2x.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run_2x.stderr).contains("1 written, 0 cached"));
+    let md_2x = fs::read_to_string(out_dir.join("doc.md")).unwrap();
+    let rel_2x = extract_md_image_path(&md_2x, "img/mermaid-");
+    assert_ne!(rel_2x, rel_1x);
+    let (w2, h2) = parse_png_size(&fs::read(out_dir.join(&rel_2x)).unwrap());
+    assert_eq!(w2, w1 * 2);
+    assert_eq!(h2, h1 * 2);
+    assert_eq!(
+        parse_png_size(&fs::read(out_dir.join(&rel_1x)).unwrap()),
+        (w1, h1)
+    );
+
+    // Re-running 2x hits the 2x cache; unset scale hits the 1x baseline cache
+    let run_2x_cached = bin()
+        .args([
+            "-i", doc_s, "-o", &out_arg, "-a", "img", "-e", "png", "-s", "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(run_2x_cached.status.success());
+    assert!(String::from_utf8_lossy(&run_2x_cached.stderr).contains("0 written, 1 cached"));
+
+    let run_default = bin()
+        .args(["-i", doc_s, "-o", &out_arg, "-a", "img", "-e", "png"])
+        .output()
+        .unwrap();
+    assert!(run_default.status.success());
+    assert!(String::from_utf8_lossy(&run_default.stderr).contains("0 written, 1 cached"));
+    let md_default = fs::read_to_string(out_dir.join("doc.md")).unwrap();
+    assert_eq!(extract_md_image_path(&md_default, "img/mermaid-"), rel_1x);
+
+    // Custom --font and --font-family each produce distinct cache filenames
+    let font_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/Roboto.ttf");
+    let run_font = bin()
+        .args([
+            "-i",
+            doc_s,
+            "-o",
+            &out_arg,
+            "-a",
+            "img",
+            "-e",
+            "png",
+            "--font",
+            font_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_font.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_font.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run_font.stderr).contains("1 written, 0 cached"));
+    let rel_font = extract_md_image_path(
+        &fs::read_to_string(out_dir.join("doc.md")).unwrap(),
+        "img/mermaid-",
+    );
+    assert_ne!(rel_font, rel_1x);
+    assert_ne!(rel_font, rel_2x);
+
+    let run_ff = bin()
+        .args([
+            "-i",
+            doc_s,
+            "-o",
+            &out_arg,
+            "-a",
+            "img",
+            "-e",
+            "png",
+            "--font-family",
+            "sans-serif",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_ff.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_ff.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run_ff.stderr).contains("1 written, 0 cached"));
+    let rel_ff = extract_md_image_path(
+        &fs::read_to_string(out_dir.join("doc.md")).unwrap(),
+        "img/mermaid-",
+    );
+    assert_ne!(rel_ff, rel_1x);
+    assert_ne!(rel_ff, rel_2x);
+    assert_ne!(rel_ff, rel_font);
 }

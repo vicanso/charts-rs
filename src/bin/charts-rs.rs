@@ -15,39 +15,58 @@ use serde_json::{Map, Value};
 
 const MAX_RASTER_DIM: f32 = 16_384.0;
 
-const USAGE: &str = "\
-charts-rs: render Mermaid/DOT diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF
+macro_rules! build_usage {
+    ($diagrams:literal, $inputs:literal) => {
+        concat!(
+            "charts-rs: render ",
+            $diagrams,
+            " diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF\n\
+\n\
+Usage: charts-rs -i <input> [-o <output>] [options]\n\
+       charts-rs --check <input>...\n\
+\n\
+Input and output:\n\
+  -i, --input <file>          ",
+            $inputs,
+            " or Markdown (.md); - reads stdin\n\
+  -o, --output <file>         Output file, its extension picks the format; - writes stdout\n\
+                              (default: <input>.svg, or stdout when reading stdin)\n\
+  -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)\n\
+      --type <chart>          Chart type of a JSON document without a \"type\" key\n\
+      --check                 Validate only: print errors with line numbers, write nothing\n\
+  -a, --artefacts <dir>       Image folder for Markdown input, relative to the output file\n\
+      --inline                Markdown input: embed SVG instead of writing image files\n\
+Look:\n\
+  -t, --theme <name>          light (default), dark, ant, grafana, ... (see --list-themes)\n\
+  -w, --width <px>            Width of the chart\n\
+  -H, --height <px>           Height of the chart\n\
+  -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent\n\
+  -s, --scale <n>             Pixel scale of raster output (default 1)\n\
+  -c, --configFile <file>     JSON object of chart options, merged under the input\n\
+      --font <file>           Register a TTF/OTF/TTC font (repeatable)\n\
+      --font-family <name>    Font family to draw text with\n\
+Other:\n\
+  -q, --quiet                 Print no \"ok\" lines or warnings\n\
+      --list-types            Print the chart types\n\
+      --list-themes           Print the themes\n\
+  -h, --help                  Print this help\n\
+  -V, --version               Print the version\n\
+\n\
+Exit status: 0 success, 1 invalid input or render error, 2 usage error.\n"
+        )
+    };
+}
 
-Usage: charts-rs -i <input> [-o <output>] [options]
-       charts-rs --check <input>...
-
-Input and output:
-  -i, --input <file>          Mermaid (.mmd), DOT (.dot/.gv), JSON (.json) or Markdown (.md); - reads stdin
-  -o, --output <file>         Output file, its extension picks the format; - writes stdout
-                              (default: <input>.svg, or stdout when reading stdin)
-  -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)
-      --type <chart>          Chart type of a JSON document without a \"type\" key
-      --check                 Validate only: print errors with line numbers, write nothing
-  -a, --artefacts <dir>       Image folder for Markdown input, relative to the output file
-      --inline                Markdown input: embed SVG instead of writing image files
-Look:
-  -t, --theme <name>          light (default), dark, ant, grafana, ... (see --list-themes)
-  -w, --width <px>            Width of the chart
-  -H, --height <px>           Height of the chart
-  -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent
-  -s, --scale <n>             Pixel scale of raster output (default 1)
-  -c, --configFile <file>     JSON object of chart options, merged under the input
-      --font <file>           Register a TTF/OTF/TTC font (repeatable)
-      --font-family <name>    Font family to draw text with
-Other:
-  -q, --quiet                 Print no \"ok\" lines or warnings
-      --list-types            Print the chart types
-      --list-themes           Print the themes
-  -h, --help                  Print this help
-  -V, --version               Print the version
-
-Exit status: 0 success, 1 invalid input or render error, 2 usage error.
-";
+fn usage() -> &'static str {
+    if cfg!(feature = "dot") {
+        build_usage!(
+            "Mermaid/DOT",
+            "Mermaid (.mmd), DOT (.dot/.gv), JSON (.json)"
+        )
+    } else {
+        build_usage!("Mermaid", "Mermaid (.mmd), JSON (.json)")
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
@@ -151,7 +170,7 @@ fn main() -> ExitCode {
     let raw: Vec<String> = env::args().skip(1).collect();
     match parse_args(&raw) {
         Ok(Command::Help) => {
-            print!("{USAGE}");
+            print!("{}", usage());
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
@@ -371,8 +390,34 @@ fn parse_positive_f32(flag: &str, raw: &str) -> Result<f32, Failure> {
     Ok(val)
 }
 
+fn hash_font_buffers(buffers: &[Vec<u8>]) -> String {
+    const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = FNV1A_OFFSET_BASIS;
+    let mut update = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(FNV1A_PRIME);
+        }
+    };
+    update(&(buffers.len() as u64).to_le_bytes());
+    for buf in buffers {
+        update(&(buf.len() as u64).to_le_bytes());
+        update(buf);
+    }
+    format!("{hash:016x}")
+}
+
+fn strip_utf8_bom(text: &mut String) {
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+}
+
 fn run(args: &Args) -> Result<(), Failure> {
-    if !args.fonts.is_empty() {
+    let font_salt = if args.fonts.is_empty() {
+        None
+    } else {
         let mut buffers = Vec::with_capacity(args.fonts.len());
         for path in &args.fonts {
             let bytes = fs::read(path)
@@ -381,7 +426,8 @@ fn run(args: &Args) -> Result<(), Failure> {
         }
         let refs: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
         add_fonts(&refs).map_err(|e| Failure::fail(format!("cannot load fonts: {e}")))?;
-    }
+        Some(hash_font_buffers(&buffers))
+    };
 
     let config = load_config(args.config.as_deref())?;
 
@@ -448,7 +494,7 @@ fn run(args: &Args) -> Result<(), Failure> {
 
     let input = &args.inputs[0];
     if is_markdown_path(input) {
-        return render_markdown_input(input, args, &config);
+        return render_markdown_input(input, args, &config, font_salt.as_deref());
     }
 
     let job = build_job(input, args, &config)?;
@@ -493,11 +539,15 @@ fn build_markdown_options(
     args: &Args,
     config: &Map<String, Value>,
     mode: MarkdownMode,
+    scale: Option<f32>,
+    font_salt: Option<&str>,
 ) -> MarkdownOptions {
     let mut opts = MarkdownOptions::default();
     opts.defaults = config.clone();
     opts.overrides = flag_overrides(args);
     opts.mode = mode;
+    opts.scale = scale;
+    opts.font_salt = font_salt.map(ToString::to_string);
     opts
 }
 
@@ -507,7 +557,7 @@ fn check_markdown(input: &str, args: &Args, config: &Map<String, Value>) -> Resu
     }
     let text = fs::read_to_string(input)
         .map_err(|e| Failure::fail(format!("cannot read {input}: {e}")))?;
-    let opts = build_markdown_options(args, config, MarkdownMode::Inline);
+    let opts = build_markdown_options(args, config, MarkdownMode::Inline, None, None);
     let out = render_markdown(&text, &opts);
     if out.issues.is_empty() {
         if !args.quiet {
@@ -526,6 +576,7 @@ fn render_markdown_input(
     input: &str,
     args: &Args,
     config: &Map<String, Value>,
+    font_salt: Option<&str>,
 ) -> Result<(), Failure> {
     if args.chart_type.is_some() {
         return Err(Failure::usage("--type does not apply to Markdown input"));
@@ -621,7 +672,8 @@ fn render_markdown_input(
         )
     };
 
-    let opts = build_markdown_options(args, config, mode);
+    let raster_scale = if fmt == Format::Svg { None } else { args.scale };
+    let opts = build_markdown_options(args, config, mode, raster_scale, font_salt);
     let out = render_markdown(&text, &opts);
 
     let mut written = 0usize;
@@ -670,8 +722,9 @@ fn load_config(path: Option<&str>) -> Result<Map<String, Value>, Failure> {
     let Some(path) = path else {
         return Ok(Map::new());
     };
-    let content = fs::read_to_string(path)
+    let mut content = fs::read_to_string(path)
         .map_err(|e| Failure::fail(format!("cannot read config {path}: {e}")))?;
+    strip_utf8_bom(&mut content);
     let val: Value = serde_json::from_str(&content)
         .map_err(|e| Failure::usage(format!("config file {path} is not valid JSON: {e}")))?;
     match val {
@@ -779,7 +832,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         }
     };
 
-    let text = if path == "-" {
+    let mut text = if path == "-" {
         let mut buf = String::new();
         io::stdin()
             .read_to_string(&mut buf)
@@ -788,6 +841,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
     } else {
         fs::read_to_string(path).map_err(|e| Failure::fail(format!("cannot read {path}: {e}")))?
     };
+    strip_utf8_bom(&mut text);
 
     let resolved = match kind {
         InputKind::Auto => {

@@ -384,7 +384,8 @@ pub(crate) fn render(
     let content_w = if chart.width > 0.0 {
         chart.width
     } else {
-        640.0
+        let default_inner = (640.0 - chart.base.margin.left - chart.base.margin.right).max(1.0);
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, default_inner).0
     };
     let content_h = if chart.height > 0.0 {
         chart.height

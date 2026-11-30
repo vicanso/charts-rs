@@ -179,32 +179,27 @@ fn parse_attr_line(line: &str, line_no: usize) -> Result<ErAttr> {
 }
 
 fn split_er_label(raw: &str) -> (&str, Option<String>) {
-    let bytes = raw.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in raw.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
-        if b == b':' && !raw[i..].starts_with(":::") {
+        if ch == ':' && !raw[i..].starts_with(":::") {
             let lbl = unquote_text(&raw[i + 1..]);
             return (raw[..i].trim(), (!lbl.is_empty()).then_some(lbl));
         }
-        i += 1;
     }
     (raw.trim(), None)
 }
@@ -243,18 +238,20 @@ struct ParsedErRel<'a> {
 fn take_first_entity(s: &str) -> Option<(&str, &str)> {
     let t = s.trim_start();
     if let Some(after_q) = t.strip_prefix('"') {
-        let bytes = after_q.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                i += 2;
+        let mut escaped = false;
+        for (i, ch) in after_q.char_indices() {
+            if escaped {
+                escaped = false;
                 continue;
             }
-            if bytes[i] == b'"' {
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
                 let end = t.len() - after_q.len() + i + 1;
                 return Some((t[..end].trim(), t[end..].trim()));
             }
-            i += 1;
         }
         return None;
     }
@@ -585,24 +582,54 @@ pub(crate) fn render(
         er.direction,
         super::layout::LayoutDirection::LeftRight | super::layout::LayoutDirection::RightLeft
     );
+    let has_self_loop = er.relations.iter().any(|r| r.from == r.to);
     let layout = sugiyama::layout(&LayeredGraph {
         direction: er.direction,
         routing: EdgeRouting::Orthogonal,
         rank_sep_extra: if is_horizontal { 48.0 } else { 24.0 },
-        node_sep_extra: if is_horizontal { 24.0 } else { 0.0 },
+        node_sep_extra: if is_horizontal {
+            24.0
+        } else if has_self_loop {
+            64.0
+        } else {
+            0.0
+        },
         nodes: layout_nodes,
         edges: layout_edges,
         subgraphs: vec![],
         same_rank_groups: vec![],
     });
 
-    // Account for bottom-mounted self-loop clearance (loop depth + label pill).
+    // Account for self-loop clearance (loop depth + label pill): bottom-mounted
+    // for LR/RL, right-mounted for TB/BT.
+    let self_loop_depth = |lbl: Option<&str>, k: usize| -> f32 {
+        let lbl_w = lbl
+            .map(|l| format_and_measure(l, &font_family, edge_font_size).width)
+            .unwrap_or(0.0);
+        44.0_f32.max(lbl_w * 0.5 + 26.0) + k as f32 * 36.0
+    };
+    let mut layout_w = layout.width;
     let mut layout_h = layout.height;
+    let mut self_loop_total = vec![0usize; er.entities.len()];
     for r in &er.relations {
         if r.from == r.to {
+            let k = self_loop_total[r.from];
+            self_loop_total[r.from] += 1;
             let p = layout.nodes[r.from];
-            let loop_bottom = p.cy + measured[r.from].h * 0.5 + 44.0 + 28.0;
-            layout_h = layout_h.max(loop_bottom);
+            let m = &measured[r.from];
+            if is_horizontal {
+                let loop_bottom = p.cy + m.h * 0.5 + 44.0 + k as f32 * 36.0 + 28.0;
+                layout_h = layout_h.max(loop_bottom);
+            } else {
+                let lbl_w = r
+                    .label
+                    .as_deref()
+                    .map(|lbl| format_and_measure(lbl, &font_family, edge_font_size).width)
+                    .unwrap_or(0.0);
+                let depth = self_loop_depth(r.label.as_deref(), k);
+                let loop_right = p.cx + m.w * 0.5 + depth + lbl_w * 0.5 + 16.0;
+                layout_w = layout_w.max(loop_right);
+            }
         }
     }
 
@@ -612,7 +639,8 @@ pub(crate) fn render(
         fm_title.map(str::to_string)
     };
     let top_header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
-    let content_w = (layout.width + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, layout_w);
     let content_h =
         (layout_h + top_header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
@@ -630,7 +658,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + top_header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -638,6 +666,7 @@ pub(crate) fn render(
 
     // 1. Relationship lines and Crow's Foot markers (pass 1: paths & markers; pass 2: labels).
     let mut deferred_labels = Vec::new();
+    let mut self_loop_seen = vec![0usize; er.entities.len()];
     for (idx, r) in er.relations.iter().enumerate() {
         let routed = &layout.edges[idx];
         if routed.waypoints.len() < 2 {
@@ -645,19 +674,35 @@ pub(crate) fn render(
         }
         let mut pts = routed.waypoints.clone();
         if routed.self_loop {
-            // Route ER self-loops perpendicularly out of the bottom edge so
-            // both Crow's Foot cardinality markers sit fully outside the box.
+            let k = self_loop_seen[r.from];
+            self_loop_seen[r.from] += 1;
             let p = layout.nodes[r.from];
             let m = &measured[r.from];
-            let dx = (m.w * 0.25).clamp(22.0, 34.0);
-            let bottom = p.cy + m.h * 0.5;
-            let loop_y = bottom + 44.0;
-            pts = vec![
-                super::super::util::Point::from((p.cx - dx, bottom)),
-                super::super::util::Point::from((p.cx - dx, loop_y)),
-                super::super::util::Point::from((p.cx + dx, loop_y)),
-                super::super::util::Point::from((p.cx + dx, bottom)),
-            ];
+            if is_horizontal {
+                // Route LR/RL self-loops perpendicularly out of the bottom edge so
+                // both Crow's Foot cardinality markers sit fully outside the box.
+                let dx = (m.w * 0.25).clamp(22.0, 34.0);
+                let bottom = p.cy + m.h * 0.5;
+                let loop_y = bottom + 44.0 + k as f32 * 36.0;
+                pts = vec![
+                    super::super::util::Point::from((p.cx - dx, bottom)),
+                    super::super::util::Point::from((p.cx - dx, loop_y)),
+                    super::super::util::Point::from((p.cx + dx, loop_y)),
+                    super::super::util::Point::from((p.cx + dx, bottom)),
+                ];
+            } else {
+                // In TB/BT, child edges exit from top/bottom; route self-loops out
+                // of the right edge so the loop and label stay clear of child edges.
+                let dy = (m.h * 0.25).clamp(10.0, 26.0);
+                let right = p.cx + m.w * 0.5;
+                let loop_x = right + self_loop_depth(r.label.as_deref(), k);
+                pts = vec![
+                    super::super::util::Point::from((right, p.cy - dy)),
+                    super::super::util::Point::from((loop_x, p.cy - dy)),
+                    super::super::util::Point::from((loop_x, p.cy + dy)),
+                    super::super::util::Point::from((right, p.cy + dy)),
+                ];
+            }
         }
 
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);

@@ -8,7 +8,8 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 [gallery](./gallery.md).
 
 - [Building a chart](#building-a-chart): [in Rust](#in-rust),
-  [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json)
+  [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json),
+  [runnable examples](#runnable-examples)
 - [Output](#output): [images](#images), [compact SVG](#compact-svg)
 - [Data and labels](#data-and-labels): [null points](#null-data-points),
   [label formatters](#label-formatters), [overlapping labels](#overlapping-data-labels),
@@ -25,8 +26,11 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [word cloud](#word-cloud),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
-  [Mermaid diagrams](#mermaid-diagrams)
-- [Command line](#command-line)
+  [grid layout](#grid-layout),
+  [hand-drawn sketch mode](#hand-drawn-sketch-mode),
+  [Mermaid diagrams](#mermaid-diagrams),
+  [Graphviz DOT diagrams](#graphviz-dot-diagrams)
+- [Command line](#command-line): [Markdown documents](#markdown-documents)
 - [Fonts](#fonts)
 - [Development](#development)
 

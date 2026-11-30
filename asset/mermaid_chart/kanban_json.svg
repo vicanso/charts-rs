@@ -20,7 +20,7 @@ diagram
 In progress
 </text>
 <rect x="251" y="51" width="200" height="103.8" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
-<rect x="251" y="51" width="4" height="103.8" fill="#F97316"/>
+<path d="M250 46 L250 149.8 A4 4 0 0 1 246 145.8 L246 50 A4 4 0 0 1 250 46 Z" transform="translate(5,5)" fill="#F97316"/>
 <text font-size="13" x="267" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
 Create renderer so that it
 </text>
@@ -41,7 +41,7 @@ lines
 Ready for test
 </text>
 <rect x="487" y="51" width="200" height="52.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
-<rect x="487" y="51" width="4" height="52.6" fill="#EF4444"/>
+<path d="M486 46 L486 98.6 A4 4 0 0 1 482 94.6 L482 50 A4 4 0 0 1 486 46 Z" transform="translate(5,5)" fill="#EF4444"/>
 <text font-size="13" x="503" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
 Create parsing tests
 </text>
@@ -52,7 +52,7 @@ MC-2038
 K.Sveidqvist
 </text>
 <rect x="487" y="111.6" width="200" height="52.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
-<rect x="487" y="111.6" width="4" height="52.6" fill="#93C5FD"/>
+<path d="M486 106.6 L486 159.1 A4 4 0 0 1 482 155.1 L482 110.6 A4 4 0 0 1 486 106.6 Z" transform="translate(5,5)" fill="#93C5FD"/>
 <text font-size="13" x="503" y="128.3" dominant-baseline="central" font-family="Roboto" fill="#464646">
 last item
 </text>
@@ -64,7 +64,7 @@ knsv
 Done
 </text>
 <rect x="723" y="51" width="200" height="33.6" rx="4" ry="4" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
-<rect x="723" y="51" width="4" height="33.6" fill="#3B82F6"/>
+<path d="M722 46 L722 79.6 A4 4 0 0 1 718 75.6 L718 50 A4 4 0 0 1 722 46 Z" transform="translate(5,5)" fill="#3B82F6"/>
 <text font-size="13" x="739" y="67.8" dominant-baseline="central" font-family="Roboto" fill="#464646">
 define getData
 </text>

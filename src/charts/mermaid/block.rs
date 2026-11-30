@@ -431,29 +431,26 @@ fn unquote_block_label(raw: &str) -> String {
 /// Splits `line` on `;` outside quotes and shape delimiters.
 fn split_semicolons(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let bytes = line.as_bytes();
     let mut start = 0usize;
-    let mut i = 0usize;
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut depth = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        match b {
-            b'"' => in_quotes = true,
-            b'[' | b'(' | b'{' => depth += 1,
-            b']' | b')' | b'}' => depth = depth.saturating_sub(1),
-            b';' if depth == 0 => {
+        match ch {
+            '"' => in_quotes = true,
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => {
                 let piece = line[start..i].trim();
                 if !piece.is_empty() {
                     out.push(piece);
@@ -462,7 +459,6 @@ fn split_semicolons(line: &str) -> Vec<&str> {
             }
             _ => {}
         }
-        i += 1;
     }
     let tail = line[start..].trim();
     if !tail.is_empty() {
@@ -472,37 +468,32 @@ fn split_semicolons(line: &str) -> Vec<&str> {
 }
 
 fn has_top_level_edge(stmt: &str) -> bool {
-    let bytes = stmt.as_bytes();
-    let mut i = 0usize;
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut bracket = 0usize;
     let mut paren = 0usize;
     let mut brace = 0usize;
     let mut in_angle_label = false;
     let mut in_asym = false;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in stmt.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
         let s = &stmt[i..];
         if bracket == 0 && paren == 0 && brace == 0 && !in_angle_label && !in_asym {
             if s.starts_with("<[") || s.starts_with("<(") {
                 in_angle_label = true;
-                i += 1;
                 continue;
             }
             if s.starts_with("-->")
@@ -520,30 +511,33 @@ fn has_top_level_edge(stmt: &str) -> bool {
             {
                 return true;
             }
-            if b == b'>' && i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+            if ch == '>'
+                && i > 0
+                && stmt[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|p| p.is_alphanumeric() || p == '_')
             {
                 in_asym = true;
-                i += 1;
                 continue;
             }
         }
-        match b {
-            b'[' => bracket += 1,
-            b']' => {
+        match ch {
+            '[' => bracket += 1,
+            ']' => {
                 if in_asym && bracket == 0 {
                     in_asym = false;
                 } else {
                     bracket = bracket.saturating_sub(1);
                 }
             }
-            b'(' => paren += 1,
-            b')' => paren = paren.saturating_sub(1),
-            b'{' => brace += 1,
-            b'}' => brace = brace.saturating_sub(1),
-            b'>' if in_angle_label && bracket == 0 && paren == 0 => in_angle_label = false,
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '{' => brace += 1,
+            '}' => brace = brace.saturating_sub(1),
+            '>' if in_angle_label && bracket == 0 && paren == 0 => in_angle_label = false,
             _ => {}
         }
-        i += 1;
     }
     false
 }
@@ -1234,7 +1228,9 @@ fn parse_block_diagram(lines: &[SourceLine]) -> Result<ParsedBlockDiagram> {
 
             if stmt == "block"
                 || stmt.starts_with("block:")
-                || (stmt.starts_with("block") && stmt[5..].starts_with(char::is_whitespace))
+                || stmt
+                    .strip_prefix("block")
+                    .is_some_and(|r| r.starts_with(char::is_whitespace))
             {
                 let hdr = parse_block_header(stmt, sl.line_no, &mut diagram)?;
                 let child_idx = diagram.scopes.len();
@@ -1457,11 +1453,20 @@ fn plan_scope(
             .unwrap_or(0.0)
     };
 
+    let title_min_w = if scope_idx == 0 {
+        0.0
+    } else {
+        scope_titles[scope_idx]
+            .as_ref()
+            .map(|ft| ft.width + GROUP_PAD * 2.0)
+            .unwrap_or(0.0)
+    };
+
     let (nat_w, nat_h) = if scope_idx == 0 {
         (inner_w, inner_h)
     } else {
         (
-            inner_w + GROUP_PAD * 2.0,
+            (inner_w + GROUP_PAD * 2.0).max(title_min_w),
             inner_h + GROUP_PAD * 2.0 + header_extra,
         )
     };
@@ -1805,8 +1810,9 @@ pub(crate) fn render(
         &mut scope_rects,
     );
 
-    let content_w =
-        (root_w + OUTER_PAD * 2.0 + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let diag_w = root_w + OUTER_PAD * 2.0;
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
     let content_h =
         (root_h + OUTER_PAD * 2.0 + header_h + chart.base.margin.top + chart.base.margin.bottom)
             .max(1.0);
@@ -1825,7 +1831,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -1925,44 +1931,72 @@ pub(crate) fn render(
         if pts.len() < 2 {
             continue;
         }
-        // Clip endpoints precisely to non-rectangular leaf shapes.
-        let clip_dims = |kind: &LeafKind, rect: PlacedRect| -> (f32, f32) {
-            match kind {
-                LeafKind::Shape(NodeShape::Circle | NodeShape::DoubleCircle) => {
-                    let d = rect.w.min(rect.h);
-                    (d, d)
+        // Clip endpoints precisely to non-rectangular leaf shapes while preserving
+        // straight orthogonal projections onto flat Stadium top/bottom spans.
+        let clip_grid_endpoint =
+            |kind: &LeafKind, rect: PlacedRect, pt: Point, neighbor: Point| -> Point {
+                let LeafKind::Shape(shape) = *kind else {
+                    return pt;
+                };
+                match shape {
+                    NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine => pt,
+                    NodeShape::Stadium => {
+                        let rx = (rect.h * 0.5).min(rect.w * 0.5);
+                        let cx = rect.x + rect.w * 0.5;
+                        let cy = rect.y + rect.h * 0.5;
+                        if (pt.x - neighbor.x).abs() < 0.5 {
+                            if pt.x >= rect.x + rx && pt.x <= rect.x + rect.w - rx {
+                                pt
+                            } else {
+                                let dx = if pt.x < rect.x + rx {
+                                    (rect.x + rx) - pt.x
+                                } else {
+                                    pt.x - (rect.x + rect.w - rx)
+                                };
+                                let dy = (rx * rx - dx * dx).max(0.0).sqrt();
+                                let y = if pt.y >= cy { cy + dy } else { cy - dy };
+                                Point::from((pt.x, y))
+                            }
+                        } else if (pt.y - neighbor.y).abs() < 0.5 {
+                            let dy = (pt.y - cy).abs().min(rx);
+                            let dx = (rx * rx - dy * dy).max(0.0).sqrt();
+                            let x = if pt.x >= cx {
+                                rect.x + rect.w - rx + dx
+                            } else {
+                                rect.x + rx - dx
+                            };
+                            Point::from((x, pt.y))
+                        } else {
+                            clip_point_to_shape(shape, cx, cy, rect.w, rect.h, neighbor)
+                        }
+                    }
+                    NodeShape::Circle | NodeShape::DoubleCircle => {
+                        let d = rect.w.min(rect.h);
+                        clip_point_to_shape(
+                            shape,
+                            rect.x + rect.w * 0.5,
+                            rect.y + rect.h * 0.5,
+                            d,
+                            d,
+                            neighbor,
+                        )
+                    }
+                    _ => clip_point_to_shape(
+                        shape,
+                        rect.x + rect.w * 0.5,
+                        rect.y + rect.h * 0.5,
+                        rect.w,
+                        rect.h,
+                        neighbor,
+                    ),
                 }
-                _ => (rect.w, rect.h),
-            }
-        };
-        if let TargetRef::Leaf(idx) = edge.from
-            && let LeafKind::Shape(shape) = parsed.leaves[idx].kind
-            && !matches!(
-                shape,
-                NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine
-            )
-        {
-            let (cw, ch) = clip_dims(&parsed.leaves[idx].kind, sr);
-            pts[0] =
-                clip_point_to_shape(shape, sr.x + sr.w * 0.5, sr.y + sr.h * 0.5, cw, ch, pts[1]);
+            };
+        if let TargetRef::Leaf(idx) = edge.from {
+            pts[0] = clip_grid_endpoint(&parsed.leaves[idx].kind, sr, pts[0], pts[1]);
         }
         let n = pts.len();
-        if let TargetRef::Leaf(idx) = edge.to
-            && let LeafKind::Shape(shape) = parsed.leaves[idx].kind
-            && !matches!(
-                shape,
-                NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine
-            )
-        {
-            let (cw, ch) = clip_dims(&parsed.leaves[idx].kind, dr);
-            pts[n - 1] = clip_point_to_shape(
-                shape,
-                dr.x + dr.w * 0.5,
-                dr.y + dr.h * 0.5,
-                cw,
-                ch,
-                pts[n - 2],
-            );
+        if let TargetRef::Leaf(idx) = edge.to {
+            pts[n - 1] = clip_grid_endpoint(&parsed.leaves[idx].kind, dr, pts[n - 1], pts[n - 2]);
         }
 
         let (d, mid, start_dir, end_dir) = build_orthogonal_edge_path(&pts, ORTHO_RADIUS);
@@ -2048,7 +2082,13 @@ fn draw_composites_recursive(
             .inline_style
             .stroke_width
             .unwrap_or(SUBGRAPH_STROKE_WIDTH);
-        let text_color = scope.inline_style.color.unwrap_or(palette.muted_text);
+        let text_color = scope.inline_style.color.unwrap_or_else(|| {
+            if scope.inline_style.fill.is_some() || palette.subgraph_fill_override.is_some() {
+                ensure_readable_text(fill, palette.muted_text)
+            } else {
+                palette.muted_text
+            }
+        });
 
         cc.rect(Rect {
             left: b.x,

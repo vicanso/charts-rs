@@ -438,31 +438,26 @@ fn scan_markdown_string_state(s: &str, mut in_md: bool) -> bool {
 
 /// Finds `%%` outside double-quoted strings, returning the byte offset if present.
 fn find_comment_start(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
-        if b == b'%' && i + 1 < bytes.len() && bytes[i + 1] == b'%' {
+        if ch == '%' && line[i..].starts_with("%%") {
             return Some(i);
         }
-        i += 1;
     }
     None
 }

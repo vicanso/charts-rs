@@ -29,8 +29,8 @@ use super::layout::{
 use super::preprocess::{Direction, SourceLine};
 use super::style::{EDGE_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH};
 use super::style::{
-    StyleDirective, StyleProps, resolve_style, split_inline_classes, try_parse_style_directive,
-    unquote_text,
+    StyleDirective, StyleProps, ensure_readable_text, resolve_style, split_inline_classes,
+    try_parse_style_directive, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 use super::{ClickLink, MermaidChart, maybe_open_link, parse_click_link};
@@ -225,25 +225,21 @@ impl ParsedStateDiagram {
 }
 
 fn find_transition_op(line: &str) -> Option<(usize, usize)> {
-    let bytes = line.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
         if line[i..].starts_with("-->") {
@@ -252,38 +248,32 @@ fn find_transition_op(line: &str) -> Option<(usize, usize)> {
         if line[i..].starts_with("->") {
             return Some((i, 2));
         }
-        i += 1;
     }
     None
 }
 
 fn split_label_colon(raw: &str) -> (&str, Option<&str>) {
-    let bytes = raw.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in raw.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
         // Treat `:` as separator only when not part of `:::`.
-        if b == b':' && !raw[i..].starts_with(":::") {
+        if ch == ':' && !raw[i..].starts_with(":::") {
             return (raw[..i].trim(), Some(raw[i + 1..].trim()));
         }
-        i += 1;
     }
     (raw.trim(), None)
 }
@@ -316,36 +306,32 @@ fn parse_composite_header(raw: &str, line_no: usize) -> Result<(String, String)>
 }
 
 fn split_as_keyword(input: &str) -> Option<(&str, &str)> {
-    let bytes = input.as_bytes();
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let mut escaped = false;
+    for (i, ch) in input.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        if b == b'"' {
+        if ch == '"' {
             in_quotes = true;
-            i += 1;
             continue;
         }
         if i > 0
             && input[..i].ends_with(char::is_whitespace)
-            && input[i..].len() >= 3
-            && input[i..i + 2].eq_ignore_ascii_case("as")
+            && input[i..]
+                .get(..2)
+                .is_some_and(|kw| kw.eq_ignore_ascii_case("as"))
             && input[i + 2..].starts_with(char::is_whitespace)
         {
             return Some((input[..i].trim(), input[i + 2..].trim()));
         }
-        i += 1;
     }
     None
 }
@@ -1057,7 +1043,8 @@ pub(crate) fn render(
         fm_title.map(str::to_string)
     };
     let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
-    let content_w = (layout.width + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, layout.width);
     let content_h =
         (layout.height + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
@@ -1075,7 +1062,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -1113,7 +1100,13 @@ pub(crate) fn render(
             .inline_style
             .stroke_width
             .unwrap_or(SUBGRAPH_STROKE_WIDTH);
-        let text_color = sg.inline_style.color.unwrap_or(palette.muted_text);
+        let text_color = sg.inline_style.color.unwrap_or_else(|| {
+            if sg.inline_style.fill.is_some() || palette.subgraph_fill_override.is_some() {
+                ensure_readable_text(fill, palette.muted_text)
+            } else {
+                palette.muted_text
+            }
+        });
 
         cc.rect(Rect {
             left: b.x,

@@ -481,27 +481,85 @@ impl BoxPlotChart {
                 bottom: y_med,
                 ..Default::default()
             });
+            if let Some(ref tip) = tooltip_text {
+                data_c.rect(Rect {
+                    fill: Some(Color::transparent().into()),
+                    left: cell.cx - max_half_w * 0.6,
+                    top: y_med - 6.0,
+                    width: (max_half_w * 1.2).max(1.0),
+                    height: 12.0,
+                    class: Some("ct-trigger".to_string()),
+                    style: Some("pointer-events:all".to_string()),
+                    title: Some(tip.clone()),
+                    dataset,
+                    ..Default::default()
+                });
+            }
         } else {
-            let densities = kde::density_1d(
-                scaled_sorted,
-                (s_min, s_max),
-                VIOLIN_STEPS,
-                self.bandwidth.map(f64::from),
-            );
+            let span = s_max - s_min;
+            let q1 = kde::quantile_sorted(scaled_sorted, 0.25);
+            let q3 = kde::quantile_sorted(scaled_sorted, 0.75);
+            let iqr = q3 - q1;
+            let robust_iqr = if iqr > 1e-9 {
+                iqr
+            } else if scaled_sorted.len() >= 4 {
+                span * 0.04
+            } else {
+                span
+            };
+            let stretched = robust_iqr > 1e-9 && span > robust_iqr * 5.0;
+            let steps = if stretched {
+                ((span / robust_iqr * 12.0).ceil() as usize).clamp(VIOLIN_STEPS, 256)
+            } else {
+                VIOLIN_STEPS
+            };
+            let bw_override = self.bandwidth.map(f64::from);
+            let densities = kde::density_1d(scaled_sorted, (s_min, s_max), steps, bw_override);
+            let h_eff = bw_override
+                .filter(|b| b.is_finite() && *b > 0.0)
+                .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, span, steps))
+                .max(span / steps as f64);
+            let lo_fence = q1 - 1.5 * robust_iqr;
+            let hi_fence = q3 + 1.5 * robust_iqr;
+            let upper_outlier_tip = stretched && s_max > q3 + 3.0 * robust_iqr;
+            let lower_outlier_tip = stretched && s_min < q1 - 3.0 * robust_iqr;
+            let upper_tip_w = (2.5 * h_eff)
+                .min((s_max - hi_fence).max(0.0))
+                .max(span / steps as f64);
+            let lower_tip_w = (2.5 * h_eff)
+                .min((lo_fence - s_min).max(0.0))
+                .max(span / steps as f64);
+
             let peak = densities.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
-            let mut points = Vec::with_capacity(2 * (VIOLIN_STEPS + 1));
-            let mut y_coords = Vec::with_capacity(VIOLIN_STEPS + 1);
-            let mut half_widths = Vec::with_capacity(VIOLIN_STEPS + 1);
+            let mut points = Vec::with_capacity(2 * (steps + 1));
+            let mut y_coords = Vec::with_capacity(steps + 1);
+            let mut half_widths = Vec::with_capacity(steps + 1);
             for (j, &density) in densities.iter().enumerate() {
-                let s = s_min + (s_max - s_min) * (j as f64 / VIOLIN_STEPS as f64);
+                let s = s_min + span * (j as f64 / steps as f64);
                 let val = from_scale_val(&cell.y_axis_values.scale, s);
                 let y = cell.y_axis_values.get_offset_height(val, cell.axis_height);
-                let hw = max_half_w * (density / peak) as f32;
+                let mut rel = density / peak;
+                if stretched {
+                    if s > hi_fence {
+                        let z = (s - hi_fence) / robust_iqr;
+                        rel /= 1.0 + z.sqrt() * 0.9;
+                        if upper_outlier_tip {
+                            rel *= ((s_max - s) / upper_tip_w).clamp(0.0, 1.0);
+                        }
+                    } else if s < lo_fence {
+                        let z = (lo_fence - s) / robust_iqr;
+                        rel /= 1.0 + z.sqrt() * 0.9;
+                        if lower_outlier_tip {
+                            rel *= ((s - s_min) / lower_tip_w).clamp(0.0, 1.0);
+                        }
+                    }
+                }
+                let hw = max_half_w * rel as f32;
                 y_coords.push(y);
                 half_widths.push(hw);
                 points.push(Point::from((cell.cx + hw, y)));
             }
-            for j in (0..=VIOLIN_STEPS).rev() {
+            for j in (0..=steps).rev() {
                 points.push(Point::from((cell.cx - half_widths[j], y_coords[j])));
             }
             data_c.polygon(Polygon {

@@ -62,18 +62,15 @@ fn find_value_colon(line: &str) -> Option<usize> {
 }
 
 fn split_inline_classes_tail(raw: &str) -> (&str, Vec<String>) {
-    let bytes = raw.as_bytes();
     let mut in_quotes = false;
     let mut found = None;
-    let mut i = 0;
-    while i + 2 < bytes.len() {
-        if bytes[i] == b'"' {
+    for (i, ch) in raw.char_indices() {
+        if ch == '"' {
             in_quotes = !in_quotes;
-        } else if !in_quotes && bytes[i..].starts_with(b":::") {
+        } else if !in_quotes && raw[i..].starts_with(":::") {
             found = Some(i);
             break;
         }
-        i += 1;
     }
     let Some(pos) = found else {
         return (raw.trim(), Vec::new());

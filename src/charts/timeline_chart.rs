@@ -276,16 +276,7 @@ impl TimelineChart {
     /// Computes the natural total chart height for the current `periods`,
     /// `period_height`, event text wrapping, gaps, margins, and titles.
     pub fn natural_height(&self) -> f32 {
-        let mut title_height = 0.0;
-        if !self.title.text.is_empty() {
-            title_height += self.title.height;
-            if let Some(value) = self.title.margin {
-                title_height += value.top + value.bottom;
-            }
-            if !self.sub_title.text.is_empty() {
-                title_height += self.sub_title.height;
-            }
-        }
+        let title_height = self.base.header_title_height();
 
         let groups = self.period_groups();
         let has_sections = groups.iter().any(|g| g.section.is_some());
@@ -313,8 +304,13 @@ impl TimelineChart {
             })
             .fold(0.0_f32, f32::max);
 
-        self.margin.top
-            + self.margin.bottom
+        let vertical_margin = if title_height > 0.0 {
+            (self.margin.top + self.margin.bottom).max(self.margin.top * 2.0)
+        } else {
+            self.margin.top + self.margin.bottom
+        };
+
+        vertical_margin
             + title_height
             + sections_height
             + self.period_height
@@ -403,6 +399,20 @@ impl TimelineChart {
         let groups = self.period_groups();
         let has_sections = groups.iter().any(|g| g.section.is_some());
         let col_w = self.column_width(content_w);
+        let ink_color = if self.title.font.color.a > 0 {
+            self.title.font.color
+        } else {
+            let is_light_bg = if self.background_color.is_transparent() {
+                self.is_light
+            } else {
+                self.background_color.is_light()
+            };
+            if is_light_bg {
+                Color::from((30, 41, 59))
+            } else {
+                Color::from((238, 238, 238))
+            }
+        };
 
         let mut period_colors = vec![get_color(&self.series.colors, 0); self.periods.len()];
         for g in &groups {
@@ -441,7 +451,7 @@ impl TimelineChart {
                     text: clipped,
                     font_family: Some(self.font_family.clone()),
                     font_size: Some(self.period_font_size),
-                    font_color: Some(self.title.font.color),
+                    font_color: Some(ink_color),
                     font_weight: Some("bold".to_string()),
                     x: Some(left + band_w / 2.0),
                     y: Some(y + section_h / 2.0),
@@ -467,7 +477,7 @@ impl TimelineChart {
                 ..Default::default()
             });
             let text_color = if p_color.is_light() {
-                self.title.font.color
+                Color::from((30, 41, 59))
             } else {
                 Color::white()
             };
@@ -556,7 +566,7 @@ impl TimelineChart {
                         text: line_text.clone(),
                         font_family: Some(self.font_family.clone()),
                         font_size: Some(self.event_font_size),
-                        font_color: Some(self.title.font.color),
+                        font_color: Some(ink_color),
                         x: Some(left + EVENT_PADDING),
                         y: Some(ey + EVENT_VPAD + (k as f32 + 0.5) * line_h),
                         dominant_baseline: Some("central".to_string()),

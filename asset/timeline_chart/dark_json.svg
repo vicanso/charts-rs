@@ -24,11 +24,11 @@ Mar
 May
 </text>
 <rect x="546.2" y="76" width="168.4" height="36" rx="4" ry="4" fill="#91CC75"/>
-<text font-size="14" x="630.4" y="94" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#EEEEEE">
+<text font-size="14" x="630.4" y="94" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
 Aug
 </text>
 <rect x="726.6" y="76" width="168.4" height="36" rx="4" ry="4" fill="#91CC75"/>
-<text font-size="14" x="810.8" y="94" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#EEEEEE">
+<text font-size="14" x="810.8" y="94" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
 Nov
 </text>
 <line stroke-width="2" x1="5" y1="126" x2="895" y2="126" stroke="#B9B8CE"/>

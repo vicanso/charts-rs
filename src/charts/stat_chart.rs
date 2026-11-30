@@ -191,22 +191,21 @@ impl StatChart {
     /// `columns`, `card_height`, `gap`, margins, and titles.
     pub fn natural_height(&self) -> f32 {
         let (_, rows) = self.grid_dims();
-        let mut title_height = 0.0;
-        if !self.title.text.is_empty() {
-            title_height += self.title.height;
-            if let Some(value) = self.title.margin {
-                title_height += value.top + value.bottom;
-            }
-            if !self.sub_title.text.is_empty() {
-                title_height += self.sub_title.height;
-            }
-        }
+        let title_height = self.base.header_title_height();
+        let min_card_h =
+            2.0 * CARD_PADDING + 2.0 * self.label_font_size + self.value_font_size + 2.0 * ROW_GAP;
+        let eff_card_h = self.card_height.max(min_card_h);
         let cards_height = if rows == 0 {
             0.0
         } else {
-            rows as f32 * self.card_height + self.gap * rows.saturating_sub(1) as f32
+            rows as f32 * eff_card_h + self.gap * rows.saturating_sub(1) as f32
         };
-        self.margin.top + self.margin.bottom + title_height + cards_height
+        let vertical_margin = if title_height > 0.0 {
+            (self.margin.top + self.margin.bottom).max(self.margin.top * 2.0)
+        } else {
+            self.margin.top + self.margin.bottom
+        };
+        vertical_margin + title_height + cards_height
     }
 
     /// Creates a stat chart with the default theme.
@@ -326,10 +325,15 @@ impl StatChart {
         let p = CARD_PADDING;
         let bg_color = self.card_background_color.unwrap_or(self.background_color);
         let border_color = self.card_border_color.unwrap_or_else(|| {
-            if self.default_border_color.is_zero() {
+            let base = if self.default_border_color.is_zero() {
                 get_theme(&get_default_theme_name()).table_border_color
             } else {
                 self.default_border_color
+            };
+            if !bg_color.is_transparent() && !bg_color.is_light() && base.is_light() {
+                Color::from((52, 55, 65))
+            } else {
+                base
             }
         });
         let label_color = self.x_axis.font.color;
@@ -386,21 +390,59 @@ impl StatChart {
 
             let value_top = p + self.label_font_size + ROW_GAP;
             let value_color = item.color.unwrap_or(self.title.font.color);
-            let value_w =
-                measure_text_width_family(&self.font_family, self.value_font_size, &value_display)
+            let spark_reserve = if item.sparkline.is_empty() {
+                0.0
+            } else {
+                (card_w * 0.18).clamp(16.0, 32.0) + 10.0
+            };
+            let avail_value_w = if spark_reserve > 0.0 && inner_w >= spark_reserve + 32.0 {
+                inner_w - spark_reserve
+            } else {
+                inner_w
+            };
+            let measure_bold = |size: f32, text: &str| -> f32 {
+                measure_text_width_family(&self.font_family, size, text)
                     .map(|b| b.width() * 1.06)
-                    .unwrap_or_default();
-            card.text(Text {
-                text: value_display,
-                font_family: Some(self.font_family.clone()),
-                font_size: Some(self.value_font_size),
-                font_color: Some(value_color),
-                font_weight: Some("bold".to_string()),
-                x: Some(p),
-                y: Some(value_top + self.value_font_size / 2.0),
-                dominant_baseline: Some("central".to_string()),
-                ..Default::default()
-            });
+                    .unwrap_or_default()
+            };
+            let mut rendered_value = value_display;
+            let mut rendered_value_font_size = self.value_font_size;
+            let mut value_w = measure_bold(rendered_value_font_size, &rendered_value);
+            if avail_value_w > 0.0 && value_w > avail_value_w {
+                let min_font = 12.0_f32.min(self.value_font_size);
+                rendered_value_font_size = (self.value_font_size * (avail_value_w / value_w))
+                    .clamp(min_font, self.value_font_size);
+                value_w = measure_bold(rendered_value_font_size, &rendered_value);
+                while value_w > avail_value_w && rendered_value_font_size > min_font {
+                    rendered_value_font_size =
+                        (rendered_value_font_size * (avail_value_w / value_w) * 0.98)
+                            .min(rendered_value_font_size - 0.5)
+                            .max(min_font);
+                    value_w = measure_bold(rendered_value_font_size, &rendered_value);
+                }
+                if value_w > avail_value_w {
+                    rendered_value = text_ellipsis(
+                        &self.font_family,
+                        rendered_value_font_size,
+                        &rendered_value,
+                        avail_value_w / 1.06,
+                    );
+                    value_w = measure_bold(rendered_value_font_size, &rendered_value);
+                }
+            }
+            if inner_w > 0.0 {
+                card.text(Text {
+                    text: rendered_value,
+                    font_family: Some(self.font_family.clone()),
+                    font_size: Some(rendered_value_font_size),
+                    font_color: Some(value_color),
+                    font_weight: Some("bold".to_string()),
+                    x: Some(p),
+                    y: Some(value_top + self.value_font_size / 2.0),
+                    dominant_baseline: Some("central".to_string()),
+                    ..Default::default()
+                });
+            }
 
             let delta_top = value_top + self.value_font_size + ROW_GAP;
             let delta_cy = delta_top + self.label_font_size / 2.0;

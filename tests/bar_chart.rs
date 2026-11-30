@@ -355,3 +355,72 @@ fn bar_chart_sketch_json_and_inheritance() {
     ));
     assert!(rust_multi.svg().unwrap().contains(" C "));
 }
+
+#[test]
+fn bar_chart_dumbbell_lower_label_at_axis_min_avoids_x_axis() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    let chart = BarChart::from_json(
+        r#"{
+            "width": 500,
+            "height": 320,
+            "bar_style": "dumbbell",
+            "x_axis_data": ["Alpha", "Beta"],
+            "y_axis_configs": [{"axis_min": 0, "axis_max": 100}],
+            "series_list": [
+                {"name": "Before", "label_show": true, "data": [100.0, 40.0]},
+                {"name": "After", "label_show": true, "data": [0.0, 20.0]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let svg = chart.svg().unwrap();
+
+    let dot = svg
+        .split("<circle")
+        .skip(1)
+        .find(|p| p.contains(r#"data-category="Alpha""#) && p.contains(r#"data-value="0""#))
+        .expect("missing zero dumbbell dot");
+    let dot_tag = &dot[..dot.find('>').unwrap()];
+    let dot_cx = parse_attr(dot_tag, "cx").unwrap();
+    let dot_r = parse_attr(dot_tag, "r").unwrap();
+
+    let label = svg
+        .split("<text")
+        .skip(1)
+        .find(|p| {
+            let h = p.find('>').unwrap();
+            let c = p.find("</text>").unwrap();
+            p[h + 1..c].trim() == "0" && !p[..h].contains(r##"fill="#6E7079""##)
+        })
+        .expect("missing lower dumbbell value label 0");
+    let label_tag = &label[..label.find('>').unwrap()];
+    let lx = parse_attr(label_tag, "x").unwrap() + parse_attr(label_tag, "dx").unwrap_or(0.0);
+    let ly = parse_attr(label_tag, "y").unwrap() + parse_attr(label_tag, "dy").unwrap_or(0.0);
+
+    let alpha = svg
+        .split("<text")
+        .skip(1)
+        .find(|p| {
+            let h = p.find('>').unwrap();
+            let c = p.find("</text>").unwrap();
+            p[h + 1..c].trim() == "Alpha"
+        })
+        .expect("missing Alpha category label");
+    let alpha_y = parse_attr(&alpha[..alpha.find('>').unwrap()], "y").unwrap();
+
+    // Label sits beside the lower dot and well above the x-axis category label.
+    assert!(
+        lx >= dot_cx + dot_r - 1.0,
+        "expected label beside dot cx={dot_cx} r={dot_r}, got lx={lx}\n{svg}"
+    );
+    assert!(
+        ly < alpha_y - 14.0,
+        "label y={ly} too close to x-axis category Alpha y={alpha_y}\n{svg}"
+    );
+}

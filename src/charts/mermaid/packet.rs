@@ -53,7 +53,10 @@ fn parse_packet(lines: &[SourceLine]) -> Result<(Option<String>, Vec<PacketField
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("title") {
+        if trimmed
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("title"))
+        {
             let rest = &trimmed[5..];
             if rest.is_empty() || rest.starts_with(char::is_whitespace) {
                 let t = unquote_text(rest.trim());
@@ -151,8 +154,20 @@ pub(crate) fn render(
     let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
 
     let last_end = fields.last().map(|f| f.end).unwrap_or(0);
+    let (bit_w, bitnum_font) = if last_end >= 1000 {
+        let max_num = last_end.to_string();
+        let num_font = 9.0_f32;
+        let num_w = measure_text_width_family(&font_family, num_font, &max_num)
+            .map(|b| b.width())
+            .unwrap_or_else(|_| max_num.len() as f32 * num_font * 0.6);
+        (BIT_W.max(num_w + 8.0), num_font)
+    } else {
+        (BIT_W, SMALL_FONT)
+    };
     let rows = (last_end / BITS_PER_ROW) + 1;
-    let content_w = chart.base.margin.left + chart.base.margin.right + BITS_PER_ROW as f32 * BIT_W;
+    let diag_w = BITS_PER_ROW as f32 * bit_w;
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
     let content_h = chart.base.margin.top
         + header_h
         + rows as f32 * (BITNUM_H + ROW_H)
@@ -172,7 +187,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -185,8 +200,8 @@ pub(crate) fn render(
             let row_base = r * BITS_PER_ROW;
             let seg_start = field.start.max(row_base);
             let seg_end = field.end.min(row_base + BITS_PER_ROW - 1);
-            let x = (seg_start % BITS_PER_ROW) as f32 * BIT_W;
-            let w = (seg_end - seg_start + 1) as f32 * BIT_W;
+            let x = (seg_start % BITS_PER_ROW) as f32 * bit_w;
+            let w = (seg_end - seg_start + 1) as f32 * bit_w;
             let y = r as f32 * (BITNUM_H + ROW_H) + BITNUM_H;
 
             cc.rect(Rect {
@@ -202,17 +217,30 @@ pub(crate) fn render(
 
             let label_avail = w - 6.0;
             if !field.label.is_empty() && label_avail > 0.0 {
-                let fits = |sz: f32| {
+                let fits = |sz: f32, avail: f32| {
                     measure_text_width_family(&font_family, sz, &field.label)
-                        .map(|b| b.width() <= label_avail)
+                        .map(|b| b.width() <= avail)
                         .unwrap_or(false)
                 };
-                let (size, shown) = if fits(LABEL_FONT) {
+                let (size, shown) = if fits(LABEL_FONT, label_avail) {
                     (LABEL_FONT, field.label.clone())
-                } else if fits(SMALL_FONT) {
+                } else if fits(SMALL_FONT, label_avail) {
                     (SMALL_FONT, field.label.clone())
-                } else if fits(TINY_FONT) {
+                } else if fits(TINY_FONT, label_avail) {
                     (TINY_FONT, field.label.clone())
+                } else if seg_start == seg_end {
+                    let tight_avail = (w - 3.0).max(1.0);
+                    if let Some(sz) = [8.5_f32, TINY_FONT, 7.5, 7.0]
+                        .into_iter()
+                        .find(|&sz| fits(sz, tight_avail))
+                    {
+                        (sz, field.label.clone())
+                    } else {
+                        (
+                            TINY_FONT,
+                            text_ellipsis(&font_family, TINY_FONT, &field.label, tight_avail),
+                        )
+                    }
                 } else {
                     (
                         TINY_FONT,
@@ -238,7 +266,7 @@ pub(crate) fn render(
                 cc.text(Text {
                     text: seg_start.to_string(),
                     font_family: Some(font_family.clone()),
-                    font_size: Some(SMALL_FONT),
+                    font_size: Some(bitnum_font),
                     font_color: Some(palette.muted_text),
                     x: Some(x + w * 0.5),
                     y: Some(y - 4.0),
@@ -249,7 +277,7 @@ pub(crate) fn render(
                 cc.text(Text {
                     text: seg_start.to_string(),
                     font_family: Some(font_family.clone()),
-                    font_size: Some(SMALL_FONT),
+                    font_size: Some(bitnum_font),
                     font_color: Some(palette.muted_text),
                     x: Some(x + 2.0),
                     y: Some(y - 4.0),
@@ -259,7 +287,7 @@ pub(crate) fn render(
                 cc.text(Text {
                     text: seg_end.to_string(),
                     font_family: Some(font_family.clone()),
-                    font_size: Some(SMALL_FONT),
+                    font_size: Some(bitnum_font),
                     font_color: Some(palette.muted_text),
                     x: Some(x + w - 2.0),
                     y: Some(y - 4.0),

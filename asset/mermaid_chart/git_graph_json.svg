@@ -1,16 +1,16 @@
-<svg width="818" height="206" viewBox="0 0 818 206" xmlns="http://www.w3.org/2000/svg">
-<rect x="0" y="0" width="818" height="206" fill="#FFFFFF"/>
-<line stroke-width="1" x1="77" y1="45" x2="813" y2="45" stroke="#DEDEDE" stroke-dasharray="4,4"/>
+<svg width="833.5" height="206" viewBox="0 0 833.5 206" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="833.5" height="206" fill="#FFFFFF"/>
+<line stroke-width="1" x1="77" y1="45" x2="828.5" y2="45" stroke="#DEDEDE" stroke-dasharray="4,4"/>
 <rect x="5" y="34" width="64" height="22" rx="4" ry="4" fill="#5470C6"/>
 <text font-size="12" x="37" y="45" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#FFFFFF">
 main
 </text>
-<line stroke-width="1" x1="77" y1="109" x2="813" y2="109" stroke="#DEDEDE" stroke-dasharray="4,4"/>
+<line stroke-width="1" x1="77" y1="109" x2="828.5" y2="109" stroke="#DEDEDE" stroke-dasharray="4,4"/>
 <rect x="5" y="98" width="64" height="22" rx="4" ry="4" fill="#91CC75"/>
 <text font-size="12" x="37" y="109" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
 develop
 </text>
-<line stroke-width="1" x1="77" y1="173" x2="813" y2="173" stroke="#DEDEDE" stroke-dasharray="4,4"/>
+<line stroke-width="1" x1="77" y1="173" x2="828.5" y2="173" stroke="#DEDEDE" stroke-dasharray="4,4"/>
 <rect x="5" y="162" width="64" height="22" rx="4" ry="4" fill="#FAC858"/>
 <text font-size="12" x="37" y="173" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
 feature
@@ -80,8 +80,8 @@ release
 v1.0
 </text>
 <circle cx="773" cy="173" r="9" stroke-width="2.5" stroke="#FAC858" fill="#FFFFFF"/>
-<rect x="733" y="187.5" width="80" height="13" rx="2" ry="2" fill="#FFFFFF"/>
+<rect x="725.5" y="187.5" width="95" height="13" rx="2" ry="2" fill="#FFFFFF"/>
 <text font-size="10" x="773" y="194" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#909090">
-cherry-pick: h…
+cherry-pick: hotfix
 </text>
 </svg>

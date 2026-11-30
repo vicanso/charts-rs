@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts &amp; Mermaid for Rust, without a browser.** `charts-rs` renders 31 chart types, 19 Mermaid diagrams (with the optional `mermaid` feature), and `MultiChart` compositions as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
+**Charts, Mermaid &amp; Graphviz DOT for Rust, without a browser.** `charts-rs` renders 31 chart types, `MultiChart` compositions, 19 Mermaid diagrams (`mermaid` feature), and Graphviz DOT diagrams (`dot` feature) as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 31 chart types, MultiChart &amp; Mermaid diagrams →</b></a>
+  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 31 chart types, MultiChart, Mermaid &amp; DOT →</b></a>
   &nbsp;·&nbsp;
   <a href="https://charts.vicanso.dev/"><b>Try it in the browser →</b></a>
 </p>
@@ -49,10 +49,10 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   and dashboards that are rendered on a server.
 - **Fast.** An SVG in well under a millisecond, a PNG in a few milliseconds
   ([benchmark](#benchmark)).
-- **31 chart types + `MultiChart` + 19 Mermaid diagrams**, from bars, lines and pies to
-  candlesticks, heatmaps, sankey, gantt charts and maps — plus pure-Rust,
-  zero-dependency Mermaid rendering under the optional `mermaid` feature — and
-  several of them in one picture.
+- **31 chart types + `MultiChart` + 19 Mermaid diagrams + Graphviz DOT** (34 total
+  chart types), from bars, lines and pies to candlesticks, heatmaps, sankey,
+  gantt charts and maps — plus pure-Rust, zero-dependency Mermaid (`mermaid`)
+  and Graphviz DOT (`dot`) rendering — and several of them in one picture.
 - **Rust or JSON.** A typed API, or a JSON document with the same options.
   Every key is [documented](./docs/json.md) and checked: a typo returns an error
   with a hint instead of silently ignoring options.
@@ -151,7 +151,7 @@ assert!(svg.starts_with("<svg"));
 # }
 ```
 
-(For untrusted input, `MermaidChart::allow_links = false` disables SVG `<a>` links — see the [Guide](./docs/guide.md#mermaid-diagrams).)
+(For untrusted input, `MermaidChart::allow_links = false` disables SVG `<a>` links — see the [Guide](./docs/guide.md#mermaid-diagrams). Graphviz DOT diagrams are also supported via the optional `dot` feature and `dot_to_svg` / `DotChart` — see the [Guide](./docs/guide.md#graphviz-dot-diagrams).)
 
 ## Features
 
@@ -170,6 +170,11 @@ assert!(svg.starts_with("<svg"));
   rounded orthogonal routing, per-subgraph `direction`, frontmatter /
   `%%{init}%%` config, `accTitle` / `accDescr`, v11 shapes, and Markdown labels
   ([Guide](./docs/guide.md#mermaid-diagrams), [Design](./docs/mermaid-design.md)).
+- **Graphviz DOT** (optional `dot` feature): pure-Rust, zero-extra-dependency
+  SVG rendering and syntax validation (`dot_validate`) for directed (`digraph`)
+  and undirected (`graph` / `neato` / `circo`) graphs, supporting nested clusters,
+  `record`/`Mrecord` and HTML `<table>` ports, CSS/X11/HSV colors, `MultiChart`
+  embedding, and opt-in safe links ([Guide](./docs/guide.md#graphviz-dot-diagrams)).
 - **Series**: stacked and 100% stacked, bars mixed with lines, two y axes,
   smooth and step lines, areas, bands and error bars, mark lines, points and
   areas, regression curves, marginal histograms, density contours, missing values.
@@ -180,7 +185,7 @@ assert!(svg.starts_with("<svg"));
   watermark anywhere on the chart.
 - **Output**: SVG — compact on request, 20–30% smaller — and PNG, JPEG, WebP
   or AVIF at any size.
-- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, JSON, and Markdown files (batch rewriting `mermaid` / `charts-rs` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
+- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, JSON, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `charts-rs` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 

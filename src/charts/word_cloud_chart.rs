@@ -269,13 +269,17 @@ impl WordCloudChart {
         let mut placed: Vec<PlacedWord<'_>> = Vec::with_capacity(valid.len());
         let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
 
+        let floor_fs = min_fs_eff.min(8.0);
+        let avail_w = ((cw - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
+        let avail_h = ((ch - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
+
         for (rank, &(_, item)) in valid.iter().enumerate() {
             let t = if hi > lo {
                 ((item.value - lo) / (hi - lo)).clamp(0.0, 1.0)
             } else {
                 0.5
             };
-            let fs = ((min_fs_eff + (max_fs_eff - min_fs_eff) * t.sqrt()) * 2.0).round() * 0.5;
+            let mut fs = ((min_fs_eff + (max_fs_eff - min_fs_eff) * t.sqrt()) * 2.0).round() * 0.5;
             let weight = self
                 .font_weight
                 .clone()
@@ -296,12 +300,22 @@ impl WordCloudChart {
                 next_f32(&mut rng) * std::f32::consts::TAU
             };
 
+            let (w, h) = measure_word_box(&self.font_family, fs, &item.name, is_bold);
+            let rad = angle.to_radians();
+            let (au_x, au_y) = (rad.cos().abs(), rad.sin().abs());
+            let aabb_w = w * au_x + h * au_y;
+            let aabb_h = w * au_y + h * au_x;
+            let fit_scale = (avail_w / aabb_w.max(1.0)).min(avail_h / aabb_h.max(1.0));
+            if fit_scale < 1.0 {
+                fs = (((fs * fit_scale).max(floor_fs)) * 2.0).floor() * 0.5;
+            }
+
             let placed_word = try_place_word(
                 &self.font_family,
                 item,
                 rank,
                 fs,
-                min_fs_eff,
+                floor_fs,
                 is_bold,
                 weight.clone(),
                 angle,
@@ -527,22 +541,35 @@ fn try_place_word<'a>(
     ) {
         return Some(word);
     }
-    if fs > min_fs * 1.15 {
-        let shrunk = ((fs * 0.72).max(min_fs) * 2.0).round() * 0.5;
-        return spiral_search(
+    let mut cur_fs = fs;
+    for _ in 0..6 {
+        if cur_fs <= min_fs + 0.01 {
+            break;
+        }
+        let mut shrunk = (((cur_fs * 0.78).max(min_fs)) * 2.0).round() * 0.5;
+        if (cur_fs - shrunk).abs() < 0.25 {
+            shrunk = (cur_fs - 0.5).max(min_fs);
+        }
+        if shrunk >= cur_fs {
+            break;
+        }
+        cur_fs = shrunk;
+        if let Some(word) = spiral_search(
             font_family,
             item,
             rank,
-            shrunk,
+            cur_fs,
             is_bold,
-            weight,
+            weight.clone(),
             angle,
             theta0,
             half_gap,
             bounds,
             placed,
             grid,
-        );
+        ) {
+            return Some(word);
+        }
     }
     None
 }

@@ -23,6 +23,7 @@ pub(crate) mod treemap;
 pub(crate) mod xychart;
 
 use super::super::base::ChartBase;
+use super::super::color::{contrast_ratio, ensure_readable_text};
 use super::MermaidChart;
 
 /// Copies `MermaidChart`'s shared options (size, position, margins, font,
@@ -58,19 +59,51 @@ pub(crate) fn apply_base_options(
         dst.background_color = src.base.background_color;
     }
 
+    let dst_title_color = dst.title.font.color;
+    let dst_sub_title_color = dst.sub_title.font.color;
     if !src.base.title.text.is_empty() {
         dst.title = src.base.title.clone();
+        if dst.title.font.color.is_transparent() {
+            dst.title.font.color = dst_title_color;
+        }
     } else if let Some(t) = parsed_title
         && !t.is_empty()
     {
         dst.title.text = t.to_string();
         if src.base.title.font.size > 0.0 {
             dst.title.font = src.base.title.font.clone();
+            if dst.title.font.color.is_transparent() {
+                dst.title.font.color = dst_title_color;
+            }
         }
     }
 
     if !src.base.sub_title.text.is_empty() {
         dst.sub_title = src.base.sub_title.clone();
+        if dst.sub_title.font.color.is_transparent() {
+            dst.sub_title.font.color = dst_sub_title_color;
+        }
+    }
+    if src.base.width <= 0.0 {
+        let eff_title = (!dst.title.text.is_empty()).then_some(dst.title.text.as_str());
+        let font_family = if dst.font_family.is_empty() {
+            super::super::font::DEFAULT_FONT_FAMILY
+        } else {
+            dst.font_family.as_str()
+        };
+        let min_header_w = super::compute_header_min_width(
+            font_family,
+            &dst.title,
+            eff_title,
+            &dst.sub_title,
+            dst.title.font.size,
+            dst.sub_title.font.size,
+        );
+        if min_header_w > 0.0 {
+            dst.width = dst
+                .width
+                .max(min_header_w + dst.margin.left + dst.margin.right);
+        }
     }
     if !src.base.texts.is_empty() {
         dst.texts = src.base.texts.clone();
@@ -82,20 +115,37 @@ pub(crate) fn apply_base_options(
         {
             dst.background_color = bg;
         }
-        if let Some(tc) = src
+        let explicit_text = src
             .theme_var_color("textColor")
-            .or_else(|| src.theme_var_color("signalTextColor"))
-        {
-            if src.base.title.font.color.is_zero() {
+            .or_else(|| src.theme_var_color("signalTextColor"));
+        if let Some(tc) = explicit_text {
+            if src.base.title.font.color.is_transparent() {
                 dst.title.font.color = tc;
             }
-            dst.sub_title.font.color = tc;
+            if src.base.sub_title.font.color.is_transparent() {
+                dst.sub_title.font.color = tc;
+            }
             dst.legend.font.color = tc;
             dst.x_axis.font.color = tc;
             dst.series.label.font.color = tc;
+        } else if !dst.background_color.is_transparent()
+            && contrast_ratio(
+                dst.background_color.with_alpha(255),
+                dst.title.font.color.with_alpha(255),
+            ) < 3.5
+        {
+            let bg = dst.background_color;
+            if src.base.title.font.color.is_transparent() {
+                dst.title.font.color = ensure_readable_text(bg, dst.title.font.color);
+            }
+            if src.base.sub_title.font.color.is_transparent() {
+                dst.sub_title.font.color = ensure_readable_text(bg, dst.sub_title.font.color);
+            }
+            dst.legend.font.color = ensure_readable_text(bg, dst.legend.font.color);
+            dst.x_axis.font.color = ensure_readable_text(bg, dst.x_axis.font.color);
         }
         if let Some(title_c) = src.theme_var_color("titleColor")
-            && src.base.title.font.color.is_zero()
+            && src.base.title.font.color.is_transparent()
         {
             dst.title.font.color = title_c;
         }

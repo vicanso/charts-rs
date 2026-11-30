@@ -20,6 +20,21 @@ use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
 
+/// Side preference for a horizontal bar, lollipop, dumbbell, or overlaid line label.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HBarLabelSide {
+    Default,
+    LeftOfDot,
+    RightOfDot,
+}
+
+struct HBarLabel {
+    point: Point,
+    text: String,
+    side: HBarLabelSide,
+    dot_r: f32,
+}
+
 /// A horizontal bar chart: categories on the y axis, values on the x axis.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HorizontalBarChart {
@@ -105,8 +120,7 @@ impl HorizontalBarChart {
         category_count: usize,
         unit_height: f32,
         value_x: &dyn Fn(f32) -> f32,
-        x_axis_values: &AxisValues,
-    ) -> Vec<Vec<SeriesLabel>> {
+    ) -> Vec<Vec<HBarLabel>> {
         struct DumbbellPoint<'a> {
             series_idx: usize,
             series: &'a Series,
@@ -195,27 +209,16 @@ impl HorizontalBarChart {
                     self.point_dataset(dot.series, dot.actual_i, dot.value),
                 );
                 if dot.series.label_show {
-                    let w = measure_text_width_family(
-                        &self.font_family,
-                        self.series.label.font.size,
-                        &label,
-                    )
-                    .map(|b| b.width())
-                    .unwrap_or(0.0);
                     let is_left = left_series[dot.actual_i] == Some(dot.series_idx);
-                    let left_edge = if is_left {
-                        dot.x - r - 3.0 - w
-                    } else {
-                        dot.x + r + 3.0
-                    };
-                    let label_x = if x_axis_values.inverse {
-                        left_edge + w + 3.0
-                    } else {
-                        left_edge - 3.0
-                    };
-                    series_labels.push(SeriesLabel {
-                        point: (label_x, dot.cy).into(),
+                    series_labels.push(HBarLabel {
+                        point: (dot.x, dot.cy).into(),
                         text: label,
+                        side: if is_left {
+                            HBarLabelSide::LeftOfDot
+                        } else {
+                            HBarLabelSide::RightOfDot
+                        },
+                        dot_r: r,
                     });
                 }
             }
@@ -464,7 +467,7 @@ impl HorizontalBarChart {
                 }
             };
 
-            let mut series_labels_list = vec![];
+            let mut series_labels_list: Vec<Vec<HBarLabel>> = vec![];
 
             if slot_count > 0 && self.bar_style == BarStyle::Dumbbell {
                 series_labels_list.extend(self.render_dumbbell_bars(
@@ -472,7 +475,6 @@ impl HorizontalBarChart {
                     category_count,
                     unit_height,
                     &value_x,
-                    &x_axis_values,
                 ));
             } else if slot_count > 0 {
                 let bar_chart_margin = 5.0_f32;
@@ -622,21 +624,31 @@ impl HorizontalBarChart {
                         }
                         // A label goes past the end of its bar, or in the
                         // middle of it.
-                        let label_x = if self.bar_style == BarStyle::Lollipop {
-                            if x_axis_values.inverse {
-                                x - head_r
-                            } else {
-                                x + head_r
-                            }
-                        } else if self.series_label_position == Some(Position::Inside) {
-                            (x_base + x) / 2.0
+                        if self.bar_style == BarStyle::Lollipop {
+                            let extends_left = x < x_base || (x == x_base && x_axis_values.inverse);
+                            series_labels.push(HBarLabel {
+                                point: (x, top + half_bar_height).into(),
+                                text: label,
+                                side: if extends_left {
+                                    HBarLabelSide::LeftOfDot
+                                } else {
+                                    HBarLabelSide::RightOfDot
+                                },
+                                dot_r: head_r,
+                            });
                         } else {
-                            x
-                        };
-                        series_labels.push(SeriesLabel {
-                            point: (label_x, top + half_bar_height).into(),
-                            text: label,
-                        })
+                            let label_x = if self.series_label_position == Some(Position::Inside) {
+                                (x_base + x) / 2.0
+                            } else {
+                                x
+                            };
+                            series_labels.push(HBarLabel {
+                                point: (label_x, top + half_bar_height).into(),
+                                text: label,
+                                side: HBarLabelSide::Default,
+                                dot_r: 0.0,
+                            });
+                        }
                     }
                     if series.label_show {
                         series_labels_list.push(series_labels);
@@ -654,7 +666,7 @@ impl HorizontalBarChart {
                     let series_smooth = series.smooth.unwrap_or(self.series.smooth);
                     let mut points_list: Vec<Vec<Point>> = vec![];
                     let mut points: Vec<Point> = vec![];
-                    let mut series_labels: Vec<SeriesLabel> = vec![];
+                    let mut series_labels: Vec<HBarLabel> = vec![];
                     struct LineTip {
                         pt: Point,
                         text: String,
@@ -681,9 +693,11 @@ impl HorizontalBarChart {
 
                         let label = self.format_series_label(series, actual_i, value);
                         if series.label_show {
-                            series_labels.push(SeriesLabel {
+                            series_labels.push(HBarLabel {
                                 point: pt,
                                 text: label.clone(),
+                                side: HBarLabelSide::Default,
+                                dot_r: 0.0,
                             });
                         }
                         if self.tooltip.show {
@@ -765,23 +779,26 @@ impl HorizontalBarChart {
                 })
                 .unwrap_or(Position::Right);
             let mut placed = LabelBoxes::new(self.series.label.hide_overlap);
+            let svg_min_x = -c1.margin.left + 2.0;
+            let min_dot_x = if self.y_axis_hidden { svg_min_x } else { 2.0 };
+            let svg_max_right = c1.width() + c1.margin.right - 2.0;
+            let font_size = self.series.label.font.size;
             for series_labels in series_labels_list.iter() {
                 for series_label in series_labels.iter() {
                     let mut dy = None;
                     let mut dx = Some(3.0);
                     let mut x = Some(series_label.point.x);
+                    let mut label_y = series_label.point.y;
                     let mut label_width = 0.0;
-                    if let Ok(value) = measure_text_width_family(
-                        &self.font_family,
-                        self.series.label.font.size,
-                        &series_label.text,
-                    ) {
+                    if let Ok(value) =
+                        measure_text_width_family(&self.font_family, font_size, &series_label.text)
+                    {
                         dy = Some(value.height() / 2.0 - 2.0);
                         label_width = value.width();
                         if series_label_position == Position::Inside {
                             // Centered on the middle of its bar.
                             dx = None;
-                            let left = series_label.point.x - value.width() / 2.0;
+                            let left = series_label.point.x - label_width / 2.0;
                             if left <= 0.0 {
                                 x = Some(1.0);
                             } else {
@@ -789,18 +806,77 @@ impl HorizontalBarChart {
                             }
                         } else if series_label_position == Position::Left {
                             x = Some(0.0);
-                            dx = Some(-value.width());
-                        } else if x_axis_values.inverse {
-                            // The bars run to the left on an inverse axis:
-                            // past their end is left of it.
-                            dx = Some(-value.width() - 3.0);
+                            dx = Some(-label_width);
+                        } else {
+                            let place_above_or_below = |cy: f32, dot_r: f32| -> f32 {
+                                if unit_height >= 2.0 * dot_r + font_size + 4.0 {
+                                    let above_y = cy - dot_r - font_size / 2.0 - 2.0;
+                                    let below_y = cy + dot_r + font_size / 2.0 + 2.0;
+                                    if above_y - font_size / 2.0 >= 0.0 {
+                                        return above_y;
+                                    }
+                                    if below_y + font_size / 2.0 <= c1.height() {
+                                        return below_y;
+                                    }
+                                }
+                                cy
+                            };
+                            match series_label.side {
+                                HBarLabelSide::LeftOfDot => {
+                                    let ideal_left = series_label.point.x
+                                        - series_label.dot_r
+                                        - 3.0
+                                        - label_width;
+                                    if ideal_left >= min_dot_x {
+                                        x = Some(ideal_left - 3.0);
+                                        dx = Some(3.0);
+                                    } else {
+                                        let max_left = (svg_max_right - label_width).max(min_dot_x);
+                                        let clamped = (series_label.point.x - label_width / 2.0)
+                                            .clamp(min_dot_x, max_left);
+                                        label_y = place_above_or_below(
+                                            series_label.point.y,
+                                            series_label.dot_r,
+                                        );
+                                        x = Some(clamped);
+                                        dx = None;
+                                    }
+                                }
+                                HBarLabelSide::RightOfDot => {
+                                    let ideal_left =
+                                        series_label.point.x + series_label.dot_r + 3.0;
+                                    if ideal_left + label_width <= svg_max_right {
+                                        x = Some(series_label.point.x + series_label.dot_r);
+                                        dx = Some(3.0);
+                                    } else {
+                                        let max_left = (svg_max_right - label_width).max(min_dot_x);
+                                        let clamped = (series_label.point.x - label_width / 2.0)
+                                            .clamp(min_dot_x, max_left);
+                                        label_y = place_above_or_below(
+                                            series_label.point.y,
+                                            series_label.dot_r,
+                                        );
+                                        x = Some(clamped);
+                                        dx = None;
+                                    }
+                                }
+                                HBarLabelSide::Default => {
+                                    let ideal_left = if x_axis_values.inverse {
+                                        series_label.point.x - label_width - 3.0
+                                    } else {
+                                        series_label.point.x + 3.0
+                                    };
+                                    let max_left = (svg_max_right - label_width).max(svg_min_x);
+                                    let clamped = ideal_left.clamp(svg_min_x, max_left);
+                                    dx = Some(clamped - series_label.point.x);
+                                }
+                            }
                         }
                     }
                     // The label is vertically centred on its bar.
-                    let font_size = self.series.label.font.size;
                     if !placed.try_place(
                         x.unwrap_or_default() + dx.unwrap_or_default(),
-                        series_label.point.y - font_size / 2.0,
+                        label_y - font_size / 2.0,
                         label_width,
                         font_size,
                     ) {
@@ -812,10 +888,10 @@ impl HorizontalBarChart {
                         dy,
                         font_family: Some(self.font_family.clone()),
                         font_color: Some(self.series.label.font.color),
-                        font_size: Some(self.series.label.font.size),
+                        font_size: Some(font_size),
                         font_weight: self.series.label.font.weight.clone(),
                         x,
-                        y: Some(series_label.point.y),
+                        y: Some(label_y),
                         ..Default::default()
                     });
                 }

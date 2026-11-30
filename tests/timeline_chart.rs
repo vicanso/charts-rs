@@ -106,3 +106,110 @@ fn timeline_chart_tooltip() {
     let svg = chart.svg().unwrap();
     assert!(svg.contains("<title>Jan: Kickoff</title>"));
 }
+
+#[test]
+fn timeline_chart_dark_and_chalk_pill_contrast() {
+    for theme in ["dark", "chalk"] {
+        let json = serde_json::json!({
+            "theme": theme,
+            "periods": [
+                {"label": "Jan", "color": "#5470C6", "events": ["Kickoff"]},
+                {"label": "Aug", "color": "#91CC75", "events": ["Launch"]}
+            ]
+        })
+        .to_string();
+        let svg = TimelineChart::from_json(&json).unwrap().svg().unwrap();
+        // Parse <text ...>Jan / Aug tags directly.
+        let mut jan_fill = None;
+        let mut aug_fill = None;
+        for part in svg.split("<text").skip(1) {
+            let head_end = part.find('>').unwrap();
+            let close = part.find("</text>").unwrap();
+            let body = part[head_end + 1..close].trim();
+            let head = &part[..head_end];
+            if let Some(i) = head.find("fill=\"") {
+                let rest = &head[i + 6..];
+                let fill = &rest[..rest.find('"').unwrap()];
+                if body == "Jan" {
+                    jan_fill = Some(fill.to_string());
+                } else if body == "Aug" {
+                    aug_fill = Some(fill.to_string());
+                }
+            }
+        }
+        assert_eq!(jan_fill.as_deref(), Some("#FFFFFF"), "theme {theme}: {svg}");
+        assert_eq!(aug_fill.as_deref(), Some("#1E293B"), "theme {theme}: {svg}");
+    }
+}
+
+#[test]
+fn timeline_chart_transparent_title_font_color_fallback() {
+    // Dark canvas + transparent title_font_color falls back to crisp white ink.
+    let mut dark = TimelineChart::from_json(
+        r###"{
+            "background_color": "#100C2A",
+            "periods": [{"label": "Q1", "section": "Plan", "events": ["Ship"]}]
+        }"###,
+    )
+    .unwrap();
+    dark.title.font.color.a = 0;
+    let dark_svg = dark.svg().unwrap();
+    assert!(dark_svg.contains("fill=\"#FFFFFF\""), "{dark_svg}");
+    assert!(!dark_svg.contains("fill-opacity=\"0\""), "{dark_svg}");
+
+    // Light canvas + transparent title_font_color falls back to dark ink (#464646).
+    let mut light = TimelineChart::from_json(
+        r###"{
+            "background_color": "#FFFFFF",
+            "periods": [{"label": "Q1", "section": "Plan", "events": ["Ship"]}]
+        }"###,
+    )
+    .unwrap();
+    light.title.font.color.a = 0;
+    let light_svg = light.svg().unwrap();
+    assert!(light_svg.contains("fill=\"#1E293B\""), "{light_svg}");
+    assert!(!light_svg.contains("fill-opacity=\"0\""), "{light_svg}");
+}
+
+#[test]
+fn timeline_chart_subtitle_margin_in_natural_height() {
+    let mut chart = TimelineChart::from_json(
+        r#"{
+            "title_text": "Roadmap",
+            "sub_title_text": "Fiscal 2026",
+            "periods": [
+                {"label": "Q1", "events": ["Item 1", "Item 2", "Item 3"]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let base_h = chart.natural_height();
+    chart.sub_title.margin = Some(charts_rs::Margin {
+        bottom: 36.0,
+        ..Default::default()
+    });
+    let with_margin_h = chart.natural_height();
+    assert!(
+        (with_margin_h - base_h - 36.0).abs() < 0.5,
+        "base={base_h}, with_margin={with_margin_h}"
+    );
+    chart.height = with_margin_h;
+    let svg = chart.svg().unwrap();
+    for part in svg.split("<rect").skip(1) {
+        let head = &part[..part.find('>').unwrap()];
+        if let (Some(yi), Some(hi)) = (head.find(" y=\""), head.find(" height=\"")) {
+            let y: f32 = head[yi + 4..][..head[yi + 4..].find('"').unwrap()]
+                .parse()
+                .unwrap();
+            let h: f32 = head[hi + 9..][..head[hi + 9..].find('"').unwrap()]
+                .parse()
+                .unwrap();
+            assert!(
+                y + h <= chart.height + 0.1,
+                "rect bottom {} exceeds svg height {}",
+                y + h,
+                chart.height
+            );
+        }
+    }
+}

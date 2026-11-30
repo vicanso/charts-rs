@@ -67,6 +67,8 @@ pub(crate) enum Kind {
     Color,
     /// A non-negative integer in the inclusive range.
     IntRange(u64, u64),
+    /// A finite number in the inclusive range.
+    NumberRange(f64, f64),
     /// One of the listed values, matched case-insensitively.
     Enum(&'static [&'static str]),
     /// A margin: a number applied to all sides, or `{left, top, right, bottom}`.
@@ -469,10 +471,14 @@ pub(crate) static HEATMAP_FIELDS: &[Field] = &[
 ];
 
 static POINT_2D: Kind = Kind::Tuple(&[Kind::Number, Kind::Number]);
+static GEO_COORD: Kind = Kind::Tuple(&[
+    Kind::NumberRange(-180.0, 180.0),
+    Kind::NumberRange(-90.0, 90.0),
+]);
 static MAP_DATUM: Kind = Kind::Tuple(&[Kind::String, Kind::Number]);
 static MAP_POINT_FIELDS: &[Field] = &[
     f("name", Kind::String),
-    f("coord", POINT_2D),
+    f("coord", GEO_COORD),
     f("value", Kind::Number),
     f("color", Kind::Color),
     f("category", Kind::String),
@@ -883,7 +889,7 @@ pub(crate) static MULTI_FIELDS: &[Field] = &[
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("align_plots", Kind::Bool),
     f("columns", Kind::Count),
-    f("width", Kind::Number),
+    f("width", Kind::Size),
     f("row_gap", Kind::Number),
     f("column_gap", Kind::Number),
 ];
@@ -1140,6 +1146,17 @@ fn collect_value(
                     "invalid_type"
                 },
                 format!("an integer between {min} and {max}"),
+            ),
+        },
+        Kind::NumberRange(min, max) => match v.as_f64() {
+            Some(n) if n.is_finite() && (min..=max).contains(&n) => {}
+            _ => push_expect(
+                if v.is_number() {
+                    "out_of_range"
+                } else {
+                    "invalid_type"
+                },
+                format!("a number between {min} and {max}"),
             ),
         },
         Kind::Bool if v.is_boolean() => {}
@@ -2115,7 +2132,19 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "allow_links",
             ],
         ),
-        "multi" => (false, &[], &["theme", "gap", "child_charts", "align_plots"]),
+        "multi" => (
+            false,
+            &[],
+            &[
+                "theme",
+                "gap",
+                "child_charts",
+                "align_plots",
+                "columns",
+                "row_gap",
+                "column_gap",
+            ],
+        ),
         _ => (true, &[], &[]),
     }
 }
@@ -2135,6 +2164,7 @@ enum Filter {
 
 struct SchemaBuilder<'a> {
     chart_type: &'a str,
+    level: SchemaLevel,
     essential: Vec<&'static str>,
     uses_tree_node: bool,
 }
@@ -2222,21 +2252,50 @@ impl SchemaBuilder<'_> {
                     .map(|row| super::schema_doc::plain(row.description))
                     .unwrap_or_default()
             };
+            let mut props = serde_json::Map::new();
+            props.insert(
+                "type".to_string(),
+                serde_json::json!({
+                    "type": "string",
+                    "enum": CHILD_CHART_TYPES,
+                    "default": "bar",
+                    "description": describe("type"),
+                }),
+            );
+            if self.level == SchemaLevel::Full {
+                props.insert(
+                    "x".to_string(),
+                    serde_json::json!({"type": "number", "description": describe("x")}),
+                );
+                props.insert(
+                    "y".to_string(),
+                    serde_json::json!({"type": "number", "description": describe("y")}),
+                );
+            }
+            props.insert(
+                "col_span".to_string(),
+                serde_json::json!({
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1,
+                    "description": describe("col_span"),
+                }),
+            );
+            props.insert(
+                "row_span".to_string(),
+                serde_json::json!({
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1,
+                    "description": describe("row_span"),
+                }),
+            );
             return serde_json::json!({
                 "type": "array",
                 "items": {
                     "type": "object",
                     "description": "Options of a child chart of `type` (defaults to `bar`). Fetch that child type's schema with chart_json_schema_with(type, SchemaLevel::Essential) (or Full).",
-                    "properties": {
-                        "type": {
-                            "type": "string",
-                            "enum": CHILD_CHART_TYPES,
-                            "default": "bar",
-                            "description": describe("type"),
-                        },
-                        "x": {"type": "number", "description": describe("x")},
-                        "y": {"type": "number", "description": describe("y")},
-                    },
+                    "properties": props,
                     "additionalProperties": true
                 }
             });
@@ -2258,6 +2317,9 @@ impl SchemaBuilder<'_> {
             }
             Kind::IntRange(min, max) => {
                 serde_json::json!({"type": "integer", "minimum": min, "maximum": max})
+            }
+            Kind::NumberRange(min, max) => {
+                serde_json::json!({"type": "number", "minimum": min, "maximum": max})
             }
             Kind::Bool => serde_json::json!({"type": "boolean"}),
             Kind::Null => serde_json::json!({"type": "null"}),
@@ -2417,6 +2479,7 @@ pub fn chart_json_schema_with(chart_type: &str, level: SchemaLevel) -> Result<se
     let reference = super::schema_doc::reference();
     let mut builder = SchemaBuilder {
         chart_type,
+        level,
         essential: vec![],
         uses_tree_node: false,
     };
@@ -3231,6 +3294,7 @@ mod tests {
             Kind::Size => vec![json!(123.5), json!(77.5)],
             Kind::Uint | Kind::Count | Kind::Index => vec![json!(3), json!(7)],
             Kind::IntRange(min, max) => vec![json!(min), json!(max)],
+            Kind::NumberRange(min, max) => vec![json!(min), json!(max)],
             Kind::Bool => vec![json!(true), json!(false)],
             Kind::Null => vec![Value::Null],
             Kind::String => vec![json!("zz"), json!("bold")],

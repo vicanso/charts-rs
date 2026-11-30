@@ -552,14 +552,104 @@ pub(crate) fn render(
 
     let n_commits = parsed.commits.len();
     let lanes = shown_branches.len().max(1);
-    let content_w = chart.base.margin.left
-        + chart.base.margin.right
-        + label_w
-        + LEFT_GAP
-        + n_commits as f32 * COMMIT_GAP;
+    let lane0_max_tags = parsed
+        .commits
+        .iter()
+        .filter(|c| lane_of_branch[c.branch] == 0)
+        .map(|c| c.tags.len())
+        .max()
+        .unwrap_or(0);
+    let top_pad = if lane0_max_tags > 1 {
+        TOP_PAD.max(4.0 + R + 20.0 + (lane0_max_tags - 1) as f32 * 18.0)
+    } else {
+        TOP_PAD
+    };
+
+    let full_label_widths: Vec<f32> = parsed
+        .commits
+        .iter()
+        .map(|c| {
+            c.label
+                .as_deref()
+                .map(|lbl| {
+                    measure_text_width_family(&font_family, LABEL_FONT, lbl)
+                        .map(|b| b.width())
+                        .unwrap_or(24.0)
+                })
+                .unwrap_or(0.0)
+        })
+        .collect();
+    let shown_labels: Vec<Option<(String, f32)>> = parsed
+        .commits
+        .iter()
+        .enumerate()
+        .map(|(idx, c)| {
+            let label = c.label.as_deref()?;
+            let lane = lane_of_branch[c.branch];
+            let full_w = full_label_widths[idx];
+            let prev_idx = (0..idx).rev().find(|&p| {
+                lane_of_branch[parsed.commits[p].branch] == lane
+                    && parsed.commits[p].label.is_some()
+            });
+            let next_idx = ((idx + 1)..n_commits).find(|&q| {
+                lane_of_branch[parsed.commits[q].branch] == lane
+                    && parsed.commits[q].label.is_some()
+            });
+            let avail_left = if let Some(p) = prev_idx {
+                let dist = (idx - p) as f32 * COMMIT_GAP;
+                let p_half = (full_label_widths[p] * 0.5 + 3.0).min((dist - 4.0) * 0.5);
+                dist - p_half - 4.0
+            } else {
+                LEFT_GAP + idx as f32 * COMMIT_GAP + COMMIT_GAP * 0.5 - 8.0
+            };
+            let avail_right = if let Some(q) = next_idx {
+                let dist = (q - idx) as f32 * COMMIT_GAP;
+                let q_half = (full_label_widths[q] * 0.5 + 3.0).min((dist - 4.0) * 0.5);
+                dist - q_half - 4.0
+            } else {
+                full_w * 0.5 + 4.0
+            };
+            let max_w = (2.0 * avail_left.min(avail_right)).max(COMMIT_GAP - 4.0);
+            let shown = text_ellipsis(&font_family, LABEL_FONT, label, max_w);
+            let lw = measure_text_width_family(&font_family, LABEL_FONT, &shown)
+                .map(|b| b.width())
+                .unwrap_or(24.0);
+            Some((shown, lw))
+        })
+        .collect();
+
+    let tag_widths: Vec<Vec<f32>> = parsed
+        .commits
+        .iter()
+        .map(|c| {
+            c.tags
+                .iter()
+                .map(|tag| {
+                    measure_text_width_family(&font_family, TAG_FONT, tag)
+                        .map(|b| b.width())
+                        .unwrap_or(20.0)
+                })
+                .collect()
+        })
+        .collect();
+
+    let base_inner_w = label_w + LEFT_GAP + n_commits as f32 * COMMIT_GAP;
+    let mut max_right = base_inner_w;
+    for (idx, tags) in tag_widths.iter().enumerate() {
+        let cx = label_w + LEFT_GAP + idx as f32 * COMMIT_GAP + COMMIT_GAP * 0.5;
+        if let Some((_, lw)) = &shown_labels[idx] {
+            max_right = max_right.max(cx + lw * 0.5 + 3.0 + 8.0);
+        }
+        for &tw in tags {
+            max_right = max_right.max(cx + tw * 0.5 + 5.0 + 8.0);
+        }
+    }
+
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, max_right);
     let content_h = chart.base.margin.top
         + header_h
-        + TOP_PAD
+        + top_pad
         + (lanes - 1) as f32 * LANE_GAP
         + BOTTOM_PAD
         + chart.base.margin.bottom;
@@ -578,16 +668,15 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
     });
 
-    let inner_right =
-        (content_w - chart.base.margin.left - chart.base.margin.right).max(label_w + 16.0);
+    let inner_right = max_right.max(label_w + 16.0);
     for (lane, &(b_idx, _, _)) in shown_branches.iter().enumerate() {
-        let y = TOP_PAD + lane as f32 * LANE_GAP;
+        let y = top_pad + lane as f32 * LANE_GAP;
         cc.line(Line {
             color: Some(palette.subgraph_stroke),
             stroke_width: 1.0,
@@ -635,7 +724,7 @@ pub(crate) fn render(
     let commit_pos = |idx: usize| -> (f32, f32, usize) {
         let lane = lane_of_branch[parsed.commits[idx].branch];
         let x = label_w + LEFT_GAP + idx as f32 * COMMIT_GAP + COMMIT_GAP * 0.5;
-        let y = TOP_PAD + lane as f32 * LANE_GAP;
+        let y = top_pad + lane as f32 * LANE_GAP;
         (x, y, lane)
     };
 
@@ -782,12 +871,10 @@ pub(crate) fn render(
             }
         }
 
-        if let Some(ref label) = c.label {
-            let shown = text_ellipsis(&font_family, LABEL_FONT, label, COMMIT_GAP - 4.0);
+        if let Some((shown, lw)) = &shown_labels[idx] {
+            let shown = shown.clone();
+            let lw = *lw;
             let ly = cy + R + 12.0;
-            let lw = measure_text_width_family(&font_family, LABEL_FONT, &shown)
-                .map(|b| b.width())
-                .unwrap_or(24.0);
             let commit_lbl_bg = chart.theme_var_color("commitLabelBackground").unwrap_or(bg);
             let commit_lbl_fg = chart
                 .theme_var_color("commitLabelColor")
@@ -825,9 +912,7 @@ pub(crate) fn render(
             .theme_var_color("tagLabelColor")
             .unwrap_or(palette.note_text_color);
         for (k, tag) in c.tags.iter().enumerate() {
-            let tw = measure_text_width_family(&font_family, TAG_FONT, tag)
-                .map(|b| b.width())
-                .unwrap_or(20.0);
+            let tw = tag_widths[idx][k];
             let rect_top = cy - R - 20.0 - k as f32 * 18.0;
             cc.rect(Rect {
                 left: cx - tw * 0.5 - 5.0,

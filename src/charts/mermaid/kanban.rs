@@ -13,10 +13,11 @@
 //! Mermaid `kanban` board renderer.
 
 use super::super::color::Color;
-use super::super::component::{Rect, Text};
+use super::super::component::{RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::text_ellipsis;
 use super::super::timeline_chart::wrap_text;
+use super::super::util::format_float;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
 use super::style::{ensure_readable_text, unquote_text};
@@ -304,8 +305,9 @@ pub(crate) fn render(
     }
 
     let n = columns.len() as f32;
-    let content_w =
-        chart.base.margin.left + chart.base.margin.right + n * COL_W + (n - 1.0) * COL_GAP;
+    let diag_w = n * COL_W + (n - 1.0) * COL_GAP;
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
     let content_h = chart.base.margin.top + header_h + max_col_h + chart.base.margin.bottom;
 
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
@@ -322,7 +324,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -385,12 +387,37 @@ pub(crate) fn render(
             });
 
             if let Some(p) = cl.card.priority {
-                cc.rect(Rect {
-                    left: card_x,
-                    top: y,
-                    width: PRIORITY_W,
-                    height: cl.height,
-                    fill: Some(p.color().into()),
+                let r = 4.0_f32.min(PRIORITY_W).min(cl.height * 0.5);
+                let x0 = card_x;
+                let x1 = card_x + PRIORITY_W;
+                let y0 = y;
+                let y1 = y + cl.height;
+                let mut d = format!(
+                    "M{} {} L{} {} ",
+                    format_float(x1),
+                    format_float(y0),
+                    format_float(x1),
+                    format_float(y1),
+                );
+                if PRIORITY_W > r {
+                    d.push_str(&format!("L{} {} ", format_float(x0 + r), format_float(y1)));
+                }
+                d.push_str(&format!(
+                    "A{} {} 0 0 1 {} {} L{} {} A{} {} 0 0 1 {} {} Z",
+                    format_float(r),
+                    format_float(r),
+                    format_float(x0),
+                    format_float(y1 - r),
+                    format_float(x0),
+                    format_float(y0 + r),
+                    format_float(r),
+                    format_float(r),
+                    format_float(x0 + r),
+                    format_float(y0),
+                ));
+                cc.raw_path(RawPath {
+                    d,
+                    fill: Some(p.color()),
                     ..Default::default()
                 });
             }

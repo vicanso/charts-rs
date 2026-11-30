@@ -308,6 +308,7 @@ pub struct MapChart {
     /// Template for point labels supporting `{a}` (category), `{b}` (name),
     /// and `{c}` / `{t}` (value).
     pub point_label_formatter: Option<String>,
+    theme_label_color: Option<Color>,
 }
 
 impl std::ops::Deref for MapChart {
@@ -322,11 +323,18 @@ impl std::ops::DerefMut for MapChart {
     }
 }
 
+fn is_valid_geo_coord(lon: f64, lat: f64) -> bool {
+    lon.is_finite()
+        && lat.is_finite()
+        && (-180.0..=180.0).contains(&lon)
+        && (-90.0..=90.0).contains(&lat)
+}
+
 fn map_point_from_value(value: &serde_json::Value) -> Option<MapPoint> {
     let arr = value.get("coord")?.as_array()?;
     let lon = arr.first()?.as_f64()?;
     let lat = arr.get(1)?.as_f64()?;
-    if !lon.is_finite() || !lat.is_finite() {
+    if !is_valid_geo_coord(lon, lat) {
         return None;
     }
     Some(MapPoint {
@@ -336,6 +344,102 @@ fn map_point_from_value(value: &serde_json::Value) -> Option<MapPoint> {
         color: get_color_from_value(value, "color"),
         category: get_string_from_value(value, "category").unwrap_or_default(),
     })
+}
+
+fn format_unvalued_point_label(fmt: &str, category: &str, name: &str) -> String {
+    if fmt == THOUSANDS_FORMAT_LABEL
+        || fmt == VALUE_FORMAT_LABEL
+        || fmt == PERCENTAGE_FORMAT_LABEL
+        || fmt.parse::<usize>().is_ok()
+        || fmt
+            .strip_prefix("{:.")
+            .and_then(|s| s.strip_suffix('}'))
+            .is_some_and(|n| n.parse::<usize>().is_ok())
+    {
+        return String::new();
+    }
+    const MARK: char = '\0';
+    let mut tmpl = fmt
+        .replace(VALUE_FORMAT_LABEL, "\0")
+        .replace(THOUSANDS_FORMAT_LABEL, "\0")
+        .replace(PERCENTAGE_FORMAT_LABEL, "\0");
+    loop {
+        let next = tmpl
+            .replace("(\0)", "\0")
+            .replace("( \0 )", "\0")
+            .replace("(\0 )", "\0")
+            .replace("( \0)", "\0")
+            .replace("[\0]", "\0")
+            .replace("[ \0 ]", "\0")
+            .replace("[\0 ]", "\0")
+            .replace("[ \0]", "\0");
+        if next == tmpl {
+            break;
+        }
+        tmpl = next;
+    }
+    while let Some(pos) = tmpl.find(MARK) {
+        let before = &tmpl[..pos];
+        let after = &tmpl[pos + MARK.len_utf8()..];
+        let seps = [
+            ": ", ":", " = ", "=", " - ", " – ", " / ", "/", ", ", ",", " | ", "|", " ",
+        ];
+        let mut trim_before = 0;
+        for sep in seps {
+            if before.ends_with(sep) {
+                trim_before = sep.len();
+                break;
+            }
+        }
+        let mut trim_after = 0;
+        if trim_before == 0 || before[..before.len() - trim_before].trim().is_empty() {
+            for sep in seps {
+                if after.starts_with(sep) {
+                    trim_after = sep.len();
+                    break;
+                }
+            }
+        }
+        let mut next = String::with_capacity(tmpl.len());
+        next.push_str(&before[..before.len() - trim_before]);
+        next.push_str(&after[trim_after..]);
+        tmpl = next;
+    }
+    tmpl.replace(SERIES_NAME_FORMAT_LABEL, category)
+        .replace(CATEGORY_NAME_FORMAT_LABEL, name)
+        .trim()
+        .to_string()
+}
+
+fn point_in_rings(rings: &[Vec<Point>], x: f32, y: f32) -> bool {
+    let mut inside = false;
+    for ring in rings {
+        let n = ring.len();
+        if n < 3 {
+            continue;
+        }
+        let mut prev = ring[n - 1];
+        for &curr in ring {
+            if (curr.y > y) != (prev.y > y) {
+                let x_intersect = (prev.x - curr.x) * (y - curr.y) / (prev.y - curr.y) + curr.x;
+                if x < x_intersect {
+                    inside = !inside;
+                }
+            }
+            prev = curr;
+        }
+    }
+    inside
+}
+
+fn composite_over(bg: Color, fg: Color) -> Color {
+    if fg.is_transparent() {
+        return bg;
+    }
+    if fg.a == 255 || bg.is_transparent() {
+        return fg.with_alpha(255);
+    }
+    mix_color(bg.with_alpha(255), fg.with_alpha(255), fg.a as f32 / 255.0)
 }
 
 /// The corners of a ring on the plot, and what it encloses.
@@ -388,6 +492,7 @@ impl MapChart {
         };
         c.base.fill_theme(get_theme(theme), &mut c.y_axis_configs);
         c.fill_default();
+        c.theme_label_color = Some(c.series.label.font.color);
         c
     }
 
@@ -401,6 +506,9 @@ impl MapChart {
             .base
             .fill_option(json, &mut c.y_axis_configs, super::schema::MAP_FIELDS)?;
         c.fill_default();
+        c.theme_label_color = get_color_from_value(&value, "series_label_font_color")
+            .is_none()
+            .then_some(c.series.label.font.color);
         let name_property =
             get_string_from_value(&value, "name_property").unwrap_or_else(|| "name".to_string());
         if let Some(geo_json) = value.get("geo_json") {
@@ -461,7 +569,18 @@ impl MapChart {
             c.visual_map_show = Some(v);
         }
         if let Some(arr) = value.get("points").and_then(|v| v.as_array()) {
-            c.points = arr.iter().filter_map(map_point_from_value).collect();
+            let mut points = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                let Some(point) = map_point_from_value(item) else {
+                    return Err(canvas::Error::Params {
+                        message: format!(
+                            "field `points[{i}].coord` must be [lon, lat] with lon in -180..=180 and lat in -90..=90"
+                        ),
+                    });
+                };
+                points.push(point);
+            }
+            c.points = points;
         }
         if let Some(v) = get_f32_from_value(&value, "point_min_size") {
             c.point_min_size = v;
@@ -619,7 +738,58 @@ impl MapChart {
         SWATCH + 6.0 + widest
     }
 
+    fn label_color_for_box(
+        &self,
+        regions: &[(Vec<Vec<Point>>, Color)],
+        lx: f32,
+        ly: f32,
+        width: f32,
+        height: f32,
+    ) -> (Color, bool) {
+        let preferred = self.series.label.font.color;
+        if !self.theme_label_color.is_some_and(|c| c == preferred) {
+            return (preferred, true);
+        }
+        let bg_at = |sx: f32, sy: f32| {
+            regions
+                .iter()
+                .rev()
+                .find(|(rings, _)| point_in_rings(rings, sx, sy))
+                .map_or(self.background_color, |(_, fill)| {
+                    composite_over(self.background_color, *fill)
+                })
+        };
+        let mut bgs = [Color::default(); 14];
+        let xs = [0.05, 0.20, 0.35, 0.50, 0.65, 0.80, 0.95];
+        let ys = [ly + height * 0.30, ly + height * 0.70];
+        let mut k = 0;
+        for &sy in &ys {
+            for &xf in &xs {
+                bgs[k] = bg_at(lx + width * xf, sy);
+                k += 1;
+            }
+        }
+        let center_bg = bg_at(lx + width * 0.5, ly + height * 0.5);
+        let center_color = ensure_readable_text(center_bg, preferred);
+        let all_ok = |col: Color| {
+            bgs.iter().all(|bg| {
+                bg.is_transparent()
+                    || contrast_ratio(bg.with_alpha(255), col.with_alpha(255)) >= 3.5
+            })
+        };
+        if all_ok(center_color) {
+            return (center_color, true);
+        }
+        for alt in [Color::white(), Color::from((31, 35, 40))] {
+            if all_ok(alt) {
+                return (alt, true);
+            }
+        }
+        (center_color, false)
+    }
+
     /// Renders geographic scatter/bubble markers and optional non-overlapping labels.
+    #[allow(clippy::too_many_arguments)]
     fn render_points(
         &self,
         content: &mut canvas::Canvas,
@@ -627,6 +797,7 @@ impl MapChart {
         positions: &[Point],
         categories: &[&str],
         has_values: bool,
+        rendered_regions: &[(Vec<Vec<Point>>, Color)],
         boxes: &mut LabelBoxes,
     ) {
         if points.is_empty() {
@@ -772,20 +943,20 @@ impl MapChart {
         };
         for &idx in &order {
             let point = points[idx];
+            let finite_value = point.value.filter(|v| v.is_finite());
             let label = if let Some(fmt) = self
                 .point_label_formatter
                 .as_deref()
                 .filter(|s| !s.is_empty())
             {
-                format_series_label(
-                    fmt,
-                    point.value.filter(|v| v.is_finite()).unwrap_or(0.0),
-                    &point.category,
-                    &point.name,
-                )
+                if let Some(v) = finite_value {
+                    format_series_label(fmt, v, &point.category, &point.name)
+                } else {
+                    format_unvalued_point_label(fmt, &point.category, &point.name)
+                }
             } else if !point.name.is_empty() {
                 point.name.clone()
-            } else if let Some(v) = point.value.filter(|v| v.is_finite()) {
+            } else if let Some(v) = finite_value {
                 format_float(v)
             } else {
                 continue;
@@ -833,6 +1004,7 @@ impl MapChart {
                     pos.y,
                 ),
             ];
+            let mut chosen: Option<(f32, f32, &str, f32, f32, Color)> = None;
             for (lx, ly, anchor, tx, ty) in candidates {
                 if lx < 0.0 || ly < 0.0 || lx + width > cw || ly + font_size > ch {
                     continue;
@@ -840,13 +1012,25 @@ impl MapChart {
                 if hits_circle(lx, ly, width, font_size) {
                     continue;
                 }
-                if !boxes.try_place(lx, ly, width, font_size) {
+                if !boxes.fits(lx, ly, width, font_size) {
                     continue;
                 }
+                let (color, uniform) =
+                    self.label_color_for_box(rendered_regions, lx, ly, width, font_size);
+                if uniform {
+                    chosen = Some((lx, ly, anchor, tx, ty, color));
+                    break;
+                }
+                if chosen.is_none() {
+                    chosen = Some((lx, ly, anchor, tx, ty, color));
+                }
+            }
+            if let Some((lx, ly, anchor, tx, ty, color)) = chosen {
+                boxes.try_place(lx, ly, width, font_size);
                 content.text_unmeasured(Text {
                     text: label,
                     font_family: Some(self.font_family.clone()),
-                    font_color: Some(self.series.label.font.color),
+                    font_color: Some(color),
                     font_size: Some(font_size),
                     font_weight: self.series.label.font.weight.clone(),
                     x: Some(tx),
@@ -855,7 +1039,6 @@ impl MapChart {
                     dominant_baseline: Some("central".to_string()),
                     ..Default::default()
                 });
-                break;
             }
         }
     }
@@ -868,7 +1051,7 @@ impl MapChart {
         let valid_points: Vec<&MapPoint> = self
             .points
             .iter()
-            .filter(|p| p.coord.0.is_finite() && p.coord.1.is_finite())
+            .filter(|p| is_valid_geo_coord(p.coord.0, p.coord.1))
             .collect();
         let mut categories: Vec<&str> = Vec::new();
         for point in &valid_points {
@@ -931,17 +1114,20 @@ impl MapChart {
             .flatten()
             .next()
             .is_some();
-        for (x, y) in projected
-            .iter()
-            .flatten()
-            .flatten()
-            .flatten()
-            .chain(projected_points.iter())
-        {
-            left = left.min(*x);
-            right = right.max(*x);
-            top = top.min(*y);
-            bottom = bottom.max(*y);
+        if has_region_coords {
+            for (x, y) in projected.iter().flatten().flatten().flatten() {
+                left = left.min(*x);
+                right = right.max(*x);
+                top = top.min(*y);
+                bottom = bottom.max(*y);
+            }
+        } else {
+            for (x, y) in projected_points.iter() {
+                left = left.min(*x);
+                right = right.max(*x);
+                top = top.min(*y);
+                bottom = bottom.max(*y);
+            }
         }
         if left > right {
             // No region and no point, no map.
@@ -984,6 +1170,8 @@ impl MapChart {
 
         let colors = self.scale_colors();
         let mut labels: Vec<(Point, &str, Color)> = vec![];
+        let track_regions = self.point_label_show && !valid_points.is_empty();
+        let mut rendered_regions: Vec<(Vec<Vec<Point>>, Color)> = Vec::new();
         for (region, polygons) in self.regions.iter().zip(projected.iter()) {
             // The outlines of the region on the plot, without the corners
             // that are too close to the one before to show.
@@ -1062,11 +1250,15 @@ impl MapChart {
             if let Some(value) = value {
                 dataset.push(("value".to_string(), format_float(value)));
             }
+            let rings: Vec<Vec<Point>> = outlines.into_iter().map(|o| o.points).collect();
+            if track_regions {
+                rendered_regions.push((rings.clone(), fill));
+            }
             content.shape(Shape {
                 color: Some(self.border_color),
                 stroke_width: self.border_width.max(0.0),
                 fill: Some(fill),
-                rings: outlines.into_iter().map(|o| o.points).collect(),
+                rings,
                 class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
                 title: tooltip_text.clone(),
                 dataset,
@@ -1128,15 +1320,33 @@ impl MapChart {
         }
 
         if !valid_points.is_empty() {
-            let positions: Vec<Point> = projected_points.iter().map(|p| place(*p)).collect();
-            self.render_points(
-                &mut content,
-                &valid_points,
-                &positions,
-                &categories,
-                has_values,
-                &mut boxes,
-            );
+            let mut visible_points = Vec::with_capacity(valid_points.len());
+            let mut visible_positions = Vec::with_capacity(valid_points.len());
+            let (cw, ch) = (content.width(), content.height());
+            for (&point, &projected_pt) in valid_points.iter().zip(projected_points.iter()) {
+                let pos = place(projected_pt);
+                if has_region_coords
+                    && (pos.x < scale_width - 1.0
+                        || pos.x > cw + 1.0
+                        || pos.y < -1.0
+                        || pos.y > ch + 1.0)
+                {
+                    continue;
+                }
+                visible_points.push(point);
+                visible_positions.push(pos);
+            }
+            if !visible_points.is_empty() {
+                self.render_points(
+                    &mut content,
+                    &visible_points,
+                    &visible_positions,
+                    &categories,
+                    has_values,
+                    &rendered_regions,
+                    &mut boxes,
+                );
+            }
         }
 
         if self.tooltip.show {

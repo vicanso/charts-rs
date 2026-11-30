@@ -268,6 +268,15 @@ impl ChildChart {
     fn measure_height(&self, width: f32, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
         let item = self.with_inherited_sketch(sketch);
         match item.as_ref() {
+            ChildChart::Timeline(c, _) => {
+                if (c.height - c.natural_height()).abs() < 0.5 {
+                    let mut c = c.clone();
+                    c.width = width;
+                    Ok(c.natural_height())
+                } else {
+                    Ok(c.height)
+                }
+            }
             ChildChart::Table(c, _) => {
                 let mut c = c.clone();
                 c.width = width;
@@ -344,7 +353,23 @@ impl ChildChart {
             ChildChart::Lines(c, _) => render_regular!(c),
             ChildChart::Bullet(c, _) => render_regular!(c),
             ChildChart::Stat(c, _) => render_regular!(c),
-            ChildChart::Timeline(c, _) => render_regular!(c),
+            ChildChart::Timeline(c, _) => {
+                let mut c = c.clone();
+                c.x = x;
+                c.y = y;
+                if let Some(w) = width {
+                    let auto_height = (c.height - c.natural_height()).abs() < 0.5;
+                    c.width = w;
+                    if auto_height {
+                        c.height = c.natural_height();
+                    }
+                }
+                Ok(ChildChartResult {
+                    svg: c.svg()?,
+                    right: c.x + c.width,
+                    bottom: c.y + c.height,
+                })
+            }
             ChildChart::WordCloud(c, _) => render_regular!(c),
             ChildChart::Table(c, _) => {
                 let mut c = c.clone();
@@ -425,6 +450,11 @@ impl MultiChart {
             multi_chart.columns = columns;
         }
         if let Some(width) = get_f32_from_value(&value, "width") {
+            if !width.is_finite() || width <= 0.0 {
+                return Err(canvas::Error::Params {
+                    message: "field `width` must be a positive number".to_string(),
+                });
+            }
             multi_chart.width = Some(width);
         }
         if let Some(row_gap) = get_f32_from_value(&value, "row_gap") {
@@ -432,6 +462,15 @@ impl MultiChart {
         }
         if let Some(column_gap) = get_f32_from_value(&value, "column_gap") {
             multi_chart.column_gap = Some(column_gap);
+        }
+        if multi_chart.columns > 0
+            && multi_chart.background_color.is_none()
+            && let Some(name) = theme
+                .as_ref()
+                .and_then(|t| t.as_str())
+                .filter(|s| !s.is_empty())
+        {
+            multi_chart.background_color = Some(get_theme(name).background_color);
         }
         // The texts are written in the font of the theme, as those of a
         // chart are, and in the color of its sub-title.
@@ -728,6 +767,13 @@ impl MultiChart {
 
     /// Converts the chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        if let Some(width) = self.width
+            && (!width.is_finite() || width <= 0.0)
+        {
+            return Err(canvas::Error::Params {
+                message: "width must be a positive finite number".to_string(),
+            });
+        }
         let mut arr = vec![];
         let font_family = if self.font_family.is_empty() {
             DEFAULT_FONT_FAMILY

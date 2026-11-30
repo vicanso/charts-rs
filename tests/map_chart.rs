@@ -514,3 +514,116 @@ fn geo_scatter_and_bubbles() {
     let err_msg = err(MapChart::from_json(r#"{"points": [{"coord": [1]}]}"#));
     assert!(err_msg.contains("points[0].coord"), "{err_msg}");
 }
+
+#[test]
+fn map_chart_rejects_out_of_range_coords_and_ignores_outlier_in_bbox() {
+    for bad in ["[181, 0]", "[-181, 0]", "[0, 91]", "[0, -91]"] {
+        let json = format!(r#"{{"points": [{{"name": "Bad", "coord": {bad}}}]}}"#);
+        let msg = err(MapChart::from_json(&json));
+        assert!(msg.contains("points[0].coord"), "{bad}: {msg}");
+    }
+
+    // Adding a distant valid outlier point must not collapse region polygons to a speck.
+    let mut c = chart(vec![("west", 1.0), ("east", 3.0)]);
+    c.points = vec![
+        MapPoint::from(("Inside", (5.0, 5.0))),
+        MapPoint::from(("Outlier", (-74.0, 40.7))),
+    ];
+    let svg = c.svg().unwrap();
+    let drawn_regions = regions(&svg);
+    assert_eq!(2, drawn_regions.len());
+    let (west, east) = (rings(drawn_regions[0]), rings(drawn_regions[1]));
+    let xs: Vec<f32> = west[0].iter().chain(east[0].iter()).map(|p| p.0).collect();
+    let left = xs.iter().cloned().fold(f32::MAX, f32::min);
+    let right = xs.iter().cloned().fold(f32::MIN, f32::max);
+    assert!(
+        (left - 5.0).abs() < 0.1 && (right - 595.0).abs() < 0.1,
+        "regions collapsed: left={left}, right={right}"
+    );
+    // In-region point renders; out-of-region outlier is clipped.
+    let point_circles = svg
+        .split("<circle")
+        .skip(1)
+        .filter(|tag| {
+            tag.split('>')
+                .next()
+                .is_some_and(|attrs| attrs.contains("stroke-width=\"1.5\""))
+        })
+        .count();
+    assert_eq!(1, point_circles, "{svg}");
+}
+
+#[test]
+fn map_chart_unvalued_point_label_and_dark_region_contrast() {
+    let mut c = chart(vec![("west", 10.0), ("east", 90.0)]);
+    c.colors = vec!["#0f172a".into(), "#1e293b".into()];
+    c.point_label_show = true;
+    c.point_color = Some("#38bdf8".into());
+    c.points = vec![
+        MapPoint {
+            name: "AlderHub".into(),
+            coord: (4.0, 5.0),
+            value: None,
+            color: None,
+            category: "Core".into(),
+        },
+        MapPoint {
+            name: "BirchPoP".into(),
+            coord: (14.0, 5.0),
+            value: Some(42.0),
+            color: None,
+            category: "Edge".into(),
+        },
+    ];
+
+    // Default (no formatter): unvalued point renders its name, not "0".
+    let no_fmt_svg = c.svg().unwrap();
+    assert!(no_fmt_svg.contains("\nAlderHub\n"), "{no_fmt_svg}");
+    assert!(!no_fmt_svg.contains("AlderHub: 0"), "{no_fmt_svg}");
+    // Light theme over dark choropleth polygon switches label fill to crisp white.
+    let alder_tag = no_fmt_svg
+        .split("<text")
+        .find(|t| t.contains("\nAlderHub\n") && !t.contains("ct-tip"))
+        .unwrap();
+    assert_eq!("#FFFFFF", attr(alder_tag, "fill"), "{alder_tag}");
+
+    // Formatter with `{c}` strips `{c}` and dangling separators when `value` is None.
+    for (fmt, expected_unvalued, expected_valued) in [
+        ("{b}: {c}", "AlderHub", "BirchPoP: 42"),
+        ("{b} ({c})", "AlderHub", "BirchPoP (42)"),
+        ("{a}: {b}={c}", "Core: AlderHub", "Edge: BirchPoP=42"),
+    ] {
+        c.point_label_formatter = Some(fmt.to_string());
+        let svg = c.svg().unwrap();
+        assert!(
+            svg.contains(&format!("\n{expected_unvalued}\n")),
+            "fmt={fmt}: {svg}"
+        );
+        assert!(
+            svg.contains(&format!("\n{expected_valued}\n")),
+            "fmt={fmt}: {svg}"
+        );
+        assert!(!svg.contains("AlderHub: 0") && !svg.contains("()"), "{svg}");
+    }
+
+    // Explicit `series_label_font_color` override is respected.
+    let dark_json = r##"{
+        "theme": "light",
+        "colors": ["#0f172a", "#1e293b"],
+        "series_label_font_color": "#ff0000",
+        "point_label_show": true,
+        "point_label_formatter": "{b}: {c}",
+        "data": [["R", 10]],
+        "points": [{"name": "AlderHub", "coord": [5, 5]}],
+        "geo_json": {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": "R"},
+             "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}}
+        ]}
+    }"##;
+    let override_svg = MapChart::from_json(dark_json).unwrap().svg().unwrap();
+    let label_tag = override_svg
+        .split("<text")
+        .find(|t| t.contains("\nAlderHub\n") && !t.contains("ct-tip"))
+        .unwrap();
+    assert_eq!("#FF0000", attr(label_tag, "fill"));
+}

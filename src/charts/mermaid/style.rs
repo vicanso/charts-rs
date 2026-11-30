@@ -103,14 +103,16 @@ impl MermaidPalette {
             .find(|c| !c.is_transparent() && !c.is_zero())
             .unwrap_or((84, 112, 198).into());
 
-        let fg: Color =
-            if !theme.title.font.color.is_zero() && !theme.title.font.color.is_transparent() {
-                theme.title.font.color.with_alpha(255)
-            } else if is_light {
-                (32, 37, 46).into()
-            } else {
-                (235, 240, 248).into()
-            };
+        let fg: Color = if theme.is_light == is_light
+            && !theme.title.font.color.is_zero()
+            && !theme.title.font.color.is_transparent()
+        {
+            theme.title.font.color.with_alpha(255)
+        } else if is_light {
+            (32, 37, 46).into()
+        } else {
+            (235, 240, 248).into()
+        };
         let ui_fg = if !is_light {
             let fg_luma = 0.299 * fg.r as f32 + 0.587 * fg.g as f32 + 0.114 * fg.b as f32;
             if fg_luma < 190.0 {
@@ -212,6 +214,7 @@ impl MermaidPalette {
         if vars.is_empty() {
             return;
         }
+        let old_is_light = self.is_light;
         if let Some(dm) = lookup_theme_var(vars, "darkMode") {
             let trimmed = dm.trim();
             if trimmed.eq_ignore_ascii_case("true") {
@@ -237,6 +240,32 @@ impl MermaidPalette {
             self.node_text_color = tc;
             self.note_text_color = tc;
             self.muted_text = mix_color(self.opaque_bg, tc, 0.65);
+        } else if self.is_light != old_is_light {
+            let fg: Color = if self.is_light {
+                (32, 37, 46).into()
+            } else {
+                (235, 240, 248).into()
+            };
+            self.fg = fg;
+            self.text_color = fg;
+            self.node_text_color = fg;
+            self.note_text_color = fg;
+            self.muted_text = if self.is_light {
+                mix_color(self.opaque_bg, fg, 0.60)
+            } else {
+                mix_color(self.opaque_bg, fg, 0.62)
+            };
+            self.edge_stroke = mix_color(self.opaque_bg, fg, 0.55);
+            self.subgraph_stroke = if self.is_light {
+                mix_color(self.opaque_bg, fg, 0.18)
+            } else {
+                mix_color(self.opaque_bg, fg, 0.22)
+            };
+            self.edge_label_stroke = if self.is_light {
+                mix_color(self.opaque_bg, fg, 0.12)
+            } else {
+                mix_color(self.opaque_bg, fg, 0.18)
+            };
         }
 
         let primary = lookup_theme_color(vars, "primaryColor")

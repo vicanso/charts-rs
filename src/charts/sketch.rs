@@ -4,9 +4,9 @@ use super::component::{
     ATTR_CLASS, ATTR_D, ATTR_FILL, ATTR_FILL_OPACITY, ATTR_PATH_LENGTH, ATTR_STROKE,
     ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH, ATTR_STYLE, ATTR_TRANSFORM,
     Axis, Circle, Component, Grid, LEGEND_HEIGHT, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend,
-    LegendCategory, Line, Pie, Polygon, RawPath, Rect, Ribbon, Sector, Shape, TAG_GROUP, TAG_PATH,
-    TagWriter, Text, convert_opacity, fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points,
-    write_link_open_svg,
+    LegendCategory, Line, Pie, Polygon, RawPath, Rect, Ribbon, Sector, Shape, SmoothBand,
+    SmoothLineFill, StraightLineFill, TAG_GROUP, TAG_PATH, TagWriter, Text, convert_opacity,
+    fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points, write_link_open_svg,
 };
 use super::error::Result;
 use super::path::SmoothCurve;
@@ -1775,6 +1775,123 @@ fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut Ske
     }
 }
 
+fn write_sketch_fill_d(out: &mut String, d: &str, fill: &Fill, grad_seen: &mut HashSet<String>) {
+    out.push_str(&fill_svg_defs(fill, Some(grad_seen)));
+    let fill_attr = fill_svg_attr(fill);
+    let mut w = TagWriter::open(out, TAG_PATH);
+    w.raw(ATTR_D, d).raw(ATTR_FILL, &fill_attr);
+    if fill_attr != "none" {
+        w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
+    }
+    w.close();
+}
+
+fn write_sketch_smooth_line_fill(
+    out: &mut String,
+    s: &SmoothLineFill,
+    monotone_y: bool,
+    grad_seen: &mut HashSet<String>,
+    roughness: f32,
+    rng: &mut SketchRng,
+) {
+    if s.points.is_empty() || s.fill.is_transparent() {
+        return;
+    }
+    if roughness <= 0.0 || s.points.len() < 2 {
+        if monotone_y {
+            s.write_svg_monotone(out, Some(grad_seen));
+        } else {
+            s.write_svg(out, Some(grad_seen));
+        }
+        return;
+    }
+    let last = s.points[s.points.len() - 1];
+    let first = s.points[0];
+    let mut raw_d = String::with_capacity(s.points.len() * 32 + 64);
+    let _ = if monotone_y {
+        SmoothCurve::write_monotone_points(&s.points, false, &mut raw_d)
+    } else {
+        SmoothCurve::write_points(&s.points, false, &mut raw_d)
+    };
+    raw_d.push_str(" L ");
+    push_point(&mut raw_d, last.x, s.bottom);
+    raw_d.push_str(" L ");
+    push_point(&mut raw_d, first.x, s.bottom);
+    raw_d.push_str(" Z");
+    let d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
+    write_sketch_fill_d(out, &d, &s.fill, grad_seen);
+}
+
+fn write_sketch_straight_line_fill(
+    out: &mut String,
+    s: &StraightLineFill,
+    grad_seen: &mut HashSet<String>,
+    roughness: f32,
+    rng: &mut SketchRng,
+) {
+    if s.points.is_empty() || s.fill.is_transparent() {
+        return;
+    }
+    if roughness <= 0.0 || s.points.len() < 2 {
+        s.write_svg(out, Some(grad_seen));
+        return;
+    }
+    let last = s.points[s.points.len() - 1];
+    let first = s.points[0];
+    let mut pts = Vec::with_capacity(s.points.len() + 2);
+    pts.extend_from_slice(&s.points);
+    pts.push((last.x, s.bottom).into());
+    pts.push((first.x, s.bottom).into());
+    let d = sketch_polyline_d(&pts, true, roughness * 0.85, false, rng);
+    write_sketch_fill_d(out, &d, &s.fill, grad_seen);
+}
+
+fn write_sketch_smooth_band(
+    out: &mut String,
+    b: &SmoothBand,
+    monotone_y: bool,
+    roughness: f32,
+    rng: &mut SketchRng,
+) {
+    if b.top.len() < 2 || b.bottom.len() < 2 {
+        return;
+    }
+    if roughness <= 0.0 {
+        out.push_str(&if monotone_y {
+            b.svg_monotone()
+        } else {
+            b.svg()
+        });
+        return;
+    }
+    let mut raw_d = String::with_capacity((b.top.len() + b.bottom.len()) * 32);
+    let mut bottom = b.bottom.clone();
+    bottom.reverse();
+    let mut bottom_d = String::with_capacity(bottom.len() * 32);
+    if monotone_y {
+        let _ = SmoothCurve::write_monotone_points(&b.top, false, &mut raw_d);
+        let _ = SmoothCurve::write_monotone_points(&bottom, false, &mut bottom_d);
+    } else {
+        let _ = SmoothCurve::write_points(&b.top, false, &mut raw_d);
+        let _ = SmoothCurve::write_points(&bottom, false, &mut bottom_d);
+    }
+    let (start, rest) = bottom_d.split_once(' ').unwrap_or((&bottom_d, ""));
+    raw_d.push_str(" L");
+    raw_d.push_str(&start.trim_start_matches('M').replace(',', " "));
+    if !rest.is_empty() {
+        raw_d.push(' ');
+        raw_d.push_str(rest);
+    }
+    raw_d.push_str(" Z");
+    let d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
+    let mut w = TagWriter::open(out, TAG_PATH);
+    w.raw(ATTR_D, &d)
+        .color(ATTR_FILL, ATTR_FILL_OPACITY, b.fill)
+        .opt_text(ATTR_CLASS, b.class.as_ref())
+        .dataset(&b.dataset);
+    w.close_with_title(&b.title);
+}
+
 fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mut SketchRng) {
     if r.d.is_empty() {
         return;
@@ -1968,11 +2085,19 @@ pub(crate) fn write_component_sketch(
             roughness,
             &mut rng,
         ),
-        Component::SmoothLineFill(s) => s.write_svg(out, Some(grad_seen)),
-        Component::MonotoneSmoothLineFill(s) => s.write_svg_monotone(out, Some(grad_seen)),
-        Component::StraightLineFill(s) => s.write_svg(out, Some(grad_seen)),
-        Component::SmoothBand(b) => out.push_str(&b.svg()),
-        Component::MonotoneSmoothBand(b) => out.push_str(&b.svg_monotone()),
+        Component::SmoothLineFill(s) => {
+            write_sketch_smooth_line_fill(out, s, false, grad_seen, roughness, &mut rng)
+        }
+        Component::MonotoneSmoothLineFill(s) => {
+            write_sketch_smooth_line_fill(out, s, true, grad_seen, roughness, &mut rng)
+        }
+        Component::StraightLineFill(s) => {
+            write_sketch_straight_line_fill(out, s, grad_seen, roughness, &mut rng)
+        }
+        Component::SmoothBand(b) => write_sketch_smooth_band(out, b, false, roughness, &mut rng),
+        Component::MonotoneSmoothBand(b) => {
+            write_sketch_smooth_band(out, b, true, roughness, &mut rng)
+        }
         Component::Grid(g) => write_sketch_grid(out, g, roughness, &mut rng),
         Component::Axis(a) => write_sketch_axis(out, a, cfg, &mut rng)?,
         Component::Legend(l) => write_sketch_legend(out, l, grad_seen, cfg, viewport, &mut rng),
@@ -2040,5 +2165,70 @@ mod tests {
             &mut rng,
         );
         assert!(out.contains("fill=\"none\""));
+    }
+
+    #[test]
+    fn sketch_area_fills_and_bands_emit_curved_paths_and_single_defs() {
+        let grad = Fill::LinearGradient {
+            start_color: (84, 112, 198, 200).into(),
+            end_color: (84, 112, 198, 20).into(),
+            angle: 0.0,
+        };
+        let pts = vec![
+            Point { x: 0.0, y: 100.0 },
+            Point { x: 80.0, y: 40.0 },
+            Point { x: 160.0, y: 70.0 },
+        ];
+        let bot = vec![
+            Point { x: 0.0, y: 130.0 },
+            Point { x: 80.0, y: 90.0 },
+            Point { x: 160.0, y: 110.0 },
+        ];
+        let cfg = SketchConfig::default();
+        let mut grad_seen = HashSet::new();
+
+        for (idx, comp) in [
+            Component::SmoothLineFill(SmoothLineFill {
+                fill: grad,
+                points: pts.clone(),
+                bottom: 150.0,
+            }),
+            Component::MonotoneSmoothLineFill(SmoothLineFill {
+                fill: grad,
+                points: pts.clone(),
+                bottom: 150.0,
+            }),
+            Component::StraightLineFill(StraightLineFill {
+                fill: Fill::Solid((145, 204, 117, 160).into()),
+                points: pts.clone(),
+                bottom: 150.0,
+                close: false,
+            }),
+            Component::SmoothBand(SmoothBand {
+                top: pts.clone(),
+                bottom: bot.clone(),
+                fill: Some((250, 200, 88, 120).into()),
+                class: Some("ct-band".to_string()),
+                ..Default::default()
+            }),
+            Component::MonotoneSmoothBand(SmoothBand {
+                top: pts,
+                bottom: bot,
+                fill: Some((238, 102, 102, 120).into()),
+                class: Some("ct-band".to_string()),
+                ..Default::default()
+            }),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut out = String::new();
+            write_component_sketch(comp, &mut out, &mut grad_seen, &cfg, idx, (200.0, 200.0))
+                .unwrap();
+            assert!(out.contains(" C "), "component {idx} should curve: {out}");
+            assert!(out.contains(" Z\""), "component {idx} should close: {out}");
+            assert!(!out.contains("NaN"), "{out}");
+        }
+        assert_eq!(1, grad_seen.len(), "shared gradient must emit one <defs>");
     }
 }

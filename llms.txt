@@ -14,15 +14,19 @@ charts-rs = "2"
 # Add pure-Rust Mermaid rendering (19 diagram types, zero extra dependencies)
 charts-rs = { version = "2", features = ["mermaid"] }
 
+# Add pure-Rust Graphviz DOT rendering (zero extra dependencies)
+charts-rs = { version = "2", features = ["dot"] }
+
 # Add per-format raster export (uses resvg + image; pick only what you need)
 charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
 - `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (19 canonical diagram types + 10 aliases, zero extra dependencies).
+- `dot`: Pure-Rust Graphviz DOT parser & SVG renderer (`digraph` / `graph`, zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
-- `cli`: Enables `mermaid` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, JSON, and Markdown documents (or validating with `--check`).
+- `cli`: Enables `mermaid` + `dot` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, JSON, and Markdown documents (or validating with `--check`).
 
 ## Quickstart
 
@@ -51,9 +55,9 @@ use charts_rs::{
 };
 
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
-// render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`charts-rs`/`chart` fenced blocks.
+// render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`charts-rs`/`chart` fenced blocks.
 
-let types: &'static [&'static str] = list_chart_types(); // 32 default, 33 with `mermaid`
+let types: &'static [&'static str] = list_chart_types(); // 32 default, 33 with `mermaid`, 34 with `mermaid` + `dot`
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, example
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
 let fonts: Vec<String> = get_font_families()?;           // loaded font families
@@ -185,7 +189,7 @@ All 34 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
   - `message`: human-readable message (identical to `Error::Params`)
   - `expected` (optional): allowed values, type, or bound
   - `suggestion` (optional): full replacement path for typos (e.g. `"series_list[0].label_show"`)
-  - `line` (optional): 1-based line number for Mermaid syntax errors
+  - `line` (optional): 1-based line number for Mermaid or DOT syntax errors
 - Recommended LLM loop: `validate_chart` -> apply all `suggestion` / `expected` / `line` fixes -> retry `render_chart`.
 
 ## Server Deployment & Output Formats
@@ -252,11 +256,11 @@ Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, 
 - [llms-full.txt](./llms-full.txt): Concatenated LLM bundle (`llms.txt` + User Guide + JSON Reference, generated via `make llms`).
 - [README](./README.md): Overview, quickstart, feature summary, and benchmarks (English).
 - [README (Chinese)](./README-zh.md): Overview, quickstart, feature summary, and benchmarks (中文).
-- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, raster export, and Mermaid diagrams.
+- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, raster export, Mermaid, and Graphviz DOT diagrams.
 - [User Guide (Chinese)](./docs/guide-zh.md): 使用指南（中文）.
 - [JSON Reference](./docs/json.md): Complete key-by-key reference for every chart type, types, defaults, and examples.
 - [JSON Reference (Chinese)](./docs/json-zh.md): JSON 参数参考（中文）.
-- [Gallery](./docs/gallery.md): Visual catalog of all 30 chart types, `MultiChart`, and Mermaid diagrams.
+- [Gallery](./docs/gallery.md): Visual catalog of all 31 chart types, `MultiChart`, Mermaid diagrams, and Graphviz DOT.
 - [Themes](./theme.md): Preview of all 10 built-in themes.
 - [Mermaid Architecture & Design](./docs/mermaid-design.md): Pure-Rust Mermaid engine architecture, layout engines, and adapter design.
 - [Mermaid Issues & Roadmap](./docs/mermaid-issues.md): Known Mermaid edge cases, resolved issues, and compatibility tracker.

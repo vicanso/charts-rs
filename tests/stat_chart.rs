@@ -101,3 +101,135 @@ fn stat_chart_tooltip() {
     let svg = chart.svg().unwrap();
     assert!(svg.contains("<title>"));
 }
+
+#[test]
+fn stat_chart_natural_height_includes_subtitle_margin_and_large_fonts() {
+    let mut chart = StatChart::new(vec![StatItem {
+        label: "Monthly Recurring Revenue".to_string(),
+        value: 48200.0,
+        delta: Some(12.5),
+        ..Default::default()
+    }]);
+    chart.title.text = "KPI Summary".to_string();
+    chart.sub_title.text = "Q4 Actuals".to_string();
+    chart.label_font_size = 24.0;
+    chart.value_font_size = 52.0;
+
+    let base_h = chart.natural_height();
+    chart.sub_title.margin = Some(charts_rs::Margin {
+        bottom: 30.0,
+        ..Default::default()
+    });
+    let with_margin_h = chart.natural_height();
+    assert!(
+        (with_margin_h - base_h - 30.0).abs() < 0.5,
+        "base={base_h}, with_margin={with_margin_h}"
+    );
+
+    chart.height = with_margin_h;
+    let svg = chart.svg().unwrap();
+    let delta_text = svg
+        .split("<text")
+        .skip(1)
+        .find(|part| part.contains("12.5%"))
+        .expect("missing delta text");
+    let head = &delta_text[..delta_text.find('>').unwrap()];
+    let yi = head.find(" y=\"").unwrap() + 4;
+    let y: f32 = head[yi..][..head[yi..].find('"').unwrap()].parse().unwrap();
+    assert!(
+        y + chart.label_font_size * 0.5 < chart.height,
+        "delta baseline y={y} clipped by chart.height={}",
+        chart.height
+    );
+}
+
+#[test]
+fn stat_chart_long_value_scales_or_ellipsizes_within_card() {
+    let mut chart = StatChart::new(vec![
+        StatItem {
+            label: "Scaled".to_string(),
+            value: 0.0,
+            value_text: Some("$1,234,567,890".to_string()),
+            ..Default::default()
+        },
+        StatItem {
+            label: "With Sparkline".to_string(),
+            value: 0.0,
+            value_text: Some("$98,765,432".to_string()),
+            sparkline: vec![10.0, 22.0, 15.0, 30.0],
+            ..Default::default()
+        },
+        StatItem {
+            label: "Ellipsized".to_string(),
+            value: 0.0,
+            value_text: Some("999,999,999,999,999,999.99 USD EXTRA LONG".to_string()),
+            ..Default::default()
+        },
+    ]);
+    chart.width = 660.0;
+    chart.columns = 3;
+    chart.value_font_size = 46.0;
+    chart.height = chart.natural_height();
+    let svg = chart.svg().unwrap();
+
+    let mut rendered = Vec::new();
+    for part in svg.split("<text").skip(1) {
+        let head_end = part.find('>').unwrap();
+        let close = part.find("</text>").unwrap();
+        let head = &part[..head_end];
+        let body = part[head_end + 1..close].trim().to_string();
+        if body.contains("1,234,567,890") || body.contains("98,765,432") || body.contains("999,999")
+        {
+            let fs_i = head.find("font-size=\"").unwrap() + 11;
+            let fs: f32 = head[fs_i..][..head[fs_i..].find('"').unwrap()]
+                .parse()
+                .unwrap();
+            let xi = head.find(" x=\"").unwrap() + 4;
+            let x: f32 = head[xi..][..head[xi..].find('"').unwrap()].parse().unwrap();
+            let w = charts_rs::measure_text_width_family("Roboto", fs, &body)
+                .unwrap()
+                .width();
+            rendered.push((x, x + w, fs, body));
+        }
+    }
+    assert_eq!(rendered.len(), 3, "{svg}");
+    assert!(rendered[0].2 < 46.0 && rendered[0].2 > 12.0, "{rendered:?}");
+    assert_eq!(rendered[0].3, "$1,234,567,890", "{rendered:?}");
+    assert!(rendered[1].2 < 46.0 && rendered[1].2 > 12.0, "{rendered:?}");
+    assert_eq!(rendered[1].3, "$98,765,432", "{rendered:?}");
+    assert_eq!(rendered[2].2, 12.0, "{rendered:?}");
+    assert!(
+        rendered[2].3.contains('…'),
+        "expected ellipsis: {rendered:?}"
+    );
+    // Every value stays inside its card column instead of overflowing right.
+    assert!(rendered[0].1 < 220.0, "{rendered:?}");
+    assert!(rendered[1].1 < 440.0, "{rendered:?}");
+    assert!(rendered[2].1 < 655.0, "{rendered:?}");
+}
+
+#[test]
+fn stat_chart_grafana_theme_dark_surface_border() {
+    let grafana_svg = StatChart::from_json(
+        r#"{"theme":"grafana","items":[{"label":"Latency","value":42},{"label":"Errors","value":0}]}"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(
+        grafana_svg.contains("stroke=\"#343741\""),
+        "expected subtle dark border #343741 on grafana stat cards: {grafana_svg}"
+    );
+    assert!(
+        !grafana_svg.contains("stroke=\"#EFEFF4\""),
+        "stark light border #EFEFF4 must not appear on grafana stat cards: {grafana_svg}"
+    );
+
+    let custom_svg = StatChart::from_json(
+        r##"{"theme":"grafana","card_border_color":"#abcdef","items":[{"label":"Latency","value":42}]}"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(custom_svg.contains("stroke=\"#ABCDEF\""), "{custom_svg}");
+}

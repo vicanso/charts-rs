@@ -156,9 +156,12 @@ pub(crate) fn parse_css_color(raw: &str) -> Option<Color> {
         return Some(Color::transparent());
     }
     let lowered_fn;
-    let candidate = if trimmed.len() >= 4
-        && (trimmed[..4].eq_ignore_ascii_case("rgb(")
-            || trimmed.to_ascii_lowercase().starts_with("rgba("))
+    let candidate = if trimmed
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("rgb("))
+        || trimmed
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("rgba("))
     {
         lowered_fn = trimmed.to_ascii_lowercase();
         lowered_fn.as_str()

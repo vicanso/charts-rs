@@ -211,7 +211,6 @@ fn parse_date_with_format(input: &str, fmt: &str) -> Option<f64> {
         return Some(ts);
     }
 
-    let fb = fmt.as_bytes();
     let ib = input.as_bytes();
     let mut fi = 0;
     let mut ii = 0;
@@ -234,42 +233,45 @@ fn parse_date_with_format(input: &str, fmt: &str) -> Option<f64> {
         std::str::from_utf8(&bytes[start..*pos]).ok()?.parse().ok()
     };
 
-    while fi < fb.len() {
-        if fmt[fi..].starts_with("YYYY") {
+    while fi < fmt.len() {
+        let fmt_tail = &fmt[fi..];
+        if fmt_tail.starts_with("YYYY") {
             year = Some(take_digits(ib, &mut ii, 4)?);
             fi += 4;
             matched_token = true;
-        } else if fmt[fi..].starts_with("YY") {
+        } else if fmt_tail.starts_with("YY") {
             let yy = take_digits(ib, &mut ii, 2)?;
             year = Some(2000 + yy);
             fi += 2;
             matched_token = true;
-        } else if fmt[fi..].starts_with("MM") {
+        } else if fmt_tail.starts_with("MM") {
             month = Some(take_digits(ib, &mut ii, 2)?);
             fi += 2;
             matched_token = true;
-        } else if fmt[fi..].starts_with("DD") {
+        } else if fmt_tail.starts_with("DD") {
             day = Some(take_digits(ib, &mut ii, 2)?);
             fi += 2;
             matched_token = true;
-        } else if fmt[fi..].starts_with("HH") {
+        } else if fmt_tail.starts_with("HH") {
             hour = take_digits(ib, &mut ii, 2)?;
             fi += 2;
             matched_token = true;
-        } else if fmt[fi..].starts_with("mm") {
+        } else if fmt_tail.starts_with("mm") {
             minute = take_digits(ib, &mut ii, 2)?;
             fi += 2;
             matched_token = true;
-        } else if fmt[fi..].starts_with("ss") {
+        } else if fmt_tail.starts_with("ss") {
             second = take_digits(ib, &mut ii, 2)?;
             fi += 2;
             matched_token = true;
         } else {
-            if ii >= ib.len() || ib[ii] != fb[fi] {
+            let fc = fmt_tail.chars().next()?;
+            let ic = input[ii..].chars().next()?;
+            if ic != fc {
                 return parse_time(input);
             }
-            fi += 1;
-            ii += 1;
+            fi += fc.len_utf8();
+            ii += ic.len_utf8();
         }
     }
 
@@ -301,7 +303,7 @@ fn parse_duration(token: &str) -> Option<f64> {
         let v: f64 = num.trim().parse().ok()?;
         return (v.is_finite() && v >= 0.0).then_some(v / 1000.0);
     }
-    let split = t.len().checked_sub(1)?;
+    let (split, _) = t.char_indices().next_back()?;
     let (num, unit) = t.split_at(split);
     let v: f64 = num.trim().parse().ok()?;
     if !v.is_finite() || v < 0.0 {
@@ -320,7 +322,10 @@ fn parse_duration(token: &str) -> Option<f64> {
 
 fn parse_after(token: &str) -> Option<Vec<String>> {
     let trimmed = token.trim();
-    let rest = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("after") {
+    let rest = if trimmed
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("after"))
+    {
         &trimmed[5..]
     } else {
         return None;
@@ -578,8 +583,9 @@ pub(crate) fn render(
             }
             continue;
         }
-        if lower.starts_with("excludes")
-            && text.len() > 8
+        if text
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("excludes"))
             && text[8..].starts_with(char::is_whitespace)
         {
             for tok in text[8..].split(',').flat_map(|s| s.split_whitespace()) {
@@ -600,8 +606,9 @@ pub(crate) fn render(
             }
             continue;
         }
-        if lower.starts_with("includes")
-            && text.len() > 8
+        if text
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("includes"))
             && text[8..].starts_with(char::is_whitespace)
         {
             for tok in text[8..].split(',').flat_map(|s| s.split_whitespace()) {
@@ -619,8 +626,9 @@ pub(crate) fn render(
             }
             continue;
         }
-        if lower.starts_with("weekday")
-            && text.len() > 7
+        if text
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("weekday"))
             && text[7..].starts_with(char::is_whitespace)
         {
             if let Some(wd) = parse_weekday(&text[7..]) {
@@ -628,8 +636,9 @@ pub(crate) fn render(
             }
             continue;
         }
-        if lower.starts_with("tickinterval")
-            && text.len() > 12
+        if text
+            .get(..12)
+            .is_some_and(|p| p.eq_ignore_ascii_case("tickinterval"))
             && text[12..].starts_with(char::is_whitespace)
         {
             tick_interval = parse_tick_interval(&text[12..]);

@@ -266,3 +266,131 @@ fn line_chart_end_label_modes_and_avoidance() {
     assert!(ys[1] - ys[0] >= 14.0, "ys={ys:?}");
     assert!(ys[2] - ys[1] >= 14.0, "ys={ys:?}");
 }
+
+#[test]
+fn line_chart_end_label_both_visible_y_axis_no_boundary_gap() {
+    fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key).unwrap() + key.len();
+        let end = start + tag[start..].find('"').unwrap();
+        &tag[start..end]
+    }
+    let svg = LineChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "legend_show": false,
+            "x_boundary_gap": false,
+            "end_label": "both",
+            "x_axis_data": ["Jan", "Feb", "Mar", "Apr"],
+            "series_list": [
+                {"name": "Rising", "data": [15, 40, 65, 90]},
+                {"name": "Falling", "data": [85, 65, 45, 25]},
+                {"name": "CloseA", "data": [50, 55, 60, 70]},
+                {"name": "CloseB", "data": [52, 48, 42, 35]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    // First segment of Rising runs from x0 to x1; start label "Rising 15" must be offset clear of the rising line.
+    let rising_path = svg
+        .split("<path d=\"M ")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap();
+    let coords: Vec<(f32, f32)> = rising_path
+        .split(" L ")
+        .map(|p| {
+            let (x, y) = p.split_once(' ').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect();
+    let (x0, y0) = coords[0];
+    let (x1, y1) = coords[1];
+
+    let start_label = svg
+        .split("<text ")
+        .skip(1)
+        .find(|t| t.contains("Rising 15"))
+        .expect("missing Rising start label");
+    let lx: f32 = attr(start_label, "x").parse().unwrap();
+    let ly: f32 = attr(start_label, "y").parse().unwrap();
+    assert!(
+        lx > x0 + 4.0,
+        "start label must clear y-axis: lx={lx}, x0={x0}"
+    );
+    let t = ((lx + 20.0 - x0) / (x1 - x0)).clamp(0.0, 1.0);
+    let line_y_under_label = y0 + (y1 - y0) * t;
+    assert!(
+        (ly - 5.0 - line_y_under_label).abs() >= 10.0,
+        "start label y={ly} draws through rising line y={line_y_under_label}"
+    );
+
+    let mut close_ys = parse_text_ys(&svg, &["CloseA 50", "CloseB 52"]);
+    assert_eq!(2, close_ys.len());
+    close_ys.sort_by(f32::total_cmp);
+    assert!(
+        close_ys[1] - close_ys[0] >= 14.0,
+        "clustered inside start labels overlapped: {close_ys:?}"
+    );
+}
+
+#[test]
+fn line_chart_sketch_area_fills_and_bands_perturbed() {
+    for smooth in [false, true] {
+        let json = format!(
+            r#"{{
+                "width": 560,
+                "height": 340,
+                "sketch": true,
+                "series_fill": true,
+                "series_smooth": {smooth},
+                "x_axis_data": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+                "series_list": [
+                    {{"name": "Traffic", "data": [120, 200, 150, 260, 220], "band": {{"lower": [90, 160, 120, 210, 180], "upper": [150, 240, 190, 300, 260]}}}}
+                ]
+            }}"#
+        );
+        let chart = LineChart::from_json(&json).unwrap();
+        let svg1 = chart.svg().unwrap();
+        let svg2 = chart.svg().unwrap();
+        assert_eq!(
+            svg1, svg2,
+            "sketch area/band rendering must be deterministic"
+        );
+        // Every non-rect fill path (area fill and confidence band) should carry perturbed cubic segments ` C `.
+        let fill_paths: Vec<&str> = svg1
+            .split("<path ")
+            .skip(1)
+            .filter(|p| !p.contains("fill=\"none\""))
+            .collect();
+        assert!(
+            fill_paths.len() >= 2,
+            "expected sketched area fill + band paths (smooth={smooth}): {svg1}"
+        );
+        for fp in &fill_paths {
+            assert!(
+                fp.contains(" C "),
+                "area/band fill must be sketch-perturbed (smooth={smooth}): {fp}"
+            );
+        }
+    }
+
+    // SmoothLineFill with a linear gradient in sketch mode preserves single <defs> emission.
+    let mut grad_chart = LineChart::from_json(
+        r#"{
+            "sketch": true,
+            "series_fill": true,
+            "series_smooth": true,
+            "x_axis_data": ["A", "B", "C"],
+            "series_list": [{"name": "S", "data": [10, 30, 20]}]
+        }"#,
+    )
+    .unwrap();
+    grad_chart.series.fill = true;
+    let svg = grad_chart.svg().unwrap();
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+}

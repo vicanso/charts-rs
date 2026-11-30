@@ -28,7 +28,7 @@ use super::style::{
     EDGE_STROKE_WIDTH, EDGE_THICK_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS,
     SUBGRAPH_STROKE_WIDTH,
 };
-use super::style::{StyleProps, parse_style_props, unquote_text};
+use super::style::{StyleProps, ensure_readable_text, parse_style_props, unquote_text};
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 use super::{ClickLink, MermaidChart, maybe_open_link, parse_click_link};
 
@@ -163,36 +163,33 @@ struct ParsedNodeToken {
 /// Splits a statement line by `;` outside quotes and shape delimiters.
 fn split_statements(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let bytes = line.as_bytes();
     let mut start = 0;
-    let mut i = 0;
     let mut in_quotes = false;
+    let mut escaped = false;
     let mut bracket = 0i32;
     let mut paren = 0i32;
     let mut brace = 0i32;
 
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, ch) in line.char_indices() {
         if in_quotes {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_quotes = false;
             }
-            i += 1;
             continue;
         }
-        match b {
-            b'"' => in_quotes = true,
-            b'[' => bracket += 1,
-            b']' => bracket = (bracket - 1).max(0),
-            b'(' => paren += 1,
-            b')' => paren = (paren - 1).max(0),
-            b'{' => brace += 1,
-            b'}' => brace = (brace - 1).max(0),
-            b';' if bracket == 0 && paren == 0 && brace == 0 => {
+        match ch {
+            '"' => in_quotes = true,
+            '[' => bracket += 1,
+            ']' => bracket = (bracket - 1).max(0),
+            '(' => paren += 1,
+            ')' => paren = (paren - 1).max(0),
+            '{' => brace += 1,
+            '}' => brace = (brace - 1).max(0),
+            ';' if bracket == 0 && paren == 0 && brace == 0 => {
                 let s = line[start..i].trim();
                 if !s.is_empty() {
                     out.push(s);
@@ -201,7 +198,6 @@ fn split_statements(line: &str) -> Vec<&str> {
             }
             _ => {}
         }
-        i += 1;
     }
     let tail = line[start..].trim();
     if !tail.is_empty() {
@@ -339,27 +335,26 @@ impl<'a> StmtScanner<'a> {
         let open_pos = self.pos;
         self.pos += 2; // consume `@{`
         let start = self.pos;
-        let bytes = self.src.as_bytes();
-        let mut in_quote: Option<u8> = None;
+        let mut in_quote: Option<char> = None;
+        let mut escaped = false;
         let mut depth = 1usize;
         let mut end = None;
-        while self.pos < bytes.len() {
-            let b = bytes[self.pos];
+        while let Some(ch) = self.rest().chars().next() {
             if let Some(q) = in_quote {
-                if b == b'\\' && self.pos + 1 < bytes.len() {
-                    self.pos += 2;
-                    continue;
-                }
-                if b == q {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
                     in_quote = None;
                 }
-                self.pos += 1;
+                self.pos += ch.len_utf8();
                 continue;
             }
-            match b {
-                b'"' | b'\'' => in_quote = Some(b),
-                b'{' => depth += 1,
-                b'}' => {
+            match ch {
+                '"' | '\'' => in_quote = Some(ch),
+                '{' => depth += 1,
+                '}' => {
                     depth -= 1;
                     if depth == 0 {
                         end = Some(self.pos);
@@ -369,7 +364,7 @@ impl<'a> StmtScanner<'a> {
                 }
                 _ => {}
             }
-            self.pos += 1;
+            self.pos += ch.len_utf8();
         }
         let Some(end_pos) = end else {
             return Err(Error::Mermaid {
@@ -387,29 +382,25 @@ impl<'a> StmtScanner<'a> {
         // Split top-level comma-separated `key: value` pairs outside quotes.
         let mut entries = Vec::new();
         let mut cur_start = 0usize;
-        let mut q: Option<u8> = None;
-        let bbody = body.as_bytes();
-        let mut i = 0;
-        while i < bbody.len() {
-            let b = bbody[i];
+        let mut q: Option<char> = None;
+        let mut q_escaped = false;
+        for (i, ch) in body.char_indices() {
             if let Some(quote) = q {
-                if b == b'\\' && i + 1 < bbody.len() {
-                    i += 2;
-                    continue;
-                }
-                if b == quote {
+                if q_escaped {
+                    q_escaped = false;
+                } else if ch == '\\' {
+                    q_escaped = true;
+                } else if ch == quote {
                     q = None;
                 }
-                i += 1;
                 continue;
             }
-            if b == b'"' || b == b'\'' {
-                q = Some(b);
-            } else if b == b',' {
+            if ch == '"' || ch == '\'' {
+                q = Some(ch);
+            } else if ch == ',' {
                 entries.push(body[cur_start..i].trim());
                 cur_start = i + 1;
             }
-            i += 1;
         }
         let tail = body[cur_start..].trim();
         if !tail.is_empty() {
@@ -1453,7 +1444,8 @@ pub(crate) fn render(
         fm_title.map(str::to_string)
     };
     let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
-    let content_w = (layout.width + chart.base.margin.left + chart.base.margin.right).max(1.0);
+    let (content_w, center_shift) =
+        super::compute_canvas_width(chart, title_text.as_deref(), &theme, layout.width);
     let content_h =
         (layout.height + header_h + chart.base.margin.top + chart.base.margin.bottom).max(1.0);
 
@@ -1472,7 +1464,7 @@ pub(crate) fn render(
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let mut content_canvas = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left,
+        left: chart.base.margin.left + center_shift,
         top: chart.base.margin.top + header_h,
         right: chart.base.margin.right,
         bottom: chart.base.margin.bottom,
@@ -1507,7 +1499,13 @@ pub(crate) fn render(
             .inline_style
             .stroke_width
             .unwrap_or(SUBGRAPH_STROKE_WIDTH);
-        let text_color = sg.inline_style.color.unwrap_or(palette.muted_text);
+        let text_color = sg.inline_style.color.unwrap_or_else(|| {
+            if sg.inline_style.fill.is_some() || palette.subgraph_fill_override.is_some() {
+                ensure_readable_text(fill, palette.muted_text)
+            } else {
+                palette.muted_text
+            }
+        });
 
         content_canvas.rect(Rect {
             left: b.x,

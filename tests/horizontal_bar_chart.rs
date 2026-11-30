@@ -199,3 +199,111 @@ fn horizontal_bar_chart_dumbbell_json() {
     assert_eq!(5, connector_count, "expected 5 dumbbell connectors");
     common::assert_snapshot!("horizontal_bar_chart/dumbbell_json.svg", svg);
 }
+
+#[test]
+fn horizontal_bar_chart_lollipop_negative_and_edge_labels() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    for inverse in [false, true] {
+        let mut chart = HorizontalBarChart::from_json(
+            r#"{
+                "width": 500,
+                "height": 300,
+                "bar_style": "lollipop",
+                "y_axis_configs": [{"axis_min": -120, "axis_max": 150}],
+                "x_axis_data": ["Deep Neg", "Small Neg", "Small Pos", "Peak Pos"],
+                "series_list": [{
+                    "name": "Delta",
+                    "label_show": true,
+                    "data": [-120.0, -35.0, 45.0, 150.0]
+                }]
+            }"#,
+        )
+        .unwrap();
+        chart.y_axis_configs[0].inverse = inverse;
+        let svg = chart.svg().unwrap();
+
+        let dots: Vec<(f32, f32, f32)> = svg
+            .split("<circle")
+            .skip(1)
+            .filter_map(|part| {
+                let tag = &part[..part.find('>').unwrap()];
+                if !tag.contains("data-series=") {
+                    return None;
+                }
+                Some((
+                    parse_attr(tag, "cx")?,
+                    parse_attr(tag, "cy")?,
+                    parse_attr(tag, "r")?,
+                ))
+            })
+            .collect();
+        let stems: Vec<(f32, f32, f32)> = svg
+            .split("<line")
+            .skip(1)
+            .filter_map(|part| {
+                let tag = &part[..part.find('>').unwrap()];
+                if !tag.contains(r#"stroke-width="2""#) {
+                    return None;
+                }
+                let y1 = parse_attr(tag, "y1")?;
+                let y2 = parse_attr(tag, "y2")?;
+                // Exclude legend line swatch (which sits above the plot area).
+                if (y1 - y2).abs() > 0.1 || !dots.iter().any(|&(_, cy, _)| (cy - y1).abs() < 0.2) {
+                    return None;
+                }
+                Some((parse_attr(tag, "x1")?, parse_attr(tag, "x2")?, y1))
+            })
+            .collect();
+        assert_eq!(4, dots.len(), "{svg}");
+        assert_eq!(4, stems.len(), "{svg}");
+
+        let wanted = ["-120", "-35", "45", "150"];
+        for (idx, label_str) in wanted.iter().enumerate() {
+            let text_part = svg
+                .split("<text")
+                .skip(1)
+                .find(|p| {
+                    let h = p.find('>').unwrap();
+                    let c = p.find("</text>").unwrap();
+                    p[h + 1..c].trim() == *label_str && !p[..h].contains(r##"fill="#6E7079""##)
+                })
+                .unwrap_or_else(|| panic!("missing label {label_str} (inverse={inverse}): {svg}"));
+            let tag = &text_part[..text_part.find('>').unwrap()];
+            let lx = parse_attr(tag, "x").unwrap() + parse_attr(tag, "dx").unwrap_or(0.0);
+            let ly = parse_attr(tag, "y").unwrap() + parse_attr(tag, "dy").unwrap_or(0.0);
+            let font_size = parse_attr(tag, "font-size").unwrap_or(14.0);
+            let label_w = charts_rs::measure_text_width_family("Roboto", font_size, label_str)
+                .unwrap()
+                .width();
+
+            // Never clipped off the SVG canvas edges.
+            assert!(
+                lx >= -0.1 && lx + label_w <= 500.1,
+                "label {label_str} clipped: lx={lx}, right={}, inverse={inverse}\n{svg}",
+                lx + label_w
+            );
+
+            // Must not overlap its horizontal lollipop stem.
+            let (sx1, sx2, sy) = stems[idx];
+            let stem_min = sx1.min(sx2);
+            let stem_max = sx1.max(sx2);
+            let (_cx, cy, r) = dots[idx];
+            let vertically_in_stem_band =
+                (ly - sy).abs() < font_size * 0.45 && (ly - cy).abs() < r + 2.0;
+            if vertically_in_stem_band {
+                let label_right = lx + label_w;
+                let overlaps_stem = lx < stem_max - 0.5 && label_right > stem_min + 0.5;
+                assert!(
+                    !overlaps_stem,
+                    "label {label_str} [{lx}..{label_right}] overlaps stem [{stem_min}..{stem_max}] (inverse={inverse})\n{svg}"
+                );
+            }
+        }
+    }
+}

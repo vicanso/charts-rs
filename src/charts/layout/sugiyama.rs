@@ -833,6 +833,27 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
         rank_y[r + 1] = rank_y[r] + rank_heights[r] * 0.5 + gap + rank_heights[r + 1] * 0.5;
     }
 
+    let mut right_loop_pad = vec![0.0_f32; n];
+    if !is_horizontal {
+        let loop_out = if graph.routing == EdgeRouting::Orthogonal {
+            ORTHO_LOOP_OUT
+        } else {
+            36.0
+        };
+        for e in &graph.edges {
+            if e.from == e.to && e.from < n {
+                let label_half = if let Some((lw, _)) = e.label_size {
+                    lw * 0.5
+                } else if e.has_label {
+                    24.0
+                } else {
+                    0.0
+                };
+                right_loop_pad[e.from] = right_loop_pad[e.from].max(loop_out + label_half);
+            }
+        }
+    }
+
     let node_sep = NODE_SEP + graph.node_sep_extra;
     let item_sep = |a: usize, b: usize| -> f32 {
         let mut sep = if is_attached_pair(a, b) {
@@ -844,6 +865,21 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                 _ => node_sep,
             }
         };
+        if !is_horizontal && let RankItem::Real(au) = items[a] {
+            let pad = right_loop_pad[au];
+            if pad > 0.0 {
+                let attached_right_note = matches!(
+                    items[b],
+                    RankItem::Real(bu)
+                        if graph.nodes[bu].attach_to == Some((au, NoteSide::Right))
+                );
+                if attached_right_note {
+                    sep += pad;
+                } else {
+                    sep = sep.max(pad + 14.0);
+                }
+            }
+        }
         let sg_a = item_root_sg(a);
         let sg_b = item_root_sg(b);
         if sg_a != sg_b {
@@ -875,8 +911,16 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                     && let Some((target, side)) = graph.nodes[u].attach_to
                     && target < n
                 {
+                    let loop_pad = if !is_horizontal && side == NoteSide::Right {
+                        right_loop_pad[target]
+                    } else {
+                        0.0
+                    };
                     let target_id = real_to_item[target];
-                    let delta = canon_dims(target_id).0 * 0.5 + NOTE_SEP + canon_dims(id).0 * 0.5;
+                    let delta = canon_dims(target_id).0 * 0.5
+                        + NOTE_SEP
+                        + loop_pad
+                        + canon_dims(id).0 * 0.5;
                     canon_x[id] = match side {
                         NoteSide::Left => canon_x[target_id] - delta,
                         NoteSide::Right => canon_x[target_id] + delta,
@@ -1104,124 +1148,291 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
             false
         };
 
-        for &(_, sg_idx) in &sg_order {
-            let mut min_x = f32::MAX;
-            let mut min_y = f32::MAX;
-            let mut max_x = f32::MIN;
-            let mut max_y = f32::MIN;
-            let mut any = false;
+        let fit_sg_boxes = |screen_pos: &[(f32, f32)], sg_boxes: &mut [SubgraphBox]| {
+            sg_boxes.fill(SubgraphBox::default());
+            for &(_, sg_idx) in &sg_order {
+                let mut min_x = f32::MAX;
+                let mut min_y = f32::MAX;
+                let mut max_x = f32::MIN;
+                let mut max_y = f32::MIN;
+                let mut any = false;
 
-            for (u, node) in graph.nodes.iter().enumerate() {
-                if node.subgraph == Some(sg_idx) {
-                    let (nx, ny) = screen_pos[real_to_item[u]];
-                    min_x = min_x.min(nx - node.width * 0.5);
-                    max_x = max_x.max(nx + node.width * 0.5);
-                    min_y = min_y.min(ny - node.height * 0.5);
-                    max_y = max_y.max(ny + node.height * 0.5);
-                    any = true;
-                }
-            }
-            for (child_idx, child) in graph.subgraphs.iter().enumerate() {
-                if child.parent == Some(sg_idx) && sg_boxes[child_idx].visible {
-                    let b = sg_boxes[child_idx];
-                    min_x = min_x.min(b.x);
-                    max_x = max_x.max(b.x + b.width);
-                    min_y = min_y.min(b.y);
-                    max_y = max_y.max(b.y + b.height);
-                    any = true;
-                }
-            }
-            for (slot, d) in dag_edges.iter().enumerate() {
-                let e = &graph.edges[d.orig_idx];
-                if e.from < n
-                    && e.to < n
-                    && in_subgraph(graph.nodes[e.from].subgraph, sg_idx)
-                    && in_subgraph(graph.nodes[e.to].subgraph, sg_idx)
-                {
-                    let chain = &edge_chains[slot];
-                    for &item_id in &chain[1..chain.len().saturating_sub(1)] {
-                        let (dx, dy) = screen_pos[item_id];
-                        min_x = min_x.min(dx - 10.0);
-                        max_x = max_x.max(dx + 10.0);
-                        min_y = min_y.min(dy - 10.0);
-                        max_y = max_y.max(dy + 10.0);
+                for (u, node) in graph.nodes.iter().enumerate() {
+                    if node.subgraph == Some(sg_idx) {
+                        let (nx, ny) = screen_pos[real_to_item[u]];
+                        min_x = min_x.min(nx - node.width * 0.5);
+                        max_x = max_x.max(nx + node.width * 0.5);
+                        min_y = min_y.min(ny - node.height * 0.5);
+                        max_y = max_y.max(ny + node.height * 0.5);
+                        any = true;
                     }
                 }
-            }
-
-            if any {
-                let sg_in = &graph.subgraphs[sg_idx];
-                let title_extra = if sg_in.title_height > 0.0 {
-                    sg_in.title_height + SUBGRAPH_TITLE_GAP
-                } else {
-                    0.0
-                };
-                let mut x = min_x - SUBGRAPH_PAD_X;
-                let y = min_y - SUBGRAPH_PAD_TOP - title_extra;
-                let mut w = (max_x - min_x) + SUBGRAPH_PAD_X * 2.0;
-                let h = (max_y - min_y) + SUBGRAPH_PAD_TOP + title_extra + SUBGRAPH_PAD_BOTTOM;
-                let has_cross_edge = !is_horizontal
-                    && graph.edges.iter().any(|e| {
-                        e.from < n
-                            && e.to < n
-                            && in_subgraph(graph.nodes[e.from].subgraph, sg_idx)
-                                != in_subgraph(graph.nodes[e.to].subgraph, sg_idx)
-                    });
-                let min_title_w = if has_cross_edge && sg_in.title_width > 0.0 {
-                    (sg_in.title_width + SUBGRAPH_PAD_X * 2.0).max((sg_in.title_width + 20.0) * 2.0)
-                } else {
-                    sg_in.title_width + SUBGRAPH_PAD_X * 2.0
-                };
-                if w < min_title_w {
-                    x -= (min_title_w - w) * 0.5;
-                    w = min_title_w;
+                for (child_idx, child) in graph.subgraphs.iter().enumerate() {
+                    if child.parent == Some(sg_idx) && sg_boxes[child_idx].visible {
+                        let b = sg_boxes[child_idx];
+                        min_x = min_x.min(b.x);
+                        max_x = max_x.max(b.x + b.width);
+                        min_y = min_y.min(b.y);
+                        max_y = max_y.max(b.y + b.height);
+                        any = true;
+                    }
                 }
-                sg_boxes[sg_idx] = SubgraphBox {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                    visible: true,
-                };
-            }
-        }
-
-        // Screen-space collision resolution: push any non-member node whose
-        // bounding box overlaps a root subgraph's final padded box strictly
-        // outside that subgraph (with clearance margin).
-        let clearance = 16.0_f32;
-        for (sg_idx, sg_in) in graph.subgraphs.iter().enumerate() {
-            if sg_in.parent.is_some() || !sg_boxes[sg_idx].visible {
-                continue;
-            }
-            let b = sg_boxes[sg_idx];
-            let sg_cx = b.x + b.width * 0.5;
-            let sg_cy = b.y + b.height * 0.5;
-            for (u, node) in graph.nodes.iter().enumerate() {
-                if in_subgraph(node.subgraph, sg_idx) {
-                    continue;
-                }
-                let id = real_to_item[u];
-                let (nx, ny) = screen_pos[id];
-                let hw = node.width * 0.5;
-                let hh = node.height * 0.5;
-                let overlap_x =
-                    (nx + hw) > (b.x - clearance) && (nx - hw) < (b.x + b.width + clearance);
-                let overlap_y =
-                    (ny + hh) > (b.y - clearance) && (ny - hh) < (b.y + b.height + clearance);
-                if overlap_x && overlap_y {
-                    if !is_horizontal {
-                        if nx < sg_cx {
-                            screen_pos[id].0 = nx.min(b.x - clearance - hw);
-                        } else {
-                            screen_pos[id].0 = nx.max(b.x + b.width + clearance + hw);
+                for (slot, d) in dag_edges.iter().enumerate() {
+                    let e = &graph.edges[d.orig_idx];
+                    if e.from < n
+                        && e.to < n
+                        && in_subgraph(graph.nodes[e.from].subgraph, sg_idx)
+                        && in_subgraph(graph.nodes[e.to].subgraph, sg_idx)
+                    {
+                        let chain = &edge_chains[slot];
+                        for &item_id in &chain[1..chain.len().saturating_sub(1)] {
+                            let (dx, dy) = screen_pos[item_id];
+                            min_x = min_x.min(dx - 10.0);
+                            max_x = max_x.max(dx + 10.0);
+                            min_y = min_y.min(dy - 10.0);
+                            max_y = max_y.max(dy + 10.0);
                         }
-                    } else if ny < sg_cy {
-                        screen_pos[id].1 = ny.min(b.y - clearance - hh);
-                    } else {
-                        screen_pos[id].1 = ny.max(b.y + b.height + clearance + hh);
                     }
                 }
+
+                if any {
+                    let sg_in = &graph.subgraphs[sg_idx];
+                    let title_extra = if sg_in.title_height > 0.0 {
+                        sg_in.title_height + SUBGRAPH_TITLE_GAP
+                    } else {
+                        0.0
+                    };
+                    let mut x = min_x - SUBGRAPH_PAD_X;
+                    let y = min_y - SUBGRAPH_PAD_TOP - title_extra;
+                    let mut w = (max_x - min_x) + SUBGRAPH_PAD_X * 2.0;
+                    let h = (max_y - min_y) + SUBGRAPH_PAD_TOP + title_extra + SUBGRAPH_PAD_BOTTOM;
+                    let has_cross_edge = !is_horizontal
+                        && graph.edges.iter().any(|e| {
+                            e.from < n
+                                && e.to < n
+                                && in_subgraph(graph.nodes[e.from].subgraph, sg_idx)
+                                    != in_subgraph(graph.nodes[e.to].subgraph, sg_idx)
+                        });
+                    let min_title_w = if has_cross_edge && sg_in.title_width > 0.0 {
+                        (sg_in.title_width + SUBGRAPH_PAD_X * 2.0)
+                            .max((sg_in.title_width + 20.0) * 2.0)
+                    } else {
+                        sg_in.title_width + SUBGRAPH_PAD_X * 2.0
+                    };
+                    if w < min_title_w {
+                        x -= (min_title_w - w) * 0.5;
+                        w = min_title_w;
+                    }
+                    sg_boxes[sg_idx] = SubgraphBox {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                        visible: true,
+                    };
+                }
+            }
+        };
+
+        let translate_root_subgraph =
+            |root: usize,
+             delta: f32,
+             screen_pos: &mut [(f32, f32)],
+             sg_boxes: &mut [SubgraphBox]| {
+                for (u, node) in graph.nodes.iter().enumerate() {
+                    if in_subgraph(node.subgraph, root) {
+                        let id = real_to_item[u];
+                        if !is_horizontal {
+                            screen_pos[id].0 += delta;
+                        } else {
+                            screen_pos[id].1 += delta;
+                        }
+                    }
+                }
+                for (slot, d) in dag_edges.iter().enumerate() {
+                    let e = &graph.edges[d.orig_idx];
+                    if e.from < n
+                        && e.to < n
+                        && in_subgraph(graph.nodes[e.from].subgraph, root)
+                        && in_subgraph(graph.nodes[e.to].subgraph, root)
+                    {
+                        let chain = &edge_chains[slot];
+                        for &item_id in &chain[1..chain.len().saturating_sub(1)] {
+                            if !is_horizontal {
+                                screen_pos[item_id].0 += delta;
+                            } else {
+                                screen_pos[item_id].1 += delta;
+                            }
+                        }
+                    }
+                }
+                for (sg_idx, b) in sg_boxes.iter_mut().enumerate() {
+                    if b.visible && in_subgraph(Some(sg_idx), root) {
+                        if !is_horizontal {
+                            b.x += delta;
+                        } else {
+                            b.y += delta;
+                        }
+                    }
+                }
+            };
+
+        fit_sg_boxes(&screen_pos, &mut sg_boxes);
+
+        // Screen-space collision resolution:
+        // 1. Cohesively separate overlapping sibling root subgraphs (including
+        //    boxes widened by `min_title_w` or `cluster=true` clusters).
+        // 2. Push non-member nodes strictly outside any root subgraph box with
+        //    clearance, re-fitting ancestor subgraphs if a member ever moves and
+        //    cohesively pushing downstream sibling root subgraphs if needed.
+        let clearance = 16.0_f32;
+        let roots: Vec<usize> = (0..sg_count)
+            .filter(|&sg_idx| graph.subgraphs[sg_idx].parent.is_none() && sg_boxes[sg_idx].visible)
+            .collect();
+
+        let box_cross = |b: SubgraphBox| -> (f32, f32) {
+            if !is_horizontal {
+                (b.x, b.x + b.width)
+            } else {
+                (b.y, b.y + b.height)
+            }
+        };
+        let box_overlaps_node = |b: SubgraphBox, nx: f32, ny: f32, hw: f32, hh: f32| -> bool {
+            (nx + hw) > (b.x - clearance + 0.05)
+                && (nx - hw) < (b.x + b.width + clearance - 0.05)
+                && (ny + hh) > (b.y - clearance + 0.05)
+                && (ny - hh) < (b.y + b.height + clearance - 0.05)
+        };
+        let sorted_roots = |sg_boxes: &[SubgraphBox]| -> Vec<usize> {
+            let mut order = roots.clone();
+            order.sort_by(|&a, &b| {
+                let (a0, a1) = box_cross(sg_boxes[a]);
+                let (b0, b1) = box_cross(sg_boxes[b]);
+                ((a0 + a1) * 0.5)
+                    .total_cmp(&((b0 + b1) * 0.5))
+                    .then_with(|| a.cmp(&b))
+            });
+            order
+        };
+
+        let separate_sibling_roots =
+            |screen_pos: &mut [(f32, f32)], sg_boxes: &mut [SubgraphBox]| {
+                if roots.len() < 2 {
+                    return;
+                }
+                let max_passes = roots.len() * roots.len() + 1;
+                for _ in 0..max_passes {
+                    let order = sorted_roots(sg_boxes);
+                    let mut shifted = false;
+                    for i in 0..order.len() {
+                        let ra = order[i];
+                        let ba = sg_boxes[ra];
+                        let (_, a_end) = box_cross(ba);
+                        for &rb in &order[i + 1..] {
+                            let bb = sg_boxes[rb];
+                            let overlap_x = (ba.x + ba.width) > (bb.x - clearance + 0.05)
+                                && (ba.x - clearance + 0.05) < (bb.x + bb.width);
+                            let overlap_y = (ba.y + ba.height) > (bb.y - clearance + 0.05)
+                                && (ba.y - clearance + 0.05) < (bb.y + bb.height);
+                            if overlap_x && overlap_y {
+                                let (b_start, _) = box_cross(bb);
+                                let delta = (a_end + clearance) - b_start;
+                                if delta > 0.05 {
+                                    translate_root_subgraph(rb, delta, screen_pos, sg_boxes);
+                                    shifted = true;
+                                }
+                            }
+                        }
+                    }
+                    if !shifted {
+                        break;
+                    }
+                }
+            };
+
+        separate_sibling_roots(&mut screen_pos, &mut sg_boxes);
+
+        let max_node_passes = (roots.len() + n).max(2) * 2;
+        for _ in 0..max_node_passes {
+            let order = sorted_roots(&sg_boxes);
+            let mut any_moved = false;
+            let mut member_moved = false;
+            for &sg_idx in &order {
+                let b = sg_boxes[sg_idx];
+                let (b_start, b_end) = box_cross(b);
+                let sg_center = (b_start + b_end) * 0.5;
+                for (u, node) in graph.nodes.iter().enumerate() {
+                    if in_subgraph(node.subgraph, sg_idx) {
+                        continue;
+                    }
+                    let id = real_to_item[u];
+                    let (nx, ny) = screen_pos[id];
+                    let hw = node.width * 0.5;
+                    let hh = node.height * 0.5;
+                    if !box_overlaps_node(b, nx, ny, hw, hh) {
+                        continue;
+                    }
+                    let (nc, ch) = if !is_horizontal { (nx, hw) } else { (ny, hh) };
+                    let target_neg = nc.min(b_start - clearance - ch);
+                    let target_pos = nc.max(b_end + clearance + ch);
+                    let neg_hits_other = roots.iter().any(|&other| {
+                        if other == sg_idx {
+                            return false;
+                        }
+                        let (tx, ty) = if !is_horizontal {
+                            (target_neg, ny)
+                        } else {
+                            (nx, target_neg)
+                        };
+                        box_overlaps_node(sg_boxes[other], tx, ty, hw, hh)
+                    });
+                    let new_c = if nc < sg_center && !neg_hits_other {
+                        target_neg
+                    } else {
+                        target_pos
+                    };
+                    if (new_c - nc).abs() <= 0.05 {
+                        continue;
+                    }
+                    if !is_horizontal {
+                        screen_pos[id].0 = new_c;
+                    } else {
+                        screen_pos[id].1 = new_c;
+                    }
+                    any_moved = true;
+                    if node.subgraph.is_some() {
+                        member_moved = true;
+                    } else {
+                        // If pushing forward overlapped a downstream root subgraph,
+                        // cohesively translate that subgraph out of the way.
+                        let (ux, uy) = screen_pos[id];
+                        for &other in &roots {
+                            if other == sg_idx {
+                                continue;
+                            }
+                            let ob = sg_boxes[other];
+                            if box_overlaps_node(ob, ux, uy, hw, hh) {
+                                let (o_start, _) = box_cross(ob);
+                                let delta = (new_c + ch + clearance) - o_start;
+                                if delta > 0.05 {
+                                    translate_root_subgraph(
+                                        other,
+                                        delta,
+                                        &mut screen_pos,
+                                        &mut sg_boxes,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if member_moved {
+                fit_sg_boxes(&screen_pos, &mut sg_boxes);
+            }
+            separate_sibling_roots(&mut screen_pos, &mut sg_boxes);
+            if !any_moved {
+                break;
             }
         }
     }
@@ -3117,5 +3328,106 @@ mod tests {
         assert_eq!(l.nodes.len(), 1_200);
         assert!(l.width.is_finite() && l.height.is_finite());
         assert!(l.nodes.iter().all(|n| n.cx.is_finite() && n.cy.is_finite()));
+    }
+
+    #[test]
+    fn separates_sibling_root_subgraphs_and_keeps_members_inside() {
+        let mk_node = |w: f32, sg: Option<usize>| LayeredNodeInput {
+            width: w,
+            height: 40.0,
+            subgraph: sg,
+            attach_to: None,
+            center_port: false,
+            diamond_ports: false,
+        };
+        let mk_sg = |parent: Option<usize>, tw: f32| LayeredSubgraphInput {
+            parent,
+            title_width: tw,
+            title_height: 18.0,
+            direction: None,
+            concurrent_region: false,
+        };
+        let mk_edge = |from: usize, to: usize| LayeredEdgeInput {
+            from,
+            to,
+            has_label: false,
+            label_size: None,
+            min_len: 1,
+            hidden: false,
+        };
+
+        // Nested platform cluster (0 -> {1, 2, 3}) + sibling cluster (4) with wide title and cross-edges.
+        let g = LayeredGraph {
+            direction: LayoutDirection::TopBottom,
+            routing: EdgeRouting::Polyline,
+            rank_sep_extra: 0.0,
+            node_sep_extra: 0.0,
+            nodes: vec![
+                mk_node(90.0, Some(1)), // 0: ingress
+                mk_node(90.0, Some(2)), // 1: api
+                mk_node(80.0, Some(3)), // 2: w1
+                mk_node(80.0, Some(3)), // 3: w2
+                mk_node(80.0, Some(4)), // 4: postgres
+                mk_node(80.0, Some(4)), // 5: redis
+                mk_node(80.0, None),    // 6: client
+            ],
+            edges: vec![
+                mk_edge(6, 0),
+                mk_edge(0, 1),
+                mk_edge(1, 2),
+                mk_edge(1, 3),
+                mk_edge(2, 4),
+                mk_edge(3, 5),
+                mk_edge(0, 5),
+            ],
+            subgraphs: vec![
+                mk_sg(None, 240.0),    // 0: Platform Core (root)
+                mk_sg(Some(0), 110.0), // 1: Net
+                mk_sg(Some(0), 110.0), // 2: Compute
+                mk_sg(Some(0), 110.0), // 3: Workers
+                mk_sg(None, 220.0),    // 4: Cluster via cluster=true (root)
+            ],
+            same_rank_groups: vec![],
+        };
+        let l = layout(&g);
+        let b0 = l.subgraphs[0];
+        let b4 = l.subgraphs[4];
+        assert!(b0.visible && b4.visible);
+
+        // Sibling root subgraphs must not overlap in 2D.
+        let overlap_x = (b0.x + b0.width) > b4.x && b0.x < (b4.x + b4.width);
+        let overlap_y = (b0.y + b0.height) > b4.y && b0.y < (b4.y + b4.height);
+        assert!(
+            !(overlap_x && overlap_y),
+            "sibling root subgraphs overlapped: b0={b0:?}, b4={b4:?}"
+        );
+
+        // Every member node must stay strictly inside its own subgraph box.
+        for (u, nd) in g.nodes.iter().enumerate() {
+            if let Some(sg) = nd.subgraph {
+                let p = l.nodes[u];
+                let b = l.subgraphs[sg];
+                assert!(
+                    p.cx - nd.width * 0.5 >= b.x - 0.1
+                        && p.cx + nd.width * 0.5 <= b.x + b.width + 0.1
+                        && p.cy - nd.height * 0.5 >= b.y - 0.1
+                        && p.cy + nd.height * 0.5 <= b.y + b.height + 0.1,
+                    "node {u} ({p:?}) escaped subgraph {sg} ({b:?})"
+                );
+            }
+        }
+
+        // External client node (6) must stay clear of both root subgraph boxes.
+        let cp = l.nodes[6];
+        let cw = g.nodes[6].width;
+        let ch = g.nodes[6].height;
+        for (sg, b) in [(0, b0), (4, b4)] {
+            let ox = (cp.cx + cw * 0.5) > b.x && (cp.cx - cw * 0.5) < (b.x + b.width);
+            let oy = (cp.cy + ch * 0.5) > b.y && (cp.cy - ch * 0.5) < (b.y + b.height);
+            assert!(
+                !(ox && oy),
+                "free node 6 ({cp:?}) overlapped root subgraph {sg} ({b:?})"
+            );
+        }
     }
 }

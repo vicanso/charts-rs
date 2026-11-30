@@ -176,3 +176,37 @@ fn word_cloud_categories_legend_and_tooltips() {
     assert!(empty_svg.contains("No terms"), "{empty_svg}");
     assert!(!empty_svg.contains("NaN") && !empty_svg.contains("inf"));
 }
+
+#[test]
+fn word_cloud_long_top_word_scales_down_on_small_canvas() {
+    let json = r#"{
+        "width": 320,
+        "height": 220,
+        "words": [
+            {"name": "Supercalifragilisticexpialidocious", "value": 1000},
+            {"name": "tiny", "value": 1}
+        ]
+    }"#;
+    let chart = WordCloudChart::from_json(json).unwrap();
+    let svg = chart.svg().unwrap();
+    assert!(
+        svg.contains("Supercalifragilisticexpialidocious"),
+        "top word must not be dropped on 320x220: {svg}"
+    );
+    assert!(svg.contains("tiny"), "{svg}");
+
+    let long_tag = svg
+        .split("<text")
+        .find(|t| t.contains("Supercalifragilisticexpialidocious"))
+        .unwrap();
+    let fs: f32 = parse_attr(long_tag, "font-size").unwrap().parse().unwrap();
+    let cx: f32 = parse_attr(long_tag, "x").unwrap().parse().unwrap();
+    let w = measure_text_width_family(&chart.font_family, fs, "Supercalifragilisticexpialidocious")
+        .unwrap()
+        .width()
+        * 1.06;
+    assert!(
+        cx - w * 0.5 >= 0.0 && cx + w * 0.5 <= 320.0,
+        "scaled long word out of bounds: cx={cx}, w={w}, fs={fs}"
+    );
+}
