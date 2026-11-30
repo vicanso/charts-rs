@@ -42,7 +42,7 @@
 | 坡度图（Slope）列为 P0 | 下放至 `v2.6`（R-13），仅补 `LineChart` 端点系列名标签 | 现有 `LineChart` 配合双类目即可表达坡度图，主要缺口是端点处的系列名称标签，无需单列 P0。 |
 | Mermaid `architecture-beta` 工作量「中」、列为 P0 | 工作量修正为 `L`，调整至 `v2.6`（R-15）；`gitGraph` 工作量修正为 `M–L` | 对齐 [mermaid-issues.md E-09](./mermaid-issues.md#e-09-新增图表类型)：`architecture-beta` 需要约束布局、四向端口连线与内置基础设施图标集，实现成本为 `L`，安排在 `block-beta`（R-14）之后。 |
 | 手绘风格（Sketch）完整实现放 `v2.6` | 保留在 `v2.6`（R-16），但收窄首版范围 | 对照 [E-18](./mermaid-issues.md#e-18-手绘风格look-handdrawn) 原评估（低优先级、`L`），首版收窄为 `component` 原语层统一描边扰动（固定种子保证输出确定性）+ 可选手写字体，覆盖数据图与 Mermaid `look: handDrawn`；hachure 斜线填充后置，完成后关闭 E-18。 |
-| 阶段三版本号定为 `v3.0`，同时做 D2 + DOT | 版本调整为 `v2.7`（R-18、R-19）；先做 DOT，D2 进待定池 | 内部布局下沉与新增可选 `dot` feature 无破坏性变更，无需升大版本。另外 Sugiyama 当前位于 [layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs) 且受 `mermaid` feature 门控（[charts.rs:70](../src/charts.rs#L70)），力导向（Fruchterman–Reingold）位于 [graph_chart.rs:330](../src/charts/graph_chart.rs#L330) 内部，需先统一抽离。 |
+| 阶段三版本号定为 `v3.0`，同时做 D2 + DOT | 版本调整为 `v2.7`（R-18、R-19）；先做 DOT，D2 进待定池 | 内部布局下沉与新增可选 `dot` feature 无破坏性变更，无需升大版本。另外 Sugiyama 当前位于 [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs) 且受 `mermaid` feature 门控（[charts.rs:70](../src/charts.rs#L70)），力导向（Fruchterman–Reingold）位于 [graph_chart.rs:330](../src/charts/graph_chart.rs#L330) 内部，需先统一抽离。 |
 | 遗漏已有规划的高价值工具链/配置项 | 补入路线图：`E-07` CLI 与 `E-06` Markdown 批量渲染进 `v2.5`（R-08、R-09）；`E-02` `themeVariables` 进 `v2.6`（R-17）；`E-14` 布局质量并入 `v2.7`（R-18） | CLI 与 Markdown 批量渲染对服务端/文档落地见效极快；`themeVariables` 是 Mermaid 用户粘贴配置高频需求；`E-14` 适合与 Sugiyama 下沉重构同步完成。 |
 
 ### 不采纳 / 待定

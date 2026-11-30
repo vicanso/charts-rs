@@ -206,8 +206,8 @@ pub fn render_chart_from_json_with_limits(chart_type: &str, json: &str, limits: 
    - **输出格式建议**：很多 MCP 客户端不显示 SVG；推荐 `format: "svg" | "png"`，PNG 用 MCP `image` content（base64），并需要 `png` feature。
    - 更新 MCP Recipe，工具集与文末参考设计保持一致。
 2. **`llms-full.txt`**：由 llms.txt、docs/json.md、docs/guide.md 拼接生成。在 Makefile 里加 `llms` 目标，并加一个测试检查它与源文件同步（例如比较生成结果与文件内容，不一致就提示运行 `make llms`）。
-3. **README / README-zh**：在 JSON / MCP 段落里提一句两档 schema 和 `chart_catalog`，保持精简（见 CLAUDE.md 的文档布局约定）。
-4. **[CLAUDE.md](../CLAUDE.md)**：Key Modules 表加入 `schema.rs` / `schema_doc.rs`，并写明“json.md 驱动 schema 的说明、默认值和示例”。
+3. **README / README-zh**：在 JSON / MCP 段落里提一句两档 schema 和 `chart_catalog`，保持精简（见 AGENTS.md 的文档布局约定）。
+4. **[AGENTS.md](../AGENTS.md)**：Key Modules 表加入 `schema.rs` / `schema_doc.rs`，并写明“json.md 驱动 schema 的说明、默认值和示例”。
 5. **[CHANGELOG.md](../CHANGELOG.md)**：仓库使用 git-cliff（`cliff.toml`），确认是否手写；如果是生成的，就用规范的 commit message（`feat(schema): ...`）代替手改。
 
 ---

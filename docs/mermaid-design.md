@@ -2,7 +2,7 @@
 
 > 本文档记录 `charts-rs` 新增纯 Rust Mermaid 渲染能力的完整架构设计、模块划分与分阶段实施规划。
 >
-> **当前状态（v3 已封版）**：已完成全部三期共 **13 类** Mermaid 图表的纯 Rust 渲染支持（v1：`flowchart`/`graph`、`sequenceDiagram`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`；v2：`stateDiagram`/`stateDiagram-v2`、`classDiagram`/`classDiagram-v2`、`erDiagram`；v3：`mindmap`、`quadrantChart`、`radar-beta`/`radar`、`treemap-beta`/`treemap`），零新增外部依赖，见文末第七、八节。
+> **当前状态（v2.5–v2.7 演进已完成）**：已完成共 **19 类** Mermaid 图表的纯 Rust 渲染支持（v1：`flowchart`/`graph`、`sequenceDiagram`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`；v2：`stateDiagram`/`stateDiagram-v2`、`classDiagram`/`classDiagram-v2`、`erDiagram`；v3：`mindmap`、`quadrantChart`、`radar-beta`/`radar`、`treemap-beta`/`treemap`；v2.5–v2.6：`timeline`、`packet-beta`/`packet`、`kanban`、`gitGraph`、`block-beta`/`block`、`architecture-beta`/`architecture`），零新增外部依赖，见文末第七–十节。
 >
 > **已知问题与改进计划**：见 [mermaid-issues.md](./mermaid-issues.md)。
 
@@ -23,12 +23,15 @@
 
 ### 1.3 现有图表复用盘点
 
-在 `charts-rs` 现有的 29 种图表中，部分数据类 Mermaid 语法可直接复用现有实现：
+在 `charts-rs` 现有的 31 种数据图表中，部分数据类 Mermaid 语法可直接复用现有实现：
 
 - `pie` → [`PieChart`](../src/charts/pie_chart.rs)
 - `gantt` → [`GanttChart`](../src/charts/gantt_chart.rs)
 - `sankey-beta` → [`SankeyChart`](../src/charts/sankey_chart.rs)
 - `xychart-beta` → [`BarChart`](../src/charts/bar_chart.rs)（原生支持 `SeriesCategory::Line` 实现柱线混排）
+- `radar-beta` → [`RadarChart`](../src/charts/radar_chart.rs)
+- `treemap-beta` → [`TreemapChart`](../src/charts/treemap_chart.rs)
+- `timeline` → [`TimelineChart`](../src/charts/timeline_chart.rs)
 
 而 `flowchart`、`sequenceDiagram` 等关系/时序图则需要新增专用的纯 Rust 布局与绘制引擎。
 
@@ -289,7 +292,7 @@ src/charts/mermaid/
 
 - 实现 `sequence.rs`（`participant`/`actor`/`box`、全箭头种类、嵌套激活条、自发消息、`Note`、`autonumber`、`alt`/`opt`/`loop`/`par`/`critical`/`break`/`rect`）。
 - 接入 `ChildChart::Mermaid` 到 [multi_chart.rs](../src/charts/multi_chart.rs) 与 JSON Schema。
-- 完善 `tests/` 集成测试与 `examples/mermaid.rs`，按 [CLAUDE.md](../CLAUDE.md) 规范更新 `docs/guide.md`、`docs/json.md` 等文档，并在最终合并前执行全量检查：
+- 完善 `tests/` 集成测试与 `examples/mermaid.rs`，按 [AGENTS.md](../AGENTS.md) 规范更新 `docs/guide.md`、`docs/json.md` 等文档，并在最终合并前执行全量检查：
   ```bash
   cargo test
   cargo test --features "mermaid,image-encoder"
@@ -308,7 +311,7 @@ src/charts/mermaid/
 |---|---|
 | **新增范围 (v2)** | `stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`（完成后累计支持 9 种 Mermaid 图表） |
 | **Feature 与依赖** | 继续统一收拢在现有 `mermaid` Cargo feature 下（不拆分子 feature）；零新增外部依赖，`#![forbid(unsafe_code)]`，全面兼容 10 套内置主题、`auto`/`viewBox` 缩放、`MultiChart` 嵌入与 `resvg` 光栅导出 |
-| **架构复用策略** | 全部复用 [preprocess.rs](../src/charts/mermaid/preprocess.rs)、[style.rs](../src/charts/mermaid/style.rs)、[text.rs](../src/charts/mermaid/text.rs)、[layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs) 与 [draw.rs](../src/charts/mermaid/draw.rs)，只按需扩展通用绘制原语与布局约束 |
+| **架构复用策略** | 全部复用 [preprocess.rs](../src/charts/mermaid/preprocess.rs)、[style.rs](../src/charts/mermaid/style.rs)、[text.rs](../src/charts/mermaid/text.rs)、[layout/sugiyama.rs](../src/charts/layout/sugiyama.rs) 与 [draw.rs](../src/charts/mermaid/draw.rs)，只按需扩展通用绘制原语与布局约束 |
 | **Note 与并发分区策略** | **防重叠优先**：`note` 作为独立节点通过虚线连接目标参与 Sugiyama 布局（同层施加邻近亲和约束贴靠目标左右侧）；`stateDiagram` 的 `--` 并发分区拆为独立并排子区域并在区域间绘制虚线分隔，杜绝压线与撞框 |
 | **交付清单** | 新增 `src/charts/mermaid/{state,class,er}.rs`、单元与集成测试、`asset/mermaid_chart/{state,class,er}` JSON/SVG 快照、`asset/image/mermaid-{state,class,er}.png` 预览图（逐张视觉验收），同步更新 [gallery.md](./gallery.md)、[guide.md](./guide.md)、[guide-zh.md](./guide-zh.md)、[json.md](./json.md) 与 [json-zh.md](./json-zh.md) |
 
@@ -333,7 +336,7 @@ src/charts/mermaid/
    - 扩展 `EdgeMarker`，新增 UML 端符（`OpenArrow` 开放箭头、`HollowTriangle` 继承/实现空心三角、`FilledDiamond` 组合实心菱形、`HollowDiamond` 聚合空心菱形、`Lollipop` 接口空心圆）与 Crow's Foot 端符（`ErOnlyOne` `||`、`ErZeroOrOne` `|o`/`o|`、`ErOneOrMore` `}|`/`|{`、`ErZeroOrMore` `}o`/`o{`）。
    - 新增边端点基数标签绘制辅助函数：沿曲线首/尾切线方向偏移并在法向错位渲染，配与 `palette.edge_label_bg` 一致的轻量圆角底板。
    - 抽取通用折角便签（`Note`）绘制原语与节点多段线/表格分栏绘制辅助函数，供 `state.rs`、`class.rs`、`er.rs` 复用。
-3. **[layout/mod.rs](../src/charts/mermaid/layout/mod.rs) & [layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs)**：
+3. **[layout/mod.rs](../src/charts/layout/mod.rs) & [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)**：
    - **Note 邻近布局**：在节点排序/对齐阶段为关联了 `note` 的目标边施加邻近亲和约束（紧邻 `left`/`right` 目标节点放置并计入同层防重叠间距），避免 `note` 飘远或遮挡其他节点与连线。
    - **并发分区容器**：扩展子图元数据支持同级并发区域分组（父容器绘制统一外框与标题，相邻并发分区的内部区域自动并排隔离，并在交界处渲染虚线分隔线）。
    - 沿用现有子图与外部节点跨轴防重叠约束、内部跨层虚拟节点归属判定逻辑，保证复合状态与 `namespace` 内外部元素零重叠。
@@ -398,7 +401,7 @@ src/charts/mermaid/
 
 ## 八、v3 封版扩展（mindmap / quadrantChart / radar-beta / treemap-beta）
 
-v3 在**零新增外部依赖**、统一由 Cargo `mermaid` feature 控制的约束下，完成了面向知识树、战略象限、多维雷达与层级矩形树图的 4 类高频图表接入，使 `charts-rs` 支持的 Mermaid 图表种类达到 **13 类**并正式封版（其余低频试验性语法暂不列入支持计划）：
+v3 在**零新增外部依赖**、统一由 Cargo `mermaid` feature 控制的约束下，完成了面向知识树、战略象限、多维雷达与层级矩形树图的 4 类高频图表接入，使 `charts-rs` 支持的 Mermaid 图表种类在当时达到 **13 类**（后续在 v2.5–v2.6 扩展至 **19 类**，见第十节）：
 
 1. **统一缩进预处理（`src/charts/mermaid/preprocess.rs`）**：
    - `SourceLine` 新增 `indent: usize` 字段（空格按 `1`、制表符按 `4` 折算），统一支撑缩进敏感语法解析。
@@ -423,14 +426,32 @@ v3 在**零新增外部依赖**、统一由 Cargo `mermaid` feature 控制的约
 1. **双色基础调色板与扁平样式（[style.rs](../src/charts/mermaid/style.rs)、[draw.rs](../src/charts/mermaid/draw.rs)）**：
    - 从画布 `bg` 与前景 `fg` 按比例混合派生背景、描边、中性连线、`muted_text` 与 `edge_label_stroke`（低亮度暗色主题自动提亮辅助线条对比度），节点填充可选轻微叠加主题 `accent`。
    - 统一扁平无阴影、1px 节点/容器描边、圆角（节点 6px / 子图 8px）、小号实心三角箭头、带细边框的胶囊边标签，以及左对齐弱化字号的子图标题。
-2. **侧边端口分配与圆角正交路由（[layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs)）**：
+2. **侧边端口分配与圆角正交路由（[layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)）**：
    - `flowchart` / `state` / `class` / `er` 默认采用 6px 圆角的正交折线；边从面向布局方向的节点侧边出入并按对端顺序均匀分布，单边在范围允许时自动对齐对端画直线。
    - 多出口菱形在同层不遮挡时从侧向顶点直接L形折出；层间横段按区间着色分配互不重叠的轨道并避让直连标签胶囊。
    - `flowchart` 显式配置 `curve: basis` 时保留平滑曲线（同样垂直出入端口），`curve: linear` 保留既有直线路径。
-3. **Brandes–Köpf 坐标分配与交叉优化（[layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs)）**：
+3. **Brandes–Köpf 坐标分配与交叉优化（[layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)）**：
    - 阶段 3 升级为加权中位数（weighted median）+ 相邻交换（transpose）配合 Fenwick 树 `O(E log V)` 交叉计数，并保持子图/并发区域连续性。
    - 阶段 4 替换为四方向 Brandes–Köpf 算法（含 type-1 冲突标记与块压缩），拉直长链并将父节点居中对齐子节点。
 4. **子图独立 `direction`（M-07）**：
    - 支持在 `flowchart` 子图内设置独立 `direction`，当内部节点无跨边界直连外部的边时，递归作为复合块独立布局并嵌入外层。
 5. **其余图种打磨**：
    - `sequence`：片段框避开 `box` 边框并保护顶边框不被条件标签背景遮断；`gantt`：done 任务保留淡化分类色并与图例方块颜色对齐；`xychart`：水平模式右侧刻度留白防裁切，整数跨度自动选用整除刻度数。
+
+## 十、v2.5–v2.7 图种扩展、风格增强与布局层下沉（累计 19 类）
+
+围绕 [roadmap.md](./roadmap.md) 的 v2.5–v2.7 规划，在保持零新增外部依赖和输出完全确定性的前提下，Mermaid 能力扩展至 **19 类**图表并完成跨引擎布局抽象：
+
+1. **新增 6 类 Mermaid 图表（累计 19 类）**：
+   - `timeline`（[adapters/timeline.rs](../src/charts/mermaid/adapters/timeline.rs) → [`TimelineChart`](../src/charts/timeline_chart.rs)）：复用横向时间轴、section 分段着色与堆叠事件卡片渲染。
+   - `packet-beta` / `packet`（[packet.rs](../src/charts/mermaid/packet.rs)）：固定每行 32-bit 的报文位宽网格，支持跨行字段切片与位偏移标注。
+   - `kanban`（[kanban.rs](../src/charts/mermaid/kanban.rs)）：列与卡片网格布局，支持卡片元数据（如 `assigned`、`ticket`、`priority`）。
+   - `gitGraph`（[git_graph.rs](../src/charts/mermaid/git_graph.rs)）：分支泳道、commit / merge / cherry-pick 节点曲线与 tag 标签的横向线性布局。
+   - `block-beta` / `block`（[block.rs](../src/charts/mermaid/block.rs)）：`columns N` 分层网格布局、跨列/嵌套复合块与避障正交连线。
+   - `architecture-beta` / `architecture`（[architecture.rs](../src/charts/mermaid/architecture.rs)）：`group` 分组、`service` 节点、内置基础设施矢量图标与四向端口（`L`/`R`/`T`/`B`）正交路由。
+2. **自定义主题变量与手绘风格**：
+   - **`themeVariables`（[E-02](./mermaid-issues.md#e-02-themevariables-自定义主题变量)）**：在 [style.rs](../src/charts/mermaid/style.rs) 与 [mod.rs](../src/charts/mermaid/mod.rs) 支持 frontmatter / `%%{init}%%`、`MermaidChart.theme_variables` 与 JSON `theme_variables` 覆盖（含 `base` 主题衍生配色）。
+   - **手绘风格 `sketch` / `look: handDrawn`（[E-18](./mermaid-issues.md#e-18-手绘风格look-handdrawn)）**：在 [sketch.rs](../src/charts/sketch.rs) 实现基于固定种子的确定性描边微扰动与可选手写字体，同时覆盖数据图 `SketchConfig` 与 Mermaid `look: handDrawn` / `handDrawnSeed`。
+3. **共享图布局层下沉与复用**：
+   - 将原 `mermaid` 内部的布局模块下沉至无 feature 门控的共享布局层 [layout/mod.rs](../src/charts/layout/mod.rs)、[layout/sugiyama.rs](../src/charts/layout/sugiyama.rs) 与 [layout/force.rs](../src/charts/layout/force.rs)（并合入同层约束 `same_rank_groups`、边标签通道预留等增强）。
+   - [`GraphChart`](../src/charts/graph_chart.rs) 复用 `layout::force`，新增的 `dot` feature（[`DotChart`](../src/charts/dot/mod.rs)、[dot/render.rs](../src/charts/dot/render.rs)）复用 `layout::sugiyama` 与 `layout::force`。

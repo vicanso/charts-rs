@@ -226,7 +226,7 @@ classDiagram
 
 **期望（Mermaid 行为）**：同一对节点之间的多条边各自独立，有一定曲率或偏移，标签不被遮挡。
 
-**根因**：Sugiyama 布局（[layout/sugiyama.rs](../src/charts/mermaid/layout/sugiyama.rs)）为每条边独立计算端点和路径，没有处理平行边（同向或反向的同一对节点）。另外，所有边线和标签按"边 → 标签"的顺序交替绘制，后画的边会覆盖先画边的标签。flowchart、state、er 共用这套布局，理论上也存在同样的问题。
+**根因**：Sugiyama 布局（[layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)）为每条边独立计算端点和路径，没有处理平行边（同向或反向的同一对节点）。另外，所有边线和标签按"边 → 标签"的顺序交替绘制，后画的边会覆盖先画边的标签。flowchart、state、er 共用这套布局，理论上也存在同样的问题。
 
 **修复建议**：
 1. 在布局输出阶段，对无序节点对 `(min(u,v), max(u,v))` 分组。组内有 k 条边时，按 `(i - (k-1)/2) * spacing`（建议 spacing 约 14px）沿边的法向偏移中间控制点，生成彼此分开的曲线。
