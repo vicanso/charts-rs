@@ -295,6 +295,9 @@ pub(crate) fn get_y_axis_config_from_value(t: Arc<Theme>, item: &serde_json::Val
     if let Some(axis_formatter) = get_string_from_value(item, "axis_formatter") {
         y_config.formatter = Some(axis_formatter);
     }
+    if let Some(axis_precision) = get_usize_from_value(item, "axis_precision") {
+        y_config.precision = Some(axis_precision);
+    }
     if let Some(axis_margin) = get_margin_from_value(item, "axis_margin") {
         y_config.margin = Some(axis_margin);
     }

@@ -363,6 +363,8 @@ pub(crate) struct AxisValueParams {
     pub split_number: usize,
     pub reverse: Option<bool>,
     pub thousands_format: bool,
+    /// Decimal places of the labels; `None` is the default formatting.
+    pub precision: Option<usize>,
     pub scale: AxisScale,
     /// Turns the axis round: the smallest value where the largest was.
     pub inverse: bool,
@@ -427,7 +429,7 @@ const M_VALUE: f32 = K_VALUE * K_VALUE;
 const G_VALUE: f32 = M_VALUE * K_VALUE;
 const T_VALUE: f32 = G_VALUE * K_VALUE;
 
-fn format_axis_value(value: f32) -> String {
+fn format_axis_value(value: f32, precision: Option<usize>) -> String {
     let mut v = value;
     let mut unit = "";
     v = if v >= T_VALUE {
@@ -445,7 +447,10 @@ fn format_axis_value(value: f32) -> String {
     } else {
         v
     };
-    format_float(v) + unit
+    match precision {
+        Some(precision) => format!("{v:.precision$}{unit}"),
+        None => format_float(v) + unit,
+    }
 }
 
 fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
@@ -494,7 +499,7 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
     let mut data = vec![];
     let mut exp = exp_min;
     loop {
-        data.push(format_axis_value(base.powi(exp)));
+        data.push(format_axis_value(base.powi(exp), params.precision));
         if exp >= exp_max {
             break;
         }
@@ -695,7 +700,7 @@ pub(crate) fn get_axis_values(params: AxisValueParams) -> AxisValues {
         if params.thousands_format {
             data.push(thousands_format_float(value));
         } else {
-            data.push(format_axis_value(value));
+            data.push(format_axis_value(value, params.precision));
         }
     }
     // The labels follow the values: the other way round on an inverse axis.
@@ -814,7 +819,7 @@ pub(crate) fn get_box_of_points(points: &[Point]) -> Box {
 
 #[cfg(test)]
 mod tests {
-    use super::thousands_format_float;
+    use super::{format_axis_value, thousands_format_float};
     use crate::AxisScale;
 
     use super::{
@@ -887,6 +892,32 @@ mod tests {
         assert_eq!(24.0, values.max);
         assert_eq!(24.0, values.get_offset());
         assert_eq!(50.0, values.get_offset_height(12.0, 100.0));
+    }
+
+    #[test]
+    fn axis_values_precision() {
+        let params = AxisValueParams {
+            data_list: vec![72.25, 72.5, 73.0],
+            min: Some(72.0),
+            max: Some(73.0),
+            split_number: 4,
+            ..Default::default()
+        };
+        assert_eq!(
+            vec!["72", "72.2", "72.5", "72.8", "73"],
+            get_axis_values(params.clone()).data
+        );
+        let values = get_axis_values(AxisValueParams {
+            precision: Some(2),
+            ..params
+        });
+        assert_eq!(
+            vec!["72.00", "72.25", "72.50", "72.75", "73.00"],
+            values.data
+        );
+        assert_eq!("1.50k", format_axis_value(1500.0, Some(2)));
+        assert_eq!("-0.50", format_axis_value(-0.5, Some(2)));
+        assert_eq!("3", format_axis_value(3.4, Some(0)));
     }
 
     #[test]
