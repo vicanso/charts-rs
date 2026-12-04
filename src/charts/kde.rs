@@ -30,15 +30,31 @@ pub(crate) fn node_index(position: f64, origin: f64, step: f64, cells: usize, lo
     }
 }
 
-/// Scott's rule for two dimensions: `σ · n^(-1/6)`, with the sample standard
-/// deviation. A line of points has `σ` of 0 on one axis; the bandwidth is
-/// then at least one cell of the grid, so the line still grows a thin contour.
-pub(crate) fn bandwidth_2d(values: &[f64], span: f64, cells: usize) -> f64 {
-    let n = values.len();
-    let mean = values.iter().sum::<f64>() / n as f64;
-    let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-    let scott = variance.sqrt() * (n as f64).powf(-1.0 / 6.0);
-    scott.max(span / cells as f64)
+/// Scott's rule for both axes of 2D samples without allocating coordinate vectors.
+fn bandwidths_2d(samples: &[(f64, f64)], span_x: f64, span_y: f64, cells: usize) -> (f64, f64) {
+    let cells_f = cells.max(1) as f64;
+    let n = samples.len();
+    if n < 2 {
+        return (span_x / cells_f, span_y / cells_f);
+    }
+    let n_f = n as f64;
+    let (mut sum_x, mut sum_y) = (0.0_f64, 0.0_f64);
+    for &(px, py) in samples {
+        sum_x += px;
+        sum_y += py;
+    }
+    let mean_x = sum_x / n_f;
+    let mean_y = sum_y / n_f;
+    let (mut var_x, mut var_y) = (0.0_f64, 0.0_f64);
+    for &(px, py) in samples {
+        var_x += (px - mean_x).powi(2);
+        var_y += (py - mean_y).powi(2);
+    }
+    let denom = (n - 1) as f64;
+    let factor = n_f.powf(-1.0 / 6.0);
+    let hx = ((var_x / denom).sqrt() * factor).max(span_x / cells_f);
+    let hy = ((var_y / denom).sqrt() * factor).max(span_y / cells_f);
+    (hx, hy)
 }
 
 /// Density of `samples` on the `(cells + 1)²` nodes of the grid that spans
@@ -52,32 +68,47 @@ pub(crate) fn density_grid_2d(
 ) -> Vec<f64> {
     let nodes = cells + 1;
     let mut grid = vec![0.0; nodes * nodes];
-    let xs: Vec<f64> = samples.iter().map(|p| p.0).collect();
-    let ys: Vec<f64> = samples.iter().map(|p| p.1).collect();
-    let hx = bandwidth_2d(&xs, x.1 - x.0, cells);
-    let hy = bandwidth_2d(&ys, y.1 - y.0, cells);
+    let (hx, hy) = bandwidths_2d(samples, x.1 - x.0, y.1 - y.0, cells);
+    let inv_hx = 1.0 / hx;
+    let inv_hy = 1.0 / hy;
     let dx = (x.1 - x.0) / cells as f64;
     let dy = (y.1 - y.0) / cells as f64;
     let reach_x = KERNEL_REACH * hx;
     let reach_y = KERNEL_REACH * hy;
+    let reach2 = KERNEL_REACH * KERNEL_REACH;
+    let mut dx2_buf: Vec<f64> = Vec::with_capacity(nodes);
+    let mut exp_x_buf: Vec<f64> = Vec::with_capacity(nodes);
     for &(px, py) in samples {
         let i0 = node_index(px - reach_x, x.0, dx, cells, true);
         let i1 = node_index(px + reach_x, x.0, dx, cells, false);
         let j0 = node_index(py - reach_y, y.0, dy, cells, true);
         let j1 = node_index(py + reach_y, y.0, dy, cells, false);
+        dx2_buf.clear();
+        exp_x_buf.clear();
+        for i in i0..=i1 {
+            let gx = x.0 + dx * i as f64;
+            let u = (gx - px) * inv_hx;
+            let dx2 = u * u;
+            dx2_buf.push(dx2);
+            exp_x_buf.push(if dx2 <= reach2 {
+                (-0.5 * dx2).exp()
+            } else {
+                0.0
+            });
+        }
         for j in j0..=j1 {
             let gy = y.0 + dy * j as f64;
-            let dy2 = ((gy - py) / hy).powi(2);
-            if dy2 > KERNEL_REACH * KERNEL_REACH {
+            let v = (gy - py) * inv_hy;
+            let dy2 = v * v;
+            if dy2 > reach2 {
                 continue;
             }
-            for i in i0..=i1 {
-                let gx = x.0 + dx * i as f64;
-                let dx2 = ((gx - px) / hx).powi(2);
-                if dx2 + dy2 > KERNEL_REACH * KERNEL_REACH {
-                    continue;
+            let ey = (-0.5 * dy2).exp();
+            let row = &mut grid[j * nodes + i0..=j * nodes + i1];
+            for ((slot, &dx2), &ex) in row.iter_mut().zip(dx2_buf.iter()).zip(exp_x_buf.iter()) {
+                if dx2 + dy2 <= reach2 {
+                    *slot += ex * ey;
                 }
-                grid[j * nodes + i] += (-0.5 * (dx2 + dy2)).exp();
             }
         }
     }
@@ -134,16 +165,19 @@ pub(crate) fn density_1d(
         .unwrap_or_else(|| bandwidth_1d(sorted_samples, span, cells))
         .max(min_h);
     let step = span / cells as f64;
+    let inv_h = 1.0 / h;
     let reach = KERNEL_REACH * h;
+    let reach2 = KERNEL_REACH * KERNEL_REACH;
     let mut grid = vec![0.0; cells + 1];
     for &px in sorted_samples {
         let i0 = node_index(px - reach, range.0, step, cells, true);
         let i1 = node_index(px + reach, range.0, step, cells, false);
         for (i, slot) in grid.iter_mut().enumerate().take(i1 + 1).skip(i0) {
             let gx = range.0 + step * i as f64;
-            let u = (gx - px) / h;
-            if u * u <= KERNEL_REACH * KERNEL_REACH {
-                *slot += (-0.5 * u * u).exp();
+            let u = (gx - px) * inv_h;
+            let u2 = u * u;
+            if u2 <= reach2 {
+                *slot += (-0.5 * u2).exp();
             }
         }
     }

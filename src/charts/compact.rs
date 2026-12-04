@@ -32,7 +32,7 @@
 //! (elements, attributes in double quotes, text, no comments or CDATA); other
 //! SVG is passed through where it is not understood.
 
-use std::fmt::Write;
+use std::borrow::Cow;
 
 /// Rewrites `svg` into a compact form that renders the same; see the module
 /// documentation for what is changed.
@@ -41,45 +41,45 @@ pub fn compact_svg(svg: &str) -> String {
         return svg.to_string();
     };
     hoist_font_family(&mut root);
-    compact_node(&mut root, &Inherited::default());
+    compact_node(&mut root, false);
     let mut out = String::with_capacity(svg.len());
     serialize(&root, &mut out);
     out
 }
 
 #[derive(Debug, Clone)]
-enum Node {
-    Element(Element),
-    /// Raw markup between tags (already escaped), kept verbatim.
-    Text(String),
+enum Node<'a> {
+    Element(Element<'a>),
+    /// Raw markup between tags (already escaped and trimmed), kept verbatim.
+    Text(&'a str),
 }
 
 #[derive(Debug, Clone)]
-struct Element {
-    name: String,
-    attrs: Vec<(String, String)>,
-    children: Vec<Node>,
+struct Element<'a> {
+    name: Cow<'a, str>,
+    attrs: Vec<(Cow<'a, str>, Cow<'a, str>)>,
+    children: Vec<Node<'a>>,
 }
 
-impl Element {
+impl<'a> Element<'a> {
     fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
+            .find(|(k, _)| k.as_ref() == name)
+            .map(|(_, v)| v.as_ref())
     }
-    fn remove_attr(&mut self, name: &str) -> Option<String> {
-        let pos = self.attrs.iter().position(|(k, _)| k == name)?;
+    fn remove_attr(&mut self, name: &str) -> Option<Cow<'a, str>> {
+        let pos = self.attrs.iter().position(|(k, _)| k.as_ref() == name)?;
         Some(self.attrs.remove(pos).1)
     }
-    fn set_attr(&mut self, name: &str, value: String) {
-        if let Some(slot) = self.attrs.iter_mut().find(|(k, _)| k == name) {
+    fn set_attr(&mut self, name: &'static str, value: Cow<'a, str>) {
+        if let Some(slot) = self.attrs.iter_mut().find(|(k, _)| k.as_ref() == name) {
             slot.1 = value;
         } else {
-            self.attrs.push((name.to_string(), value));
+            self.attrs.push((Cow::Borrowed(name), value));
         }
     }
-    fn child_elements(&self) -> impl Iterator<Item = &Element> {
+    fn child_elements(&self) -> impl Iterator<Item = &Element<'a>> {
         self.children.iter().filter_map(|c| match c {
             Node::Element(e) => Some(e),
             Node::Text(_) => None,
@@ -93,39 +93,37 @@ impl Element {
 // ---------------------------------------------------------------------------
 // Parsing: just enough XML for the markup this crate produces.
 
-fn parse(svg: &str) -> Option<Element> {
-    let mut stack: Vec<Element> = vec![Element {
-        name: String::new(),
-        attrs: vec![],
-        children: vec![],
-    }];
+fn parse(svg: &str) -> Option<Element<'_>> {
+    let mut stack: Vec<Element<'_>> = Vec::with_capacity(16);
+    stack.push(Element {
+        name: Cow::Borrowed(""),
+        attrs: Vec::new(),
+        children: Vec::with_capacity(1),
+    });
     let bytes = svg.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'<' {
             let end = svg[i..].find('<').map(|p| i + p).unwrap_or(bytes.len());
-            let text = &svg[i..end];
-            if !text.trim().is_empty() {
-                stack
-                    .last_mut()?
-                    .children
-                    .push(Node::Text(text.to_string()));
+            let trimmed = svg[i..end].trim();
+            if !trimmed.is_empty() {
+                stack.last_mut()?.children.push(Node::Text(trimmed));
             }
             i = end;
             continue;
         }
-        if svg[i..].starts_with("</") {
+        if bytes[i..].starts_with(b"</") {
             let end = i + svg[i..].find('>')?;
             let name = svg[i + 2..end].trim();
             let element = stack.pop()?;
-            if element.name != name {
+            if element.name.as_ref() != name {
                 return None;
             }
             stack.last_mut()?.children.push(Node::Element(element));
             i = end + 1;
             continue;
         }
-        if svg[i..].starts_with("<?") || svg[i..].starts_with("<!") {
+        if bytes[i..].starts_with(b"<?") || bytes[i..].starts_with(b"<!") {
             // Declarations and comments are not part of this crate's output.
             return None;
         }
@@ -138,8 +136,8 @@ fn parse(svg: &str) -> Option<Element> {
         {
             j += 1;
         }
-        let name = svg[i + 1..j].to_string();
-        let mut attrs = vec![];
+        let name = Cow::Borrowed(&svg[i + 1..j]);
+        let mut attrs = Vec::new();
         let self_closing;
         loop {
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
@@ -159,16 +157,16 @@ fn parse(svg: &str) -> Option<Element> {
                 break;
             }
             let eq = j + svg[j..].find('=')?;
-            let key = svg[j..eq].trim().to_string();
+            let key = svg[j..eq].trim();
             let quote = eq + 1 + svg[eq + 1..].find('"')?;
             let close = quote + 1 + svg[quote + 1..].find('"')?;
-            attrs.push((key, svg[quote + 1..close].to_string()));
+            attrs.push((Cow::Borrowed(key), Cow::Borrowed(&svg[quote + 1..close])));
             j = close + 1;
         }
         let element = Element {
             name,
             attrs,
-            children: vec![],
+            children: Vec::new(),
         };
         if self_closing {
             stack.last_mut()?.children.push(Node::Element(element));
@@ -187,14 +185,14 @@ fn parse(svg: &str) -> Option<Element> {
     }
 }
 
-fn serialize(element: &Element, out: &mut String) {
+fn serialize(element: &Element<'_>, out: &mut String) {
     out.push('<');
-    out.push_str(&element.name);
+    out.push_str(element.name.as_ref());
     for (k, v) in element.attrs.iter() {
         out.push(' ');
-        out.push_str(k);
+        out.push_str(k.as_ref());
         out.push_str("=\"");
-        out.push_str(v);
+        out.push_str(v.as_ref());
         out.push('"');
     }
     if element.children.is_empty() {
@@ -205,23 +203,16 @@ fn serialize(element: &Element, out: &mut String) {
     for child in element.children.iter() {
         match child {
             Node::Element(e) => serialize(e, out),
-            Node::Text(t) => out.push_str(t.trim()),
+            Node::Text(t) => out.push_str(t),
         }
     }
     out.push_str("</");
-    out.push_str(&element.name);
+    out.push_str(element.name.as_ref());
     out.push('>');
 }
 
 // ---------------------------------------------------------------------------
 // Rewrites.
-
-/// Presentation values in effect from the ancestors, to know when an
-/// attribute equals what the element would inherit anyway.
-#[derive(Default, Clone)]
-struct Inherited {
-    stroke_width: Option<String>,
-}
 
 const INHERITABLE: &[&str] = &[
     "fill",
@@ -237,30 +228,34 @@ const INHERITABLE: &[&str] = &[
     "dominant-baseline",
 ];
 
-fn compact_node(element: &mut Element, inherited: &Inherited) {
+fn compact_node(element: &mut Element<'_>, inherited_stroke_width: bool) {
     // Children first (bottom-up), so groups see already-compacted shapes.
-    let mut scope = inherited.clone();
-    if let Some(width) = element.attr("stroke-width") {
-        scope.stroke_width = Some(width.to_string());
-    }
+    let child_stroke_width = inherited_stroke_width || element.attr("stroke-width").is_some();
     for child in element.children.iter_mut() {
         if let Node::Element(e) = child {
-            compact_node(e, &scope);
+            compact_node(e, child_stroke_width);
         }
     }
     collapse_groups(element);
     shape_to_path(element);
     hoist_to_group(element);
     merge_paths(element);
-    tidy_attrs(element, inherited);
+    tidy_attrs(element, inherited_stroke_width);
 }
 
 /// Splices the children of attribute-less `<g>` children into `element`.
-fn collapse_groups(element: &mut Element) {
+fn collapse_groups(element: &mut Element<'_>) {
+    if !element
+        .children
+        .iter()
+        .any(|c| matches!(c, Node::Element(e) if e.name.as_ref() == "g" && e.attrs.is_empty()))
+    {
+        return;
+    }
     let mut children = Vec::with_capacity(element.children.len());
     for child in element.children.drain(..) {
         match child {
-            Node::Element(e) if e.name == "g" && e.attrs.is_empty() => {
+            Node::Element(e) if e.name.as_ref() == "g" && e.attrs.is_empty() => {
                 children.extend(e.children);
             }
             other => children.push(other),
@@ -271,85 +266,113 @@ fn collapse_groups(element: &mut Element) {
 
 /// Turns simple shapes into paths (which then take relative coordinates
 /// and can be merged) and compacts every path's data.
-fn shape_to_path(element: &mut Element) {
-    let (name, attrs) = (element.name.as_str(), &mut element.attrs);
-    let d = match name {
+fn shape_to_path(element: &mut Element<'_>) {
+    let compacted = match element.name.as_ref() {
         "line" => {
+            let attrs = &mut element.attrs;
             let (x1, y1, x2, y2) = (
                 take_number(attrs, "x1"),
                 take_number(attrs, "y1"),
                 take_number(attrs, "x2"),
                 take_number(attrs, "y2"),
             );
-            Some(vec![Seg::M(x1, y1), Seg::L(x2, y2)])
+            Some(write_path(&[Seg::M(x1, y1), Seg::L(x2, y2)]))
         }
-        "rect" if element_has_no_radius(attrs) => {
+        "rect" if element_has_no_radius(&element.attrs) => {
+            let attrs = &mut element.attrs;
             let (x, y, w, h) = (
                 take_number(attrs, "x"),
                 take_number(attrs, "y"),
                 take_number(attrs, "width"),
                 take_number(attrs, "height"),
             );
-            Some(vec![
+            Some(write_path(&[
                 Seg::M(x, y),
                 Seg::L(x + w, y),
                 Seg::L(x + w, y + h),
                 Seg::L(x, y + h),
                 Seg::Z,
-            ])
+            ]))
         }
         "polygon" | "polyline" => {
-            let points = attrs
+            let is_polygon = element.name.as_ref() == "polygon";
+            let points = element
+                .attrs
                 .iter()
-                .position(|(k, _)| k == "points")
-                .map(|p| attrs.remove(p).1)
+                .position(|(k, _)| k.as_ref() == "points")
+                .map(|p| element.attrs.remove(p).1)
                 .unwrap_or_default();
-            let mut segs = vec![];
-            for (i, (x, y)) in parse_points(&points).into_iter().enumerate() {
-                segs.push(if i == 0 { Seg::M(x, y) } else { Seg::L(x, y) });
+            let mut segs = Vec::with_capacity(points.len() / 8 + usize::from(is_polygon));
+            let mut scanner = TokenScanner::new(points.as_ref());
+            let mut pending: Option<Dec> = None;
+            let mut first = true;
+            while let Some(s) = scanner.next_number_str() {
+                if let Some(val) = Dec::parse(s) {
+                    if let Some(x) = pending.take() {
+                        segs.push(if first {
+                            first = false;
+                            Seg::M(x, val)
+                        } else {
+                            Seg::L(x, val)
+                        });
+                    } else {
+                        pending = Some(val);
+                    }
+                }
             }
-            if name == "polygon" {
+            if is_polygon {
                 segs.push(Seg::Z);
             }
-            Some(segs)
+            Some(write_path(&segs))
         }
-        "path" => attrs
-            .iter()
-            .position(|(k, _)| k == "d")
-            .map(|p| attrs.remove(p).1)
-            .and_then(|d| parse_path(&d)),
+        "path" => {
+            if let Some(pos) = element.attrs.iter().position(|(k, _)| k.as_ref() == "d")
+                && let Some(segs) = parse_path(element.attrs[pos].1.as_ref())
+            {
+                let d_str = write_path(&segs);
+                if pos == 0 {
+                    element.attrs[0].1 = Cow::Owned(d_str);
+                } else {
+                    element.attrs.remove(pos);
+                    element
+                        .attrs
+                        .insert(0, (Cow::Borrowed("d"), Cow::Owned(d_str)));
+                }
+            }
+            return;
+        }
         _ => None,
     };
-    if let Some(segs) = d {
-        element.name = "path".to_string();
+    if let Some(d_str) = compacted {
+        element.name = Cow::Borrowed("path");
         // `d` first, like the rest of the crate's paths.
         element
             .attrs
-            .insert(0, ("d".to_string(), write_path(&segs)));
+            .insert(0, (Cow::Borrowed("d"), Cow::Owned(d_str)));
     }
 }
 
-fn element_has_no_radius(attrs: &[(String, String)]) -> bool {
+fn element_has_no_radius(attrs: &[(Cow<'_, str>, Cow<'_, str>)]) -> bool {
     !attrs
         .iter()
-        .any(|(k, v)| (k == "rx" || k == "ry") && v != "0")
+        .any(|(k, v)| (k.as_ref() == "rx" || k.as_ref() == "ry") && v.as_ref() != "0")
 }
 
-fn take_number(attrs: &mut Vec<(String, String)>, name: &str) -> Dec {
+fn take_number(attrs: &mut Vec<(Cow<'_, str>, Cow<'_, str>)>, name: &str) -> Dec {
     attrs
         .iter()
-        .position(|(k, _)| k == name)
+        .position(|(k, _)| k.as_ref() == name)
         .map(|p| attrs.remove(p).1)
-        .and_then(|v| Dec::parse(&v))
+        .and_then(|v| Dec::parse(v.as_ref()))
         .unwrap_or_default()
 }
 
 /// Moves attributes shared by every child element onto the group.
-fn hoist_to_group(element: &mut Element) {
-    if element.name != "g" || element.children.len() < 2 || !element.is_only_elements() {
+fn hoist_to_group(element: &mut Element<'_>) {
+    if element.name.as_ref() != "g" || element.children.len() < 2 || !element.is_only_elements() {
         return;
     }
-    for attr in INHERITABLE {
+    for &attr in INHERITABLE {
         let mut shared: Option<&str> = None;
         let mut all = true;
         for child in element.child_elements() {
@@ -361,30 +384,53 @@ fn hoist_to_group(element: &mut Element) {
                 }
             }
         }
-        if let (true, Some(value)) = (all, shared) {
-            let value = value.to_string();
+        if all && shared.is_some() {
+            let mut hoisted = None;
             for child in element.children.iter_mut() {
                 if let Node::Element(e) = child {
-                    e.remove_attr(attr);
+                    let removed = e.remove_attr(attr);
+                    if hoisted.is_none() {
+                        hoisted = removed;
+                    }
                 }
             }
-            element.set_attr(attr, value);
+            if let Some(value) = hoisted {
+                element.set_attr(attr, value);
+            }
         }
     }
 }
 
 /// Puts a font family shared by every `<text>` on the root element.
-fn hoist_font_family(root: &mut Element) {
-    fn collect<'a>(e: &'a Element, out: &mut Vec<Option<&'a str>>) {
-        if e.name == "text" {
-            out.push(e.attr("font-family"));
+fn hoist_font_family(root: &mut Element<'_>) {
+    #[derive(Clone, Copy)]
+    enum SharedFont<'a> {
+        Unseen,
+        Same(&'a str),
+        Mixed,
+    }
+
+    fn scan<'a>(e: &'a Element<'a>, state: &mut SharedFont<'a>) {
+        if e.name.as_ref() == "text" {
+            match (*state, e.attr("font-family")) {
+                (SharedFont::Unseen, Some(fam)) => *state = SharedFont::Same(fam),
+                (SharedFont::Same(prev), Some(fam)) if prev == fam => {}
+                _ => {
+                    *state = SharedFont::Mixed;
+                    return;
+                }
+            }
         }
         for child in e.child_elements() {
-            collect(child, out);
+            scan(child, state);
+            if matches!(*state, SharedFont::Mixed) {
+                return;
+            }
         }
     }
-    fn strip(e: &mut Element) {
-        if e.name == "text" {
+
+    fn strip(e: &mut Element<'_>) {
+        if e.name.as_ref() == "text" {
             e.remove_attr("font-family");
         }
         for child in e.children.iter_mut() {
@@ -393,68 +439,96 @@ fn hoist_font_family(root: &mut Element) {
             }
         }
     }
-    let mut families = vec![];
-    collect(root, &mut families);
-    let Some(Some(first)) = families.first() else {
-        return;
-    };
-    if families.iter().all(|f| *f == Some(first)) {
-        let family = first.to_string();
+
+    let mut state = SharedFont::Unseen;
+    scan(root, &mut state);
+    if let SharedFont::Same(family) = state {
+        let family = family.to_string();
         strip(root);
-        root.set_attr("font-family", family);
+        root.set_attr("font-family", Cow::Owned(family));
     }
 }
 
 /// Merges runs of adjacent childless `<path>` siblings that share every
 /// attribute but `d`. A path that carries `data-*` attributes stands for a
 /// piece of data and stays an element of its own.
-fn merge_paths(element: &mut Element) {
-    let mut merged: Vec<Node> = Vec::with_capacity(element.children.len());
-    for child in element.children.drain(..) {
-        if let (Node::Element(cur), Some(Node::Element(prev))) = (&child, merged.last_mut())
-            && cur.name == "path"
-            && prev.name == "path"
-            && cur.children.is_empty()
-            && prev.children.is_empty()
-            && !cur.attrs.iter().any(|(k, _)| k.starts_with("data-"))
-            && same_attrs_but_d(&cur.attrs, &prev.attrs)
-            && let (Some(d_cur), Some(d_prev)) = (cur.attr("d"), prev.attr("d"))
-        {
-            let joined = format!("{d_prev}{d_cur}");
-            prev.set_attr("d", joined);
-            continue;
-        }
-        merged.push(child);
+fn merge_paths(element: &mut Element<'_>) {
+    if element.children.len() < 2 {
+        return;
     }
-    element.children = merged;
+    let mut out_len = 0usize;
+    let mut i = 0usize;
+    while i < element.children.len() {
+        let merged_into_prev = if out_len > 0 {
+            let (head, tail) = element.children.split_at_mut(i);
+            if let (Node::Element(prev), Node::Element(cur)) = (&mut head[out_len - 1], &tail[0])
+                && cur.name.as_ref() == "path"
+                && prev.name.as_ref() == "path"
+                && cur.children.is_empty()
+                && prev.children.is_empty()
+                && !cur.attrs.iter().any(|(k, _)| k.starts_with("data-"))
+                && same_attrs_but_d(&cur.attrs, &prev.attrs)
+                && let Some(d_cur) = cur.attr("d")
+                && let Some((_, d_prev)) = prev.attrs.iter_mut().find(|(k, _)| k.as_ref() == "d")
+            {
+                d_prev.to_mut().push_str(d_cur);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !merged_into_prev {
+            if out_len != i {
+                element.children.swap(out_len, i);
+            }
+            out_len += 1;
+        }
+        i += 1;
+    }
+    element.children.truncate(out_len);
 }
 
-fn same_attrs_but_d(a: &[(String, String)], b: &[(String, String)]) -> bool {
-    let strip = |attrs: &[(String, String)]| -> Vec<(String, String)> {
-        attrs.iter().filter(|(k, _)| k != "d").cloned().collect()
-    };
-    strip(a) == strip(b)
+fn same_attrs_but_d(
+    a: &[(Cow<'_, str>, Cow<'_, str>)],
+    b: &[(Cow<'_, str>, Cow<'_, str>)],
+) -> bool {
+    a.iter()
+        .filter(|(k, _)| k.as_ref() != "d")
+        .eq(b.iter().filter(|(k, _)| k.as_ref() != "d"))
 }
 
 /// Drops defaults, shortens colors and numbers.
-fn tidy_attrs(element: &mut Element, inherited: &Inherited) {
-    let is_rect = element.name == "rect";
+fn tidy_attrs(element: &mut Element<'_>, inherited_stroke_width: bool) {
+    let is_rect = element.name.as_ref() == "rect";
     element.attrs.retain(|(k, v)| {
-        !matches!(
-            (k.as_str(), v.as_str()),
-            ("fill-opacity", "1") | ("stroke-opacity", "1")
-        ) && !(is_rect && (k == "x" || k == "y") && v == "0")
-            && !(k == "stroke-width" && v == "1" && inherited.stroke_width.is_none())
+        let k = k.as_ref();
+        let v = v.as_ref();
+        !matches!((k, v), ("fill-opacity", "1") | ("stroke-opacity", "1"))
+            && !(is_rect && (k == "x" || k == "y") && v == "0")
+            && !(k == "stroke-width" && v == "1" && !inherited_stroke_width)
     });
+    let mut dec_buf = [0_u8; 40];
     for (k, v) in element.attrs.iter_mut() {
-        if let Some(short) = short_hex(v) {
-            *v = short;
-        } else if k != "d"
-            && k != "points"
+        if let Some(short) = short_hex(v.as_ref()) {
+            *v = Cow::Owned(short);
+        } else if k.as_ref() != "d"
+            && k.as_ref() != "points"
             && !k.starts_with("data-")
-            && let Some(n) = Dec::parse(v)
+            && let Some(n) = Dec::parse(v.as_ref())
         {
-            *v = n.to_string();
+            if n.scale <= 32 {
+                let (formatted, _) = n.format_into(&mut dec_buf);
+                if formatted != v.as_ref() {
+                    *v = Cow::Owned(formatted.to_owned());
+                }
+            } else {
+                let formatted = n.to_string();
+                if formatted != v.as_ref() {
+                    *v = Cow::Owned(formatted);
+                }
+            }
         }
     }
 }
@@ -466,7 +540,12 @@ fn short_hex(value: &str) -> Option<String> {
     }
     let b = hex.as_bytes();
     if b[0] == b[1] && b[2] == b[3] && b[4] == b[5] {
-        Some(format!("#{}{}{}", b[0] as char, b[2] as char, b[4] as char))
+        let mut s = String::with_capacity(4);
+        s.push('#');
+        s.push(b[0] as char);
+        s.push(b[2] as char);
+        s.push(b[4] as char);
+        Some(s)
     } else {
         None
     }
@@ -484,75 +563,237 @@ struct Dec {
 }
 
 impl Dec {
+    #[inline]
+    fn new(mut mantissa: i64, mut scale: u32) -> Dec {
+        if mantissa == 0 {
+            return Dec {
+                mantissa: 0,
+                scale: 0,
+            };
+        }
+        while scale > 0 && mantissa % 10 == 0 {
+            mantissa /= 10;
+            scale -= 1;
+        }
+        Dec { mantissa, scale }
+    }
+
     fn parse(text: &str) -> Option<Dec> {
         let text = text.trim();
-        let (negative, digits) = match text.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        let (negative, digits) = match bytes[0] {
+            b'-' => (true, &bytes[1..]),
+            b'+' => (false, &bytes[1..]),
+            _ => (false, bytes),
         };
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        if digits.is_empty() {
             return None;
         }
-        let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
-        if int.is_empty() && frac.is_empty() || frac.contains('.') {
+        let mut mantissa: i64 = 0;
+        let mut saw_dot = false;
+        let mut has_digit = false;
+        let mut scale: u32 = 0;
+        for &b in digits {
+            if b.is_ascii_digit() {
+                has_digit = true;
+                if saw_dot {
+                    scale = scale.checked_add(1)?;
+                }
+                mantissa = mantissa.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+            } else if b == b'.' && !saw_dot {
+                saw_dot = true;
+            } else {
+                return None;
+            }
+        }
+        if !has_digit {
             return None;
         }
-        let scale = frac.len() as u32;
-        let mantissa: i64 = format!("{int}{frac}").parse().ok()?;
-        Some(Dec {
-            mantissa: if negative { -mantissa } else { mantissa },
-            scale,
-        })
+        Some(Dec::new(if negative { -mantissa } else { mantissa }, scale))
     }
+
+    #[inline]
     fn rescale(self, scale: u32) -> Dec {
+        if self.scale == scale {
+            return self;
+        }
         Dec {
             mantissa: self.mantissa * 10_i64.pow(scale - self.scale),
             scale,
         }
     }
+
+    #[inline]
     fn is_zero(self) -> bool {
         self.mantissa == 0
     }
+
+    /// Formats canonical normalized value (`self.scale <= 32`) into the tail
+    /// of `buf` and returns `(slice, has_dot)`.
+    fn format_into<'a>(&self, buf: &'a mut [u8; 40]) -> (&'a str, bool) {
+        let d = Dec::new(self.mantissa, self.scale);
+        let mut pos = buf.len();
+        let neg = d.mantissa < 0;
+        let mut mag = d.mantissa.unsigned_abs();
+
+        if d.scale == 0 {
+            if mag == 0 {
+                pos -= 1;
+                buf[pos] = b'0';
+            } else {
+                while mag > 0 {
+                    pos -= 1;
+                    buf[pos] = b'0' + (mag % 10) as u8;
+                    mag /= 10;
+                }
+                if neg {
+                    pos -= 1;
+                    buf[pos] = b'-';
+                }
+            }
+            let s = std::str::from_utf8(&buf[pos..]).unwrap_or("");
+            return (s, false);
+        }
+
+        for _ in 0..d.scale {
+            pos -= 1;
+            buf[pos] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+        }
+        pos -= 1;
+        buf[pos] = b'.';
+        while mag > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+        }
+        if neg {
+            pos -= 1;
+            buf[pos] = b'-';
+        }
+        let s = std::str::from_utf8(&buf[pos..]).unwrap_or("");
+        (s, true)
+    }
+
+    /// Exact byte length when formatted.
+    #[inline]
+    fn formatted_len(&self) -> usize {
+        let d = Dec::new(self.mantissa, self.scale);
+        if d.mantissa == 0 {
+            return 1;
+        }
+        let neg = usize::from(d.mantissa < 0);
+        let digits = digit_count(d.mantissa.unsigned_abs());
+        if d.scale == 0 {
+            neg + digits
+        } else {
+            neg + 1 + digits.max(d.scale as usize)
+        }
+    }
+}
+
+#[inline]
+fn digit_count(mut mag: u64) -> usize {
+    if mag < 10 {
+        return 1;
+    }
+    if mag < 100 {
+        return 2;
+    }
+    if mag < 1_000 {
+        return 3;
+    }
+    if mag < 10_000 {
+        return 4;
+    }
+    if mag < 100_000 {
+        return 5;
+    }
+    if mag < 1_000_000 {
+        return 6;
+    }
+    let mut digits = 6;
+    mag /= 1_000_000;
+    while mag > 0 {
+        digits += 1;
+        mag /= 10;
+    }
+    digits
 }
 
 impl std::ops::Add for Dec {
     type Output = Dec;
+    #[inline]
     fn add(self, other: Dec) -> Dec {
-        let scale = self.scale.max(other.scale);
-        Dec {
-            mantissa: self.rescale(scale).mantissa + other.rescale(scale).mantissa,
-            scale,
+        if self.scale == other.scale {
+            return Dec::new(self.mantissa + other.mantissa, self.scale);
         }
+        let scale = self.scale.max(other.scale);
+        Dec::new(
+            self.rescale(scale).mantissa + other.rescale(scale).mantissa,
+            scale,
+        )
     }
 }
 
 impl std::ops::Sub for Dec {
     type Output = Dec;
+    #[inline]
     fn sub(self, other: Dec) -> Dec {
-        let scale = self.scale.max(other.scale);
-        Dec {
-            mantissa: self.rescale(scale).mantissa - other.rescale(scale).mantissa,
-            scale,
+        if self.scale == other.scale {
+            return Dec::new(self.mantissa - other.mantissa, self.scale);
         }
+        let scale = self.scale.max(other.scale);
+        Dec::new(
+            self.rescale(scale).mantissa - other.rescale(scale).mantissa,
+            scale,
+        )
+    }
+}
+
+#[cold]
+fn fmt_large_scale(mantissa: i64, scale: u32, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+    if mantissa < 0 {
+        f.write_str("-")?;
+    }
+    let mut buf = [0_u8; 20];
+    let mut pos = buf.len();
+    let mut mag = mantissa.unsigned_abs();
+    while mag > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+    }
+    let digits = std::str::from_utf8(&buf[pos..]).unwrap_or("");
+    let scale = scale as usize;
+    if digits.len() <= scale {
+        f.write_str(".")?;
+        for _ in 0..(scale - digits.len()) {
+            f.write_str("0")?;
+        }
+        f.write_str(digits)
+    } else {
+        let (int, frac) = digits.split_at(digits.len() - scale);
+        f.write_str(int)?;
+        f.write_str(".")?;
+        f.write_str(frac)
     }
 }
 
 impl std::fmt::Display for Dec {
     /// Shortest form: no trailing zeros, no leading zero (`.5`, `-.5`, `12`).
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let mut mantissa = self.mantissa;
-        let mut scale = self.scale;
-        while scale > 0 && mantissa % 10 == 0 {
-            mantissa /= 10;
-            scale -= 1;
+        let d = Dec::new(self.mantissa, self.scale);
+        if d.scale <= 32 {
+            let mut buf = [0_u8; 40];
+            let (s, _) = d.format_into(&mut buf);
+            f.write_str(s)
+        } else {
+            fmt_large_scale(d.mantissa, d.scale, f)
         }
-        if scale == 0 {
-            return write!(f, "{mantissa}");
-        }
-        let digits = format!("{:0width$}", mantissa.abs(), width = scale as usize + 1);
-        let (int, frac) = digits.split_at(digits.len() - scale as usize);
-        let int = if int == "0" { "" } else { int };
-        write!(f, "{}{int}.{frac}", if mantissa < 0 { "-" } else { "" })
     }
 }
 
@@ -570,51 +811,114 @@ enum Seg {
     Z,
 }
 
-fn parse_points(points: &str) -> Vec<(Dec, Dec)> {
-    let numbers: Vec<Dec> = tokenize_numbers(points)
-        .iter()
-        .filter_map(|t| Dec::parse(t))
-        .collect();
-    numbers
-        .chunks(2)
-        .filter(|c| c.len() == 2)
-        .map(|c| (c[0], c[1]))
-        .collect()
+struct TokenScanner<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
 }
 
-fn tokenize_numbers(text: &str) -> Vec<String> {
-    let mut out = vec![];
-    let mut cur = String::new();
-    for ch in text.chars() {
-        if ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == '+' {
-            // A sign or a second decimal point starts the next number.
-            let starts_next =
-                ((ch == '-' || ch == '+') && !cur.is_empty()) || (ch == '.' && cur.contains('.'));
-            if starts_next {
-                out.push(std::mem::take(&mut cur));
-            }
-            cur.push(ch);
-        } else {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
-            if ch.is_ascii_alphabetic() {
-                out.push(ch.to_string());
-            }
+impl<'a> TokenScanner<'a> {
+    #[inline]
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
+
+    #[inline]
+    fn skip_separators(&mut self) {
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b.is_ascii_digit() || b == b'.' || b == b'-' || b == b'+' || b.is_ascii_alphabetic()
+            {
+                break;
+            }
+            self.pos += 1;
+        }
     }
-    out
+
+    #[inline]
+    fn next_number_str(&mut self) -> Option<&'a str> {
+        let len = self.bytes.len();
+        while self.pos < len {
+            let b = self.bytes[self.pos];
+            if b.is_ascii_digit() || b == b'.' || b == b'-' || b == b'+' {
+                let start = self.pos;
+                let mut has_dot = b == b'.';
+                self.pos += 1;
+                while self.pos < len {
+                    let nb = self.bytes[self.pos];
+                    if nb.is_ascii_digit() {
+                        self.pos += 1;
+                    } else if nb == b'.' && !has_dot {
+                        has_dot = true;
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                return Some(&self.src[start..self.pos]);
+            }
+            self.pos += 1;
+        }
+        None
+    }
+
+    #[inline]
+    fn next_dec(&mut self) -> Option<Dec> {
+        self.skip_separators();
+        let len = self.bytes.len();
+        if self.pos >= len {
+            return None;
+        }
+        let mut i = self.pos;
+        let negative = match self.bytes[i] {
+            b'-' => {
+                i += 1;
+                true
+            }
+            b'+' => {
+                i += 1;
+                false
+            }
+            b if b.is_ascii_digit() || b == b'.' => false,
+            _ => return None,
+        };
+        let mut mantissa: i64 = 0;
+        let mut saw_dot = false;
+        let mut has_digit = false;
+        let mut scale: u32 = 0;
+        while i < len {
+            let b = self.bytes[i];
+            if b.is_ascii_digit() {
+                has_digit = true;
+                if saw_dot {
+                    scale = scale.checked_add(1)?;
+                }
+                mantissa = mantissa.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+                i += 1;
+            } else if b == b'.' && !saw_dot {
+                saw_dot = true;
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        self.pos = i;
+        if !has_digit {
+            return None;
+        }
+        Some(Dec::new(if negative { -mantissa } else { mantissa }, scale))
+    }
 }
 
 /// Parses path data (absolute or relative commands, implicit repeats) into
 /// absolute segments; `None` when a command is not understood.
 fn parse_path(d: &str) -> Option<Vec<Seg>> {
-    let tokens = tokenize_numbers(d);
-    let mut segs = vec![];
-    let mut i = 0;
+    let mut scanner = TokenScanner::new(d);
+    let mut segs = Vec::with_capacity(d.len() / 16);
     let mut cmd = 'M';
     let (mut cx, mut cy) = (Dec::default(), Dec::default());
     let (mut sx, mut sy) = (cx, cy);
@@ -622,11 +926,15 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
     let mut last_c2: Option<(Dec, Dec)> = None;
     let mut last_q1: Option<(Dec, Dec)> = None;
     let mut first = true;
-    while i < tokens.len() {
-        let t = &tokens[i];
-        if t.len() == 1 && t.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
-            cmd = t.chars().next()?;
-            i += 1;
+    loop {
+        scanner.skip_separators();
+        if scanner.pos >= scanner.bytes.len() {
+            break;
+        }
+        let b = scanner.bytes[scanner.pos];
+        if b.is_ascii_alphabetic() {
+            scanner.pos += 1;
+            cmd = b as char;
             if cmd == 'Z' || cmd == 'z' {
                 segs.push(Seg::Z);
                 cx = sx;
@@ -644,15 +952,10 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
         }
         first = false;
         let relative = cmd.is_ascii_lowercase();
-        let num = |i: &mut usize| -> Option<Dec> {
-            let v = Dec::parse(tokens.get(*i)?)?;
-            *i += 1;
-            Some(v)
-        };
         let abs = |v: Dec, base: Dec| if relative { base + v } else { v };
         match cmd.to_ascii_uppercase() {
             'M' => {
-                let (x, y) = (num(&mut i)?, num(&mut i)?);
+                let (x, y) = (scanner.next_dec()?, scanner.next_dec()?);
                 let (x, y) = (abs(x, cx), abs(y, cy));
                 segs.push(Seg::M(x, y));
                 cx = x;
@@ -664,10 +967,10 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
             }
             'L' | 'H' | 'V' => {
                 let (x, y) = match cmd.to_ascii_uppercase() {
-                    'H' => (abs(num(&mut i)?, cx), cy),
-                    'V' => (cx, abs(num(&mut i)?, cy)),
+                    'H' => (abs(scanner.next_dec()?, cx), cy),
+                    'V' => (cx, abs(scanner.next_dec()?, cy)),
                     _ => {
-                        let (x, y) = (num(&mut i)?, num(&mut i)?);
+                        let (x, y) = (scanner.next_dec()?, scanner.next_dec()?);
                         (abs(x, cx), abs(y, cy))
                     }
                 };
@@ -679,7 +982,7 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
             }
             'C' | 'S' => {
                 let (x1, y1) = if cmd.eq_ignore_ascii_case(&'C') {
-                    let (x1, y1) = (num(&mut i)?, num(&mut i)?);
+                    let (x1, y1) = (scanner.next_dec()?, scanner.next_dec()?);
                     (abs(x1, cx), abs(y1, cy))
                 } else {
                     match last_c2 {
@@ -687,9 +990,9 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
                         None => (cx, cy),
                     }
                 };
-                let (x2, y2) = (num(&mut i)?, num(&mut i)?);
+                let (x2, y2) = (scanner.next_dec()?, scanner.next_dec()?);
                 let (x2, y2) = (abs(x2, cx), abs(y2, cy));
-                let (x, y) = (num(&mut i)?, num(&mut i)?);
+                let (x, y) = (scanner.next_dec()?, scanner.next_dec()?);
                 let (x, y) = (abs(x, cx), abs(y, cy));
                 segs.push(Seg::C(x1, y1, x2, y2, x, y));
                 cx = x;
@@ -699,7 +1002,7 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
             }
             'Q' | 'T' => {
                 let (x1, y1) = if cmd.eq_ignore_ascii_case(&'Q') {
-                    let (x1, y1) = (num(&mut i)?, num(&mut i)?);
+                    let (x1, y1) = (scanner.next_dec()?, scanner.next_dec()?);
                     (abs(x1, cx), abs(y1, cy))
                 } else {
                     match last_q1 {
@@ -707,7 +1010,7 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
                         None => (cx, cy),
                     }
                 };
-                let (x, y) = (num(&mut i)?, num(&mut i)?);
+                let (x, y) = (scanner.next_dec()?, scanner.next_dec()?);
                 let (x, y) = (abs(x, cx), abs(y, cy));
                 segs.push(Seg::Q(x1, y1, x, y));
                 cx = x;
@@ -717,13 +1020,13 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
             }
             'A' => {
                 let (rx, ry, rot, laf, sf) = (
-                    num(&mut i)?,
-                    num(&mut i)?,
-                    num(&mut i)?,
-                    num(&mut i)?,
-                    num(&mut i)?,
+                    scanner.next_dec()?,
+                    scanner.next_dec()?,
+                    scanner.next_dec()?,
+                    scanner.next_dec()?,
+                    scanner.next_dec()?,
                 );
-                let (x, y) = (num(&mut i)?, num(&mut i)?);
+                let (x, y) = (scanner.next_dec()?, scanner.next_dec()?);
                 let (x, y) = (abs(x, cx), abs(y, cy));
                 segs.push(Seg::A(rx, ry, rot, laf, sf, x, y));
                 cx = x;
@@ -740,7 +1043,7 @@ fn parse_path(d: &str) -> Option<Vec<Seg>> {
 /// Writes segments as relative commands with `h`/`v` shorthands, implicit
 /// repeats and the fewest separators.
 fn write_path(segs: &[Seg]) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(segs.len() * 12);
     let mut writer = PathWriter::default();
     let (mut cx, mut cy) = (Dec::default(), Dec::default());
     let (mut sx, mut sy) = (cx, cy);
@@ -750,7 +1053,10 @@ fn write_path(segs: &[Seg]) -> String {
                 // Absolute moves are unambiguous after a merge and are usually
                 // as short as relative ones; only the first move has no origin.
                 let (dx, dy) = (x - cx, y - cy);
-                if index == 0 || abs_len(&[x, y]) <= abs_len(&[dx, dy]) {
+                if index == 0
+                    || x.formatted_len() + y.formatted_len()
+                        <= dx.formatted_len() + dy.formatted_len()
+                {
                     writer.command(&mut out, 'M');
                     writer.numbers(&mut out, &[x, y]);
                 } else {
@@ -765,23 +1071,30 @@ fn write_path(segs: &[Seg]) -> String {
             Seg::L(x, y) => {
                 // Relative unless the absolute form is shorter (e.g. `H0`).
                 let (dx, dy) = (x - cx, y - cy);
-                let (rel, abs, rel_nums, abs_nums) = if dy.is_zero() {
-                    ('h', 'H', vec![dx], vec![x])
+                let (rel_cmd, abs_cmd, rel_pair, abs_pair, count) = if dy.is_zero() {
+                    ('h', 'H', [dx, Dec::default()], [x, Dec::default()], 1)
                 } else if dx.is_zero() {
-                    ('v', 'V', vec![dy], vec![y])
+                    ('v', 'V', [dy, Dec::default()], [y, Dec::default()], 1)
                 } else {
-                    ('l', 'L', vec![dx, dy], vec![x, y])
+                    ('l', 'L', [dx, dy], [x, y], 2)
                 };
                 // A repeated command letter costs nothing, so count it.
-                let cost = |cmd: char, nums: &[Dec]| {
-                    abs_len(nums) + usize::from(writer.last_command != Some(cmd))
-                };
-                if cost(abs, &abs_nums) < cost(rel, &rel_nums) {
-                    writer.command(&mut out, abs);
-                    writer.numbers(&mut out, &abs_nums);
+                let abs_cost = abs_pair[..count]
+                    .iter()
+                    .map(Dec::formatted_len)
+                    .sum::<usize>()
+                    + usize::from(writer.last_command != Some(abs_cmd));
+                let rel_cost = rel_pair[..count]
+                    .iter()
+                    .map(Dec::formatted_len)
+                    .sum::<usize>()
+                    + usize::from(writer.last_command != Some(rel_cmd));
+                if abs_cost < rel_cost {
+                    writer.command(&mut out, abs_cmd);
+                    writer.numbers(&mut out, &abs_pair[..count]);
                 } else {
-                    writer.command(&mut out, rel);
-                    writer.numbers(&mut out, &rel_nums);
+                    writer.command(&mut out, rel_cmd);
+                    writer.numbers(&mut out, &rel_pair[..count]);
                 }
                 cx = x;
                 cy = y;
@@ -817,10 +1130,6 @@ fn write_path(segs: &[Seg]) -> String {
     out
 }
 
-fn abs_len(values: &[Dec]) -> usize {
-    values.iter().map(|v| v.to_string().len()).sum()
-}
-
 #[derive(Default)]
 struct PathWriter {
     last_command: Option<char>,
@@ -841,20 +1150,34 @@ impl PathWriter {
         self.last_command = Some(cmd);
         self.after_number = false;
     }
+
     fn numbers(&mut self, out: &mut String, values: &[Dec]) {
+        let mut buf = [0_u8; 40];
         for v in values {
-            let text = v.to_string();
-            if self.after_number {
-                let starts_signed = text.starts_with('-');
-                let starts_dot = text.starts_with('.') && self.last_had_dot;
-                if !starts_signed && !starts_dot {
-                    out.push(' ');
-                }
+            if v.scale <= 32 {
+                let (text, has_dot) = v.format_into(&mut buf);
+                self.push_formatted(out, text, has_dot);
+            } else {
+                let text = v.to_string();
+                let has_dot = text.contains('.');
+                self.push_formatted(out, &text, has_dot);
             }
-            let _ = write!(out, "{text}");
-            self.after_number = true;
-            self.last_had_dot = text.contains('.');
         }
+    }
+
+    #[inline]
+    fn push_formatted(&mut self, out: &mut String, text: &str, has_dot: bool) {
+        if self.after_number {
+            let first = text.as_bytes().first().copied();
+            let starts_signed = first == Some(b'-');
+            let starts_dot = first == Some(b'.') && self.last_had_dot;
+            if !starts_signed && !starts_dot {
+                out.push(' ');
+            }
+        }
+        out.push_str(text);
+        self.after_number = true;
+        self.last_had_dot = has_dot;
     }
 }
 
@@ -949,5 +1272,51 @@ mod tests {
     fn keeps_what_it_does_not_understand() {
         assert_eq!("<!-- x --><svg/>", compact_svg("<!-- x --><svg/>"));
         assert_eq!("not svg", compact_svg("not svg"));
+    }
+
+    #[test]
+    fn dec_parse_format_and_scanner_edge_cases() {
+        for (input, expected) in [
+            ("0", "0"),
+            ("-0.00", "0"),
+            ("+12.300", "12.3"),
+            (" .05 ", ".05"),
+            ("-.05", "-.05"),
+            ("5.", "5"),
+            (
+                "0.0000000000000000000000000000000001",
+                ".0000000000000000000000000000000001",
+            ),
+            (
+                "-0.00000000000000000000000000000000012",
+                "-.00000000000000000000000000000000012",
+            ),
+            ("9223372036854775807", "9223372036854775807"),
+            ("-9223372036854775807", "-9223372036854775807"),
+        ] {
+            let d = Dec::parse(input).expect(input);
+            let s = d.to_string();
+            assert_eq!(expected, s, "input: {input}");
+            assert_eq!(s.len(), d.formatted_len(), "len mismatch for {input}");
+        }
+        for bad in [
+            "",
+            "-",
+            "+",
+            ".",
+            "-.",
+            "+.",
+            "1.2.3",
+            "9223372036854775808",
+        ] {
+            assert!(Dec::parse(bad).is_none(), "expected None for {bad:?}");
+        }
+        // Compact SVG path separator edge cases (`1-2`, `.5.5`, `-.5`, implicit repeat).
+        let segs = parse_path("M1-2 L.5.5 L-.5 0").unwrap();
+        assert_eq!("M1-2L.5.5-.5 0", write_path(&segs));
+        let segs2 = parse_path("M10 20 l-10.5.5 L0 0").unwrap();
+        assert_eq!("M10 20l-10.5.5L0 0", write_path(&segs2));
+        assert!(parse_path("M0 0 L1e3 5").is_none());
+        assert!(parse_path("10 20").is_none());
     }
 }

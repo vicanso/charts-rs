@@ -16,6 +16,63 @@ use super::PositionedNode;
 
 const CANVAS_PAD: f32 = 24.0;
 
+const LARGE_FORCE_THRESHOLD: usize = 128;
+
+/// Computes `dx.hypot(dy)` using hardware `f64` `sqrt` without `libm::hypotf`
+/// call overhead while matching `f32::hypot` rounding on finite coordinates.
+#[inline]
+fn hypot_f32(dx: f32, dy: f32) -> f32 {
+    let x = dx as f64;
+    let y = dy as f64;
+    (x * x + y * y).sqrt() as f32
+}
+
+/// Applies spring attraction along `edges` and advances `xs`/`ys` within `temp`.
+#[inline]
+fn apply_edges_and_step<const EXACT_HYPOT: bool>(
+    xs: &mut [f32],
+    ys: &mut [f32],
+    dx: &mut [f32],
+    dy: &mut [f32],
+    edges: &[(usize, usize)],
+    k: f32,
+    temp: f32,
+) {
+    let n = xs.len();
+    for &(a, b) in edges {
+        if a >= n || b >= n || a == b {
+            continue;
+        }
+        let ddx = xs[a] - xs[b];
+        let ddy = ys[a] - ys[b];
+        let raw_dist = if EXACT_HYPOT {
+            hypot_f32(ddx, ddy)
+        } else {
+            (ddx * ddx + ddy * ddy).sqrt()
+        };
+        let dist = raw_dist.max(0.01);
+        let force = dist * dist / k;
+        let ux = ddx / dist * force;
+        let uy = ddy / dist * force;
+        dx[a] -= ux;
+        dy[a] -= uy;
+        dx[b] += ux;
+        dy[b] += uy;
+    }
+    for i in 0..n {
+        let d = if EXACT_HYPOT {
+            hypot_f32(dx[i], dy[i])
+        } else {
+            (dx[i] * dx[i] + dy[i] * dy[i]).sqrt()
+        };
+        if d > 0.0 {
+            let step = d.min(temp);
+            xs[i] += dx[i] / d * step;
+            ys[i] += dy[i] / d * step;
+        }
+    }
+}
+
 /// Computes normalized `(xs, ys)` node positions inside `[0, cw] x [0, ch]`.
 ///
 /// Seeds points deterministically around a circle, optionally runs
@@ -58,48 +115,126 @@ pub(crate) fn layout_points(
     if !circular && n > 1 {
         let area = cw * ch;
         let k = (area / n as f32).sqrt().max(1.0);
+        let k2 = k * k;
         let mut dx = vec![0.0_f32; n];
         let mut dy = vec![0.0_f32; n];
-        for iter in 0..capped_iters {
-            dx.iter_mut().for_each(|v| *v = 0.0);
-            dy.iter_mut().for_each(|v| *v = 0.0);
-            for i in 0..n {
-                for j in (i + 1)..n {
-                    let ddx = xs[i] - xs[j];
-                    let ddy = ys[i] - ys[j];
-                    let dist = ddx.hypot(ddy).max(0.01);
-                    let force = k * k / dist;
-                    let ux = ddx / dist * force;
-                    let uy = ddy / dist * force;
-                    dx[i] += ux;
-                    dy[i] += uy;
-                    dx[j] -= ux;
-                    dy[j] -= uy;
+        if n <= LARGE_FORCE_THRESHOLD {
+            for iter in 0..capped_iters {
+                dx.fill(0.0);
+                dy.fill(0.0);
+                for i in 0..n {
+                    for j in (i + 1)..n {
+                        let ddx = xs[i] - xs[j];
+                        let ddy = ys[i] - ys[j];
+                        let dist = hypot_f32(ddx, ddy).max(0.01);
+                        let force = k2 / dist;
+                        let ux = ddx / dist * force;
+                        let uy = ddy / dist * force;
+                        dx[i] += ux;
+                        dy[i] += uy;
+                        dx[j] -= ux;
+                        dy[j] -= uy;
+                    }
                 }
+                let temp = cw.max(ch) * 0.1 * (1.0 - iter as f32 / capped_iters.max(1) as f32);
+                apply_edges_and_step::<true>(&mut xs, &mut ys, &mut dx, &mut dy, edges, k, temp);
             }
-            for &(a, b) in edges {
-                if a >= n || b >= n || a == b {
-                    continue;
+        } else {
+            // Deterministic CSR spatial grid for large graphs (n > 128).
+            let mut node_cell = vec![0usize; n];
+            let mut order = vec![0usize; n];
+            let mut counts: Vec<usize> = Vec::new();
+            let mut offsets: Vec<usize> = Vec::new();
+            let mut write_pos: Vec<usize> = Vec::new();
+            let reach = (3.0 * k).max(1.0);
+            let reach2 = reach * reach;
+            for iter in 0..capped_iters {
+                dx.fill(0.0);
+                dy.fill(0.0);
+
+                let (mut min_x, mut max_x, mut min_y, mut max_y) =
+                    (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+                for i in 0..n {
+                    min_x = min_x.min(xs[i]);
+                    max_x = max_x.max(xs[i]);
+                    min_y = min_y.min(ys[i]);
+                    max_y = max_y.max(ys[i]);
                 }
-                let ddx = xs[a] - xs[b];
-                let ddy = ys[a] - ys[b];
-                let dist = ddx.hypot(ddy).max(0.01);
-                let force = dist * dist / k;
-                let ux = ddx / dist * force;
-                let uy = ddy / dist * force;
-                dx[a] -= ux;
-                dy[a] -= uy;
-                dx[b] += ux;
-                dy[b] += uy;
-            }
-            let temp = cw.max(ch) * 0.1 * (1.0 - iter as f32 / capped_iters.max(1) as f32);
-            for i in 0..n {
-                let d = dx[i].hypot(dy[i]);
-                if d > 0.0 {
-                    let step = d.min(temp);
-                    xs[i] += dx[i] / d * step;
-                    ys[i] += dy[i] / d * step;
+                let span_x = (max_x - min_x).max(1.0);
+                let span_y = (max_y - min_y).max(1.0);
+                let cell = reach.max(span_x / 128.0).max(span_y / 128.0);
+                let inv_cell = 1.0 / cell;
+                let cols = ((span_x * inv_cell).floor() as usize + 1).min(129);
+                let rows = ((span_y * inv_cell).floor() as usize + 1).min(129);
+                let num_cells = cols * rows;
+
+                counts.clear();
+                counts.resize(num_cells, 0);
+                for i in 0..n {
+                    let cx_i = (((xs[i] - min_x) * inv_cell).floor() as usize).min(cols - 1);
+                    let cy_i = (((ys[i] - min_y) * inv_cell).floor() as usize).min(rows - 1);
+                    let c = cy_i * cols + cx_i;
+                    node_cell[i] = c;
+                    counts[c] += 1;
                 }
+                offsets.resize(num_cells + 1, 0);
+                write_pos.resize(num_cells, 0);
+                let mut sum = 0usize;
+                for c in 0..num_cells {
+                    offsets[c] = sum;
+                    write_pos[c] = sum;
+                    sum += counts[c];
+                }
+                offsets[num_cells] = sum;
+                for (i, &c) in node_cell.iter().enumerate() {
+                    order[write_pos[c]] = i;
+                    write_pos[c] += 1;
+                }
+
+                for i in 0..n {
+                    let c = node_cell[i];
+                    let cx_i = c % cols;
+                    let cy_i = c / cols;
+                    let xi = xs[i];
+                    let yi = ys[i];
+                    let mut dxi = 0.0_f32;
+                    let mut dyi = 0.0_f32;
+                    let y0 = cy_i.saturating_sub(1);
+                    let y1 = (cy_i + 1).min(rows - 1);
+                    let x0 = cx_i.saturating_sub(1);
+                    let x1 = (cx_i + 1).min(cols - 1);
+                    for ny in y0..=y1 {
+                        let row_off = ny * cols;
+                        for nx in x0..=x1 {
+                            let nc = row_off + nx;
+                            let slice = &order[offsets[nc]..offsets[nc + 1]];
+                            for &j in slice {
+                                if j <= i {
+                                    continue;
+                                }
+                                let ddx = xi - xs[j];
+                                let ddy = yi - ys[j];
+                                let d2 = ddx * ddx + ddy * ddy;
+                                if d2 > reach2 {
+                                    continue;
+                                }
+                                let dist = d2.sqrt().max(0.01);
+                                let force = k2 / dist;
+                                let ux = ddx / dist * force;
+                                let uy = ddy / dist * force;
+                                dxi += ux;
+                                dyi += uy;
+                                dx[j] -= ux;
+                                dy[j] -= uy;
+                            }
+                        }
+                    }
+                    dx[i] += dxi;
+                    dy[i] += dyi;
+                }
+
+                let temp = cw.max(ch) * 0.1 * (1.0 - iter as f32 / capped_iters.max(1) as f32);
+                apply_edges_and_step::<false>(&mut xs, &mut ys, &mut dx, &mut dy, edges, k, temp);
             }
         }
     }
@@ -204,40 +339,45 @@ pub(crate) fn layout_boxes(
     // Iterative AABB de-overlap pass preserving layout symmetry.
     let min_gap = gap * 0.65;
     let overlap_iters = if n > 500 { 20 } else { 48 };
-    for _ in 0..overlap_iters {
-        let mut any = false;
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let dx = xs[j] - xs[i];
-                let dy = ys[j] - ys[i];
-                let req_x = (sizes[i].0 + sizes[j].0) * 0.5 + min_gap;
-                let req_y = (sizes[i].1 + sizes[j].1) * 0.5 + min_gap;
-                let ox = req_x - dx.abs();
-                let oy = req_y - dy.abs();
-                if ox > 0.0 && oy > 0.0 {
-                    any = true;
-                    if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
-                        let angle = (i * 7 + j * 13) as f32 * 0.7;
-                        xs[i] -= angle.cos() * min_gap * 0.5;
-                        ys[i] -= angle.sin() * min_gap * 0.5;
-                        xs[j] += angle.cos() * min_gap * 0.5;
-                        ys[j] += angle.sin() * min_gap * 0.5;
-                    } else if ox <= oy {
-                        let sign = if dx >= 0.0 { 1.0 } else { -1.0 };
-                        let push = ox * 0.52 * sign;
-                        xs[i] -= push;
-                        xs[j] += push;
-                    } else {
-                        let sign = if dy >= 0.0 { 1.0 } else { -1.0 };
-                        let push = oy * 0.52 * sign;
-                        ys[i] -= push;
-                        ys[j] += push;
+    if n <= LARGE_FORCE_THRESHOLD {
+        for _ in 0..overlap_iters {
+            let mut any = false;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    if resolve_box_pair(i, j, &mut xs, &mut ys, sizes, min_gap) {
+                        any = true;
                     }
                 }
             }
+            if !any {
+                break;
+            }
         }
-        if !any {
-            break;
+    } else {
+        let max_w = sizes.iter().map(|s| s.0).fold(0.0_f32, f32::max);
+        let sweep_span = (max_w + min_gap) * 2.5;
+        let mut order: Vec<usize> = (0..n).collect();
+        let mut snapshot_x = xs.clone();
+        for _ in 0..overlap_iters {
+            snapshot_x.copy_from_slice(&xs);
+            order.sort_by(|&a, &b| snapshot_x[a].total_cmp(&snapshot_x[b]).then(a.cmp(&b)));
+            let mut any = false;
+            for p in 0..n {
+                let i = order[p];
+                let xi0 = snapshot_x[i];
+                for &j in &order[(p + 1)..] {
+                    if snapshot_x[j] - xi0 > sweep_span {
+                        break;
+                    }
+                    let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+                    if resolve_box_pair(lo, hi, &mut xs, &mut ys, sizes, min_gap) {
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
         }
     }
 
@@ -267,6 +407,45 @@ pub(crate) fn layout_boxes(
         width: (max_x - min_x + CANVAS_PAD * 2.0).max(1.0),
         height: (max_y - min_y + CANVAS_PAD * 2.0).max(1.0),
         nodes,
+    }
+}
+
+#[inline]
+fn resolve_box_pair(
+    i: usize,
+    j: usize,
+    xs: &mut [f32],
+    ys: &mut [f32],
+    sizes: &[(f32, f32)],
+    min_gap: f32,
+) -> bool {
+    let dx = xs[j] - xs[i];
+    let dy = ys[j] - ys[i];
+    let req_x = (sizes[i].0 + sizes[j].0) * 0.5 + min_gap;
+    let req_y = (sizes[i].1 + sizes[j].1) * 0.5 + min_gap;
+    let ox = req_x - dx.abs();
+    let oy = req_y - dy.abs();
+    if ox > 0.0 && oy > 0.0 {
+        if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
+            let angle = (i * 7 + j * 13) as f32 * 0.7;
+            xs[i] -= angle.cos() * min_gap * 0.5;
+            ys[i] -= angle.sin() * min_gap * 0.5;
+            xs[j] += angle.cos() * min_gap * 0.5;
+            ys[j] += angle.sin() * min_gap * 0.5;
+        } else if ox <= oy {
+            let sign = if dx >= 0.0 { 1.0 } else { -1.0 };
+            let push = ox * 0.52 * sign;
+            xs[i] -= push;
+            xs[j] += push;
+        } else {
+            let sign = if dy >= 0.0 { 1.0 } else { -1.0 };
+            let push = oy * 0.52 * sign;
+            ys[i] -= push;
+            ys[j] += push;
+        }
+        true
+    } else {
+        false
     }
 }
 
@@ -342,5 +521,29 @@ mod tests {
         assert_eq!(ys.len(), 600);
         assert!(xs.iter().all(|v| v.is_finite()));
         assert!(ys.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn layout_boxes_handles_large_graph() {
+        let sizes = vec![(60.0, 30.0); 200];
+        let edges: Vec<(usize, usize)> = (0..199).map(|i| (i, i + 1)).collect();
+        let a = layout_boxes(&sizes, &edges, 20.0, false, 80);
+        let b = layout_boxes(&sizes, &edges, 20.0, false, 80);
+        assert_eq!(a.width, b.width);
+        assert_eq!(a.height, b.height);
+        for (na, nb) in a.nodes.iter().zip(b.nodes.iter()) {
+            assert_eq!(na.cx, nb.cx);
+            assert_eq!(na.cy, nb.cy);
+            assert!(na.cx.is_finite() && na.cy.is_finite());
+        }
+        for i in 0..sizes.len() {
+            for j in (i + 1)..sizes.len() {
+                let dx = (a.nodes[i].cx - a.nodes[j].cx).abs();
+                let dy = (a.nodes[i].cy - a.nodes[j].cy).abs();
+                let sep_x = (sizes[i].0 + sizes[j].0) * 0.5;
+                let sep_y = (sizes[i].1 + sizes[j].1) * 0.5;
+                assert!(dx >= sep_x || dy >= sep_y, "overlap {i} vs {j}");
+            }
+        }
     }
 }

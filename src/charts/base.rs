@@ -1790,7 +1790,8 @@ impl ChartBase {
         index: usize,
         value: f32,
     ) -> Vec<(String, String)> {
-        let mut dataset = vec![("series".to_string(), series.name.clone())];
+        let mut dataset = Vec::with_capacity(3);
+        dataset.push(("series".to_string(), series.name.clone()));
         if let Some(category) = self.x_label(series, index) {
             dataset.push(("category".to_string(), category.into_owned()));
         }
@@ -2302,7 +2303,7 @@ impl ChartBase {
             color: Color,
         }
 
-        let mut stack_acc: Vec<(String, Vec<f32>)> = vec![];
+        let mut stack_acc: Vec<(&str, usize, Vec<f32>)> = vec![];
         let mut left_items: Vec<EndpointItem> = vec![];
         let mut right_items: Vec<EndpointItem> = vec![];
         let mut visible_segments: Vec<(Point, Point)> = vec![];
@@ -2313,20 +2314,17 @@ impl ChartBase {
             } else {
                 y_axis_values_list[series.y_axis_index]
             };
-            let stack_key = series
-                .stack
-                .as_ref()
-                .map(|s| format!("{}_{}", s, series.y_axis_index));
-            let acc_idx = if let Some(ref key) = stack_key {
-                if let Some(pos) = stack_acc.iter().position(|(k, _)| k == key) {
-                    Some(pos)
+            let acc_idx = series.stack.as_deref().map(|key| {
+                if let Some(pos) = stack_acc
+                    .iter()
+                    .position(|&(k, axis, _)| k == key && axis == series.y_axis_index)
+                {
+                    pos
                 } else {
-                    stack_acc.push((key.clone(), vec![0.0_f32; series_data_count]));
-                    Some(stack_acc.len() - 1)
+                    stack_acc.push((key, series.y_axis_index, vec![0.0_f32; series_data_count]));
+                    stack_acc.len() - 1
                 }
-            } else {
-                None
-            };
+            });
 
             let mut first_pt: Option<(Point, usize, f32)> = None;
             let mut second_pt: Option<Point> = None;
@@ -2350,12 +2348,12 @@ impl ChartBase {
                     continue;
                 }
                 let base_acc = match acc_idx {
-                    Some(idx) => stack_acc[idx].1[actual_i],
+                    Some(idx) => stack_acc[idx].2[actual_i],
                     None => 0.0,
                 };
                 let effective_value = base_acc + value;
                 if let Some(idx) = acc_idx {
-                    stack_acc[idx].1[actual_i] = effective_value;
+                    stack_acc[idx].2[actual_i] = effective_value;
                 }
                 let x = match continuous_x.flatten() {
                     Some(x) => x,
@@ -2764,7 +2762,8 @@ impl ChartBase {
 
         let r = (unit_width * 0.15).clamp(3.0, 6.0);
         let font_size = self.series.label.font.size;
-        let mut series_labels_list = vec![];
+        let label_series_count = series_list.iter().filter(|s| s.label_show).count();
+        let mut series_labels_list = Vec::with_capacity(label_series_count);
         let mut error_bars: Vec<(f32, f32, f32, f32)> = vec![];
 
         for series_dots in dots {
@@ -2772,10 +2771,15 @@ impl ChartBase {
                 continue;
             };
             let label_show = first.series.label_show;
-            let mut series_labels = vec![];
+            let mut series_labels = if label_show {
+                Vec::with_capacity(series_dots.len())
+            } else {
+                Vec::new()
+            };
+            let error_bar_width = SeriesBand::error_bar_width(first.series.error_bar.as_ref());
             for dot in series_dots {
                 let color = self.resolve_bar_point_color(dot.series, dot.series_idx, dot.point_idx);
-                let label = if dot.series.label_show || tooltip {
+                let label = if label_show || tooltip {
                     self.format_series_label(dot.series, dot.actual_i, dot.value)
                 } else {
                     String::new()
@@ -2792,10 +2796,12 @@ impl ChartBase {
                         dot.cx,
                         dot.y_axis_values.get_offset_height(lower, max_height),
                         dot.y_axis_values.get_offset_height(upper, max_height),
-                        SeriesBand::error_bar_width(dot.series.error_bar.as_ref()),
+                        error_bar_width,
                     ));
                     let (lower, upper) = (format_float(lower), format_float(upper));
-                    range = format!(" ({lower} – {upper})");
+                    if tooltip {
+                        range = format!(" ({lower} – {upper})");
+                    }
                     dataset.push(("lower".to_string(), lower));
                     dataset.push(("upper".to_string(), upper));
                 }
@@ -2901,21 +2907,26 @@ impl ChartBase {
         // Assign each series a visual slot index.
         // Non-stacked series each occupy their own slot.
         // All series sharing the same stack key (name + y_axis_index) share one slot.
-        let mut stack_slot_keys: Vec<String> = vec![];
+        let mut stack_slot_keys: Vec<(&str, usize)> = vec![];
         let mut slot_count = 0_usize;
         let mut series_slot_indices: Vec<usize> = Vec::with_capacity(series_list.len());
+        let mut series_acc_indices: Vec<Option<usize>> = Vec::with_capacity(series_list.len());
         for series in series_list.iter() {
             if let Some(ref s) = series.stack {
-                let key = format!("{}_{}", s, series.y_axis_index);
-                if let Some(pos) = stack_slot_keys.iter().position(|k| k == &key) {
+                let key = (s.as_str(), series.y_axis_index);
+                if let Some(pos) = stack_slot_keys.iter().position(|&k| k == key) {
                     series_slot_indices.push(pos);
+                    series_acc_indices.push(Some(pos));
                 } else {
+                    let acc_idx = stack_slot_keys.len();
                     series_slot_indices.push(slot_count);
+                    series_acc_indices.push(Some(acc_idx));
                     stack_slot_keys.push(key);
                     slot_count += 1;
                 }
             } else {
                 series_slot_indices.push(slot_count);
+                series_acc_indices.push(None);
                 slot_count += 1;
             }
         }
@@ -2938,21 +2949,34 @@ impl ChartBase {
         let bar_width = (unit_width - bar_chart_spacing * scale) / slot_count as f32;
         let half_bar_width = bar_width / 2.0;
 
-        // Per-stack accumulator: maps slot key → per-x cumulative data values,
+        // Per-stack accumulator: maps stack slot → per-x cumulative data values,
         // kept as (positive sum, negative sum) so each sign stacks away from
         // the baseline on its own side.
-        let mut stack_acc: Vec<(String, Vec<(f32, f32)>)> = stack_slot_keys
-            .iter()
-            .map(|k| (k.clone(), vec![(0.0_f32, 0.0_f32); series_data_count]))
-            .collect();
+        let mut stack_acc: Vec<Vec<(f32, f32)>> =
+            vec![vec![(0.0_f32, 0.0_f32); series_data_count]; stack_slot_keys.len()];
 
-        let mut series_labels_list = vec![];
+        let label_series_count = series_list.iter().filter(|s| s.label_show).count();
+        let mut series_labels_list = Vec::with_capacity(label_series_count);
         // `(x, low end, high end, stroke width)` of the error bars of the
         // values.
         let mut error_bars: Vec<(f32, f32, f32, f32)> = vec![];
 
+        let tip_font_color = self.tooltip_font_color(self.series.label.font.color);
+        let tip_font_size = self.tooltip_font_size(self.series.label.font.size);
+        // A bar may carry both the grow-animation class and the CSS hover-tooltip trigger class.
+        let bar_class_str: Option<&'static str> = match (animation.is_some(), tooltip) {
+            (true, true) => Some("bar-anim ct-trigger"),
+            (true, false) => Some("bar-anim"),
+            (false, true) => Some("ct-trigger"),
+            (false, false) => None,
+        };
+        let label_font_size = self.series.label.font.size;
+        let head_r = (bar_width / 2.0).clamp(3.0, 6.0);
+        let format_any_label_or_tip = |label_show: bool| label_show || tooltip;
+
         for (series_idx, series) in series_list.iter().enumerate() {
             let slot_index = series_slot_indices[series_idx];
+            let acc_idx = series_acc_indices[series_idx];
             let y_axis_values = if series.y_axis_index >= y_axis_values_list.len() {
                 y_axis_values_list[0]
             } else {
@@ -2971,16 +2995,13 @@ impl ChartBase {
                 max_height
             };
 
-            // Find this series' stack accumulator (None for non-stacked).
-            let stack_key = series
-                .stack
-                .as_ref()
-                .map(|s| format!("{}_{}", s, series.y_axis_index));
-            let acc_idx = stack_key
-                .as_ref()
-                .and_then(|k| stack_acc.iter().position(|(ak, _)| ak == k));
-
-            let mut series_labels = vec![];
+            let mut series_labels = if series.label_show {
+                Vec::with_capacity(series.data.len())
+            } else {
+                Vec::new()
+            };
+            let error_bar_width = SeriesBand::error_bar_width(series.error_bar.as_ref());
+            let format_point = format_any_label_or_tip(series.label_show);
             for (i, value) in series.iter_values().enumerate() {
                 if value == NIL_VALUE {
                     continue;
@@ -3008,7 +3029,7 @@ impl ChartBase {
                 // `y_end` is the value end of the bar (where a label goes);
                 // the rect spans from there to the stack base / zero line.
                 let (y_top, bar_height, y_end, y_base) = if let Some(aidx) = acc_idx {
-                    let (pos, neg) = stack_acc[aidx].1[actual_i];
+                    let (pos, neg) = stack_acc[aidx][actual_i];
                     let base = if value >= 0.0 { pos } else { neg };
                     let y_end = y_axis_values.get_offset_height(base + value, max_height);
                     let y_base = if base == 0.0 {
@@ -3027,23 +3048,9 @@ impl ChartBase {
 
                 let anim_style =
                     animation.map(|a| format!("animation-delay:{}ms", actual_i as u32 * a.delay));
-                // A bar may carry both the grow-animation class and the
-                // CSS hover-tooltip trigger class.
-                let mut bar_classes: Vec<&str> = vec![];
-                if animation.is_some() {
-                    bar_classes.push("bar-anim");
-                }
-                if tooltip {
-                    bar_classes.push("ct-trigger");
-                }
-                let bar_class = if bar_classes.is_empty() {
-                    None
-                } else {
-                    Some(bar_classes.join(" "))
-                };
                 // Formatted once; only paid for when a label or tooltip
                 // actually shows it.
-                let label = if series.label_show || tooltip {
+                let label = if format_point {
                     self.format_series_label(series, actual_i, value)
                 } else {
                     String::new()
@@ -3057,10 +3064,12 @@ impl ChartBase {
                         left + half_bar_width,
                         y_axis_values.get_offset_height(lower, max_height),
                         y_axis_values.get_offset_height(upper, max_height),
-                        SeriesBand::error_bar_width(series.error_bar.as_ref()),
+                        error_bar_width,
                     ));
                     let (lower, upper) = (format_float(lower), format_float(upper));
-                    range = format!(" ({lower} – {upper})");
+                    if tooltip {
+                        range = format!(" ({lower} – {upper})");
+                    }
                     dataset.push(("lower".to_string(), lower));
                     dataset.push(("upper".to_string(), upper));
                 }
@@ -3070,7 +3079,6 @@ impl ChartBase {
                     String::new()
                 };
 
-                let head_r = (bar_width / 2.0).clamp(3.0, 6.0);
                 if bar_style == BarStyle::Lollipop {
                     let cx = left + half_bar_width;
                     c1.line(Line {
@@ -3100,7 +3108,7 @@ impl ChartBase {
                         height: bar_height,
                         rx: radius,
                         ry: radius,
-                        class: bar_class,
+                        class: bar_class_str.map(str::to_string),
                         style: anim_style,
                         // Native <title> for accessibility / screen readers.
                         title: if tooltip {
@@ -3123,8 +3131,8 @@ impl ChartBase {
                             class: Some("ct-tip".to_string()),
                             font_weight: self.tooltip.font.weight.clone(),
                             font_family: Some(self.font_family.clone()),
-                            font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                            font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                            font_color: Some(tip_font_color),
+                            font_size: Some(tip_font_size),
                             x: Some(left + half_bar_width),
                             y: Some(y_top),
                             dy: Some(-6.0),
@@ -3136,7 +3144,7 @@ impl ChartBase {
 
                 // Update stack accumulator after rendering this bar segment.
                 if let Some(aidx) = acc_idx {
-                    let acc = &mut stack_acc[aidx].1[actual_i];
+                    let acc = &mut stack_acc[aidx][actual_i];
                     if value >= 0.0 {
                         acc.0 += value;
                     } else {
@@ -3149,17 +3157,16 @@ impl ChartBase {
                     // middle of it (it is written 8 above its point). On an
                     // inverse axis the bar hangs down from its base, and the
                     // label goes below its end instead of into it.
-                    let font_size = self.series.label.font.size;
                     let label_y = if bar_style == BarStyle::Lollipop {
                         if y_end > y_base {
-                            y_end + font_size + 12.0 + head_r
+                            y_end + label_font_size + 12.0 + head_r
                         } else {
                             y_end - head_r
                         }
                     } else if label_inside {
-                        y_top + bar_height / 2.0 + font_size * 0.35 + 8.0
+                        y_top + bar_height / 2.0 + label_font_size * 0.35 + 8.0
                     } else if y_axis_values.inverse && value >= 0.0 {
-                        y_end + font_size + 12.0
+                        y_end + label_font_size + 12.0
                     } else {
                         y_end
                     };
@@ -3201,7 +3208,10 @@ impl ChartBase {
         // A single point without boundary gap would give 0 units (inf width).
         let split_unit_count = (series_data_count as f32 - split_unit_offset).max(1.0);
         let unit_width = c1.width() / split_unit_count;
-        let mut series_labels_list = vec![];
+        let label_series_count = series_list.iter().filter(|s| s.label_show).count();
+        let mut series_labels_list = Vec::with_capacity(label_series_count);
+        let tip_font_color = self.tooltip_font_color(self.series.label.font.color);
+        let tip_font_size = self.tooltip_font_size(self.series.label.font.size);
 
         // Bands first, so every line is drawn over every band. A point with
         // a missing bound (or no place on the x axis) ends a stretch of band.
@@ -3218,7 +3228,10 @@ impl ChartBase {
             let color = get_color(&self.series.colors, series.index.unwrap_or(index))
                 .with_alpha(BAND_ALPHA);
             let smooth = series.step.is_none() && series.smooth.unwrap_or(self.series.smooth);
-            let (mut top, mut bottom): (Vec<Point>, Vec<Point>) = (vec![], vec![]);
+            let (mut top, mut bottom): (Vec<Point>, Vec<Point>) = (
+                Vec::with_capacity(band.len()),
+                Vec::with_capacity(band.len()),
+            );
             for i in 0..=band.len() {
                 let slot = match x_scale {
                     Some(_) => self.x_slot(series, i),
@@ -3290,9 +3303,9 @@ impl ChartBase {
             }
         }
 
-        // Stack accumulators for line series: stack_key -> Vec<f32> of cumulative
-        // data values per x-position (data space, not pixel space).
-        let mut stack_acc: Vec<(String, Vec<f32>)> = vec![];
+        // Stack accumulators for line series: (stack_name, y_axis_index) -> Vec<f32>
+        // of cumulative data values per x-position (data space, not pixel space).
+        let mut stack_acc: Vec<(&str, usize, Vec<f32>)> = vec![];
 
         for (index, series) in series_list.iter().enumerate() {
             let y_axis_values = if series.y_axis_index >= y_axis_values_list.len() {
@@ -3301,37 +3314,55 @@ impl ChartBase {
                 y_axis_values_list[series.y_axis_index]
             };
 
-            let stack_key = series
-                .stack
-                .as_ref()
-                .map(|s| format!("{}_{}", s, series.y_axis_index));
-            let is_stacked = stack_key.is_some();
-
             // Previous stack totals, updated in place. A non-stacked series
             // reads a base of 0 and allocates nothing.
-            let acc_idx = if let Some(ref key) = stack_key {
-                if let Some(pos) = stack_acc.iter().position(|(k, _)| k == key) {
-                    Some(pos)
+            let acc_idx = series.stack.as_deref().map(|key| {
+                if let Some(pos) = stack_acc
+                    .iter()
+                    .position(|&(k, axis, _)| k == key && axis == series.y_axis_index)
+                {
+                    pos
                 } else {
-                    stack_acc.push((key.clone(), vec![0.0_f32; series_data_count]));
-                    Some(stack_acc.len() - 1)
+                    stack_acc.push((key, series.y_axis_index, vec![0.0_f32; series_data_count]));
+                    stack_acc.len() - 1
                 }
-            } else {
-                None
-            };
+            });
+            let is_stacked = acc_idx.is_some();
 
-            let mut points: Vec<Point> = Vec::with_capacity(series.data.len());
+            let n_pts = series.data.len();
+            let mut points: Vec<Point> = Vec::with_capacity(n_pts);
             // For stacked fills: the "floor" points of the previous stack level.
-            let mut floor_points: Vec<Point> = Vec::new();
-            let mut points_list: Vec<Vec<Point>> = vec![];
-            let mut floor_points_list: Vec<Vec<Point>> = vec![];
+            let mut floor_points: Vec<Point> = if is_stacked {
+                Vec::with_capacity(n_pts)
+            } else {
+                Vec::new()
+            };
+            let mut points_list: Vec<Vec<Point>> = Vec::with_capacity(1);
+            let mut floor_points_list: Vec<Vec<Point>> = if is_stacked {
+                Vec::with_capacity(1)
+            } else {
+                Vec::new()
+            };
             // Labels and hit targets are only built when something displays them.
             let track_points = series.label_show || tooltip || !series.mark_points.is_empty();
             let format_every_label = series.label_show || tooltip;
-            let mut series_labels = Vec::new();
-            let mut point_datasets = Vec::new();
+            let mut series_labels = if track_points {
+                Vec::with_capacity(n_pts)
+            } else {
+                Vec::new()
+            };
+            let mut point_datasets = if tooltip {
+                Vec::with_capacity(n_pts)
+            } else {
+                Vec::new()
+            };
             // `(x, low end, high end)` of the error bars of the points.
-            let mut error_bars: Vec<(f32, f32, f32)> = vec![];
+            let mut error_bars: Vec<(f32, f32, f32)> = if series.error_bar.is_some() {
+                Vec::with_capacity(n_pts)
+            } else {
+                Vec::new()
+            };
+            let has_bounds = series.band.is_some() || series.error_bar.is_some();
 
             let mut max_value = f32::MIN;
             let mut min_value = f32::MAX;
@@ -3344,14 +3375,18 @@ impl ChartBase {
             // The points that are marked by their index: for each its
             // index, where it is among the labels, and what its label is
             // made of.
-            let marked: Vec<usize> = series
-                .mark_points
-                .iter()
-                .filter_map(|mark_point| match mark_point.category {
-                    MarkPointCategory::Index(index) => Some(index),
-                    _ => None,
-                })
-                .collect();
+            let marked: Vec<usize> = if series.mark_points.is_empty() {
+                Vec::new()
+            } else {
+                series
+                    .mark_points
+                    .iter()
+                    .filter_map(|mark_point| match mark_point.category {
+                        MarkPointCategory::Index(index) => Some(index),
+                        _ => None,
+                    })
+                    .collect()
+            };
             let mut indexed: Vec<(usize, usize, usize, f32)> = vec![];
 
             for (i, value) in series.iter_values().enumerate() {
@@ -3377,7 +3412,7 @@ impl ChartBase {
                 }
 
                 let base_acc = match acc_idx {
-                    Some(idx) => stack_acc[idx].1[actual_i],
+                    Some(idx) => stack_acc[idx].2[actual_i],
                     None => 0.0,
                 };
                 let effective_value = base_acc + value;
@@ -3397,7 +3432,7 @@ impl ChartBase {
                         min_actual_i = actual_i;
                         min_raw = value;
                     }
-                    if marked.contains(&i) {
+                    if !marked.is_empty() && marked.contains(&i) {
                         indexed.push((i, series_labels.len(), actual_i, value));
                     }
                 }
@@ -3429,7 +3464,7 @@ impl ChartBase {
                 }
 
                 if let Some(idx) = acc_idx {
-                    stack_acc[idx].1[actual_i] = effective_value;
+                    stack_acc[idx].2[actual_i] = effective_value;
                 }
 
                 if track_points {
@@ -3446,16 +3481,20 @@ impl ChartBase {
                         let mut dataset = self.point_dataset(series, actual_i, value);
                         // A point inside a band, or with an error bar, also
                         // tells its bounds.
-                        let bounds = [&series.band, &series.error_bar]
-                            .into_iter()
-                            .flatten()
-                            .find_map(|b| b.bounds(i));
-                        let range = bounds.map(|(lower, upper)| {
-                            let (lower, upper) = (format_float(lower), format_float(upper));
-                            dataset.push(("lower".to_string(), lower.clone()));
-                            dataset.push(("upper".to_string(), upper.clone()));
-                            format!(" ({lower} – {upper})")
-                        });
+                        let range = if has_bounds {
+                            [&series.band, &series.error_bar]
+                                .into_iter()
+                                .flatten()
+                                .find_map(|b| b.bounds(i))
+                                .map(|(lower, upper)| {
+                                    let (lower, upper) = (format_float(lower), format_float(upper));
+                                    dataset.push(("lower".to_string(), lower.clone()));
+                                    dataset.push(("upper".to_string(), upper.clone()));
+                                    format!(" ({lower} – {upper})")
+                                })
+                        } else {
+                            None
+                        };
                         point_datasets.push((dataset, range));
                     }
                 }
@@ -3508,9 +3547,12 @@ impl ChartBase {
             // Steps have corners: a stepped line is never smooth.
             let step = series.step;
             let series_smooth = step.is_none() && series.smooth.unwrap_or(self.series.smooth);
-            let symbol = series.symbol.clone().or_else(|| self.series.symbol.clone());
+            let mut symbol = series.symbol.clone().or_else(|| self.series.symbol.clone());
 
-            for (points, floor) in points_list.into_iter().zip(floor_points_list) {
+            let seg_count = points_list.len();
+            for (seg_idx, (points, floor)) in
+                points_list.into_iter().zip(floor_points_list).enumerate()
+            {
                 let line_class = animation.map(|_| format!("line-anim-{}", index));
                 let line_path_length = animation.map(|_| 1.0_f32);
 
@@ -3552,12 +3594,17 @@ impl ChartBase {
                         });
                     }
                 }
+                let seg_symbol = if seg_idx + 1 == seg_count {
+                    symbol.take()
+                } else {
+                    symbol.clone()
+                };
                 if series_smooth {
                     c1.monotone_smooth_line(SmoothLine {
                         points,
                         color: Some(color),
                         stroke_width: self.series.stroke_width,
-                        symbol: symbol.clone(),
+                        symbol: seg_symbol,
                         stroke_dash_array: series.stroke_dash_array.clone(),
                         class: line_class,
                         path_length: line_path_length,
@@ -3567,7 +3614,7 @@ impl ChartBase {
                         points,
                         color: Some(color),
                         stroke_width: self.series.stroke_width,
-                        symbol: symbol.clone(),
+                        symbol: seg_symbol,
                         stroke_dash_array: series.stroke_dash_array.clone(),
                         class: line_class,
                         path_length: line_path_length,
@@ -3588,6 +3635,7 @@ impl ChartBase {
             // (accessibility) and the `ct-trigger` class, immediately
             // followed by a hidden `.ct-tip` label revealed on hover.
             if tooltip {
+                let hit_r = self.series.stroke_width.max(2.0) + 2.0;
                 for (label, (dataset, range)) in series_labels.iter().zip(point_datasets) {
                     let text = format!(
                         "{}: {}{}",
@@ -3598,7 +3646,7 @@ impl ChartBase {
                     c1.circle(Circle {
                         cx: label.point.x,
                         cy: label.point.y,
-                        r: self.series.stroke_width.max(2.0) + 2.0,
+                        r: hit_r,
                         fill: Some(Color::transparent()),
                         title: Some(text.clone()),
                         class: Some("ct-trigger".to_string()),
@@ -3610,8 +3658,8 @@ impl ChartBase {
                         class: Some("ct-tip".to_string()),
                         font_weight: self.tooltip.font.weight.clone(),
                         font_family: Some(self.font_family.clone()),
-                        font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                        font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                        font_color: Some(tip_font_color),
+                        font_size: Some(tip_font_size),
                         x: Some(label.point.x),
                         y: Some(label.point.y),
                         dy: Some(-8.0),
@@ -3621,11 +3669,11 @@ impl ChartBase {
                 }
                 // The band points without a line point: a transparent strip
                 // across the band, as wide as the hit-circles above.
-                let half_width = self.series.stroke_width.max(2.0) + 2.0;
                 for tip in band_tips.iter().filter(|tip| tip.series == index) {
                     let (lower, upper) = (format_float(tip.lower), format_float(tip.upper));
                     let text = format!("{}: {lower} – {upper}", series.name);
-                    let mut dataset = vec![("series".to_string(), series.name.clone())];
+                    let mut dataset = Vec::with_capacity(4);
+                    dataset.push(("series".to_string(), series.name.clone()));
                     if let Some(category) = self.x_label(series, tip.slot) {
                         dataset.push(("category".to_string(), category.into_owned()));
                     }
@@ -3633,9 +3681,9 @@ impl ChartBase {
                     dataset.push(("upper".to_string(), upper));
                     c1.rect(Rect {
                         fill: Some(Color::transparent().into()),
-                        left: tip.x - half_width,
+                        left: tip.x - hit_r,
                         top: tip.top,
-                        width: half_width * 2.0,
+                        width: hit_r * 2.0,
                         height: (tip.bottom - tip.top).max(1.0),
                         title: Some(text.clone()),
                         class: Some("ct-trigger".to_string()),
@@ -3649,8 +3697,8 @@ impl ChartBase {
                         class: Some("ct-tip".to_string()),
                         font_weight: self.tooltip.font.weight.clone(),
                         font_family: Some(self.font_family.clone()),
-                        font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                        font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                        font_color: Some(tip_font_color),
+                        font_size: Some(tip_font_size),
                         x: Some(tip.x),
                         y: Some(tip.top),
                         dy: Some(-8.0),

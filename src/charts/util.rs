@@ -43,7 +43,11 @@ impl From<(f32, f32)> for Point {
 }
 impl fmt::Display for Point {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "({},{})", format_float(self.x), format_float(self.y))
+        f.write_str("(")?;
+        write_float_to(f, self.x)?;
+        f.write_str(",")?;
+        write_float_to(f, self.y)?;
+        f.write_str(")")
     }
 }
 
@@ -122,14 +126,15 @@ impl Margin {
 }
 impl fmt::Display for Box {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "({},{},{},{})",
-            format_float(self.left),
-            format_float(self.top),
-            format_float(self.right),
-            format_float(self.bottom)
-        )
+        f.write_str("(")?;
+        write_float_to(f, self.left)?;
+        f.write_str(",")?;
+        write_float_to(f, self.top)?;
+        f.write_str(",")?;
+        write_float_to(f, self.right)?;
+        f.write_str(",")?;
+        write_float_to(f, self.bottom)?;
+        f.write_str(")")
     }
 }
 
@@ -306,6 +311,40 @@ pub(crate) fn write_float_to(out: &mut impl fmt::Write, value: f32) -> fmt::Resu
     if !value.is_finite() {
         return out.write_str("0");
     }
+    // Exact decimal rounding via `f64 * 10` for `|v| < 1e15`: an `f32` has 24
+    // significand bits and `* 10` adds 3, so `(value as f64) * 10.0` is exact
+    // in `f64` (27 <= 53 bits) and fits inside `i64` (<= 1e16).
+    if (value as f64).abs() < 1e15 {
+        let scaled = ((value as f64) * 10.0).round_ties_even() as i64;
+        let neg = value.is_sign_negative();
+        let abs_scaled = scaled.unsigned_abs();
+        let mut int_part = abs_scaled / 10;
+        let frac = (abs_scaled % 10) as u8;
+        let mut buf = [0u8; 24];
+        let mut pos = buf.len();
+        if frac != 0 {
+            pos -= 1;
+            buf[pos] = b'0' + frac;
+            pos -= 1;
+            buf[pos] = b'.';
+        }
+        if int_part == 0 {
+            pos -= 1;
+            buf[pos] = b'0';
+        } else {
+            while int_part > 0 {
+                pos -= 1;
+                buf[pos] = b'0' + (int_part % 10) as u8;
+                int_part /= 10;
+            }
+        }
+        if neg {
+            pos -= 1;
+            buf[pos] = b'-';
+        }
+        let rendered = std::str::from_utf8(&buf[pos..]).map_err(|_| fmt::Error)?;
+        return out.write_str(rendered);
+    }
     let mut buf = FloatBuf::new();
     if write!(buf, "{:.1}", value).is_err() {
         let mut fallback = format!("{:.1}", value);
@@ -341,6 +380,7 @@ pub(crate) fn write_float(out: &mut String, value: f32) {
 /// Formats an opacity in `0..=1` with two decimals (trailing zeros trimmed),
 /// matching the gradient stops. One decimal was too coarse: any alpha below
 /// 13/255 collapsed to `0` and became invisible.
+#[allow(dead_code)]
 pub(crate) fn format_opacity(value: f32) -> String {
     if !value.is_finite() {
         return "0".to_string();
@@ -884,6 +924,113 @@ mod tests {
         assert_eq!("100.1", format_float(100.14));
         assert_eq!("100", format_float(100.04));
         assert_eq!("1000.1", format_float(1000.14));
+    }
+
+    #[test]
+    fn format_float_matches_std_across_edge_cases_and_sweep() {
+        fn std_format_float(v: f32) -> String {
+            if !v.is_finite() {
+                return "0".to_string();
+            }
+            let mut s = format!("{:.1}", v);
+            if s.ends_with(".0") {
+                s.truncate(s.len() - 2);
+            }
+            s
+        }
+
+        let edge_cases = [
+            0.0_f32,
+            -0.0,
+            0.04,
+            -0.04,
+            0.049999,
+            -0.049999,
+            0.05,
+            -0.05,
+            0.15,
+            -0.15,
+            0.25,
+            -0.25,
+            0.35,
+            -0.35,
+            0.45,
+            0.55,
+            0.65,
+            0.75,
+            0.85,
+            0.95,
+            9.95,
+            -9.95,
+            99.95,
+            -99.95,
+            123456.75,
+            -123456.75,
+            4_194_304.25,
+            -4_194_304.25,
+            8_388_608.5,
+            -8_388_608.5,
+            16_777_215.0,
+            16_777_216.0,
+            1e14,
+            -1e14,
+            (1e15_f32).next_down(),
+            1e15,
+            -1e15,
+            (1e15_f32).next_up(),
+            -(1e15_f32).next_up(),
+            1e16,
+            -1e16,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::MIN_POSITIVE.next_down(),
+            (-f32::MIN_POSITIVE).next_up(),
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::from_bits(0x007f_ffff),
+            f32::from_bits(0x807f_ffff),
+            f32::MAX,
+            f32::MIN,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &v in &edge_cases {
+            let expected = std_format_float(v);
+            assert_eq!(expected, format_float(v), "mismatch on edge value {v:?}");
+            let mut streamed = String::new();
+            super::write_float(&mut streamed, v);
+            assert_eq!(expected, streamed, "stream mismatch on edge value {v:?}");
+        }
+
+        // Dense checks around decimal rounding boundaries (0..=1000 in 0.05 steps,
+        // positive and negative, plus neighboring ULPs).
+        for step in -20_000..=20_000 {
+            let base = (step as f32) * 0.05;
+            for v in [base.next_down(), base, base.next_up()] {
+                assert_eq!(
+                    std_format_float(v),
+                    format_float(v),
+                    "mismatch near {base} ({v:?})"
+                );
+            }
+        }
+
+        // Full 32-bit float space sweep (~1.05M bit patterns across all exponents,
+        // mantissas, signs, subnormals, huge values, infinities, and NaNs).
+        let mut bits = 0u32;
+        loop {
+            let v = f32::from_bits(bits);
+            assert_eq!(
+                std_format_float(v),
+                format_float(v),
+                "mismatch for bits 0x{bits:08x} ({v:?})"
+            );
+            match bits.checked_add(4093) {
+                Some(next) => bits = next,
+                None => break,
+            }
+        }
     }
     #[test]
     fn thousands_format() {

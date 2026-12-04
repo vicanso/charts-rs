@@ -938,14 +938,131 @@ pub struct ValidationIssue {
     pub line: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
+enum PathPart<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+fn format_path(parts: &[PathPart<'_>]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for part in parts {
+        match *part {
+            PathPart::Key(key) => {
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                out.push_str(key);
+            }
+            PathPart::Index(index) => {
+                let _ = write!(out, "[{index}]");
+            }
+        }
+    }
+    out
+}
+
+enum IssueSink<'a> {
+    Collect {
+        issues: &'a mut Vec<ValidationIssue>,
+        limit: usize,
+    },
+    Probe {
+        failed: bool,
+    },
+}
+
+impl IssueSink<'_> {
+    #[inline]
+    fn is_full(&self) -> bool {
+        match self {
+            IssueSink::Collect { issues, limit } => issues.len() >= *limit,
+            IssueSink::Probe { failed } => *failed,
+        }
+    }
+
+    #[inline]
+    fn is_probe(&self) -> bool {
+        matches!(self, IssueSink::Probe { .. })
+    }
+
+    #[inline]
+    fn mark_failed(&mut self) {
+        if let IssueSink::Probe { failed } = self {
+            *failed = true;
+        }
+    }
+
+    #[inline]
+    fn push_raw(&mut self, build: impl FnOnce() -> ValidationIssue) {
+        match self {
+            IssueSink::Collect { issues, limit } => {
+                if issues.len() < *limit {
+                    issues.push(build());
+                }
+            }
+            IssueSink::Probe { failed } => {
+                *failed = true;
+            }
+        }
+    }
+
+    #[inline]
+    fn push_expect(
+        &mut self,
+        code: &'static str,
+        path: &[PathPart<'_>],
+        what: impl FnOnce() -> String,
+    ) {
+        self.push_raw(|| {
+            let path_str = format_path(path);
+            let what_str = what();
+            ValidationIssue {
+                code,
+                message: format!("field `{path_str}` must be {what_str}"),
+                path: path_str,
+                expected: Some(what_str),
+                suggestion: None,
+                line: None,
+            }
+        });
+    }
+}
+
+fn with_extra_tables<T>(
+    tables: &[&[Field]],
+    extra: &[&[Field]],
+    f: impl FnOnce(&[&[Field]]) -> T,
+) -> T {
+    let total = tables.len() + extra.len();
+    if total <= 4 {
+        let mut buf = [ENVELOPE_FIELDS; 4];
+        for (dst, &src) in buf.iter_mut().zip(tables.iter().chain(extra.iter())) {
+            *dst = src;
+        }
+        f(&buf[..total])
+    } else {
+        let mut vec = Vec::with_capacity(total);
+        vec.extend_from_slice(tables);
+        vec.extend_from_slice(extra);
+        f(&vec)
+    }
+}
+
 /// Checks a chart's JSON options against the given field tables: unknown
 /// keys, wrongly typed values, unknown enum values and out-of-range sizes
 /// are errors. `null` is accepted for any known key and means "not set".
 pub(crate) fn validate(value: &serde_json::Value, tables: &[&[Field]]) -> Result<()> {
-    let mut tables = tables.to_vec();
-    tables.push(ENVELOPE_FIELDS);
     let mut issues = Vec::new();
-    collect_object(value, &tables, "", &mut issues, 1);
+    let mut path = Vec::new();
+    with_extra_tables(tables, &[ENVELOPE_FIELDS], |all_tables| {
+        let mut sink = IssueSink::Collect {
+            issues: &mut issues,
+            limit: 1,
+        };
+        collect_object(value, all_tables, &mut path, &mut sink);
+    });
     match issues.into_iter().next() {
         Some(issue) => Err(params(issue.message)),
         None => Ok(()),
@@ -957,96 +1074,113 @@ fn params(message: String) -> Error {
 }
 
 fn lookup<'a>(tables: &[&'a [Field]], key: &str) -> Option<&'a Field> {
-    tables.iter().flat_map(|t| t.iter()).find(|f| f.name == key)
+    for table in tables {
+        for field in *table {
+            if field.name == key {
+                return Some(field);
+            }
+        }
+    }
+    None
 }
 
-fn collect_object(
-    value: &serde_json::Value,
+fn collect_object<'a>(
+    value: &'a serde_json::Value,
     tables: &[&[Field]],
-    path: &str,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    path: &mut Vec<PathPart<'a>>,
+    sink: &mut IssueSink<'_>,
 ) {
-    if issues.len() >= limit {
+    if sink.is_full() {
         return;
     }
     let Some(obj) = value.as_object() else {
-        issues.push(ValidationIssue {
-            code: "invalid_type",
-            path: path.to_string(),
-            message: format!(
-                "{} must be a JSON object",
-                if path.is_empty() {
-                    "the chart options"
-                } else {
-                    path
-                }
-            ),
-            expected: Some("a JSON object".to_string()),
-            suggestion: None,
-            line: None,
+        sink.push_raw(|| {
+            let path_str = format_path(path);
+            ValidationIssue {
+                code: "invalid_type",
+                message: format!(
+                    "{} must be a JSON object",
+                    if path_str.is_empty() {
+                        "the chart options"
+                    } else {
+                        &path_str
+                    }
+                ),
+                path: path_str,
+                expected: Some("a JSON object".to_string()),
+                suggestion: None,
+                line: None,
+            }
         });
         return;
     };
     for (key, v) in obj {
-        if issues.len() >= limit {
+        if sink.is_full() {
             break;
         }
         let Some(field) = lookup(tables, key) else {
-            let name = join(path, key);
-            let suggestion = suggest(tables, key).map(|s| join(path, s));
-            let hint = suggestion
-                .as_deref()
-                .map(|s| format!(", did you mean `{s}`?"))
-                .unwrap_or_default();
-            issues.push(ValidationIssue {
-                code: "unknown_field",
-                path: name.clone(),
-                message: format!("unknown field `{name}`{hint}"),
-                expected: None,
-                suggestion,
-                line: None,
+            sink.push_raw(|| {
+                let base = format_path(path);
+                let name = join(&base, key);
+                let suggestion = suggest(tables, key).map(|s| join(&base, s));
+                let hint = suggestion
+                    .as_deref()
+                    .map(|s| format!(", did you mean `{s}`?"))
+                    .unwrap_or_default();
+                ValidationIssue {
+                    code: "unknown_field",
+                    path: name.clone(),
+                    message: format!("unknown field `{name}`{hint}"),
+                    expected: None,
+                    suggestion,
+                    line: None,
+                }
             });
             continue;
         };
         if v.is_null() {
             continue;
         }
-        let name = join(path, key);
+        path.push(PathPart::Key(key.as_str()));
         if let Kind::SelfArray = field.kind {
-            collect_array_of(v, tables, &name, issues, limit);
+            collect_array_of(v, tables, path, sink);
         } else {
-            collect_value(v, field.kind, &name, issues, limit);
+            collect_value(v, field.kind, path, sink);
         }
+        path.pop();
     }
 }
 
-fn collect_array_of(
-    v: &serde_json::Value,
+fn collect_array_of<'a>(
+    v: &'a serde_json::Value,
     tables: &[&[Field]],
-    name: &str,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    path: &mut Vec<PathPart<'a>>,
+    sink: &mut IssueSink<'_>,
 ) {
-    if issues.len() >= limit {
+    if sink.is_full() {
         return;
     }
     let Some(items) = v.as_array() else {
-        issues.push(ValidationIssue {
-            code: "invalid_type",
-            path: name.to_string(),
-            message: format!("field `{name}` must be an array of objects"),
-            expected: Some("an array of objects".to_string()),
-            suggestion: None,
-            line: None,
+        sink.push_raw(|| {
+            let name = format_path(path);
+            ValidationIssue {
+                code: "invalid_type",
+                message: format!("field `{name}` must be an array of objects"),
+                path: name,
+                expected: Some("an array of objects".to_string()),
+                suggestion: None,
+                line: None,
+            }
         });
         return;
     };
     for (i, item) in items.iter().enumerate() {
-        if issues.len() >= limit {
+        if sink.is_full() {
             break;
         }
-        collect_object(item, tables, &format!("{name}[{i}]"), issues, limit);
+        path.push(PathPart::Index(i));
+        collect_object(item, tables, path, sink);
+        path.pop();
     }
 }
 
@@ -1072,160 +1206,157 @@ fn is_valid_date(s: &str) -> bool {
     parts.next().is_none() && (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
-fn collect_value(
-    v: &serde_json::Value,
+fn collect_value<'a>(
+    v: &'a serde_json::Value,
     kind: Kind,
-    name: &str,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    path: &mut Vec<PathPart<'a>>,
+    sink: &mut IssueSink<'_>,
 ) {
-    if issues.len() >= limit {
+    if sink.is_full() {
         return;
     }
-    let mut push_expect = |code: &'static str, what: String| {
-        if issues.len() < limit {
-            issues.push(ValidationIssue {
-                code,
-                path: name.to_string(),
-                message: format!("field `{name}` must be {what}"),
-                expected: Some(what),
-                suggestion: None,
-                line: None,
-            });
-        }
-    };
     match kind {
         Kind::Number if v.is_number() => {}
-        Kind::Number => push_expect("invalid_type", "a number".to_string()),
+        Kind::Number => sink.push_expect("invalid_type", path, || "a number".to_string()),
         Kind::Size => match v.as_f64() {
             Some(n) if n.is_finite() && n > 0.0 => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_number() {
                     "out_of_range"
                 } else {
                     "invalid_type"
                 },
-                "a positive number".to_string(),
+                path,
+                || "a positive number".to_string(),
             ),
         },
         Kind::Uint => {
             if v.as_u64().is_none() {
-                push_expect(
+                sink.push_expect(
                     if v.is_number() {
                         "out_of_range"
                     } else {
                         "invalid_type"
                     },
-                    "a non-negative integer".to_string(),
+                    path,
+                    || "a non-negative integer".to_string(),
                 );
             }
         }
         Kind::Count => match v.as_u64() {
             Some(n) if n <= MAX_COUNT => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_number() {
                     "out_of_range"
                 } else {
                     "invalid_type"
                 },
-                format!("an integer between 0 and {MAX_COUNT}"),
+                path,
+                || format!("an integer between 0 and {MAX_COUNT}"),
             ),
         },
         Kind::Index => match v.as_u64() {
             Some(n) if n <= MAX_INDEX => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_number() {
                     "out_of_range"
                 } else {
                     "invalid_type"
                 },
-                format!("an integer between 0 and {MAX_INDEX}"),
+                path,
+                || format!("an integer between 0 and {MAX_INDEX}"),
             ),
         },
         Kind::IntRange(min, max) => match v.as_u64() {
             Some(n) if (min..=max).contains(&n) => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_number() {
                     "out_of_range"
                 } else {
                     "invalid_type"
                 },
-                format!("an integer between {min} and {max}"),
+                path,
+                || format!("an integer between {min} and {max}"),
             ),
         },
         Kind::NumberRange(min, max) => match v.as_f64() {
             Some(n) if n.is_finite() && (min..=max).contains(&n) => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_number() {
                     "out_of_range"
                 } else {
                     "invalid_type"
                 },
-                format!("a number between {min} and {max}"),
+                path,
+                || format!("a number between {min} and {max}"),
             ),
         },
         Kind::Bool if v.is_boolean() => {}
-        Kind::Bool => push_expect("invalid_type", "true or false".to_string()),
+        Kind::Bool => sink.push_expect("invalid_type", path, || "true or false".to_string()),
         Kind::Null if v.is_null() => {}
-        Kind::Null => push_expect("invalid_type", "null".to_string()),
+        Kind::Null => sink.push_expect("invalid_type", path, || "null".to_string()),
         Kind::String if v.is_string() => {}
-        Kind::String => push_expect("invalid_type", "a string".to_string()),
+        Kind::String => sink.push_expect("invalid_type", path, || "a string".to_string()),
         Kind::Theme => match v.as_str() {
             Some("") => {}
             Some(s) => {
-                let registered = super::theme::list_theme_name();
-                if !registered.iter().any(|t| t == s) {
-                    let list = registered.join(", ");
-                    issues.push(ValidationIssue {
-                        code: "unknown_theme",
-                        path: name.to_string(),
-                        message: format!("unknown theme `{s}`; registered themes: {list}"),
-                        expected: Some(list),
-                        suggestion: None,
-                        line: None,
+                if !list_themes().contains(&s)
+                    && !super::theme::list_theme_name().iter().any(|t| t == s)
+                {
+                    sink.push_raw(|| {
+                        let registered = super::theme::list_theme_name();
+                        let list = registered.join(", ");
+                        ValidationIssue {
+                            code: "unknown_theme",
+                            path: format_path(path),
+                            message: format!("unknown theme `{s}`; registered themes: {list}"),
+                            expected: Some(list),
+                            suggestion: None,
+                            line: None,
+                        }
                     });
                 }
             }
-            None => push_expect("invalid_type", "a string".to_string()),
+            None => sink.push_expect("invalid_type", path, || "a string".to_string()),
         },
         Kind::Date => match v.as_str() {
             Some(s) if is_valid_date(s) => {}
-            _ => push_expect(
-                "invalid_type",
-                "a date string such as \"2024-01-05\"".to_string(),
-            ),
+            _ => sink.push_expect("invalid_type", path, || {
+                "a date string such as \"2024-01-05\"".to_string()
+            }),
         },
         Kind::Color => match v.as_str().and_then(Color::parse) {
             Some(_) => {}
-            None => push_expect(
+            None => sink.push_expect(
                 if v.is_string() {
                     "invalid_color"
                 } else {
                     "invalid_type"
                 },
-                "a color such as \"#345\", \"#ffcc00\" or \"rgba(255,204,0,0.5)\"".to_string(),
+                path,
+                || "a color such as \"#345\", \"#ffcc00\" or \"rgba(255,204,0,0.5)\"".to_string(),
             ),
         },
         Kind::Enum(values) => match v.as_str() {
             Some(s) if values.iter().any(|x| x.eq_ignore_ascii_case(s)) => {}
-            _ => push_expect(
+            _ => sink.push_expect(
                 if v.is_string() {
                     "invalid_enum"
                 } else {
                     "invalid_type"
                 },
-                format!("one of {}", values.join(", ")),
+                path,
+                || format!("one of {}", values.join(", ")),
             ),
         },
         Kind::Margin => {
             if v.is_number() {
             } else if v.is_object() {
-                collect_object(v, &[MARGIN_FIELDS], name, issues, limit);
+                collect_object(v, &[MARGIN_FIELDS], path, sink);
             } else {
-                push_expect(
-                    "invalid_type",
-                    "a number or {left, top, right, bottom}".to_string(),
-                );
+                sink.push_expect("invalid_type", path, || {
+                    "a number or {left, top, right, bottom}".to_string()
+                });
             }
         }
         Kind::Scale => {
@@ -1233,32 +1364,28 @@ fn collect_value(
             match v {
                 serde_json::Value::String(s)
                     if SCALES.iter().any(|x| x.eq_ignore_ascii_case(s)) => {}
-                serde_json::Value::String(_) => push_expect(
-                    "invalid_enum",
-                    "\"linear\", \"log\", \"log2\", \"log10\" or {type, base}".to_string(),
-                ),
+                serde_json::Value::String(_) => sink.push_expect("invalid_enum", path, || {
+                    "\"linear\", \"log\", \"log2\", \"log10\" or {type, base}".to_string()
+                }),
                 serde_json::Value::Object(_) => collect_object(
                     v,
                     &[&[
                         f("type", Kind::Enum(&["log", "linear"])),
                         f("base", Kind::Size),
                     ]],
-                    name,
-                    issues,
-                    limit,
+                    path,
+                    sink,
                 ),
-                _ => push_expect(
-                    "invalid_type",
-                    "\"linear\", \"log\", \"log2\", \"log10\" or {type, base}".to_string(),
-                ),
+                _ => sink.push_expect("invalid_type", path, || {
+                    "\"linear\", \"log\", \"log2\", \"log10\" or {type, base}".to_string()
+                }),
             }
         }
         Kind::XValue => {
             if super::params::get_x_value(v).is_none() {
-                push_expect(
-                    "invalid_type",
-                    "a number or a date such as \"2024-01-05\" or \"2024-01-05 08:30\"".to_string(),
-                );
+                sink.push_expect("invalid_type", path, || {
+                    "a number or a date such as \"2024-01-05\" or \"2024-01-05 08:30\"".to_string()
+                });
             }
         }
         Kind::XValues => match v.as_array() {
@@ -1266,11 +1393,10 @@ fn collect_value(
                 if items
                     .iter()
                     .all(|i| i.is_null() || super::params::get_x_value(i).is_some()) => {}
-            _ => push_expect(
-                "invalid_type",
+            _ => sink.push_expect("invalid_type", path, || {
                 "an array of numbers or dates such as \"2024-01-05\" (null for a missing value)"
-                    .to_string(),
-            ),
+                    .to_string()
+            }),
         },
         Kind::MarkValue => match v {
             serde_json::Value::Number(_) => {}
@@ -1278,79 +1404,86 @@ fn collect_value(
                 if ["average", "min", "max"]
                     .iter()
                     .any(|x| x.eq_ignore_ascii_case(s)) => {}
-            serde_json::Value::String(_) => push_expect(
-                "invalid_enum",
-                "a number or one of average, min, max".into(),
-            ),
-            _ => push_expect(
-                "invalid_type",
-                "a number or one of average, min, max".into(),
-            ),
+            serde_json::Value::String(_) => sink.push_expect("invalid_enum", path, || {
+                "a number or one of average, min, max".to_string()
+            }),
+            _ => sink.push_expect("invalid_type", path, || {
+                "a number or one of average, min, max".to_string()
+            }),
         },
         Kind::GeoJson => match v {
             serde_json::Value::Object(_) => {}
             serde_json::Value::String(s) => {
                 if super::map_chart::get_geo_json(s).is_none() {
-                    let registered = super::map_chart::list_geo_json();
-                    let (message, expected) = if registered.is_empty() {
-                        (
-                            format!(
-                                "unknown map `{s}`; no maps are registered (call register_geo_json or pass a GeoJSON object)"
-                            ),
-                            "a GeoJSON object or registered map name".to_string(),
-                        )
-                    } else {
-                        let list = registered.join(", ");
-                        (format!("unknown map `{s}`; registered maps: {list}"), list)
-                    };
-                    if issues.len() < limit {
-                        issues.push(ValidationIssue {
+                    sink.push_raw(|| {
+                        let registered = super::map_chart::list_geo_json();
+                        let (message, expected) = if registered.is_empty() {
+                            (
+                                format!(
+                                    "unknown map `{s}`; no maps are registered (call register_geo_json or pass a GeoJSON object)"
+                                ),
+                                "a GeoJSON object or registered map name".to_string(),
+                            )
+                        } else {
+                            let list = registered.join(", ");
+                            (format!("unknown map `{s}`; registered maps: {list}"), list)
+                        };
+                        ValidationIssue {
                             code: "unknown_map",
-                            path: name.to_string(),
+                            path: format_path(path),
                             message,
                             expected: Some(expected),
                             suggestion: None,
                             line: None,
-                        });
-                    }
+                        }
+                    });
                 }
             }
-            _ => push_expect(
-                "invalid_type",
-                "a GeoJSON object or registered map name".to_string(),
-            ),
+            _ => sink.push_expect("invalid_type", path, || {
+                "a GeoJSON object or registered map name".to_string()
+            }),
         },
         Kind::Array if v.is_array() => {}
-        Kind::Array => push_expect("invalid_type", "an array".to_string()),
+        Kind::Array => sink.push_expect("invalid_type", path, || "an array".to_string()),
         Kind::Items(item_kind) => match v.as_array() {
             Some(items) => {
                 for (i, item) in items.iter().enumerate() {
-                    if issues.len() >= limit {
+                    if sink.is_full() {
                         break;
                     }
-                    collect_value(item, *item_kind, &format!("{name}[{i}]"), issues, limit);
+                    path.push(PathPart::Index(i));
+                    collect_value(item, *item_kind, path, sink);
+                    path.pop();
                 }
             }
-            None => push_expect("invalid_type", "an array".to_string()),
+            None => sink.push_expect("invalid_type", path, || "an array".to_string()),
         },
         Kind::Tuple(kinds) => match v.as_array() {
             Some(items) if items.len() == kinds.len() => {
                 for (i, (item, item_kind)) in items.iter().zip(kinds.iter()).enumerate() {
-                    if issues.len() >= limit {
+                    if sink.is_full() {
                         break;
                     }
-                    collect_value(item, *item_kind, &format!("{name}[{i}]"), issues, limit);
+                    path.push(PathPart::Index(i));
+                    collect_value(item, *item_kind, path, sink);
+                    path.pop();
                 }
             }
-            _ => push_expect("invalid_type", format!("an array of {} items", kinds.len())),
+            _ => sink.push_expect("invalid_type", path, || {
+                format!("an array of {} items", kinds.len())
+            }),
         },
         Kind::AnyOf(variants) => {
-            let matched = variants.iter().any(|k| {
-                let mut probe = Vec::new();
-                collect_value(v, *k, name, &mut probe, 1);
-                probe.is_empty()
+            let matched = variants.iter().any(|&k| {
+                let mut probe = IssueSink::Probe { failed: false };
+                collect_value(v, k, path, &mut probe);
+                !probe.is_full()
             });
             if matched {
+                return;
+            }
+            if sink.is_probe() {
+                sink.mark_failed();
                 return;
             }
             let preferred = if v.is_object() {
@@ -1375,86 +1508,104 @@ fn collect_value(
                 None
             };
             if let Some(branch) = preferred {
-                collect_value(v, *branch, name, issues, limit);
+                collect_value(v, *branch, path, sink);
             } else {
-                let choices: Vec<&str> = variants
-                    .iter()
-                    .map(|k| match k {
-                        Kind::String => "a string",
-                        Kind::Number => "a number",
-                        Kind::Bool => "true/false",
-                        Kind::Null => "null",
-                        Kind::NumberArray => "an array of numbers",
-                        Kind::Tuple(_) => "a tuple array",
-                        Kind::Items(_) => "an array",
-                        Kind::Object(_) => "an object",
-                        Kind::Enum(_) => "an allowed name",
-                        _ => "a valid value",
-                    })
-                    .collect();
-                push_expect("invalid_type", choices.join(" or "));
+                sink.push_expect("invalid_type", path, || {
+                    let mut out = String::new();
+                    for (i, k) in variants.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(" or ");
+                        }
+                        out.push_str(match k {
+                            Kind::String => "a string",
+                            Kind::Number => "a number",
+                            Kind::Bool => "true/false",
+                            Kind::Null => "null",
+                            Kind::NumberArray => "an array of numbers",
+                            Kind::Tuple(_) => "a tuple array",
+                            Kind::Items(_) => "an array",
+                            Kind::Object(_) => "an object",
+                            Kind::Enum(_) => "an allowed name",
+                            _ => "a valid value",
+                        });
+                    }
+                    out
+                });
             }
         }
         Kind::NumberArray => match v.as_array() {
             Some(items) if items.iter().all(|i| i.is_number() || i.is_null()) => {}
-            _ => push_expect(
-                "invalid_type",
-                "an array of numbers (null for a missing value)".to_string(),
-            ),
+            _ => sink.push_expect("invalid_type", path, || {
+                "an array of numbers (null for a missing value)".to_string()
+            }),
         },
         Kind::StringArray => match v.as_array() {
             Some(items) if items.iter().all(|i| i.is_string()) => {}
-            _ => push_expect("invalid_type", "an array of strings".to_string()),
+            _ => sink.push_expect("invalid_type", path, || "an array of strings".to_string()),
         },
         Kind::ColorArray => match v.as_array() {
             Some(items) => {
-                let bad: Vec<_> = items
-                    .iter()
-                    .filter(|i| !i.is_null() && i.as_str().and_then(Color::parse).is_none())
-                    .collect();
-                if !bad.is_empty() {
-                    let code = if bad.iter().all(|i| i.is_string()) {
+                let mut has_bad = false;
+                let mut all_strings = true;
+                for i in items {
+                    if !i.is_null() && i.as_str().and_then(Color::parse).is_none() {
+                        has_bad = true;
+                        if !i.is_string() {
+                            all_strings = false;
+                            break;
+                        }
+                    }
+                }
+                if has_bad {
+                    let code = if all_strings {
                         "invalid_color"
                     } else {
                         "invalid_type"
                     };
-                    push_expect(code, "an array of colors (null keeps the default)".into());
+                    sink.push_expect(code, path, || {
+                        "an array of colors (null keeps the default)".to_string()
+                    });
                 }
             }
-            None => push_expect(
-                "invalid_type",
-                "an array of colors (null keeps the default)".to_string(),
-            ),
+            None => sink.push_expect("invalid_type", path, || {
+                "an array of colors (null keeps the default)".to_string()
+            }),
         },
-        Kind::Object(fields) => collect_object(v, &[fields], name, issues, limit),
-        Kind::ArrayOf(fields) => collect_array_of(v, &[fields], name, issues, limit),
+        Kind::Object(fields) => collect_object(v, &[fields], path, sink),
+        Kind::ArrayOf(fields) => collect_array_of(v, &[fields], path, sink),
         // Resolved by `collect_object`, which knows the enclosing tables.
         Kind::SelfArray => {}
         Kind::ScalarMap => match v.as_object() {
             Some(map) => {
                 for (k, val) in map {
-                    if issues.len() >= limit {
+                    if sink.is_full() {
                         break;
                     }
                     let valid_scalar = val.is_string()
                         || val.is_boolean()
                         || val.as_f64().is_some_and(f64::is_finite);
                     if !valid_scalar {
-                        issues.push(ValidationIssue {
-                            code: "invalid_type",
-                            path: format!("{name}.{k}"),
-                            message: format!("{name}.{k} must be a string, number, or boolean"),
-                            expected: Some("a string, number, or boolean".to_string()),
-                            suggestion: None,
-                            line: None,
+                        path.push(PathPart::Key(k.as_str()));
+                        sink.push_raw(|| {
+                            let full_path = format_path(path);
+                            ValidationIssue {
+                                code: "invalid_type",
+                                message: format!(
+                                    "{full_path} must be a string, number, or boolean"
+                                ),
+                                path: full_path,
+                                expected: Some("a string, number, or boolean".to_string()),
+                                suggestion: None,
+                                line: None,
+                            }
                         });
+                        path.pop();
                     }
                 }
             }
-            None => push_expect(
-                "invalid_type",
-                "an object mapping variable names to string, number, or boolean values".to_string(),
-            ),
+            None => sink.push_expect("invalid_type", path, || {
+                "an object mapping variable names to string, number, or boolean values".to_string()
+            }),
         },
     }
 }
@@ -1587,8 +1738,15 @@ fn unknown_chart_type(chart_type: &str) -> Error {
 struct ChartSchemaMeta {
     title: &'static str,
     description: &'static str,
-    tables: Vec<&'static [Field]>,
+    tables: [&'static [Field]; 2],
+    table_count: usize,
     required: &'static [&'static str],
+}
+
+impl ChartSchemaMeta {
+    fn tables(&self) -> &[&'static [Field]] {
+        &self.tables[..self.table_count]
+    }
 }
 
 fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
@@ -1596,207 +1754,241 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
         "bar" => ChartSchemaMeta {
             title: "Bar chart options",
             description: "Vertical bar chart (supports grouped, stacked, percent-stacked, bar+line mixin, and error bars).",
-            tables: vec![BASE_FIELDS, BAR_FIELDS],
+            tables: [BASE_FIELDS, BAR_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "box_plot" => ChartSchemaMeta {
             title: "Box plot chart options",
             description: "Box-and-whisker or violin plot showing distribution quartiles and kernel density contours via `box_series` or `violin_series`.",
-            tables: vec![BASE_FIELDS, BOX_PLOT_FIELDS],
+            tables: [BASE_FIELDS, BOX_PLOT_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "bullet" => ChartSchemaMeta {
             title: "Bullet chart options",
             description: "Compact KPI bullet chart comparing actual values against targets and qualitative ranges via `bullets`.",
-            tables: vec![BASE_FIELDS, BULLET_FIELDS],
+            tables: [BASE_FIELDS, BULLET_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "calendar" => ChartSchemaMeta {
             title: "Calendar heatmap chart options",
             description: "GitHub-style daily calendar heatmap over a date range (`start_date`, `end_date`, `data`).",
-            tables: vec![BASE_FIELDS, CALENDAR_FIELDS],
+            tables: [BASE_FIELDS, CALENDAR_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "candlestick" => ChartSchemaMeta {
             title: "Candlestick chart options",
             description: "Financial OHLC candlestick or bar chart (`series_list` with 4-value `[open, close, low, high]` chunks).",
-            tables: vec![BASE_FIELDS, CANDLESTICK_FIELDS],
+            tables: [BASE_FIELDS, CANDLESTICK_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "chord" => ChartSchemaMeta {
             title: "Chord diagram options",
             description: "Circular chord diagram showing flows between `nodes` via weighted `links`.",
-            tables: vec![BASE_FIELDS, CHORD_FIELDS],
+            tables: [BASE_FIELDS, CHORD_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "funnel" => ChartSchemaMeta {
             title: "Funnel chart options",
             description: "Conversion funnel chart displaying staged values from `series_list`.",
-            tables: vec![BASE_FIELDS, FUNNEL_FIELDS],
+            tables: [BASE_FIELDS, FUNNEL_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "gantt" => ChartSchemaMeta {
             title: "Gantt chart options",
             description: "Project schedule timeline rendering `tasks` with start/end dates, rows, progress, and an optional `now` marker.",
-            tables: vec![BASE_FIELDS, GANTT_FIELDS],
+            tables: [BASE_FIELDS, GANTT_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "gauge" => ChartSchemaMeta {
             title: "Gauge chart options",
             description: "Dial/arc gauge chart with configurable min/max, thresholds, pointer, and optional multi-ring mode.",
-            tables: vec![BASE_FIELDS, GAUGE_FIELDS],
+            tables: [BASE_FIELDS, GAUGE_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "graph" => ChartSchemaMeta {
             title: "Graph chart options",
             description: "Network graph with force-directed or circular layout defined by `nodes` and `links`.",
-            tables: vec![BASE_FIELDS, GRAPH_FIELDS],
+            tables: [BASE_FIELDS, GRAPH_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "heatmap" => ChartSchemaMeta {
             title: "Heatmap chart options",
             description: "2D matrix heatmap or punch-card chart configured via `x_axis_data`, `y_axis_data`, and `series`.",
-            tables: vec![BASE_FIELDS, HEATMAP_FIELDS],
+            tables: [BASE_FIELDS, HEATMAP_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "histogram" => ChartSchemaMeta {
             title: "Histogram chart options",
             description: "Frequency distribution histogram with configurable `bin_count`, `bin_width`, and `percent` mode.",
-            tables: vec![BASE_FIELDS, HISTOGRAM_FIELDS],
+            tables: [BASE_FIELDS, HISTOGRAM_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "horizontal_bar" => ChartSchemaMeta {
             title: "Horizontal bar chart options",
             description: "Horizontal bar chart with category labels on the y-axis and values on the x-axis.",
-            tables: vec![BASE_FIELDS, HORIZONTAL_BAR_FIELDS],
+            tables: [BASE_FIELDS, HORIZONTAL_BAR_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "line" => ChartSchemaMeta {
             title: "Line chart options",
             description: "Line and area chart supporting smooth curves, step lines, slope-chart endpoint labels, confidence bands, time/value x-axes, and mark lines/points/areas.",
-            tables: vec![BASE_FIELDS, LINE_FIELDS],
+            tables: [BASE_FIELDS, LINE_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "lines" => ChartSchemaMeta {
             title: "Lines flow chart options",
             description: "Origin-destination curved flow lines, optionally overlaid on a `geo_json` map.",
-            tables: vec![BASE_FIELDS, LINES_FIELDS],
+            tables: [BASE_FIELDS, LINES_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "map" => ChartSchemaMeta {
             title: "Choropleth map chart options",
             description: "Geographic choropleth map rendered from a `geo_json` document and region `data`, with optional geo-scatter or bubble `points`.",
-            tables: vec![BASE_FIELDS, MAP_FIELDS],
+            tables: [BASE_FIELDS, MAP_FIELDS],
+            table_count: 2,
             required: &[],
         },
         #[cfg(feature = "mermaid")]
         "mermaid" => ChartSchemaMeta {
             title: "Mermaid diagram options",
             description: "Pure-Rust Mermaid diagram renderer supporting 19 diagram types from a Mermaid `source` string.",
-            tables: vec![MERMAID_FIELDS],
+            tables: [MERMAID_FIELDS, &[]],
+            table_count: 1,
             required: &["source"],
         },
         #[cfg(feature = "dot")]
         "dot" => ChartSchemaMeta {
             title: "Graphviz DOT diagram options",
             description: "Pure-Rust Graphviz DOT diagram renderer supporting `digraph` (layered Sugiyama) and `graph` (force/circular) from a DOT `source` string.",
-            tables: vec![DOT_FIELDS],
+            tables: [DOT_FIELDS, &[]],
+            table_count: 1,
             required: &["source"],
         },
         "multi" => ChartSchemaMeta {
             title: "Multi-chart composition options",
             description: "Composes multiple `child_charts` vertically or at explicit `(x, y)` coordinates into a single SVG.",
-            tables: vec![MULTI_FIELDS],
+            tables: [MULTI_FIELDS, &[]],
+            table_count: 1,
             required: &[],
         },
         "parallel" => ChartSchemaMeta {
             title: "Parallel coordinates chart options",
             description: "Multi-dimensional parallel coordinates chart plotting `series_list` across `x_axis_data` dimensions.",
-            tables: vec![BASE_FIELDS],
+            tables: [BASE_FIELDS, &[]],
+            table_count: 1,
             required: &[],
         },
         "pie" => ChartSchemaMeta {
             title: "Pie / donut chart options",
             description: "Pie, donut, half-pie, nested-ring, or Nightingale rose chart.",
-            tables: vec![BASE_FIELDS, PIE_FIELDS],
+            tables: [BASE_FIELDS, PIE_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "polar_bar" => ChartSchemaMeta {
             title: "Polar bar chart options",
             description: "Radial or angular bar chart plotted in polar coordinates.",
-            tables: vec![BASE_FIELDS, POLAR_BAR_FIELDS],
+            tables: [BASE_FIELDS, POLAR_BAR_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "radar" => ChartSchemaMeta {
             title: "Radar chart options",
             description: "Spider/radar chart plotting `series_list` across polygon or circular `indicators`.",
-            tables: vec![BASE_FIELDS, RADAR_FIELDS],
+            tables: [BASE_FIELDS, RADAR_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "sankey" => ChartSchemaMeta {
             title: "Sankey diagram options",
             description: "Directed flow diagram showing weighted `links` between `nodes`.",
-            tables: vec![BASE_FIELDS, SANKEY_FIELDS],
+            tables: [BASE_FIELDS, SANKEY_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "scatter" => ChartSchemaMeta {
             title: "Scatter / bubble chart options",
             description: "Scatter and bubble plot supporting regression lines, marginal histograms, and density contours.",
-            tables: vec![BASE_FIELDS, SCATTER_FIELDS],
+            tables: [BASE_FIELDS, SCATTER_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "stat" => ChartSchemaMeta {
             title: "Stat (KPI card) chart options",
             description: "Grid of KPI cards showing primary values, period-over-period deltas, and optional sparklines.",
-            tables: vec![BASE_FIELDS, STAT_FIELDS],
+            tables: [BASE_FIELDS, STAT_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "sunburst" => ChartSchemaMeta {
             title: "Sunburst chart options",
             description: "Hierarchical radial sunburst chart rendered from recursive `series_data` nodes.",
-            tables: vec![BASE_FIELDS, SUNBURST_FIELDS],
+            tables: [BASE_FIELDS, SUNBURST_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "table" => ChartSchemaMeta {
             title: "Table chart options",
             description: "Styled SVG data table with optional column spans, cell styles, and inline sparklines.",
-            tables: vec![TABLE_FIELDS],
+            tables: [TABLE_FIELDS, &[]],
+            table_count: 1,
             required: &[],
         },
         "theme_river" => ChartSchemaMeta {
             title: "Theme river chart options",
             description: "Stacked streamgraph / theme river chart showing evolution of categories over time.",
-            tables: vec![BASE_FIELDS, THEME_RIVER_FIELDS],
+            tables: [BASE_FIELDS, THEME_RIVER_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "timeline" => ChartSchemaMeta {
             title: "Timeline chart options",
             description: "Horizontal milestone and roadmap timeline with optional section bands and stacked event cards per period.",
-            tables: vec![BASE_FIELDS, TIMELINE_FIELDS],
+            tables: [BASE_FIELDS, TIMELINE_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "tree" => ChartSchemaMeta {
             title: "Tree chart options",
             description: "Hierarchical orthogonal or radial tree diagram rendered from recursive `series_data`.",
-            tables: vec![BASE_FIELDS, TREE_FIELDS],
+            tables: [BASE_FIELDS, TREE_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "treemap" => ChartSchemaMeta {
             title: "Treemap chart options",
             description: "Nested rectangular treemap rendered from `series_data` or flat `series_list`.",
-            tables: vec![BASE_FIELDS, TREEMAP_FIELDS],
+            tables: [BASE_FIELDS, TREEMAP_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "waterfall" => ChartSchemaMeta {
             title: "Waterfall chart options",
             description: "Cumulative bridge / waterfall chart showing positive, negative, and total steps via `data`.",
-            tables: vec![BASE_FIELDS, WATERFALL_FIELDS],
+            tables: [BASE_FIELDS, WATERFALL_FIELDS],
+            table_count: 2,
             required: &[],
         },
         "word_cloud" => ChartSchemaMeta {
             title: "Word cloud chart options",
             description: "Deterministic spiral word cloud sizing words from `words` by weight.",
-            tables: vec![BASE_FIELDS, WORD_CLOUD_FIELDS],
+            tables: [BASE_FIELDS, WORD_CLOUD_FIELDS],
+            table_count: 2,
             required: &[],
         },
         _ => return Err(unknown_chart_type(chart_type)),
@@ -2502,7 +2694,7 @@ pub fn chart_json_schema_with(chart_type: &str, level: SchemaLevel) -> Result<se
             Filter::Essential
         }
     };
-    let properties = builder.object(&meta.tables, "", filter);
+    let properties = builder.object(meta.tables(), "", filter);
 
     let mut description = reference
         .intro(chart_type)
@@ -2577,9 +2769,14 @@ pub fn validate_chart_json(
 ) -> Result<Vec<ValidationIssue>> {
     let meta = chart_schema_meta(chart_type)?;
     let mut issues = Vec::new();
-    let mut tables = meta.tables.clone();
-    tables.push(ENVELOPE_FIELDS);
-    collect_object(options, &tables, "", &mut issues, MAX_VALIDATION_ISSUES);
+    let mut path = Vec::new();
+    with_extra_tables(meta.tables(), &[ENVELOPE_FIELDS], |tables| {
+        let mut sink = IssueSink::Collect {
+            issues: &mut issues,
+            limit: MAX_VALIDATION_ISSUES,
+        };
+        collect_object(options, tables, &mut path, &mut sink);
+    });
 
     if let Some(obj) = options.as_object() {
         for &req in meta.required {
@@ -2606,9 +2803,15 @@ pub fn validate_chart_json(
             if issues.len() >= MAX_VALIDATION_ISSUES {
                 break;
             }
-            let child_path = format!("child_charts[{i}]");
+            path.clear();
+            path.push(PathPart::Key("child_charts"));
+            path.push(PathPart::Index(i));
             let Some(obj) = child.as_object() else {
-                collect_object(child, &[], &child_path, &mut issues, MAX_VALIDATION_ISSUES);
+                let mut sink = IssueSink::Collect {
+                    issues: &mut issues,
+                    limit: MAX_VALIDATION_ISSUES,
+                };
+                collect_object(child, &[], &mut path, &mut sink);
                 continue;
             };
             let child_type = match obj.get("type") {
@@ -2616,14 +2819,13 @@ pub fn validate_chart_json(
                 Some(serde_json::Value::String(s)) if s.is_empty() => "bar",
                 Some(serde_json::Value::String(s)) => {
                     if !CHILD_CHART_TYPES.contains(&s.as_str()) {
+                        path.push(PathPart::Key("type"));
+                        let type_path = format_path(&path);
                         let valid = CHILD_CHART_TYPES.join(", ");
                         issues.push(ValidationIssue {
                             code: "invalid_enum",
-                            path: join(&child_path, "type"),
-                            message: format!(
-                                "field `{}` must be one of {valid}",
-                                join(&child_path, "type")
-                            ),
+                            message: format!("field `{type_path}` must be one of {valid}"),
+                            path: type_path,
                             expected: Some(valid),
                             suggestion: None,
                             line: None,
@@ -2633,11 +2835,12 @@ pub fn validate_chart_json(
                     s.as_str()
                 }
                 Some(_) => {
-                    let type_path = join(&child_path, "type");
+                    path.push(PathPart::Key("type"));
+                    let type_path = format_path(&path);
                     issues.push(ValidationIssue {
                         code: "invalid_type",
-                        path: type_path.clone(),
                         message: format!("field `{type_path}` must be a string"),
+                        path: type_path,
                         expected: Some("a string".to_string()),
                         suggestion: None,
                         line: None,
@@ -2646,30 +2849,32 @@ pub fn validate_chart_json(
                 }
             };
             let child_meta = chart_schema_meta(child_type)?;
-            let mut child_tables = child_meta.tables.clone();
-            child_tables.push(CHILD_CHART_FIELDS);
-            child_tables.push(ENVELOPE_FIELDS);
-            collect_object(
-                child,
-                &child_tables,
-                &child_path,
-                &mut issues,
-                MAX_VALIDATION_ISSUES,
+            with_extra_tables(
+                child_meta.tables(),
+                &[CHILD_CHART_FIELDS, ENVELOPE_FIELDS],
+                |child_tables| {
+                    let mut sink = IssueSink::Collect {
+                        issues: &mut issues,
+                        limit: MAX_VALIDATION_ISSUES,
+                    };
+                    collect_object(child, child_tables, &mut path, &mut sink);
+                },
             );
             for &req in child_meta.required {
                 if issues.len() >= MAX_VALIDATION_ISSUES {
                     break;
                 }
                 if obj.get(req).is_none_or(|v| v.is_null()) {
-                    let req_path = join(&child_path, req);
+                    path.push(PathPart::Key(req));
                     issues.push(ValidationIssue {
                         code: "missing_required",
-                        path: req_path,
+                        path: format_path(&path),
                         message: format!("missing required field `{req}`"),
                         expected: None,
                         suggestion: None,
                         line: None,
                     });
+                    path.pop();
                 }
             }
             #[cfg(feature = "mermaid")]
@@ -2678,14 +2883,16 @@ pub fn validate_chart_json(
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
                 && let Err(Error::Mermaid { line, message }) = super::mermaid::mermaid_validate(src)
             {
+                path.push(PathPart::Key("source"));
                 issues.push(ValidationIssue {
                     code: "mermaid_syntax",
-                    path: join(&child_path, "source"),
+                    path: format_path(&path),
                     message,
                     expected: None,
                     suggestion: None,
                     line,
                 });
+                path.pop();
             }
             #[cfg(feature = "dot")]
             if child_type == "dot"
@@ -2693,14 +2900,16 @@ pub fn validate_chart_json(
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
                 && let Err(Error::Dot { line, message }) = super::dot::dot_validate(src)
             {
+                path.push(PathPart::Key("source"));
                 issues.push(ValidationIssue {
                     code: "dot_syntax",
-                    path: join(&child_path, "source"),
+                    path: format_path(&path),
                     message,
                     expected: None,
                     suggestion: None,
                     line,
                 });
+                path.pop();
             }
         }
     }
@@ -2862,9 +3071,16 @@ fn count_data_points(value: &serde_json::Value, max: usize, count: &mut usize) {
     }
 }
 
+fn format_child_field(child_index: Option<usize>, field: &str) -> String {
+    match child_index {
+        Some(i) => format!("child_charts[{i}].{field}"),
+        None => field.to_string(),
+    }
+}
+
 fn check_canvas_sides(
     obj: &serde_json::Map<String, serde_json::Value>,
-    prefix: &str,
+    child_index: Option<usize>,
     limits: &RenderLimits,
     issues: &mut Vec<ValidationIssue>,
     limit: usize,
@@ -2876,7 +3092,7 @@ fn check_canvas_sides(
         if let Some(n) = obj.get(side).and_then(|v| v.as_f64())
             && n > limits.max_canvas_side as f64
         {
-            let path = join(prefix, side);
+            let path = format_child_field(child_index, side);
             issues.push(ValidationIssue {
                 code: "limit_exceeded",
                 path: path.clone(),
@@ -2894,7 +3110,7 @@ fn check_canvas_sides(
 
 fn check_source_limit(
     obj: &serde_json::Map<String, serde_json::Value>,
-    prefix: &str,
+    child_index: Option<usize>,
     chart_type: &str,
     limits: &RenderLimits,
     issues: &mut Vec<ValidationIssue>,
@@ -2913,7 +3129,7 @@ fn check_source_limit(
     {
         issues.push(ValidationIssue {
             code: "limit_exceeded",
-            path: join(prefix, "source"),
+            path: format_child_field(child_index, "source"),
             message: format!(
                 "{label} source ({} bytes) exceeds {field_name} ({max_bytes})",
                 src.len()
@@ -2933,8 +3149,8 @@ fn check_limits(
     limit: usize,
 ) {
     if let Some(obj) = value.as_object() {
-        check_canvas_sides(obj, "", limits, issues, limit);
-        check_source_limit(obj, "", chart_type, limits, issues, limit);
+        check_canvas_sides(obj, None, limits, issues, limit);
+        check_source_limit(obj, None, chart_type, limits, issues, limit);
         if chart_type == "multi"
             && let Some(children) = obj.get("child_charts").and_then(|v| v.as_array())
         {
@@ -2943,10 +3159,9 @@ fn check_limits(
                     break;
                 }
                 if let Some(child_obj) = child.as_object() {
-                    let prefix = format!("child_charts[{i}]");
-                    check_canvas_sides(child_obj, &prefix, limits, issues, limit);
+                    check_canvas_sides(child_obj, Some(i), limits, issues, limit);
                     if let Some(child_type) = child_obj.get("type").and_then(|v| v.as_str()) {
-                        check_source_limit(child_obj, &prefix, child_type, limits, issues, limit);
+                        check_source_limit(child_obj, Some(i), child_type, limits, issues, limit);
                     }
                 }
             }
@@ -3647,7 +3862,7 @@ mod tests {
             assert!(!own.is_empty(), "{chart}: no essential keys");
             for path in common.iter().chain(y_axis).chain(own) {
                 assert!(
-                    resolves(&meta.tables, path),
+                    resolves(meta.tables(), path),
                     "{chart}: `{path}` is not a key"
                 );
             }
@@ -3737,5 +3952,49 @@ mod tests {
                 "for {json}: expected `{expected_path}` in `{err}`"
             );
         }
+    }
+
+    #[test]
+    fn any_of_scalar_map_and_multi_error_paths() {
+        // Valid AnyOf variants (object after bool, tuple after number, mixed table cells).
+        assert!(
+            check(
+                r#"{"sketch": {"roughness": 1.2, "seed": 7}}"#,
+                &[BASE_FIELDS]
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                r#"{"series_symbols": ["circle", {"type": "diamond", "size": 4}]}"#,
+                &[BASE_FIELDS, SCATTER_FIELDS]
+            )
+            .is_ok()
+        );
+        assert!(check(r#"{"data": [["name", 42, true, null]]}"#, &[TABLE_FIELDS]).is_ok());
+        assert!(
+            check(
+                r#"{"data": [10, [20, true]]}"#,
+                &[BASE_FIELDS, WATERFALL_FIELDS]
+            )
+            .is_ok()
+        );
+
+        // ScalarMap error path materialization.
+        let err = check(
+            r#"{"theme_variables": {"primaryColor": {"nested": 1}}}"#,
+            &[MERMAID_FIELDS],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("theme_variables.primaryColor must be a string, number, or boolean"),
+            "{err}"
+        );
+
+        // Multi non-object child path.
+        let issues = validate_chart_json("multi", &json!({"child_charts": [42]})).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].path, "child_charts[0]");
+        assert_eq!(issues[0].message, "child_charts[0] must be a JSON object");
     }
 }

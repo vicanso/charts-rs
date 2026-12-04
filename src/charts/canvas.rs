@@ -607,14 +607,13 @@ impl Canvas {
 
 /// Renders a single component into the shared output buffer. Shared by `svg`
 /// and `svg_with_style` so the per-variant dispatch lives in exactly one place;
-/// hot components stream directly (`write_svg`), the rest go through their
-/// `svg()` string.
+/// every component streams directly into `out`.
 fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<String>) -> Result<()> {
     match c {
         Component::Line(c) => c.write_svg(out),
         Component::Rect(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Arrow(c) => out.push_str(&c.svg()),
-        Component::Bubble(c) => out.push_str(&c.svg()),
+        Component::Arrow(c) => c.write_svg(out),
+        Component::Bubble(c) => c.write_svg(out),
         Component::Polyline(c) => c.write_svg(out),
         Component::Circle(c) => c.write_svg(out),
         Component::Polygon(c) => c.write_svg(out, Some(grad_seen)),
@@ -624,15 +623,15 @@ fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<Stri
         Component::StraightLine(c) => c.write_svg(out),
         Component::SmoothLineFill(c) => c.write_svg(out, Some(grad_seen)),
         Component::MonotoneSmoothLineFill(c) => c.write_svg_monotone(out, Some(grad_seen)),
-        Component::SmoothBand(c) => out.push_str(&c.svg()),
-        Component::MonotoneSmoothBand(c) => out.push_str(&c.svg_monotone()),
+        Component::SmoothBand(c) => c.write_svg(out),
+        Component::MonotoneSmoothBand(c) => c.write_svg_monotone(out),
         Component::StraightLineFill(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Grid(c) => out.push_str(&c.svg()),
-        Component::Axis(c) => out.push_str(&c.svg()?),
-        Component::Legend(c) => out.push_str(&c.svg()),
-        Component::Pie(c) => out.push_str(&c.svg_with_grad_seen(Some(grad_seen))),
-        Component::Sector(c) => out.push_str(&c.svg_with_grad_seen(Some(grad_seen))),
-        Component::Ribbon(c) => out.push_str(&c.svg_with_grad_seen(Some(grad_seen))),
+        Component::Grid(c) => c.write_svg(out),
+        Component::Axis(c) => c.write_svg(out)?,
+        Component::Legend(c) => c.write_svg(out),
+        Component::Pie(c) => c.write_svg(out, Some(grad_seen)),
+        Component::Sector(c) => c.write_svg(out, Some(grad_seen)),
+        Component::Ribbon(c) => c.write_svg(out, Some(grad_seen)),
         Component::Shape(c) => c.write_svg(out),
         Component::RawPath(c) => c.write_svg(out),
         Component::LinkOpen {

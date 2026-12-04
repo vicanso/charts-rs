@@ -43,23 +43,12 @@ pub(crate) fn get_usize_slice_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<usize>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        return Some(
-            values
-                .iter()
-                .map(|item| {
-                    if let Some(v) = item.as_u64() {
-                        v as usize
-                    } else {
-                        0
-                    }
-                })
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    let mut list = Vec::with_capacity(values.len());
+    for item in values {
+        list.push(item.as_u64().unwrap_or(0) as usize);
     }
-    None
+    Some(list)
 }
 
 /// Gets float32 value from serde json.
@@ -80,64 +69,43 @@ pub(crate) fn get_f32_slice_from_value_support_nil(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<Option<f32>>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        return Some(
-            values
-                .iter()
-                .map(|item| {
-                    if item.is_null() {
-                        return None;
-                    }
-                    // The legacy sentinel is also treated as a missing point so
-                    // that callers passing `NIL_VALUE` numerically keep working.
-                    match item.as_f64() {
-                        Some(v) if v as f32 != NIL_VALUE => Some(v as f32),
-                        Some(_) => None,
-                        None => Some(0.0),
-                    }
-                })
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    let mut list = Vec::with_capacity(values.len());
+    for item in values {
+        if item.is_null() {
+            list.push(None);
+        } else {
+            // The legacy sentinel is also treated as a missing point so
+            // that callers passing `NIL_VALUE` numerically keep working.
+            list.push(match item.as_f64() {
+                Some(v) if v as f32 != NIL_VALUE => Some(v as f32),
+                Some(_) => None,
+                None => Some(0.0),
+            });
+        }
     }
-    None
+    Some(list)
 }
 
 /// Gets float32 slice value from serde json, the value will set as 0.0 if not float32.
 pub(crate) fn get_f32_slice_from_value(value: &serde_json::Value, key: &str) -> Option<Vec<f32>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        return Some(
-            values
-                .iter()
-                .map(|item| {
-                    if let Some(v) = item.as_f64() {
-                        v as f32
-                    } else {
-                        0.0
-                    }
-                })
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    let mut list = Vec::with_capacity(values.len());
+    for item in values {
+        list.push(item.as_f64().map_or(0.0, |v| v as f32));
     }
-    None
+    Some(list)
 }
 
 fn convert_to_align(value: &serde_json::Value) -> Option<Align> {
-    if value.is_null() {
-        return None;
-    }
-    if let Some(value) = value.as_str() {
-        let value = match value.to_lowercase().as_str() {
-            "left" => Align::Left,
-            "right" => Align::Right,
-            _ => Align::Center,
-        };
-        return Some(value);
-    }
-    None
+    let s = value.as_str()?;
+    Some(if s.eq_ignore_ascii_case("left") {
+        Align::Left
+    } else if s.eq_ignore_ascii_case("right") {
+        Align::Right
+    } else {
+        Align::Center
+    })
 }
 
 /// Gets align slice value from serde json.
@@ -146,15 +114,16 @@ pub(crate) fn get_align_slice_from_value(
     key: &str,
 ) -> Option<Vec<Align>> {
     if let Some(arr) = value.get(key) {
-        let mut align_list = vec![];
         if let Some(values) = arr.as_array() {
+            let mut align_list = Vec::with_capacity(values.len());
             for item in values.iter() {
                 if let Some(align) = convert_to_align(item) {
                     align_list.push(align);
                 }
             }
+            return Some(align_list);
         }
-        return Some(align_list);
+        return Some(vec![]);
     }
     None
 }
@@ -172,21 +141,16 @@ pub(crate) fn get_legend_category_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<LegendCategory> {
-    if let Some(value) = value.get(key) {
-        if value.is_null() {
-            return None;
-        }
-        if let Some(value) = value.as_str() {
-            let value = match value.to_lowercase().as_str() {
-                "rect" => LegendCategory::Rect,
-                "round_rect" => LegendCategory::RoundRect,
-                "circle" => LegendCategory::Circle,
-                _ => LegendCategory::Normal,
-            };
-            return Some(value);
-        }
-    }
-    None
+    let s = value.get(key)?.as_str()?;
+    Some(if s.eq_ignore_ascii_case("rect") {
+        LegendCategory::Rect
+    } else if s.eq_ignore_ascii_case("round_rect") {
+        LegendCategory::RoundRect
+    } else if s.eq_ignore_ascii_case("circle") {
+        LegendCategory::Circle
+    } else {
+        LegendCategory::Normal
+    })
 }
 
 /// Gets margin box value from serde json.
@@ -235,16 +199,16 @@ pub(crate) fn get_x_values_from_value(
 ) -> Option<(Vec<f64>, bool)> {
     let values = value.get(key)?.as_array()?;
     let mut has_time = false;
-    let xs = values
-        .iter()
-        .map(|item| match get_x_value(item) {
+    let mut xs = Vec::with_capacity(values.len());
+    for item in values {
+        match get_x_value(item) {
             Some((v, is_time)) => {
                 has_time |= is_time;
-                v
+                xs.push(v);
             }
-            None => f64::NAN,
-        })
-        .collect();
+            None => xs.push(f64::NAN),
+        }
+    }
     Some((xs, has_time))
 }
 
@@ -252,17 +216,12 @@ pub(crate) fn get_string_slice_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<String>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        return Some(
-            values
-                .iter()
-                .map(|item| item.as_str().unwrap_or_default().to_string())
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    let mut list = Vec::with_capacity(values.len());
+    for item in values {
+        list.push(item.as_str().unwrap_or_default().to_string());
     }
-    None
+    Some(list)
 }
 
 /// Gets y axis config value from serde json.
@@ -328,18 +287,21 @@ pub(crate) fn get_axis_scale_from_value(value: &serde_json::Value, key: &str) ->
         return None;
     }
     if let Some(s) = v.as_str() {
-        return Some(match s.to_lowercase().as_str() {
-            "log" | "log10" => AxisScale::Log(10.0),
-            "log2" => AxisScale::Log(2.0),
-            _ => AxisScale::Linear,
-        });
+        return Some(
+            if s.eq_ignore_ascii_case("log") || s.eq_ignore_ascii_case("log10") {
+                AxisScale::Log(10.0)
+            } else if s.eq_ignore_ascii_case("log2") {
+                AxisScale::Log(2.0)
+            } else {
+                AxisScale::Linear
+            },
+        );
     }
     // {"type": "log", "base": 2.0}
     if v.is_object()
         && v.get("type")
             .and_then(|t| t.as_str())
-            .map(|t| t.to_lowercase())
-            == Some("log".into())
+            .is_some_and(|t| t.eq_ignore_ascii_case("log"))
     {
         let base = v.get("base").and_then(|b| b.as_f64()).unwrap_or(10.0) as f32;
         return Some(AxisScale::Log(base));
@@ -353,17 +315,12 @@ pub(crate) fn get_y_axis_configs_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<YAxisConfig>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        return Some(
-            values
-                .iter()
-                .map(|item| get_y_axis_config_from_value(t.clone(), item))
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    let mut configs = Vec::with_capacity(values.len());
+    for item in values {
+        configs.push(get_y_axis_config_from_value(t.clone(), item));
     }
-    None
+    Some(configs)
 }
 
 /// Gets color value from serde json.
@@ -371,19 +328,14 @@ pub(crate) fn get_color_slice_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<Color>> {
-    if let Some(arr) = value.get(key)
-        && let Some(values) = arr.as_array()
-    {
-        // Keep positions: a bad entry becomes the transparent default rather
-        // than shifting every later color up by one.
-        return Some(
-            values
-                .iter()
-                .map(|item| Color::parse(item.as_str().unwrap_or_default()).unwrap_or_default())
-                .collect(),
-        );
+    let values = value.get(key)?.as_array()?;
+    // Keep positions: a bad entry becomes the transparent default rather
+    // than shifting every later color up by one.
+    let mut colors = Vec::with_capacity(values.len());
+    for item in values {
+        colors.push(Color::parse(item.as_str().unwrap_or_default()).unwrap_or_default());
     }
-    None
+    Some(colors)
 }
 
 /// Gets string value from serde json.
@@ -401,51 +353,48 @@ pub(crate) fn get_string_from_value(value: &serde_json::Value, key: &str) -> Opt
 
 /// Gets position value from serde json.
 pub(crate) fn get_position_from_value(value: &serde_json::Value, key: &str) -> Option<Position> {
-    if let Some(value) = get_string_from_value(value, key) {
-        let p = match value.to_lowercase().as_str() {
-            "inside" => Position::Inside,
-            "top" => Position::Top,
-            "right" => Position::Right,
-            "bottom" => Position::Bottom,
-            _ => Position::Left,
-        };
-        return Some(p);
-    }
-    None
+    let s = value.get(key)?.as_str()?;
+    Some(if s.eq_ignore_ascii_case("inside") {
+        Position::Inside
+    } else if s.eq_ignore_ascii_case("top") {
+        Position::Top
+    } else if s.eq_ignore_ascii_case("right") {
+        Position::Right
+    } else if s.eq_ignore_ascii_case("bottom") {
+        Position::Bottom
+    } else {
+        Position::Left
+    })
 }
 
 /// Gets color value from serde json. An unparsable color string is ignored
 /// (the theme default stays in effect) instead of becoming transparent.
 pub(crate) fn get_color_from_value(value: &serde_json::Value, key: &str) -> Option<Color> {
-    if let Some(s) = get_string_from_value(value, key) {
-        return Color::parse(&s);
-    }
-    None
+    value.get(key)?.as_str().and_then(Color::parse)
 }
 
 fn get_series_category_from_value(value: &serde_json::Value, key: &str) -> Option<SeriesCategory> {
-    if let Some(value) = value.get(key) {
-        if value.is_null() {
-            return None;
-        }
-        if let Some(value) = value.as_str() {
-            return match value.to_lowercase().as_str() {
-                "line" => Some(SeriesCategory::Line),
-                "bar" => Some(SeriesCategory::Bar),
-                _ => None,
-            };
-        }
+    let s = value.get(key)?.as_str()?;
+    if s.eq_ignore_ascii_case("line") {
+        Some(SeriesCategory::Line)
+    } else if s.eq_ignore_ascii_case("bar") {
+        Some(SeriesCategory::Bar)
+    } else {
+        None
     }
-    None
 }
 
 /// Gets the step of a line series: `start`, `middle` or `end`.
 fn get_line_step_from_value(value: &serde_json::Value, key: &str) -> Option<LineStep> {
-    match value.get(key)?.as_str()?.to_lowercase().as_str() {
-        "start" => Some(LineStep::Start),
-        "middle" => Some(LineStep::Middle),
-        "end" => Some(LineStep::End),
-        _ => None,
+    let s = value.get(key)?.as_str()?;
+    if s.eq_ignore_ascii_case("start") {
+        Some(LineStep::Start)
+    } else if s.eq_ignore_ascii_case("middle") {
+        Some(LineStep::Middle)
+    } else if s.eq_ignore_ascii_case("end") {
+        Some(LineStep::End)
+    } else {
+        None
     }
 }
 
@@ -468,17 +417,18 @@ pub(crate) fn get_symbol_from_object(v: &serde_json::Value) -> Symbol {
     let size = get_f32_from_value(v, "size")
         .or_else(|| get_f32_from_value(v, "radius"))
         .unwrap_or(3.0);
-    let symbol_type = v
-        .get("type")
-        .and_then(|t| t.as_str())
-        .unwrap_or("circle")
-        .to_lowercase();
-    match symbol_type.as_str() {
-        "none" => Symbol::None,
-        "rect" | "square" => Symbol::Rect(size, color),
-        "triangle" => Symbol::Triangle(size, color),
-        "diamond" => Symbol::Diamond(size, color),
-        _ => Symbol::Circle(size, color),
+    let symbol_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("circle");
+    if symbol_type.eq_ignore_ascii_case("none") {
+        Symbol::None
+    } else if symbol_type.eq_ignore_ascii_case("rect") || symbol_type.eq_ignore_ascii_case("square")
+    {
+        Symbol::Rect(size, color)
+    } else if symbol_type.eq_ignore_ascii_case("triangle") {
+        Symbol::Triangle(size, color)
+    } else if symbol_type.eq_ignore_ascii_case("diamond") {
+        Symbol::Diamond(size, color)
+    } else {
+        Symbol::Circle(size, color)
     }
 }
 
@@ -488,51 +438,52 @@ pub(crate) fn get_texts_from_value(
     key: &str,
 ) -> Option<Vec<TextConfig>> {
     let items = value.get(key)?.as_array()?;
-    let texts = items
-        .iter()
-        .filter_map(|item| {
-            let text = get_string_from_value(item, "text").filter(|text| !text.is_empty())?;
-            Some(TextConfig {
-                text,
-                left: get_f32_from_value(item, "left"),
-                top: get_f32_from_value(item, "top"),
-                right: get_f32_from_value(item, "right"),
-                bottom: get_f32_from_value(item, "bottom"),
-                font: FontConfig {
-                    size: get_f32_from_value(item, "font_size").unwrap_or_default(),
-                    color: get_color_from_value(item, "font_color").unwrap_or_default(),
-                    weight: get_string_from_value(item, "font_weight"),
-                },
-                rotate: get_f32_from_value(item, "rotate").unwrap_or_default(),
-                reserve: get_bool_from_value(item, "reserve").unwrap_or_default(),
-            })
-        })
-        .collect();
+    let mut texts = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = get_string_from_value(item, "text").filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        texts.push(TextConfig {
+            text,
+            left: get_f32_from_value(item, "left"),
+            top: get_f32_from_value(item, "top"),
+            right: get_f32_from_value(item, "right"),
+            bottom: get_f32_from_value(item, "bottom"),
+            font: FontConfig {
+                size: get_f32_from_value(item, "font_size").unwrap_or_default(),
+                color: get_color_from_value(item, "font_color").unwrap_or_default(),
+                weight: get_string_from_value(item, "font_weight"),
+            },
+            rotate: get_f32_from_value(item, "rotate").unwrap_or_default(),
+            reserve: get_bool_from_value(item, "reserve").unwrap_or_default(),
+        });
+    }
     Some(texts)
 }
 
 fn get_mark_lines(value: &serde_json::Value, key: &str) -> Vec<MarkLine> {
-    let mut mark_lines = vec![];
-    if let Some(data) = value.get(key)
-        && let Some(arr) = data.as_array()
-    {
-        for item in arr.iter() {
-            if let Some(value) = item.get("category") {
-                let category = match value.as_str().unwrap_or_default().to_lowercase().as_str() {
-                    "max" => MarkLineCategory::Max,
-                    "min" => MarkLineCategory::Min,
-                    "value" => MarkLineCategory::Value(
-                        get_f32_from_value(item, "value").unwrap_or_default(),
-                    ),
-                    _ => MarkLineCategory::Average,
-                };
-                mark_lines.push(MarkLine {
-                    category,
-                    color: get_color_from_value(item, "color"),
-                    stroke_width: get_f32_from_value(item, "stroke_width"),
-                    stroke_dash_array: get_string_from_value(item, "stroke_dash_array"),
-                })
-            }
+    let Some(arr) = value.get(key).and_then(|data| data.as_array()) else {
+        return Vec::new();
+    };
+    let mut mark_lines = Vec::with_capacity(arr.len());
+    for item in arr.iter() {
+        if let Some(value) = item.get("category") {
+            let s = value.as_str().unwrap_or_default();
+            let category = if s.eq_ignore_ascii_case("max") {
+                MarkLineCategory::Max
+            } else if s.eq_ignore_ascii_case("min") {
+                MarkLineCategory::Min
+            } else if s.eq_ignore_ascii_case("value") {
+                MarkLineCategory::Value(get_f32_from_value(item, "value").unwrap_or_default())
+            } else {
+                MarkLineCategory::Average
+            };
+            mark_lines.push(MarkLine {
+                category,
+                color: get_color_from_value(item, "color"),
+                stroke_width: get_f32_from_value(item, "stroke_width"),
+                stroke_dash_array: get_string_from_value(item, "stroke_dash_array"),
+            });
         }
     }
     mark_lines
@@ -544,55 +495,60 @@ fn get_mark_value(value: Option<&serde_json::Value>) -> Option<MarkLineCategory>
     if let Some(v) = value.as_f64() {
         return Some(MarkLineCategory::Value(v as f32));
     }
-    match value.as_str()?.to_lowercase().as_str() {
-        "max" => Some(MarkLineCategory::Max),
-        "min" => Some(MarkLineCategory::Min),
-        "average" => Some(MarkLineCategory::Average),
-        _ => None,
+    let s = value.as_str()?;
+    if s.eq_ignore_ascii_case("max") {
+        Some(MarkLineCategory::Max)
+    } else if s.eq_ignore_ascii_case("min") {
+        Some(MarkLineCategory::Min)
+    } else if s.eq_ignore_ascii_case("average") {
+        Some(MarkLineCategory::Average)
+    } else {
+        None
     }
 }
 
 fn get_mark_areas(value: &serde_json::Value, key: &str) -> Vec<MarkArea> {
-    let mut mark_areas = vec![];
-    if let Some(data) = value.get(key)
-        && let Some(arr) = data.as_array()
-    {
-        for item in arr.iter() {
-            if let (Some(from), Some(to)) = (
-                get_mark_value(item.get("from")),
-                get_mark_value(item.get("to")),
-            ) {
-                mark_areas.push(MarkArea {
-                    from,
-                    to,
-                    color: get_color_from_value(item, "color"),
-                    opacity: get_f32_from_value(item, "opacity"),
-                });
-            }
+    let Some(arr) = value.get(key).and_then(|data| data.as_array()) else {
+        return Vec::new();
+    };
+    let mut mark_areas = Vec::with_capacity(arr.len());
+    for item in arr.iter() {
+        if let (Some(from), Some(to)) = (
+            get_mark_value(item.get("from")),
+            get_mark_value(item.get("to")),
+        ) {
+            mark_areas.push(MarkArea {
+                from,
+                to,
+                color: get_color_from_value(item, "color"),
+                opacity: get_f32_from_value(item, "opacity"),
+            });
         }
     }
     mark_areas
 }
 
 fn get_mark_points(value: &serde_json::Value, key: &str) -> Vec<MarkPoint> {
-    let mut mark_points = vec![];
-    if let Some(data) = value.get(key)
-        && let Some(arr) = data.as_array()
-    {
-        for item in arr.iter() {
-            if let Some(value) = item.get("category") {
-                let category = match value.as_str().unwrap_or_default().to_lowercase().as_str() {
-                    "max" => MarkPointCategory::Max,
-                    // Which point it is is in `index`: without one there
-                    // is none to mark.
-                    "index" => match get_usize_from_value(item, "index") {
-                        Some(index) => MarkPointCategory::Index(index),
-                        None => continue,
-                    },
-                    _ => MarkPointCategory::Min,
-                };
-                mark_points.push(MarkPoint { category })
-            }
+    let Some(arr) = value.get(key).and_then(|data| data.as_array()) else {
+        return Vec::new();
+    };
+    let mut mark_points = Vec::with_capacity(arr.len());
+    for item in arr.iter() {
+        if let Some(value) = item.get("category") {
+            let s = value.as_str().unwrap_or_default();
+            let category = if s.eq_ignore_ascii_case("max") {
+                MarkPointCategory::Max
+            } else if s.eq_ignore_ascii_case("index") {
+                // Which point it is is in `index`: without one there
+                // is none to mark.
+                match get_usize_from_value(item, "index") {
+                    Some(index) => MarkPointCategory::Index(index),
+                    None => continue,
+                }
+            } else {
+                MarkPointCategory::Min
+            };
+            mark_points.push(MarkPoint { category });
         }
     }
     mark_points
@@ -602,18 +558,14 @@ fn get_series_colors_from_value(
     value: &serde_json::Value,
     key: &str,
 ) -> Option<Vec<Option<Color>>> {
-    if let Some(data) = value.get(key)
-        && let Some(arr) = data.as_array()
-    {
-        // One slot per entry, so a null or bad value leaves the series
-        // color in place instead of shifting the later overrides.
-        let colors = arr
-            .iter()
-            .map(|item| item.as_str().and_then(Color::parse))
-            .collect();
-        return Some(colors);
+    let arr = value.get(key)?.as_array()?;
+    // One slot per entry, so a null or bad value leaves the series
+    // color in place instead of shifting the later overrides.
+    let mut colors = Vec::with_capacity(arr.len());
+    for item in arr {
+        colors.push(item.as_str().and_then(Color::parse));
     }
-    None
+    Some(colors)
 }
 
 /// Gets the band of a series: `{"lower": [...], "upper": [...]}`.
@@ -701,19 +653,106 @@ fn get_series_from_value(value: &serde_json::Value) -> Option<Series> {
 
 /// Gets series list value from serde json.
 pub(crate) fn get_series_list_from_value(value: &serde_json::Value) -> Option<Vec<Series>> {
-    if let Some(data) = value.get("series_list")
-        && let Some(arr) = data.as_array()
-    {
-        let mut series_list = vec![];
-        for (index, item) in arr.iter().enumerate() {
-            if let Some(mut series) = get_series_from_value(item) {
-                if series.index.is_none() {
-                    series.index = Some(index)
-                }
-                series_list.push(series);
+    let arr = value.get("series_list")?.as_array()?;
+    let mut series_list = Vec::with_capacity(arr.len());
+    for (index, item) in arr.iter().enumerate() {
+        if let Some(mut series) = get_series_from_value(item) {
+            if series.index.is_none() {
+                series.index = Some(index)
             }
+            series_list.push(series);
         }
-        return Some(series_list);
     }
-    None
+    Some(series_list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn case_insensitive_enum_getters() {
+        let v = json!({
+            "align": "LEFT",
+            "align_list": ["Right", "CENTER", "unknown"],
+            "align_bad": "not_array",
+            "legend": "Round_Rect",
+            "scale_str": "LOG2",
+            "scale_obj": {"type": "LOG", "base": 2.0},
+            "pos": "InSiDe",
+            "cat": "LINE",
+            "step": "Middle",
+            "symbol": {"type": "SQUARE", "size": 5.0},
+            "mark_lines": [{"category": "MAX"}, {"category": "Value", "value": 42.0}],
+            "mark_areas": [{"from": "MIN", "to": "Average"}],
+            "mark_points": [{"category": "MAX"}, {"category": "INDEX", "index": 1}],
+        });
+
+        assert_eq!(get_align_from_value(&v, "align"), Some(Align::Left));
+        assert_eq!(
+            get_align_slice_from_value(&v, "align_list"),
+            Some(vec![Align::Right, Align::Center, Align::Center])
+        );
+        assert_eq!(get_align_slice_from_value(&v, "align_bad"), Some(vec![]));
+        assert_eq!(get_align_slice_from_value(&v, "missing"), None);
+
+        assert_eq!(
+            get_legend_category_from_value(&v, "legend"),
+            Some(LegendCategory::RoundRect)
+        );
+        assert_eq!(
+            get_axis_scale_from_value(&v, "scale_str"),
+            Some(AxisScale::Log(2.0))
+        );
+        assert_eq!(
+            get_axis_scale_from_value(&v, "scale_obj"),
+            Some(AxisScale::Log(2.0))
+        );
+        assert_eq!(get_position_from_value(&v, "pos"), Some(Position::Inside));
+        assert_eq!(
+            get_series_category_from_value(&v, "cat"),
+            Some(SeriesCategory::Line)
+        );
+        assert_eq!(get_line_step_from_value(&v, "step"), Some(LineStep::Middle));
+        assert_eq!(
+            get_symbol_from_object(&v["symbol"]),
+            Symbol::Rect(5.0, None)
+        );
+
+        let lines = get_mark_lines(&v, "mark_lines");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].category, MarkLineCategory::Max);
+        assert_eq!(lines[1].category, MarkLineCategory::Value(42.0));
+
+        let areas = get_mark_areas(&v, "mark_areas");
+        assert_eq!(areas.len(), 1);
+        assert_eq!(areas[0].from, MarkLineCategory::Min);
+        assert_eq!(areas[0].to, MarkLineCategory::Average);
+
+        let points = get_mark_points(&v, "mark_points");
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].category, MarkPointCategory::Max);
+        assert_eq!(points[1].category, MarkPointCategory::Index(1));
+    }
+
+    #[test]
+    fn slice_getters_preserve_values_and_nils() {
+        let v = json!({
+            "u": [1, "bad", 3],
+            "f": [1.5, "bad", 3.5],
+            "fnil": [1.5, null, "bad"],
+            "s": ["a", 2, "c"],
+        });
+        assert_eq!(get_usize_slice_from_value(&v, "u"), Some(vec![1, 0, 3]));
+        assert_eq!(get_f32_slice_from_value(&v, "f"), Some(vec![1.5, 0.0, 3.5]));
+        assert_eq!(
+            get_f32_slice_from_value_support_nil(&v, "fnil"),
+            Some(vec![Some(1.5), None, Some(0.0)])
+        );
+        assert_eq!(
+            get_string_slice_from_value(&v, "s"),
+            Some(vec!["a".to_string(), String::new(), "c".to_string()])
+        );
+    }
 }

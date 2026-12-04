@@ -28,16 +28,24 @@ pub struct QuadraticBezier {
 }
 impl fmt::Display for QuadraticBezier {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let m = format!("{} {}", format_float(self.x1), format_float(self.y1));
         let x = (self.x1 + self.x1) / 2.0;
         let y = self.y1 + (self.y2 - self.y1) / 2.0;
-        let q = format!("{} {}", format_float(x), format_float(y));
-        let end = format!("{} {}", format_float(self.x2), format_float(self.y2));
-        write!(f, "M{m} Q{q}, {end}")
+        f.write_str("M")?;
+        write_float_to(f, self.x1)?;
+        f.write_str(" ")?;
+        write_float_to(f, self.y1)?;
+        f.write_str(" Q")?;
+        write_float_to(f, x)?;
+        f.write_str(" ")?;
+        write_float_to(f, y)?;
+        f.write_str(", ")?;
+        write_float_to(f, self.x2)?;
+        f.write_str(" ")?;
+        write_float_to(f, self.y2)
     }
 }
 
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 struct ControlPoint {
     left: Option<Point>,
     right: Option<Point>,
@@ -57,8 +65,12 @@ fn get_control_points(
     let x2 = right.unwrap_or(p).x;
     let y2 = right.unwrap_or(p).y;
 
-    let d01 = ((x1 - x0).powf(2.0) + (y1 - y0).powf(2.0)).sqrt();
-    let d12 = ((x2 - x1).powf(2.0) + (y2 - y1).powf(2.0)).sqrt();
+    let dx01 = x1 - x0;
+    let dy01 = y1 - y0;
+    let d01 = (dx01 * dx01 + dy01 * dy01).sqrt();
+    let dx12 = x2 - x1;
+    let dy12 = y2 - y1;
+    let d12 = (dx12 * dx12 + dy12 * dy12).sqrt();
     // scaling factor for triangle Ta
     let fa = t * d01 / (d01 + d12);
     // ditto for Tb, simplifies to fb=t-fa
@@ -81,6 +93,60 @@ fn get_control_points(
     ControlPoint {
         left: cpl,
         right: cpr,
+    }
+}
+
+#[inline]
+fn clamp_control_point(points: &[Point], index: usize, mut cp: ControlPoint) -> ControlPoint {
+    let (Some(cpl), Some(cpr)) = (cp.left, cp.right) else {
+        return cp;
+    };
+    let py = points[index].y;
+    let seg_l = py - points[index - 1].y;
+    let seg_r = points[index + 1].y - py;
+    if seg_l * seg_r <= 0.0 {
+        cp.left = Some((cpl.x, py).into());
+        cp.right = Some((cpr.x, py).into());
+    } else {
+        let dy_l = (py - cpl.y).abs();
+        let dy_r = (cpr.y - py).abs();
+        let scale = (seg_l.abs() / dy_l.max(f32::EPSILON))
+            .min(seg_r.abs() / dy_r.max(f32::EPSILON))
+            .min(1.0);
+        cp.left = Some((cpl.x, py - (py - cpl.y) * scale).into());
+        cp.right = Some((cpr.x, py + (cpr.y - py) * scale).into());
+    }
+    cp
+}
+
+#[inline]
+fn control_point_at(
+    points: &[Point],
+    index: usize,
+    close: bool,
+    tension: f32,
+    clamp_monotone: bool,
+) -> ControlPoint {
+    let count = points.len();
+    let left = if index >= 1 {
+        Some(&points[index - 1])
+    } else if close {
+        points.last()
+    } else {
+        None
+    };
+    let right = if index + 1 < count {
+        Some(&points[index + 1])
+    } else if close {
+        points.first()
+    } else {
+        None
+    };
+    let cp = get_control_points(&points[index], left, right, tension);
+    if clamp_monotone && index > 0 && index + 1 < count {
+        clamp_control_point(points, index, cp)
+    } else {
+        cp
     }
 }
 
@@ -113,116 +179,102 @@ impl SmoothCurve {
         Self::write_points_with(points, close, true, out)
     }
 
+    /// Writes smooth path data starting with `L x y` instead of `M x,y`, for
+    /// chaining the return edge of a `SmoothBand`.
+    pub(crate) fn write_points_joined(
+        points: &[Point],
+        monotone_y: bool,
+        out: &mut impl fmt::Write,
+    ) -> fmt::Result {
+        Self::write_points_impl(points, false, monotone_y, true, out)
+    }
+
     fn write_points_with(
         points: &[Point],
         close: bool,
         monotone_y: bool,
         out: &mut impl fmt::Write,
     ) -> fmt::Result {
-        let tension = 0.25;
-        let count = points.len();
-        let mut control_points = Vec::with_capacity(count);
-        for (index, point) in points.iter().enumerate() {
-            let left = if index >= 1 {
-                Some(&points[index - 1])
-            } else if close {
-                // 对于第一个点的上一节点则为last
-                points.last()
-            } else {
-                None
-            };
-            let right = if index + 1 < count {
-                Some(&points[index + 1])
-            } else if close {
-                // 最后一个点的下一节点则为first
-                points.first()
-            } else {
-                None
-            };
-            control_points.push(get_control_points(point, left, right, tension));
-        }
+        Self::write_points_impl(points, close, monotone_y, false, out)
+    }
 
+    fn write_points_impl(
+        points: &[Point],
+        close: bool,
+        monotone_y: bool,
+        join_with_line: bool,
+        out: &mut impl fmt::Write,
+    ) -> fmt::Result {
+        let count = points.len();
+        if count == 0 {
+            return Ok(());
+        }
+        let tension = 0.25;
         // Prevent cubic spline overshoot on open x-monotonic series (e.g. bump
         // charts with flat plateaus or local extrema) by clamping control-point
         // y values inside their adjacent segment intervals while preserving C1
         // tangent continuity.
-        let x_monotonic = count >= 3
+        let clamp_monotone = monotone_y
+            && !close
+            && count >= 3
             && (points.windows(2).all(|w| w[1].x > w[0].x)
                 || points.windows(2).all(|w| w[1].x < w[0].x));
-        if monotone_y && !close && x_monotonic {
-            for index in 1..count - 1 {
-                let (Some(cpl), Some(cpr)) =
-                    (control_points[index].left, control_points[index].right)
-                else {
-                    continue;
-                };
-                let py = points[index].y;
-                let seg_l = py - points[index - 1].y;
-                let seg_r = points[index + 1].y - py;
-                if seg_l * seg_r <= 0.0 {
-                    control_points[index].left = Some((cpl.x, py).into());
-                    control_points[index].right = Some((cpr.x, py).into());
-                } else {
-                    let dy_l = (py - cpl.y).abs();
-                    let dy_r = (cpr.y - py).abs();
-                    let scale = (seg_l.abs() / dy_l.max(f32::EPSILON))
-                        .min(seg_r.abs() / dy_r.max(f32::EPSILON))
-                        .min(1.0);
-                    control_points[index].left = Some((cpl.x, py - (py - cpl.y) * scale).into());
-                    control_points[index].right = Some((cpr.x, py + (cpr.y - py) * scale).into());
-                }
-            }
+
+        let first_cp = control_point_at(points, 0, close, tension, clamp_monotone);
+        let mut curr_cp = first_cp;
+
+        if join_with_line {
+            out.write_str(" L")?;
+            write_float_to(out, points[0].x)?;
+            out.write_str(" ")?;
+            write_float_to(out, points[0].y)?;
+        } else {
+            out.write_str("M")?;
+            write_float_to(out, points[0].x)?;
+            out.write_str(",")?;
+            write_float_to(out, points[0].y)?;
         }
 
-        for (index, point) in points.iter().enumerate() {
-            if index == 0 {
-                out.write_str("M")?;
-                write_float_to(out, point.x)?;
-                out.write_str(",")?;
-                write_float_to(out, point.y)?;
-            }
-            let cp1 = control_points[index].right;
-            let mut cp2 = None;
-            if let Some(value) = control_points.get(index + 1) {
-                cp2 = value.left;
+        for index in 0..count {
+            let (next_cp, next_point) = if index + 1 < count {
+                (
+                    control_point_at(points, index + 1, close, tension, clamp_monotone),
+                    &points[index + 1],
+                )
             } else if close {
-                // 最的一个点
-                cp2 = control_points[0].left;
-            }
-            let mut next_point = points.get(index + 1);
-            // 如果是close的才需要处理最后一个点
-            // 如果非最后一个点
-            if close && index == count - 1 {
-                next_point = points.first();
-            }
-            if let Some(next_point_value) = next_point {
-                if let Some(cp1_value) = cp1
-                    && let Some(cp2_value) = cp2
-                {
-                    out.write_str(" C")?;
-                    write_float_to(out, cp1_value.x)?;
-                    out.write_str(" ")?;
-                    write_float_to(out, cp1_value.y)?;
-                    out.write_str(", ")?;
-                    write_float_to(out, cp2_value.x)?;
-                    out.write_str(" ")?;
-                    write_float_to(out, cp2_value.y)?;
-                    out.write_str(", ")?;
-                    write_float_to(out, next_point_value.x)?;
-                    out.write_str(" ")?;
-                    write_float_to(out, next_point_value.y)?;
-                    continue;
-                }
+                (first_cp, &points[0])
+            } else {
+                break;
+            };
+            let cp1 = curr_cp.right;
+            let cp2 = next_cp.left;
+            if let Some(cp1_value) = cp1
+                && let Some(cp2_value) = cp2
+            {
+                out.write_str(" C")?;
+                write_float_to(out, cp1_value.x)?;
+                out.write_str(" ")?;
+                write_float_to(out, cp1_value.y)?;
+                out.write_str(", ")?;
+                write_float_to(out, cp2_value.x)?;
+                out.write_str(" ")?;
+                write_float_to(out, cp2_value.y)?;
+                out.write_str(", ")?;
+                write_float_to(out, next_point.x)?;
+                out.write_str(" ")?;
+                write_float_to(out, next_point.y)?;
+            } else {
                 let p = cp1.unwrap_or(cp2.unwrap_or_default());
                 out.write_str(" Q")?;
                 write_float_to(out, p.x)?;
                 out.write_str(" ")?;
                 write_float_to(out, p.y)?;
                 out.write_str(", ")?;
-                write_float_to(out, next_point_value.x)?;
+                write_float_to(out, next_point.x)?;
                 out.write_str(" ")?;
-                write_float_to(out, next_point_value.y)?;
+                write_float_to(out, next_point.y)?;
             }
+            curr_cp = next_cp;
         }
         Ok(())
     }
@@ -282,6 +334,48 @@ mod tests {
         assert_eq!(
             "M10,10 C6.2 15.1, 17.2 40.1, 20 50 C22.2 57.6, 28.1 81.9, 30 80 C33.1 76.9, 36.5 42.2, 40 30 C41.5 24.7, 52.7 11.8, 50 10 C45.2 6.8, 13.7 5.1, 10 10",
             str
+        );
+
+        // Short & degenerate point slices with open/closed curves.
+        assert_eq!(
+            "",
+            SmoothCurve {
+                points: vec![],
+                close: false
+            }
+            .to_string()
+        );
+        assert_eq!(
+            "",
+            SmoothCurve {
+                points: vec![],
+                close: true
+            }
+            .to_string()
+        );
+        assert_eq!(
+            "M10,20",
+            SmoothCurve {
+                points: vec![(10.0, 20.0).into()],
+                close: false
+            }
+            .to_string()
+        );
+        assert_eq!(
+            "M10,20 C0 0, 0 0, 10 20",
+            SmoothCurve {
+                points: vec![(10.0, 20.0).into()],
+                close: true
+            }
+            .to_string()
+        );
+        assert_eq!(
+            "M10,20 C10 20, 30 40, 30 40 C30 40, 10 20, 10 20",
+            SmoothCurve {
+                points: vec![(10.0, 20.0).into(), (30.0, 40.0).into()],
+                close: true
+            }
+            .to_string()
         );
     }
 

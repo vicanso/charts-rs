@@ -1614,39 +1614,56 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
 }
 
 /// Total edge crossings between adjacent ranks, counted with a Fenwick tree
-/// over target positions (Barth–Jünger–Mutzel style, O(E log V)).
-fn count_crossings(ranks: &[Vec<usize>], down: &[Vec<usize>], pos: &[usize]) -> usize {
+/// over target positions (Barth–Jünger–Mutzel style, O(E log V)), reusing
+/// caller-owned scratch buffers across sweeps.
+fn count_crossings_with_scratch(
+    ranks: &[Vec<usize>],
+    down: &[Vec<usize>],
+    pos: &[usize],
+    edges: &mut Vec<(usize, usize)>,
+    bit: &mut Vec<usize>,
+) -> usize {
     let mut total = 0usize;
     for r in 0..ranks.len().saturating_sub(1) {
         let width = ranks[r + 1].len();
         if width == 0 {
             continue;
         }
-        let mut edges: Vec<(usize, usize)> = Vec::new();
+        edges.clear();
         for &u in &ranks[r] {
             for &v in &down[u] {
                 edges.push((pos[u], pos[v]));
             }
         }
         edges.sort_unstable();
-        let mut tree = vec![0usize; width + 1];
+        bit.clear();
+        bit.resize(width + 1, 0);
         for (seen, &(_, v)) in edges.iter().enumerate() {
             // Count already-inserted targets strictly greater than v.
             let mut le = 0usize;
             let mut i = v + 1;
             while i > 0 {
-                le += tree[i];
+                le += bit[i];
                 i &= i - 1;
             }
             total += seen - le;
             let mut i = v + 1;
             while i <= width {
-                tree[i] += 1;
+                bit[i] += 1;
                 i += i & i.wrapping_neg();
             }
         }
     }
     total
+}
+
+/// Total edge crossings between adjacent ranks, counted with a Fenwick tree
+/// over target positions (Barth–Jünger–Mutzel style, O(E log V)).
+#[cfg_attr(not(test), allow(dead_code))]
+fn count_crossings(ranks: &[Vec<usize>], down: &[Vec<usize>], pos: &[usize]) -> usize {
+    let mut edges = Vec::new();
+    let mut bit = Vec::new();
+    count_crossings_with_scratch(ranks, down, pos, &mut edges, &mut bit)
 }
 
 /// Weighted median of sorted neighbor positions (Gansner et al.).
@@ -1671,6 +1688,115 @@ fn weighted_median(p: &[f32]) -> Option<f32> {
     }
 }
 
+/// Reusable scratch buffers across crossing-reduction ranks and sweeps.
+struct CrossingScratch {
+    cross_edges: Vec<(usize, usize)>,
+    bit: Vec<usize>,
+    vals: Vec<f32>,
+    nbr_pos: Vec<f32>,
+    root_acc: HashMap<usize, (f32, usize)>,
+    region_acc: HashMap<(usize, usize), (f32, usize)>,
+    keyed: Vec<(f32, usize, f32, usize, f32, usize, usize)>,
+}
+
+impl CrossingScratch {
+    fn new() -> Self {
+        Self {
+            cross_edges: Vec::new(),
+            bit: Vec::new(),
+            vals: Vec::new(),
+            nbr_pos: Vec::new(),
+            root_acc: HashMap::new(),
+            region_acc: HashMap::new(),
+            keyed: Vec::new(),
+        }
+    }
+}
+
+/// Reorders `layer` in place by weighted median of `nbrs`, keeping groups
+/// (root subgraph, then concurrent region) contiguous.
+fn order_layer(
+    layer: &mut [usize],
+    nbrs: &[Vec<usize>],
+    pos: &[usize],
+    group: &dyn Fn(usize) -> (Option<usize>, Option<usize>),
+    scratch: &mut CrossingScratch,
+) {
+    scratch.vals.clear();
+    for (i, &id) in layer.iter().enumerate() {
+        let ns = &nbrs[id];
+        let val = if ns.is_empty() {
+            i as f32
+        } else if ns.len() == 1 {
+            pos[ns[0]] as f32
+        } else {
+            scratch.nbr_pos.clear();
+            scratch.nbr_pos.extend(ns.iter().map(|&w| pos[w] as f32));
+            scratch.nbr_pos.sort_by(f32::total_cmp);
+            weighted_median(&scratch.nbr_pos).unwrap_or(i as f32)
+        };
+        scratch.vals.push(val);
+    }
+
+    // Mean value per group key at both nesting levels.
+    scratch.root_acc.clear();
+    scratch.region_acc.clear();
+    let mut any_group = false;
+    for (i, &id) in layer.iter().enumerate() {
+        let (root, region) = group(id);
+        if let Some(r) = root {
+            any_group = true;
+            let e = scratch.root_acc.entry(r).or_insert((0.0, 0));
+            e.0 += scratch.vals[i];
+            e.1 += 1;
+            if let Some(c) = region {
+                let e = scratch.region_acc.entry((r, c)).or_insert((0.0, 0));
+                e.0 += scratch.vals[i];
+                e.1 += 1;
+            }
+        }
+    }
+
+    scratch.keyed.clear();
+    if !any_group {
+        for (i, &id) in layer.iter().enumerate() {
+            let v = scratch.vals[i];
+            scratch.keyed.push((v, usize::MAX, v, usize::MAX, v, i, id));
+        }
+    } else {
+        for (i, &id) in layer.iter().enumerate() {
+            let (root, region) = group(id);
+            let (k1, g1) = match root {
+                Some(r) => {
+                    let (s, c) = scratch.root_acc[&r];
+                    (s / c as f32, r)
+                }
+                None => (scratch.vals[i], usize::MAX),
+            };
+            let (k2, g2) = match (root, region) {
+                (Some(r), Some(c)) => {
+                    let (s, n) = scratch.region_acc[&(r, c)];
+                    (s / n as f32, c)
+                }
+                _ => (scratch.vals[i], usize::MAX),
+            };
+            scratch.keyed.push((k1, g1, k2, g2, scratch.vals[i], i, id));
+        }
+    }
+
+    scratch.keyed.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.total_cmp(&b.2))
+            .then(a.3.cmp(&b.3))
+            .then(a.4.total_cmp(&b.4))
+            .then(a.5.cmp(&b.5))
+    });
+    for (dst, src) in layer.iter_mut().zip(scratch.keyed.iter()) {
+        *dst = src.6;
+    }
+}
+
 /// Stage 3: crossing reduction with weighted-median sweeps plus adjacent
 /// transposition, keeping root-subgraph and concurrent-region members
 /// contiguous inside every rank. `group(id)` returns `(root_sg, region)`.
@@ -1681,81 +1807,24 @@ fn reduce_crossings(
     total_items: usize,
     group: &dyn Fn(usize) -> (Option<usize>, Option<usize>),
 ) {
-    let refresh = |ranks: &[Vec<usize>], pos: &mut [usize]| {
-        for layer in ranks {
-            for (i, &id) in layer.iter().enumerate() {
-                pos[id] = i;
-            }
-        }
-    };
     let mut pos = vec![0usize; total_items];
-    refresh(ranks, &mut pos);
+    for layer in ranks.iter() {
+        for (i, &id) in layer.iter().enumerate() {
+            pos[id] = i;
+        }
+    }
+    let mut scratch = CrossingScratch::new();
     let mut best = ranks.clone();
-    let mut best_c = count_crossings(ranks, down, &pos);
+    let mut best_c = count_crossings_with_scratch(
+        ranks,
+        down,
+        &pos,
+        &mut scratch.cross_edges,
+        &mut scratch.bit,
+    );
     if best_c == 0 {
         return;
     }
-
-    // Reorders one layer by median of the fixed neighbor layer, keeping groups
-    // (root subgraph, then concurrent region) contiguous.
-    let order_layer = |layer: &[usize], nbrs: &[Vec<usize>], pos: &[usize]| -> Vec<usize> {
-        let vals: Vec<f32> = layer
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| {
-                let mut p: Vec<f32> = nbrs[id].iter().map(|&w| pos[w] as f32).collect();
-                p.sort_by(f32::total_cmp);
-                weighted_median(&p).unwrap_or(i as f32)
-            })
-            .collect();
-        // Mean value per group key at both nesting levels.
-        let mut root_acc: HashMap<usize, (f32, usize)> = HashMap::new();
-        let mut region_acc: HashMap<(usize, usize), (f32, usize)> = HashMap::new();
-        for (i, &id) in layer.iter().enumerate() {
-            let (root, region) = group(id);
-            if let Some(r) = root {
-                let e = root_acc.entry(r).or_insert((0.0, 0));
-                e.0 += vals[i];
-                e.1 += 1;
-                if let Some(c) = region {
-                    let e = region_acc.entry((r, c)).or_insert((0.0, 0));
-                    e.0 += vals[i];
-                    e.1 += 1;
-                }
-            }
-        }
-        let mut keyed: Vec<(f32, usize, f32, usize, f32, usize, usize)> = layer
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| {
-                let (root, region) = group(id);
-                let (k1, g1) = match root {
-                    Some(r) => {
-                        let (s, c) = root_acc[&r];
-                        (s / c as f32, r)
-                    }
-                    None => (vals[i], usize::MAX),
-                };
-                let (k2, g2) = match (root, region) {
-                    (Some(r), Some(c)) => {
-                        let (s, n) = region_acc[&(r, c)];
-                        (s / n as f32, c)
-                    }
-                    _ => (vals[i], usize::MAX),
-                };
-                (k1, g1, k2, g2, vals[i], i, id)
-            })
-            .collect();
-        keyed.sort_by(|a, b| {
-            a.0.total_cmp(&b.0)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.total_cmp(&b.2))
-                .then(a.3.cmp(&b.3))
-                .then(a.4.total_cmp(&b.4))
-                .then(a.5.cmp(&b.5))
-        });
-        keyed.into_iter().map(|k| k.6).collect()
-    };
 
     // Crossings contributed by the pair (u left of v) w.r.t. both neighbor ranks.
     let pair_cross = |u: usize, v: usize, pos: &[usize]| -> usize {
@@ -1787,16 +1856,19 @@ fn reduce_crossings(
     let mut stale = 0;
     for iter in 0..max_sweeps {
         let downward = iter % 2 == 0;
-        let layer_ids: Vec<usize> = if downward {
-            (1..ranks.len()).collect()
+        if downward {
+            for layer in ranks.iter_mut().skip(1) {
+                order_layer(layer, up, &pos, group, &mut scratch);
+                for (i, &id) in layer.iter().enumerate() {
+                    pos[id] = i;
+                }
+            }
         } else {
-            (0..ranks.len().saturating_sub(1)).rev().collect()
-        };
-        for r in layer_ids {
-            let nbrs = if downward { up } else { down };
-            ranks[r] = order_layer(&ranks[r], nbrs, &pos);
-            for (i, &id) in ranks[r].iter().enumerate() {
-                pos[id] = i;
+            for r in (0..ranks.len().saturating_sub(1)).rev() {
+                order_layer(&mut ranks[r], down, &pos, group, &mut scratch);
+                for (i, &id) in ranks[r].iter().enumerate() {
+                    pos[id] = i;
+                }
             }
         }
         // Transpose adjacent same-group pairs while it strictly helps.
@@ -1820,10 +1892,19 @@ fn reduce_crossings(
                 break;
             }
         }
-        let c = count_crossings(ranks, down, &pos);
+        let c = count_crossings_with_scratch(
+            ranks,
+            down,
+            &pos,
+            &mut scratch.cross_edges,
+            &mut scratch.bit,
+        );
         if c < best_c {
             best_c = c;
-            best = ranks.clone();
+            for (dst, src) in best.iter_mut().zip(ranks.iter()) {
+                dst.clear();
+                dst.extend_from_slice(src);
+            }
             stale = 0;
         } else {
             stale += 1;
@@ -1913,13 +1994,27 @@ fn brandes_kopf(
     }
 
     let mut results: Vec<(Vec<f32>, bool)> = Vec::with_capacity(4);
+    let mut pos = vec![0usize; total_items];
+    let mut root = vec![0usize; total_items];
+    let mut align = vec![0usize; total_items];
+    let mut ws: Vec<usize> = Vec::new();
+    let mut block_succ: Vec<Vec<(usize, f32)>> = vec![Vec::new(); total_items];
+    let mut block_pred: Vec<Vec<(usize, f32)>> = vec![Vec::new(); total_items];
+    let mut roots: Vec<usize> = Vec::with_capacity(total_items);
+    let mut indeg = vec![0usize; total_items];
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    let mut topo: Vec<usize> = Vec::with_capacity(total_items);
+    let mut xs = vec![0.0_f32; total_items];
+    let mut layering: Vec<Vec<usize>> = ranks.to_vec();
+
     for use_up in [true, false] {
         for to_left in [true, false] {
-            let mut layering: Vec<Vec<usize>> = if use_up {
-                ranks.to_vec()
+            layering.clear();
+            if use_up {
+                layering.extend(ranks.iter().cloned());
             } else {
-                ranks.iter().rev().cloned().collect()
-            };
+                layering.extend(ranks.iter().rev().cloned());
+            }
             if !to_left {
                 for layer in &mut layering {
                     layer.reverse();
@@ -1928,21 +2023,24 @@ fn brandes_kopf(
             let neighbors = if use_up { &preds } else { &succs };
 
             // Vertical alignment.
-            let mut pos = vec![0usize; total_items];
             for layer in &layering {
                 for (i, &id) in layer.iter().enumerate() {
                     pos[id] = i;
                 }
             }
-            let mut root: Vec<usize> = (0..total_items).collect();
-            let mut align: Vec<usize> = (0..total_items).collect();
+            for i in 0..total_items {
+                root[i] = i;
+                align[i] = i;
+            }
             for layer in &layering {
                 let mut prev_idx: isize = -1;
                 for &v in layer {
-                    let mut ws = neighbors[v].clone();
-                    if ws.is_empty() {
+                    let src = &neighbors[v];
+                    if src.is_empty() {
                         continue;
                     }
+                    ws.clear();
+                    ws.extend_from_slice(src);
                     ws.sort_by_key(|&w| pos[w]);
                     let mp = (ws.len() as f32 - 1.0) * 0.5;
                     let (lo, hi) = (mp.floor() as usize, mp.ceil() as usize);
@@ -1961,8 +2059,12 @@ fn brandes_kopf(
             }
 
             // Horizontal compaction over the block graph.
-            let mut block_succ: Vec<Vec<(usize, f32)>> = vec![Vec::new(); total_items];
-            let mut block_pred: Vec<Vec<(usize, f32)>> = vec![Vec::new(); total_items];
+            for b in &mut block_succ {
+                b.clear();
+            }
+            for b in &mut block_pred {
+                b.clear();
+            }
             for layer in &layering {
                 for pair in layer.windows(2) {
                     let (u, v) = (pair[0], pair[1]);
@@ -1974,16 +2076,25 @@ fn brandes_kopf(
                 }
             }
             // Topological order of block roots (Kahn, deterministic by id).
-            let roots: Vec<usize> = (0..total_items).filter(|&v| root[v] == v).collect();
-            let mut indeg = vec![0usize; total_items];
+            roots.clear();
+            for (v, &r) in root.iter().enumerate() {
+                if r == v {
+                    roots.push(v);
+                }
+            }
+            indeg.fill(0);
             for &r0 in &roots {
                 for &(s, _) in &block_succ[r0] {
                     indeg[s] += 1;
                 }
             }
-            let mut queue: VecDeque<usize> =
-                roots.iter().copied().filter(|&r0| indeg[r0] == 0).collect();
-            let mut topo: Vec<usize> = Vec::with_capacity(roots.len());
+            queue.clear();
+            for &r0 in &roots {
+                if indeg[r0] == 0 {
+                    queue.push_back(r0);
+                }
+            }
+            topo.clear();
             while let Some(v) = queue.pop_front() {
                 topo.push(v);
                 for &(s, _) in &block_succ[v] {
@@ -2001,7 +2112,7 @@ fn brandes_kopf(
                     }
                 }
             }
-            let mut xs = vec![0.0_f32; total_items];
+            xs.fill(0.0);
             for &v in &topo {
                 xs[v] = block_pred[v]
                     .iter()

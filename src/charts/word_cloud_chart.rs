@@ -267,11 +267,18 @@ impl WordCloudChart {
         };
 
         let mut placed: Vec<PlacedWord<'_>> = Vec::with_capacity(valid.len());
-        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut grid = SpatialGrid::new(cw, ch, half_gap);
+        let mut scratch = PlacementScratch {
+            seen_stamp: vec![0; valid.len()],
+            stamp: 0,
+            spiral_pts: Vec::with_capacity(1800),
+            narrow_buf: String::new(),
+        };
 
         let floor_fs = min_fs_eff.min(8.0);
         let avail_w = ((cw - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
         let avail_h = ((ch - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
+        let default_weight = self.font_weight.as_deref();
 
         for (rank, &(_, item)) in valid.iter().enumerate() {
             let t = if hi > lo {
@@ -280,11 +287,8 @@ impl WordCloudChart {
                 0.5
             };
             let mut fs = ((min_fs_eff + (max_fs_eff - min_fs_eff) * t.sqrt()) * 2.0).round() * 0.5;
-            let weight = self
-                .font_weight
-                .clone()
-                .or_else(|| (t >= 0.65).then(|| "bold".to_string()));
-            let is_bold = weight.as_deref().is_some_and(|w| {
+            let weight: Option<&str> = default_weight.or_else(|| (t >= 0.65).then_some("bold"));
+            let is_bold = weight.is_some_and(|w| {
                 w.eq_ignore_ascii_case("bold") || w.parse::<u32>().is_ok_and(|n| n >= 600)
             });
 
@@ -300,15 +304,24 @@ impl WordCloudChart {
                 next_f32(&mut rng) * std::f32::consts::TAU
             };
 
-            let (w, h) = measure_word_box(&self.font_family, fs, &item.name, is_bold);
+            let (w, h) = measure_word_box(
+                &self.font_family,
+                fs,
+                &item.name,
+                is_bold,
+                &mut scratch.narrow_buf,
+            );
             let rad = angle.to_radians();
             let (au_x, au_y) = (rad.cos().abs(), rad.sin().abs());
             let aabb_w = w * au_x + h * au_y;
             let aabb_h = w * au_y + h * au_x;
             let fit_scale = (avail_w / aabb_w.max(1.0)).min(avail_h / aabb_h.max(1.0));
-            if fit_scale < 1.0 {
+            let initial_box = if fit_scale < 1.0 {
                 fs = (((fs * fit_scale).max(floor_fs)) * 2.0).floor() * 0.5;
-            }
+                None
+            } else {
+                Some((w, h))
+            };
 
             let placed_word = try_place_word(
                 &self.font_family,
@@ -317,17 +330,19 @@ impl WordCloudChart {
                 fs,
                 floor_fs,
                 is_bold,
-                weight.clone(),
+                weight,
                 angle,
                 theta0,
                 half_gap,
                 (cw, ch),
+                initial_box,
                 &placed,
                 &grid,
+                &mut scratch,
             );
             if let Some(word) = placed_word {
                 let idx = placed.len();
-                insert_grid(&mut grid, &word, idx);
+                grid.insert(&word, idx);
                 placed.push(word);
             }
         }
@@ -364,24 +379,18 @@ impl WordCloudChart {
             p.cy += dy;
         }
 
-        let colors: Vec<Color> = placed
-            .iter()
-            .map(|p| {
-                if let Some(col) = p.item.color {
-                    col
-                } else if !p.item.category.is_empty() {
-                    let cat_idx = categories
-                        .iter()
-                        .position(|c| *c == p.item.category)
-                        .unwrap_or(0);
-                    get_color(&self.series.colors, cat_idx)
-                } else {
-                    get_color(&self.series.colors, p.rank)
-                }
-            })
-            .collect();
-
-        for (p, &color) in placed.iter().zip(colors.iter()) {
+        for p in &placed {
+            let color = if let Some(col) = p.item.color {
+                col
+            } else if !p.item.category.is_empty() {
+                let cat_idx = categories
+                    .iter()
+                    .position(|c| *c == p.item.category)
+                    .unwrap_or(0);
+                get_color(&self.series.colors, cat_idx)
+            } else {
+                get_color(&self.series.colors, p.rank)
+            };
             let transform = (p.angle.abs() > 1e-3).then(|| {
                 format!(
                     "rotate({} {} {})",
@@ -395,7 +404,7 @@ impl WordCloudChart {
                 font_family: Some(self.font_family.clone()),
                 font_size: Some(p.font_size),
                 font_color: Some(color),
-                font_weight: p.weight.clone(),
+                font_weight: p.weight.map(str::to_string),
                 x: Some(p.cx),
                 y: Some(p.cy),
                 text_anchor: Some("middle".to_string()),
@@ -406,6 +415,8 @@ impl WordCloudChart {
         }
 
         if self.tooltip.show {
+            let tip_font_color = self.tooltip_font_color(self.series.label.font.color);
+            let tip_font_size = self.tooltip_font_size(self.series.label.font.size);
             for p in &placed {
                 let tip_text = format!("{}: {}", p.item.name, format_float(p.item.value));
                 content.rect(Rect {
@@ -427,8 +438,8 @@ impl WordCloudChart {
                     class: Some("ct-tip".to_string()),
                     font_weight: self.tooltip.font.weight.clone(),
                     font_family: Some(self.font_family.clone()),
-                    font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                    font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                    font_color: Some(tip_font_color),
+                    font_size: Some(tip_font_size),
                     x: Some(p.cx),
                     y: Some((p.cy - p.raw_aabb_hh - 6.0).max(10.0)),
                     text_anchor: Some("middle".to_string()),
@@ -456,9 +467,93 @@ struct PlacedWord<'a> {
     aabb_hh: f32,
     ux: f32,
     uy: f32,
+    axis_aligned: bool,
     angle: f32,
     font_size: f32,
-    weight: Option<String>,
+    weight: Option<&'a str>,
+}
+
+struct SpatialGrid {
+    min_col: i32,
+    max_col: i32,
+    min_row: i32,
+    max_row: i32,
+    cols: usize,
+    flat: Vec<Vec<usize>>,
+    extra: HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl SpatialGrid {
+    fn new(cw: f32, ch: f32, half_gap: f32) -> Self {
+        let margin = (half_gap * 1.5).max(0.0);
+        let min_col = ((EDGE_PADDING - margin) / CELL_SIZE).floor() as i32;
+        let max_col = ((cw - EDGE_PADDING + margin) / CELL_SIZE).floor() as i32;
+        let min_row = ((EDGE_PADDING - margin) / CELL_SIZE).floor() as i32;
+        let max_row = ((ch - EDGE_PADDING + margin) / CELL_SIZE).floor() as i32;
+        let cols = (max_col - min_col + 1).max(1) as usize;
+        let rows = (max_row - min_row + 1).max(1) as usize;
+        let flat = if cols.saturating_mul(rows) <= 32_768 {
+            vec![Vec::new(); cols * rows]
+        } else {
+            Vec::new()
+        };
+        Self {
+            min_col,
+            max_col,
+            min_row,
+            max_row,
+            cols,
+            flat,
+            extra: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    fn flat_index(&self, col: i32, row: i32) -> Option<usize> {
+        if !self.flat.is_empty()
+            && col >= self.min_col
+            && col <= self.max_col
+            && row >= self.min_row
+            && row <= self.max_row
+        {
+            Some((row - self.min_row) as usize * self.cols + (col - self.min_col) as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn get_bucket(&self, col: i32, row: i32) -> Option<&[usize]> {
+        if let Some(idx) = self.flat_index(col, row) {
+            let bucket = &self.flat[idx];
+            (!bucket.is_empty()).then_some(bucket.as_slice())
+        } else if self.extra.is_empty() {
+            None
+        } else {
+            self.extra.get(&(col, row)).map(Vec::as_slice)
+        }
+    }
+
+    fn insert(&mut self, word: &PlacedWord<'_>, idx: usize) {
+        let (c0, c1, r0, r1) = cell_range(word);
+        for col in c0..=c1 {
+            for row in r0..=r1 {
+                if let Some(cell) = self.flat_index(col, row) {
+                    self.flat[cell].push(idx);
+                } else {
+                    self.extra.entry((col, row)).or_default().push(idx);
+                }
+            }
+        }
+    }
+}
+
+/// Reusable scratch buffers allocated once per word cloud render.
+struct PlacementScratch {
+    seen_stamp: Vec<u32>,
+    stamp: u32,
+    spiral_pts: Vec<(f32, f32)>,
+    narrow_buf: String,
 }
 
 fn splitmix64(state: &mut u64) -> u64 {
@@ -486,15 +581,30 @@ fn is_wide_char(c: char) -> bool {
     )
 }
 
-fn measure_word_box(font_family: &str, font_size: f32, text: &str, bold: bool) -> (f32, f32) {
+fn measure_word_box(
+    font_family: &str,
+    font_size: f32,
+    text: &str,
+    bold: bool,
+    narrow_buf: &mut String,
+) -> (f32, f32) {
     let measured = measure_text_width_family(font_family, font_size, text).unwrap_or_default();
-    let wide_count = text.chars().filter(|&c| is_wide_char(c)).count();
+    let wide_count = if text.is_ascii() {
+        0
+    } else {
+        text.chars().filter(|&c| is_wide_char(c)).count()
+    };
     let base_w = if wide_count > 0 {
-        let narrow: String = text.chars().filter(|&c| !is_wide_char(c)).collect();
-        let narrow_w = if narrow.is_empty() {
+        narrow_buf.clear();
+        for c in text.chars() {
+            if !is_wide_char(c) {
+                narrow_buf.push(c);
+            }
+        }
+        let narrow_w = if narrow_buf.is_empty() {
             0.0
         } else {
-            measure_text_width_family(font_family, font_size, &narrow)
+            measure_text_width_family(font_family, font_size, narrow_buf)
                 .map(|b| b.width())
                 .unwrap_or_default()
         };
@@ -517,27 +627,33 @@ fn try_place_word<'a>(
     fs: f32,
     min_fs: f32,
     is_bold: bool,
-    weight: Option<String>,
+    weight: Option<&'a str>,
     angle: f32,
     theta0: f32,
     half_gap: f32,
     bounds: (f32, f32),
+    initial_box: Option<(f32, f32)>,
     placed: &[PlacedWord<'_>],
-    grid: &HashMap<(i32, i32), Vec<usize>>,
+    grid: &SpatialGrid,
+    scratch: &mut PlacementScratch,
 ) -> Option<PlacedWord<'a>> {
+    scratch.spiral_pts.clear();
     if let Some(word) = spiral_search(
         font_family,
         item,
         rank,
         fs,
         is_bold,
-        weight.clone(),
+        weight,
         angle,
         theta0,
         half_gap,
         bounds,
+        initial_box,
         placed,
         grid,
+        scratch,
+        true,
     ) {
         return Some(word);
     }
@@ -560,13 +676,16 @@ fn try_place_word<'a>(
             rank,
             cur_fs,
             is_bold,
-            weight.clone(),
+            weight,
             angle,
             theta0,
             half_gap,
             bounds,
+            None,
             placed,
             grid,
+            scratch,
+            false,
         ) {
             return Some(word);
         }
@@ -581,21 +700,32 @@ fn spiral_search<'a>(
     rank: usize,
     fs: f32,
     is_bold: bool,
-    weight: Option<String>,
+    weight: Option<&'a str>,
     angle: f32,
     theta0: f32,
     half_gap: f32,
     (cw, ch): (f32, f32),
+    premeasured_box: Option<(f32, f32)>,
     placed: &[PlacedWord<'_>],
-    grid: &HashMap<(i32, i32), Vec<usize>>,
+    grid: &SpatialGrid,
+    scratch: &mut PlacementScratch,
+    populate_spiral: bool,
 ) -> Option<PlacedWord<'a>> {
-    let (w, h) = measure_word_box(font_family, fs, &item.name, is_bold);
+    let (w, h) = premeasured_box.unwrap_or_else(|| {
+        measure_word_box(
+            font_family,
+            fs,
+            &item.name,
+            is_bold,
+            &mut scratch.narrow_buf,
+        )
+    });
     let raw_hw = w * 0.5;
     let raw_hh = h * 0.5;
     let hw = raw_hw + half_gap;
     let hh = raw_hh + half_gap;
     let rad = angle.to_radians();
-    let (ux, uy) = (rad.cos(), rad.sin());
+    let (uy, ux) = rad.sin_cos();
     let (au_x, au_y) = (ux.abs(), uy.abs());
     let raw_aabb_hw = raw_hw * au_x + raw_hh * au_y;
     let raw_aabb_hh = raw_hw * au_y + raw_hh * au_x;
@@ -615,6 +745,7 @@ fn spiral_search<'a>(
         aabb_hh,
         ux,
         uy,
+        axis_aligned: ux == 1.0 && uy == 0.0,
         angle,
         font_size: fs,
         weight,
@@ -626,43 +757,78 @@ fn spiral_search<'a>(
     const B: f32 = 3.2;
     const DS: f32 = 4.0;
     let max_r = cw.hypot(ch) * 0.65;
-
-    let fits_and_clear = |cand: &PlacedWord<'_>| -> bool {
-        if cand.cx - cand.raw_aabb_hw < EDGE_PADDING
-            || cand.cx + cand.raw_aabb_hw > cw - EDGE_PADDING
-            || cand.cy - cand.raw_aabb_hh < EDGE_PADDING
-            || cand.cy + cand.raw_aabb_hh > ch - EDGE_PADDING
-        {
-            return false;
-        }
-        !collides(cand, placed, grid)
-    };
+    let min_x = EDGE_PADDING + raw_aabb_hw;
+    let max_x = cw - EDGE_PADDING - raw_aabb_hw;
+    let min_y = EDGE_PADDING + raw_aabb_hh;
+    let max_y = ch - EDGE_PADDING - raw_aabb_hh;
 
     if rank == 0 {
         candidate.cx = center_x;
         candidate.cy = center_y;
-        if fits_and_clear(&candidate) {
+        if candidate.cx >= min_x
+            && candidate.cx <= max_x
+            && candidate.cy >= min_y
+            && candidate.cy <= max_y
+            && !collides(
+                &candidate,
+                placed,
+                grid,
+                &mut scratch.seen_stamp,
+                &mut scratch.stamp,
+            )
+        {
             return Some(candidate);
         }
     }
 
-    let mut theta = theta0;
-    for _ in 0..1800 {
-        let r = B * (theta - theta0);
-        if r > max_r {
-            break;
+    if populate_spiral {
+        let mut theta = theta0;
+        for _ in 0..1800 {
+            let r = B * (theta - theta0);
+            if r > max_r {
+                break;
+            }
+            let (sin_t, cos_t) = theta.sin_cos();
+            let cx = center_x + aspect * r * cos_t;
+            let cy = center_y + r * sin_t;
+            scratch.spiral_pts.push((cx, cy));
+            if cx >= min_x && cx <= max_x && cy >= min_y && cy <= max_y {
+                candidate.cx = cx;
+                candidate.cy = cy;
+                if !collides(
+                    &candidate,
+                    placed,
+                    grid,
+                    &mut scratch.seen_stamp,
+                    &mut scratch.stamp,
+                ) {
+                    return Some(candidate);
+                }
+            }
+            let d_theta = (DS / r.max(3.5)).clamp(0.05, 0.55);
+            theta += d_theta;
         }
-        candidate.cx = center_x + aspect * r * theta.cos();
-        candidate.cy = center_y + r * theta.sin();
-        if fits_and_clear(&candidate) {
-            return Some(candidate);
+    } else {
+        for &(cx, cy) in scratch.spiral_pts.iter() {
+            if cx >= min_x && cx <= max_x && cy >= min_y && cy <= max_y {
+                candidate.cx = cx;
+                candidate.cy = cy;
+                if !collides(
+                    &candidate,
+                    placed,
+                    grid,
+                    &mut scratch.seen_stamp,
+                    &mut scratch.stamp,
+                ) {
+                    return Some(candidate);
+                }
+            }
         }
-        let d_theta = (DS / r.max(3.5)).clamp(0.05, 0.55);
-        theta += d_theta;
     }
     None
 }
 
+#[inline]
 fn cell_range(word: &PlacedWord<'_>) -> (i32, i32, i32, i32) {
     let c0 = ((word.cx - word.aabb_hw) / CELL_SIZE).floor() as i32;
     let c1 = ((word.cx + word.aabb_hw) / CELL_SIZE).floor() as i32;
@@ -671,31 +837,41 @@ fn cell_range(word: &PlacedWord<'_>) -> (i32, i32, i32, i32) {
     (c0, c1, r0, r1)
 }
 
-fn insert_grid(grid: &mut HashMap<(i32, i32), Vec<usize>>, word: &PlacedWord<'_>, idx: usize) {
-    let (c0, c1, r0, r1) = cell_range(word);
-    for col in c0..=c1 {
-        for row in r0..=r1 {
-            grid.entry((col, row)).or_default().push(idx);
-        }
-    }
-}
-
 fn collides(
     cand: &PlacedWord<'_>,
     placed: &[PlacedWord<'_>],
-    grid: &HashMap<(i32, i32), Vec<usize>>,
+    grid: &SpatialGrid,
+    seen_stamp: &mut [u32],
+    stamp: &mut u32,
 ) -> bool {
     let (c0, c1, r0, r1) = cell_range(cand);
+    let multi_cell = c0 != c1 || r0 != r1;
+    let cur_stamp = if multi_cell {
+        if *stamp == u32::MAX {
+            seen_stamp.fill(0);
+            *stamp = 0;
+        }
+        *stamp += 1;
+        *stamp
+    } else {
+        0
+    };
     for col in c0..=c1 {
         for row in r0..=r1 {
-            let Some(bucket) = grid.get(&(col, row)) else {
+            let Some(bucket) = grid.get_bucket(col, row) else {
                 continue;
             };
             for &idx in bucket {
+                if multi_cell {
+                    if seen_stamp[idx] == cur_stamp {
+                        continue;
+                    }
+                    seen_stamp[idx] = cur_stamp;
+                }
                 let other = &placed[idx];
                 if (cand.cx - other.cx).abs() < cand.aabb_hw + other.aabb_hw
                     && (cand.cy - other.cy).abs() < cand.aabb_hh + other.aabb_hh
-                    && obb_overlaps(cand, other)
+                    && ((cand.axis_aligned && other.axis_aligned) || obb_overlaps(cand, other))
                 {
                     return true;
                 }

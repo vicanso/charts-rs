@@ -31,10 +31,61 @@ pub struct Color {
     pub a: u8,
 }
 
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
 impl Color {
+    /// Writes `#RRGGBB` into a 7-byte stack buffer.
+    pub(crate) fn hex_bytes(&self) -> [u8; 7] {
+        [
+            b'#',
+            HEX_UPPER[(self.r >> 4) as usize],
+            HEX_UPPER[(self.r & 0x0F) as usize],
+            HEX_UPPER[(self.g >> 4) as usize],
+            HEX_UPPER[(self.g & 0x0F) as usize],
+            HEX_UPPER[(self.b >> 4) as usize],
+            HEX_UPPER[(self.b & 0x0F) as usize],
+        ]
+    }
+    /// Appends `#RRGGBB` directly to `out` without allocating.
+    pub(crate) fn write_hex(&self, out: &mut String) {
+        let bytes = self.hex_bytes();
+        if let Ok(s) = std::str::from_utf8(&bytes) {
+            out.push_str(s);
+        }
+    }
+    /// Formats alpha `0..=255` as an SVG opacity attribute value into `buf`
+    /// (`""` for 255, `"0"` for 0, else trimmed 2-decimal matching
+    /// `format_opacity(color.opacity())`).
+    pub(crate) fn alpha_opacity_str(a: u8, buf: &mut [u8; 4]) -> &str {
+        if a == 255 {
+            return "";
+        }
+        if a == 0 {
+            return "0";
+        }
+        let pct = ((a as u16) * 100 + 127) / 255;
+        if pct == 0 {
+            return "0";
+        }
+        if pct == 100 {
+            return "1";
+        }
+        let d1 = (pct / 10) as u8;
+        let d2 = (pct % 10) as u8;
+        buf[0] = b'0';
+        buf[1] = b'.';
+        buf[2] = b'0' + d1;
+        if d2 == 0 {
+            return std::str::from_utf8(&buf[..3]).unwrap_or("");
+        }
+        buf[3] = b'0' + d2;
+        std::str::from_utf8(&buf[..4]).unwrap_or("")
+    }
     /// Converts color to hex format.
     pub fn hex(&self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        let mut out = String::with_capacity(7);
+        self.write_hex(&mut out);
+        out
     }
     /// Converts color to rgba format.
     pub fn rgba(&self) -> String {
@@ -452,10 +503,22 @@ impl From<&str> for Color {
 
 impl Serialize for Color {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let hex = self.hex_bytes();
         if self.a == 255 {
-            serializer.serialize_str(&self.hex())
+            serializer.serialize_str(std::str::from_utf8(&hex).unwrap_or(""))
         } else {
-            serializer.serialize_str(&format!("{}{:02X}", self.hex(), self.a))
+            let bytes = [
+                hex[0],
+                hex[1],
+                hex[2],
+                hex[3],
+                hex[4],
+                hex[5],
+                hex[6],
+                HEX_UPPER[(self.a >> 4) as usize],
+                HEX_UPPER[(self.a & 0x0F) as usize],
+            ];
+            serializer.serialize_str(std::str::from_utf8(&bytes).unwrap_or(""))
         }
     }
 }
@@ -600,6 +663,30 @@ mod tests {
 
         c = (51, 51, 51).into();
         assert_eq!("#333333", c.hex());
+
+        let mut streamed = String::new();
+        Color::from((0, 15, 171)).write_hex(&mut streamed);
+        assert_eq!("#000FAB", streamed);
+    }
+
+    #[test]
+    fn alpha_opacity_matches_format_opacity_for_all_u8() {
+        for a in 0..=255u8 {
+            let c = Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a,
+            };
+            let mut buf = [0u8; 4];
+            let fast = Color::alpha_opacity_str(a, &mut buf);
+            let expected = if a == 255 {
+                String::new()
+            } else {
+                super::super::util::format_opacity(c.opacity())
+            };
+            assert_eq!(expected, fast, "opacity mismatch for a={a}");
+        }
     }
     #[test]
     fn color_rgba() {

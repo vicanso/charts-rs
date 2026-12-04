@@ -67,28 +67,108 @@ pub(crate) static ATTR_CLASS: &str = "class";
 pub(crate) static ATTR_STYLE: &str = "style";
 pub(crate) static ATTR_PATH_LENGTH: &str = "pathLength";
 
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
 /// Converts opacity to string value.
 pub(crate) fn convert_opacity(color: &Color) -> String {
-    if color.is_nontransparent() {
-        "".to_string()
-    } else {
-        format_opacity(color.opacity())
-    }
+    let mut buf = [0u8; 4];
+    Color::alpha_opacity_str(color.a, &mut buf).to_string()
 }
 
-fn fill_grad_id(start: &Color, end: &Color, angle: f32) -> String {
-    format!(
-        "grad_{:02X}{:02X}{:02X}{:02X}_{:02X}{:02X}{:02X}{:02X}_{}",
-        start.r,
-        start.g,
-        start.b,
-        start.a,
-        end.r,
-        end.g,
-        end.b,
-        end.a,
-        angle.round() as i32
-    )
+#[inline]
+fn write_hex_byte(buf: &mut [u8], pos: &mut usize, b: u8) {
+    buf[*pos] = HEX_UPPER[(b >> 4) as usize];
+    buf[*pos + 1] = HEX_UPPER[(b & 0x0F) as usize];
+    *pos += 2;
+}
+
+fn fill_grad_id_buf<'a>(start: &Color, end: &Color, angle: f32, buf: &'a mut [u8; 40]) -> &'a str {
+    buf[..5].copy_from_slice(b"grad_");
+    let mut pos = 5;
+    write_hex_byte(buf, &mut pos, start.r);
+    write_hex_byte(buf, &mut pos, start.g);
+    write_hex_byte(buf, &mut pos, start.b);
+    write_hex_byte(buf, &mut pos, start.a);
+    buf[pos] = b'_';
+    pos += 1;
+    write_hex_byte(buf, &mut pos, end.r);
+    write_hex_byte(buf, &mut pos, end.g);
+    write_hex_byte(buf, &mut pos, end.b);
+    write_hex_byte(buf, &mut pos, end.a);
+    buf[pos] = b'_';
+    pos += 1;
+
+    let angle_i = angle.round() as i32;
+    if angle_i < 0 {
+        buf[pos] = b'-';
+        pos += 1;
+    }
+    let mut mag = angle_i.unsigned_abs();
+    let mut digits = [0u8; 10];
+    let mut dlen = 0;
+    if mag == 0 {
+        digits[0] = b'0';
+        dlen = 1;
+    } else {
+        while mag > 0 {
+            digits[dlen] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            dlen += 1;
+        }
+    }
+    for i in (0..dlen).rev() {
+        buf[pos] = digits[i];
+        pos += 1;
+    }
+    std::str::from_utf8(&buf[..pos]).unwrap_or("")
+}
+
+/// Writes the `<defs>` block for a gradient fill straight into `out`.
+pub(crate) fn write_fill_svg_defs(
+    out: &mut String,
+    fill: &Fill,
+    grad_seen: Option<&mut HashSet<String>>,
+) {
+    let Fill::LinearGradient {
+        start_color,
+        end_color,
+        angle,
+    } = fill
+    else {
+        return;
+    };
+    let mut id_buf = [0u8; 40];
+    let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
+    if let Some(seen) = grad_seen {
+        if seen.contains(id) {
+            return;
+        }
+        seen.insert(id.to_owned());
+    }
+    let angle_rad = angle * std::f32::consts::PI / 180.0;
+    let x1 = 0.5 - 0.5 * angle_rad.sin();
+    let y1 = 0.5 - 0.5 * angle_rad.cos();
+    let x2 = 0.5 + 0.5 * angle_rad.sin();
+    let y2 = 0.5 + 0.5 * angle_rad.cos();
+    let start_hex = start_color.hex_bytes();
+    let end_hex = end_color.hex_bytes();
+    let _ = write!(
+        out,
+        "<defs><linearGradient id=\"{id}\" x1=\"{x1:.2}\" y1=\"{y1:.2}\" x2=\"{x2:.2}\" y2=\"{y2:.2}\" gradientUnits=\"objectBoundingBox\"><stop offset=\"0%\" stop-color=\"{}\"",
+        std::str::from_utf8(&start_hex).unwrap_or("")
+    );
+    if !start_color.is_nontransparent() {
+        let _ = write!(out, " stop-opacity=\"{:.2}\"", start_color.opacity());
+    }
+    let _ = write!(
+        out,
+        "/><stop offset=\"100%\" stop-color=\"{}\"",
+        std::str::from_utf8(&end_hex).unwrap_or("")
+    );
+    if !end_color.is_nontransparent() {
+        let _ = write!(out, " stop-opacity=\"{:.2}\"", end_color.opacity());
+    }
+    out.push_str("/></linearGradient></defs>");
 }
 
 /// Renders the `<defs>` block for a gradient fill. When a render-scoped
@@ -96,41 +176,9 @@ fn fill_grad_id(start: &Color, end: &Color, angle: f32) -> String {
 /// document is skipped — identical gradients share one definition instead of
 /// repeating an (invalid) duplicate id per shape.
 pub(crate) fn fill_svg_defs(fill: &Fill, grad_seen: Option<&mut HashSet<String>>) -> String {
-    match fill {
-        Fill::Solid(_) => String::new(),
-        Fill::LinearGradient {
-            start_color,
-            end_color,
-            angle,
-        } => {
-            if let Some(seen) = grad_seen
-                && !seen.insert(fill_grad_id(start_color, end_color, *angle))
-            {
-                return String::new();
-            }
-            let angle_rad = angle * std::f32::consts::PI / 180.0;
-            let x1 = 0.5 - 0.5 * angle_rad.sin();
-            let y1 = 0.5 - 0.5 * angle_rad.cos();
-            let x2 = 0.5 + 0.5 * angle_rad.sin();
-            let y2 = 0.5 + 0.5 * angle_rad.cos();
-            let id = fill_grad_id(start_color, end_color, *angle);
-            let start_opacity = if start_color.is_nontransparent() {
-                String::new()
-            } else {
-                format!(" stop-opacity=\"{:.2}\"", start_color.opacity())
-            };
-            let end_opacity = if end_color.is_nontransparent() {
-                String::new()
-            } else {
-                format!(" stop-opacity=\"{:.2}\"", end_color.opacity())
-            };
-            format!(
-                "<defs><linearGradient id=\"{id}\" x1=\"{x1:.2}\" y1=\"{y1:.2}\" x2=\"{x2:.2}\" y2=\"{y2:.2}\" gradientUnits=\"objectBoundingBox\"><stop offset=\"0%\" stop-color=\"{}\"{start_opacity}/><stop offset=\"100%\" stop-color=\"{}\"{end_opacity}/></linearGradient></defs>",
-                start_color.hex(),
-                end_color.hex(),
-            )
-        }
-    }
+    let mut out = String::new();
+    write_fill_svg_defs(&mut out, fill, grad_seen);
+    out
 }
 
 pub(crate) fn fill_svg_attr(fill: &Fill) -> String {
@@ -147,7 +195,13 @@ pub(crate) fn fill_svg_attr(fill: &Fill) -> String {
             end_color,
             angle,
         } => {
-            format!("url(#{})", fill_grad_id(start_color, end_color, *angle))
+            let mut id_buf = [0u8; 40];
+            let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
+            let mut out = String::with_capacity(id.len() + 5);
+            out.push_str("url(#");
+            out.push_str(id);
+            out.push(')');
+            out
         }
     }
 }
@@ -161,19 +215,11 @@ pub(crate) fn fill_svg_opacity(fill: &Fill) -> String {
 
 /// Builds the `<title>` child element (escaped) for a shape's tooltip, or
 /// `None` when no title is set (keeping the shape a self-closing tag).
+#[allow(dead_code)]
 pub(crate) fn title_data(title: &Option<String>) -> Option<String> {
     title
         .as_ref()
         .map(|t| format!("<title>{}</title>", encode_text(t)))
-}
-
-#[derive(Clone, PartialEq, Debug, Default)]
-struct SVGTag<'a> {
-    tag: &'a str,
-    attrs: Vec<(&'a str, String)>,
-    /// `data-*` attributes, written after the fixed ones.
-    dataset: &'a [(String, String)],
-    data: Option<String>,
 }
 
 /// Shared CSS for the opt-in hover tooltip: a hidden `.ct-tip` label revealed
@@ -202,19 +248,24 @@ pub(crate) fn write_svg_open_with_view_box(
     view_box: Option<(f32, f32)>,
 ) {
     let (vb_w, vb_h) = view_box.unwrap_or((width, height));
-    let _ = write!(
-        out,
-        "<svg width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" xmlns=\"http://www.w3.org/2000/svg\"",
-        format_float(width),
-        format_float(height),
-        format_float(vb_w),
-        format_float(vb_h)
-    );
+    out.push_str("<svg width=\"");
+    write_float(out, width);
+    out.push_str("\" height=\"");
+    write_float(out, height);
+    out.push_str("\" viewBox=\"0 0 ");
+    write_float(out, vb_w);
+    out.push(' ');
+    write_float(out, vb_h);
+    out.push_str("\" xmlns=\"http://www.w3.org/2000/svg\"");
     if x != 0.0 {
-        let _ = write!(out, " x=\"{}\"", format_float(x));
+        out.push_str(" x=\"");
+        write_float(out, x);
+        out.push('"');
     }
     if y != 0.0 {
-        let _ = write!(out, " y=\"{}\"", format_float(y));
+        out.push_str(" y=\"");
+        write_float(out, y);
+        out.push('"');
     }
     out.push_str(">\n");
 }
@@ -272,16 +323,29 @@ pub fn svg_with_accessibility(svg: &str, title: &str, desc: &str) -> String {
 /// Escapes a string for use as SVG/XML text content (`&`, `<`, `>`); the
 /// quote characters are fine inside text nodes, matching the escaping set of
 /// the `html_escape::encode_text` this replaced (byte-identical output).
-pub(crate) fn encode_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
+/// Streams `raw` escaped for SVG/XML text content (`&`, `<`, `>`) directly
+/// into `out`, fast-pathing strings without special characters.
+pub(crate) fn write_escaped_text(out: &mut String, raw: &str) {
+    if raw.bytes().any(|b| matches!(b, b'&' | b'<' | b'>')) {
+        for c in raw.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                _ => out.push(c),
+            }
         }
+    } else {
+        out.push_str(raw);
     }
+}
+
+pub(crate) fn encode_text(raw: &str) -> String {
+    if !raw.bytes().any(|b| matches!(b, b'&' | b'<' | b'>')) {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len() + 8);
+    write_escaped_text(&mut out, raw);
     out
 }
 
@@ -367,6 +431,14 @@ impl<'a> TagWriter<'a> {
         }
         self
     }
+    pub(crate) fn attr_raw_fn(&mut self, key: &str, f: impl FnOnce(&mut String)) -> &mut Self {
+        self.out.push(' ');
+        self.out.push_str(key);
+        self.out.push_str("=\"");
+        f(self.out);
+        self.out.push('"');
+        self
+    }
     pub(crate) fn color(
         &mut self,
         key: &str,
@@ -374,8 +446,44 @@ impl<'a> TagWriter<'a> {
         color: Option<Color>,
     ) -> &mut Self {
         if let Some(color) = color {
-            self.raw(key, &color.hex());
-            self.raw(opacity_key, &convert_opacity(&color));
+            let hex = color.hex_bytes();
+            self.raw(key, std::str::from_utf8(&hex).unwrap_or(""));
+            let mut op_buf = [0u8; 4];
+            self.raw(opacity_key, Color::alpha_opacity_str(color.a, &mut op_buf));
+        }
+        self
+    }
+    pub(crate) fn fill(&mut self, fill: &Fill, skip_zero_opacity: bool) -> &mut Self {
+        match fill {
+            Fill::Solid(c) => {
+                if c.is_transparent() {
+                    self.raw(ATTR_FILL, "none");
+                    if !skip_zero_opacity {
+                        self.raw(ATTR_FILL_OPACITY, "0");
+                    }
+                } else {
+                    let hex = c.hex_bytes();
+                    self.raw(ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
+                    let mut op_buf = [0u8; 4];
+                    self.raw(
+                        ATTR_FILL_OPACITY,
+                        Color::alpha_opacity_str(c.a, &mut op_buf),
+                    );
+                }
+            }
+            Fill::LinearGradient {
+                start_color,
+                end_color,
+                angle,
+            } => {
+                let mut id_buf = [0u8; 40];
+                let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
+                self.out.push(' ');
+                self.out.push_str(ATTR_FILL);
+                self.out.push_str("=\"url(#");
+                self.out.push_str(id);
+                self.out.push_str(")\"");
+            }
         }
         self
     }
@@ -404,55 +512,24 @@ impl<'a> TagWriter<'a> {
         self.out.push_str(self.tag);
         self.out.push('>');
     }
+    /// Closes the element around content streamed directly into `self.out`.
+    pub(crate) fn close_with_fn(self, f: impl FnOnce(&mut String)) {
+        self.out.push_str(">\n");
+        f(self.out);
+        self.out.push_str("\n</");
+        self.out.push_str(self.tag);
+        self.out.push('>');
+    }
     /// Closes the element with an optional `<title>` child.
     pub(crate) fn close_with_title(self, title: &Option<String>) {
-        match title_data(title) {
-            Some(data) => self.close_with(&data),
-            None => self.close(),
-        }
-    }
-}
-
-impl fmt::Display for SVGTag<'_> {
-    // Streams straight into the output (a chart-level shared buffer via
-    // `write!`), instead of assembling an intermediate String per tag.
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.tag == TAG_GROUP
-            && let Some(ref data) = self.data
-            && data.is_empty()
-        {
-            return Ok(());
-        }
-        f.write_char('<')?;
-        f.write_str(self.tag)?;
-        for (k, v) in self.attrs.iter() {
-            if k.is_empty() || v.is_empty() {
-                continue;
-            }
-            f.write_char(' ')?;
-            f.write_str(k)?;
-            f.write_str("=\"")?;
-            push_escaped_attr(f, v)?;
-            f.write_char('"')?;
-        }
-        for (k, v) in self.dataset.iter() {
-            if v.is_empty() || !is_data_key(k) {
-                continue;
-            }
-            f.write_str(" data-")?;
-            f.write_str(k)?;
-            f.write_str("=\"")?;
-            push_escaped_attr(f, v)?;
-            f.write_char('"')?;
-        }
-        if let Some(ref data) = self.data {
-            f.write_str(">\n")?;
-            f.write_str(data)?;
-            f.write_str("\n</")?;
-            f.write_str(self.tag)?;
-            f.write_char('>')
+        if let Some(t) = title {
+            self.out.push_str(">\n<title>");
+            write_escaped_text(self.out, t);
+            self.out.push_str("</title>\n</");
+            self.out.push_str(self.tag);
+            self.out.push('>');
         } else {
-            f.write_str("/>")
+            self.close();
         }
     }
 }
@@ -554,17 +631,17 @@ impl RawPath {
         let mut w = TagWriter::open(out, TAG_PATH);
         w.raw(ATTR_D, &self.d);
         if self.offset != (0.0, 0.0) {
-            let transform = format!(
-                "translate({},{})",
-                format_float(self.offset.0),
-                format_float(self.offset.1)
-            );
-            w.raw(ATTR_TRANSFORM, &transform);
+            w.attr_raw_fn(ATTR_TRANSFORM, |out| {
+                out.push_str("translate(");
+                write_float(out, self.offset.0);
+                out.push(',');
+                write_float(out, self.offset.1);
+                out.push(')');
+            });
         }
         match self.fill {
             Some(c) if !c.is_transparent() => {
-                w.raw(ATTR_FILL, &c.hex())
-                    .raw(ATTR_FILL_OPACITY, &convert_opacity(&c));
+                w.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(c));
             }
             _ => {
                 w.raw(ATTR_FILL, "none");
@@ -699,7 +776,7 @@ impl Rect {
     }
     pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
         if let Some(fill) = &self.fill {
-            out.push_str(&fill_svg_defs(fill, grad_seen));
+            write_fill_svg_defs(out, fill, grad_seen);
         }
         let mut w = TagWriter::open(out, TAG_RECT);
         self.write_geometry(&mut w);
@@ -710,11 +787,7 @@ impl Rect {
                 self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
             );
         if let Some(fill) = &self.fill {
-            let fill_attr = fill_svg_attr(fill);
-            w.raw(ATTR_FILL, &fill_attr);
-            if fill_attr != "none" {
-                w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
-            }
+            w.fill(fill, true);
         }
         w.opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref())
@@ -770,13 +843,13 @@ impl Polyline {
         if self.stroke_width <= 0.0 {
             return;
         }
-        let mut points = String::with_capacity(self.points.len() * 10);
-        write_point_list(&mut points, &self.points);
         let mut w = TagWriter::open(out, TAG_POLYLINE);
         w.raw(ATTR_FILL, "none")
-            .float(ATTR_STROKE_WIDTH, self.stroke_width)
-            .raw(ATTR_POINTS, &points)
-            .color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
+            .float(ATTR_STROKE_WIDTH, self.stroke_width);
+        if !self.points.is_empty() {
+            w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
+        }
+        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
         w.close();
     }
 }
@@ -845,8 +918,13 @@ impl Circle {
             );
         match self.fill {
             Some(color) => {
-                w.raw(ATTR_FILL_OPACITY, &convert_opacity(&color));
-                w.raw(ATTR_FILL, &color.hex());
+                let mut op_buf = [0u8; 4];
+                w.raw(
+                    ATTR_FILL_OPACITY,
+                    Color::alpha_opacity_str(color.a, &mut op_buf),
+                );
+                let hex = color.hex_bytes();
+                w.raw(ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
             }
             None => {
                 w.raw(ATTR_FILL, "none");
@@ -887,9 +965,14 @@ impl Arrow {
         }
     }
     pub fn svg(&self) -> String {
+        let mut out = String::new();
+        self.write_svg(&mut out);
+        out
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
         let x_offset = self.width / 2.0;
         let y_offset = self.width / 2.0;
-        let points = vec![
+        let points = [
             Point {
                 x: self.x,
                 y: self.y,
@@ -907,15 +990,21 @@ impl Arrow {
                 y: self.y + y_offset,
             },
         ];
-        StraightLine {
+        BaseLine {
             color: Some(self.stroke_color),
             fill: Some(self.stroke_color),
-            points,
-            close: true,
+            points: &points,
+            stroke_width: 1.0,
             symbol: None,
-            ..Default::default()
+            is_smooth: false,
+            monotone_y: false,
+            step: None,
+            close: true,
+            stroke_dash_array: None,
+            class: None,
+            path_length: None,
         }
-        .svg()
+        .write_svg(out);
     }
 }
 
@@ -951,17 +1040,14 @@ impl Polygon {
         if self.points.is_empty() {
             return;
         }
-        let mut points = String::with_capacity(self.points.len() * 10);
-        write_point_list(&mut points, &self.points);
         if let Some(ref fill) = self.gradient {
-            out.push_str(&fill_svg_defs(fill, grad_seen));
+            write_fill_svg_defs(out, fill, grad_seen);
         }
         let mut w = TagWriter::open(out, TAG_POLYGON);
-        w.raw(ATTR_POINTS, &points)
+        w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points))
             .color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
         if let Some(ref fill) = self.gradient {
-            w.raw(ATTR_FILL, &fill_svg_attr(fill));
-            w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
+            w.fill(fill, false);
         } else {
             w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill);
         }
@@ -973,10 +1059,10 @@ impl Polygon {
     /// Writes only the points, for polygons inside a `<g>` that carries the
     /// paint attributes.
     fn write_bare(&self, out: &mut String) {
-        let mut points = String::with_capacity(self.points.len() * 10);
-        write_point_list(&mut points, &self.points);
         let mut w = TagWriter::open(out, TAG_POLYGON);
-        w.raw(ATTR_POINTS, &points);
+        if !self.points.is_empty() {
+            w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
+        }
         w.close();
     }
 }
@@ -1051,42 +1137,55 @@ pub struct Bubble {
 }
 
 impl Bubble {
-    /// Returns the SVG path data for this bubble pin.
-    pub(crate) fn path(&self) -> String {
-        let x = format_float(self.x);
-        let y = format_float(self.y);
-        let r = format_float(self.r);
-
+    /// Writes the SVG path data for this bubble pin into `out`.
+    pub(crate) fn write_path(&self, out: &mut String) {
         let first = get_pie_point(self.x, self.y, self.r, -140.0);
         let last = get_pie_point(self.x, self.y, self.r, 140.0);
-
-        let mut path_list = vec![
-            format!("M {},{}", format_float(first.x), format_float(first.y)),
-            format!("A {r},{r} 0,0,1 {},{y}", format_float(self.x - self.r)),
-            format!("A {r},{r} 0,0,1 {},{y}", format_float(self.x + self.r)),
-            format!(
-                "A {r},{r} 0,0,1 {},{}",
-                format_float(last.x),
-                format_float(last.y)
-            ),
-            format!("L {x},{}", format_float(self.y + self.r * 1.5)),
-        ];
-
-        path_list.push("Z".to_string());
-        path_list.join(" ")
+        out.push_str("M ");
+        write_point_comma(out, first.x, first.y);
+        out.push_str(" A ");
+        write_float(out, self.r);
+        out.push(',');
+        write_float(out, self.r);
+        out.push_str(" 0,0,1 ");
+        write_point_comma(out, self.x - self.r, self.y);
+        out.push_str(" A ");
+        write_float(out, self.r);
+        out.push(',');
+        write_float(out, self.r);
+        out.push_str(" 0,0,1 ");
+        write_point_comma(out, self.x + self.r, self.y);
+        out.push_str(" A ");
+        write_float(out, self.r);
+        out.push(',');
+        write_float(out, self.r);
+        out.push_str(" 0,0,1 ");
+        write_point_comma(out, last.x, last.y);
+        out.push_str(" L ");
+        write_float(out, self.x);
+        out.push(',');
+        write_float(out, self.y + self.r * 1.5);
+        out.push_str(" Z");
+    }
+    /// Returns the SVG path data for this bubble pin.
+    pub(crate) fn path(&self) -> String {
+        let mut out = String::new();
+        self.write_path(&mut out);
+        out
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut w = TagWriter::open(out, TAG_PATH);
+        w.attr_raw_fn(ATTR_D, |out| self.write_path(out)).color(
+            ATTR_FILL,
+            ATTR_FILL_OPACITY,
+            Some(self.fill),
+        );
+        w.close();
     }
     pub fn svg(&self) -> String {
-        let attrs = vec![
-            (ATTR_D, self.path()),
-            (ATTR_FILL, self.fill.hex()),
-            (ATTR_FILL_OPACITY, convert_opacity(&self.fill)),
-        ];
-        SVGTag {
-            tag: TAG_PATH,
-            attrs,
-            ..Default::default()
-        }
-        .to_string()
+        let mut out = String::new();
+        self.write_svg(&mut out);
+        out
     }
 }
 
@@ -1168,29 +1267,29 @@ impl Text {
             .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color)
             .opt_text(ATTR_CLASS, self.class.as_ref());
         if self.spans.is_empty() {
-            w.close_with(&encode_text(&self.text));
+            w.close_with_fn(|out| write_escaped_text(out, &self.text));
         } else {
-            let mut inner = String::new();
-            for span in &self.spans {
-                if span.text.is_empty() {
-                    continue;
-                }
-                if !span.bold && !span.italic {
-                    inner.push_str(&encode_text(&span.text));
-                } else {
-                    inner.push_str("<tspan");
-                    if span.bold {
-                        inner.push_str(" font-weight=\"bold\"");
+            w.close_with_fn(|out| {
+                for span in &self.spans {
+                    if span.text.is_empty() {
+                        continue;
                     }
-                    if span.italic {
-                        inner.push_str(" font-style=\"italic\"");
+                    if !span.bold && !span.italic {
+                        write_escaped_text(out, &span.text);
+                    } else {
+                        out.push_str("<tspan");
+                        if span.bold {
+                            out.push_str(" font-weight=\"bold\"");
+                        }
+                        if span.italic {
+                            out.push_str(" font-style=\"italic\"");
+                        }
+                        out.push('>');
+                        write_escaped_text(out, &span.text);
+                        out.push_str("</tspan>");
                     }
-                    inner.push('>');
-                    inner.push_str(&encode_text(&span.text));
-                    inner.push_str("</tspan>");
                 }
-            }
-            w.close_with(&inner);
+            });
         }
     }
 }
@@ -1210,8 +1309,7 @@ fn open_symbol_group(
     w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, stroke);
     match fill {
         Some(color) => {
-            w.raw(ATTR_FILL, &color.hex());
-            w.raw(ATTR_FILL_OPACITY, &convert_opacity(&color));
+            w.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(color));
         }
         None => {
             w.raw(ATTR_FILL, "none");
@@ -1381,56 +1479,83 @@ impl Default for Pie {
     }
 }
 
+fn write_point_comma(out: &mut String, x: f32, y: f32) {
+    write_float(out, x);
+    out.push(',');
+    write_float(out, y);
+}
+
+fn write_arc(out: &mut String, rx: f32, ry: f32, large: u8, sweep: u8, p: Point) {
+    out.push_str(" A");
+    write_float(out, rx);
+    out.push(' ');
+    write_float(out, ry);
+    out.push_str(" 0 ");
+    out.push((b'0' + large) as char);
+    out.push(' ');
+    out.push((b'0' + sweep) as char);
+    out.push(' ');
+    write_point_comma(out, p.x, p.y);
+}
+
+struct PathPaint<'a> {
+    fill: &'a Fill,
+    stroke_color: Option<Color>,
+    class: Option<&'a String>,
+    style: Option<&'a String>,
+    dataset: &'a [(String, String)],
+    title: &'a Option<String>,
+}
+
+fn write_filled_path_svg(
+    out: &mut String,
+    paint: PathPaint<'_>,
+    grad_seen: Option<&mut HashSet<String>>,
+    write_d: impl FnOnce(&mut String),
+) {
+    write_fill_svg_defs(out, paint.fill, grad_seen);
+    let mut w = TagWriter::open(out, TAG_PATH);
+    w.attr_raw_fn(ATTR_D, write_d);
+    w.fill(paint.fill, false);
+    if let Some(color) = paint.stroke_color {
+        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, Some(color));
+    }
+    w.opt_text(ATTR_CLASS, paint.class)
+        .opt_text(ATTR_STYLE, paint.style)
+        .dataset(paint.dataset);
+    w.close_with_title(paint.title);
+}
+
 impl Pie {
-    /// Returns the SVG path data for this pie slice.
-    pub(crate) fn path(&self) -> String {
+    /// Writes the SVG path data for this pie slice into `out`.
+    pub(crate) fn write_path(&self, out: &mut String) {
         let r = self.r;
-        let r_str = format_float(r);
-
         let ir = self.ir;
-        let ir_str = format_float(ir);
-
-        let mut path_list = vec![];
         let mut border_radius = self.border_radius;
         if border_radius != 0.0 && self.r - self.ir < border_radius {
             border_radius = 2.0;
         }
-        let border_radius_str = format_float(border_radius);
         let border_angle = 2.0_f32;
         let start_angle = self.start_angle;
         let end_angle = start_angle + self.delta;
 
         // 左下角第一个点
+        out.push('M');
         if self.ir == 0.0 {
-            path_list.push(format!(
-                "M{},{}",
-                format_float(self.cx),
-                format_float(self.cy),
-            ));
+            write_point_comma(out, self.cx, self.cy);
         } else {
             let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, start_angle);
-            path_list.push(format!(
-                "M{},{}",
-                format_float(point.x),
-                format_float(point.y)
-            ));
+            write_point_comma(out, point.x, point.y);
         }
 
         // 左侧直线
         let point = get_pie_point(self.cx, self.cy, self.r - border_radius, start_angle);
-        path_list.push(format!(
-            "L{},{}",
-            format_float(point.x),
-            format_float(point.y)
-        ));
+        out.push_str(" L");
+        write_point_comma(out, point.x, point.y);
 
         // 左上圆角
         let point = get_pie_point(self.cx, self.cy, self.r, start_angle + border_angle);
-        path_list.push(format!(
-            "A{border_radius_str} {border_radius_str} 0 0 1 {},{}",
-            format_float(point.x),
-            format_float(point.y)
-        ));
+        write_arc(out, border_radius, border_radius, 0, 1, point);
 
         // 大圆弧
         // 如果过大，要先划一半
@@ -1441,108 +1566,72 @@ impl Pie {
                 self.r,
                 self.start_angle + 180.0 - border_angle,
             );
-            path_list.push(format!(
-                "A{r_str} {r_str} 0 0 1 {},{}",
-                format_float(point.x),
-                format_float(point.y)
-            ));
+            write_arc(out, r, r, 0, 1, point);
         }
 
         let point = get_pie_point(self.cx, self.cy, self.r, end_angle - border_angle);
-        path_list.push(format!(
-            "A{r_str} {r_str} 0 0 1 {},{}",
-            format_float(point.x),
-            format_float(point.y)
-        ));
+        write_arc(out, r, r, 0, 1, point);
 
         // 右上圆角
         let point = get_pie_point(self.cx, self.cy, self.r - border_radius, end_angle);
-        path_list.push(format!(
-            "A{border_radius_str} {border_radius_str} 0 0 1 {},{}",
-            format_float(point.x),
-            format_float(point.y)
-        ));
+        write_arc(out, border_radius, border_radius, 0, 1, point);
 
         // 右侧直线
         let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, end_angle);
-        path_list.push(format!(
-            "L{},{}",
-            format_float(point.x),
-            format_float(point.y)
-        ));
+        out.push_str(" L");
+        write_point_comma(out, point.x, point.y);
 
         if self.ir > 0.0 {
             // 右下圆角
             let point = get_pie_point(self.cx, self.cy, self.ir, end_angle - border_angle);
-            path_list.push(format!(
-                "A{border_radius_str} {border_radius_str} 0 0 1 {},{}",
-                format_float(point.x),
-                format_float(point.y)
-            ));
+            write_arc(out, border_radius, border_radius, 0, 1, point);
 
             // 小圆弧
             // 如果过大，要先划一半
             if self.delta > 180.0 {
                 let point = get_pie_point(self.cx, self.cy, self.ir, end_angle - 180.0);
-                path_list.push(format!(
-                    "A{ir_str} {ir_str} 0 0 0 {},{}",
-                    format_float(point.x),
-                    format_float(point.y)
-                ));
+                write_arc(out, ir, ir, 0, 0, point);
             }
 
             let point = get_pie_point(self.cx, self.cy, self.ir, start_angle + border_angle);
-            path_list.push(format!(
-                "A{ir_str} {ir_str} 0 0 0 {},{}",
-                format_float(point.x),
-                format_float(point.y)
-            ));
+            write_arc(out, ir, ir, 0, 0, point);
 
             // 左下圆角
             let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, start_angle);
-            path_list.push(format!(
-                "A{border_radius_str} {border_radius_str} 0 0 1 {},{}",
-                format_float(point.x),
-                format_float(point.y)
-            ));
+            write_arc(out, border_radius, border_radius, 0, 1, point);
         }
 
-        path_list.push("Z".to_string());
-        path_list.join(" ")
+        out.push_str(" Z");
+    }
+    /// Returns the SVG path data for this pie slice.
+    pub(crate) fn path(&self) -> String {
+        let mut out = String::new();
+        self.write_path(&mut out);
+        out
     }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
         self.svg_with_grad_seen(None)
     }
     pub(crate) fn svg_with_grad_seen(&self, grad_seen: Option<&mut HashSet<String>>) -> String {
-        let defs = fill_svg_defs(&self.fill, grad_seen);
-        let mut attrs = vec![
-            (ATTR_D, self.path()),
-            (ATTR_FILL, fill_svg_attr(&self.fill)),
-            (ATTR_FILL_OPACITY, fill_svg_opacity(&self.fill)),
-        ];
-        if let Some(color) = self.stroke_color {
-            attrs.push((ATTR_STROKE, color.hex()));
-            attrs.push((ATTR_STROKE_OPACITY, convert_opacity(&color)));
-        }
-        if let Some(ref class) = self.class {
-            attrs.push((ATTR_CLASS, class.clone()));
-        }
-        if let Some(ref style) = self.style {
-            attrs.push((ATTR_STYLE, style.clone()));
-        }
-        let element = SVGTag {
-            tag: TAG_PATH,
-            attrs,
-            dataset: &self.dataset,
-            data: title_data(&self.title),
-        }
-        .to_string();
-        if defs.is_empty() {
-            element
-        } else {
-            format!("{defs}{element}")
-        }
+        let mut out = String::new();
+        self.write_svg(&mut out, grad_seen);
+        out
+    }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        write_filled_path_svg(
+            out,
+            PathPaint {
+                fill: &self.fill,
+                stroke_color: self.stroke_color,
+                class: self.class.as_ref(),
+                style: self.style.as_ref(),
+                dataset: &self.dataset,
+                title: &self.title,
+            },
+            grad_seen,
+            |out| self.write_path(out),
+        );
     }
 }
 
@@ -1601,8 +1690,8 @@ impl Sector {
     pub fn svg(&self) -> String {
         self.svg_with_grad_seen(None)
     }
-    /// The outline of the sector as path data.
-    pub(crate) fn path(&self) -> String {
+    /// Writes the outline of the sector as path data into `out`.
+    pub(crate) fn write_path(&self, out: &mut String) {
         let r = self.r.max(0.0);
         let ir = self.ir.clamp(0.0, r);
         // A backwards sweep is the same shape started from its other end.
@@ -1612,83 +1701,80 @@ impl Sector {
             (self.start_angle, self.delta)
         };
         let end = start + delta;
-        let at = |radius: f32, angle: f32| {
-            let point = get_pie_point(self.cx, self.cy, radius, angle);
-            format!("{},{}", format_float(point.x), format_float(point.y))
-        };
-        let (r_str, ir_str) = (format_float(r), format_float(ir));
 
         // The whole ring: an arc cannot end where it starts, so each circle
         // is two halves; the hole runs the other way round to stay empty.
         if delta >= 360.0 {
-            let mut d = format!(
-                "M{} A{r_str} {r_str} 0 1 1 {} A{r_str} {r_str} 0 1 1 {} Z",
-                at(r, start),
-                at(r, start + 180.0),
-                at(r, start)
-            );
+            let p_start = get_pie_point(self.cx, self.cy, r, start);
+            let p_mid = get_pie_point(self.cx, self.cy, r, start + 180.0);
+            out.push('M');
+            write_point_comma(out, p_start.x, p_start.y);
+            write_arc(out, r, r, 1, 1, p_mid);
+            write_arc(out, r, r, 1, 1, p_start);
+            out.push_str(" Z");
             if ir > 0.0 {
-                d.push_str(&format!(
-                    " M{} A{ir_str} {ir_str} 0 1 0 {} A{ir_str} {ir_str} 0 1 0 {} Z",
-                    at(ir, start),
-                    at(ir, start + 180.0),
-                    at(ir, start)
-                ));
+                let p_start = get_pie_point(self.cx, self.cy, ir, start);
+                let p_mid = get_pie_point(self.cx, self.cy, ir, start + 180.0);
+                out.push_str(" M");
+                write_point_comma(out, p_start.x, p_start.y);
+                write_arc(out, ir, ir, 1, 0, p_mid);
+                write_arc(out, ir, ir, 1, 0, p_start);
+                out.push_str(" Z");
             }
-            return d;
+            return;
         }
 
-        let large = if delta > 180.0 { 1 } else { 0 };
-        let cap = format_float((r - ir) / 2.0);
-        let mut d = format!(
-            "M{} A{r_str} {r_str} 0 {large} 1 {}",
-            at(r, start),
-            at(r, end)
-        );
+        let large = u8::from(delta > 180.0);
+        let cap = (r - ir) / 2.0;
+        let p_r_start = get_pie_point(self.cx, self.cy, r, start);
+        let p_r_end = get_pie_point(self.cx, self.cy, r, end);
+        out.push('M');
+        write_point_comma(out, p_r_start.x, p_r_start.y);
+        write_arc(out, r, r, large, 1, p_r_end);
+
         // Down the far end, round or straight.
+        let p_ir_end = get_pie_point(self.cx, self.cy, ir, end);
         if self.round_cap {
-            d.push_str(&format!(" A{cap} {cap} 0 0 1 {}", at(ir, end)));
+            write_arc(out, cap, cap, 0, 1, p_ir_end);
         } else {
-            d.push_str(&format!(" L{}", at(ir, end)));
+            out.push_str(" L");
+            write_point_comma(out, p_ir_end.x, p_ir_end.y);
         }
         // Back along the inner edge; a wedge has only its tip there.
         if ir > 0.0 {
-            d.push_str(&format!(
-                " A{ir_str} {ir_str} 0 {large} 0 {}",
-                at(ir, start)
-            ));
+            let p_ir_start = get_pie_point(self.cx, self.cy, ir, start);
+            write_arc(out, ir, ir, large, 0, p_ir_start);
         }
         if self.round_cap {
-            d.push_str(&format!(" A{cap} {cap} 0 0 1 {}", at(r, start)));
+            write_arc(out, cap, cap, 0, 1, p_r_start);
         }
-        d.push_str(" Z");
-        d
+        out.push_str(" Z");
+    }
+    /// The outline of the sector as path data.
+    pub(crate) fn path(&self) -> String {
+        let mut out = String::new();
+        self.write_path(&mut out);
+        out
     }
     pub(crate) fn svg_with_grad_seen(&self, grad_seen: Option<&mut HashSet<String>>) -> String {
-        let defs = fill_svg_defs(&self.fill, grad_seen);
-        let mut attrs = vec![
-            (ATTR_D, self.path()),
-            (ATTR_FILL, fill_svg_attr(&self.fill)),
-            (ATTR_FILL_OPACITY, fill_svg_opacity(&self.fill)),
-        ];
-        if let Some(ref class) = self.class {
-            attrs.push((ATTR_CLASS, class.clone()));
-        }
-        if let Some(ref style) = self.style {
-            attrs.push((ATTR_STYLE, style.clone()));
-        }
-        let element = SVGTag {
-            tag: TAG_PATH,
-            attrs,
-            dataset: &self.dataset,
-            data: title_data(&self.title),
-        }
-        .to_string();
-        if defs.is_empty() {
-            element
-        } else {
-            format!("{defs}{element}")
-        }
+        let mut out = String::new();
+        self.write_svg(&mut out, grad_seen);
+        out
+    }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        write_filled_path_svg(
+            out,
+            PathPaint {
+                fill: &self.fill,
+                stroke_color: None,
+                class: self.class.as_ref(),
+                style: self.style.as_ref(),
+                dataset: &self.dataset,
+                title: &self.title,
+            },
+            grad_seen,
+            |out| self.write_path(out),
+        );
     }
 }
 
@@ -1742,68 +1828,64 @@ impl Ribbon {
     pub fn svg(&self) -> String {
         self.svg_with_grad_seen(None)
     }
-    /// The outline of the ribbon as path data: along the first arc, across
-    /// to the second one, along it, and back.
-    pub(crate) fn path(&self) -> String {
+    /// Writes the outline of the ribbon as path data into `out`.
+    pub(crate) fn write_path(&self, out: &mut String) {
         let r = self.r.max(0.0);
-        let r_str = format_float(r);
-        let at = |angle: f32| {
-            let point = get_pie_point(self.cx, self.cy, r, angle);
-            format!("{},{}", format_float(point.x), format_float(point.y))
-        };
         // An arc cannot end where it starts: a full turn stops just short.
         let ordered = |(a, b): (f32, f32)| {
             let (from, to) = if a <= b { (a, b) } else { (b, a) };
             (from, to.min(from + 359.9))
         };
-        let arc = |(from, to): (f32, f32)| {
-            let large = if to - from > 180.0 { 1 } else { 0 };
-            format!("A{r_str} {r_str} 0 {large} 1 {}", at(to))
-        };
-        let center = format!("Q{},{}", format_float(self.cx), format_float(self.cy));
         let (source, target) = (ordered(self.source), ordered(self.target));
+        let p_s0 = get_pie_point(self.cx, self.cy, r, source.0);
+        let p_s1 = get_pie_point(self.cx, self.cy, r, source.1);
+        out.push('M');
+        write_point_comma(out, p_s0.x, p_s0.y);
+        write_arc(out, r, r, u8::from(source.1 - source.0 > 180.0), 1, p_s1);
+        out.push_str(" Q");
+        write_point_comma(out, self.cx, self.cy);
+        out.push(' ');
         if source == target {
-            return format!(
-                "M{} {} {center} {} Z",
-                at(source.0),
-                arc(source),
-                at(source.0)
-            );
+            write_point_comma(out, p_s0.x, p_s0.y);
+            out.push_str(" Z");
+            return;
         }
-        format!(
-            "M{} {} {center} {} {} {center} {} Z",
-            at(source.0),
-            arc(source),
-            at(target.0),
-            arc(target),
-            at(source.0)
-        )
+        let p_t0 = get_pie_point(self.cx, self.cy, r, target.0);
+        let p_t1 = get_pie_point(self.cx, self.cy, r, target.1);
+        write_point_comma(out, p_t0.x, p_t0.y);
+        write_arc(out, r, r, u8::from(target.1 - target.0 > 180.0), 1, p_t1);
+        out.push_str(" Q");
+        write_point_comma(out, self.cx, self.cy);
+        out.push(' ');
+        write_point_comma(out, p_s0.x, p_s0.y);
+        out.push_str(" Z");
+    }
+    /// The outline of the ribbon as path data: along the first arc, across
+    /// to the second one, along it, and back.
+    pub(crate) fn path(&self) -> String {
+        let mut out = String::new();
+        self.write_path(&mut out);
+        out
     }
     pub(crate) fn svg_with_grad_seen(&self, grad_seen: Option<&mut HashSet<String>>) -> String {
-        let defs = fill_svg_defs(&self.fill, grad_seen);
-        let mut attrs = vec![
-            (ATTR_D, self.path()),
-            (ATTR_FILL, fill_svg_attr(&self.fill)),
-            (ATTR_FILL_OPACITY, fill_svg_opacity(&self.fill)),
-        ];
-        if let Some(ref class) = self.class {
-            attrs.push((ATTR_CLASS, class.clone()));
-        }
-        if let Some(ref style) = self.style {
-            attrs.push((ATTR_STYLE, style.clone()));
-        }
-        let element = SVGTag {
-            tag: TAG_PATH,
-            attrs,
-            dataset: &self.dataset,
-            data: title_data(&self.title),
-        }
-        .to_string();
-        if defs.is_empty() {
-            element
-        } else {
-            format!("{defs}{element}")
-        }
+        let mut out = String::new();
+        self.write_svg(&mut out, grad_seen);
+        out
+    }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        write_filled_path_svg(
+            out,
+            PathPaint {
+                fill: &self.fill,
+                stroke_color: None,
+                class: self.class.as_ref(),
+                style: self.style.as_ref(),
+                dataset: &self.dataset,
+                title: &self.title,
+            },
+            grad_seen,
+            |out| self.write_path(out),
+        );
     }
 }
 
@@ -1926,14 +2008,26 @@ impl<'a> BaseLine<'a> {
         write_float(out, self.stroke_width);
         out.push('"');
         if let Some(fill) = self.fill {
-            push_attr(out, ATTR_FILL, &fill.hex());
-            push_attr(out, ATTR_FILL_OPACITY, &convert_opacity(&fill));
+            let hex = fill.hex_bytes();
+            push_attr(out, ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
+            let mut op_buf = [0u8; 4];
+            push_attr(
+                out,
+                ATTR_FILL_OPACITY,
+                Color::alpha_opacity_str(fill.a, &mut op_buf),
+            );
         } else {
             out.push_str(" fill=\"none\"");
         }
         if let Some(color) = self.color {
-            push_attr(out, ATTR_STROKE, &color.hex());
-            push_attr(out, ATTR_STROKE_OPACITY, &convert_opacity(&color));
+            let hex = color.hex_bytes();
+            push_attr(out, ATTR_STROKE, std::str::from_utf8(&hex).unwrap_or(""));
+            let mut op_buf = [0u8; 4];
+            push_attr(
+                out,
+                ATTR_STROKE_OPACITY,
+                Color::alpha_opacity_str(color.a, &mut op_buf),
+            );
         }
         if let Some(dash) = &self.stroke_dash_array {
             push_attr(out, ATTR_STROKE_DASH_ARRAY, dash);
@@ -2072,13 +2166,11 @@ fn write_fill_path(
     grad_seen: Option<&mut HashSet<String>>,
     write_d: impl FnOnce(&mut String),
 ) {
-    out.push_str(&fill_svg_defs(fill, grad_seen));
-    out.push_str("<path d=\"");
-    write_d(out);
-    out.push('"');
-    push_attr(out, ATTR_FILL, &fill_svg_attr(fill));
-    push_attr(out, ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
-    out.push_str("/>");
+    write_fill_svg_defs(out, fill, grad_seen);
+    let mut w = TagWriter::open(out, TAG_PATH);
+    w.attr_raw_fn(ATTR_D, write_d);
+    w.fill(fill, false);
+    w.close();
 }
 
 impl SmoothLineFill {
@@ -2158,50 +2250,41 @@ pub struct SmoothBand {
 impl SmoothBand {
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
-        self.svg_with(false)
+        let mut out = String::new();
+        self.write_svg(&mut out);
+        out
     }
     pub(crate) fn svg_monotone(&self) -> String {
-        self.svg_with(true)
+        let mut out = String::new();
+        self.write_svg_monotone(&mut out);
+        out
     }
-    fn svg_with(&self, monotone_y: bool) -> String {
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        self.write_svg_with(out, false);
+    }
+    pub(crate) fn write_svg_monotone(&self, out: &mut String) {
+        self.write_svg_with(out, true);
+    }
+    fn write_svg_with(&self, out: &mut String, monotone_y: bool) {
         if self.top.len() < 2 || self.bottom.len() < 2 {
-            return String::new();
+            return;
         }
-        let mut d = String::new();
         let mut bottom = self.bottom.clone();
         bottom.reverse();
-        let mut bottom_d = String::new();
-        if monotone_y {
-            let _ = SmoothCurve::write_monotone_points(&self.top, false, &mut d);
-            let _ = SmoothCurve::write_monotone_points(&bottom, false, &mut bottom_d);
-        } else {
-            let _ = SmoothCurve::write_points(&self.top, false, &mut d);
-            let _ = SmoothCurve::write_points(&bottom, false, &mut bottom_d);
-        }
-        // The lower curve starts with a move; join it with a line instead.
-        let (start, rest) = bottom_d.split_once(' ').unwrap_or((&bottom_d, ""));
-        d.push_str(" L");
-        d.push_str(&start.trim_start_matches('M').replace(',', " "));
-        if !rest.is_empty() {
-            d.push(' ');
-            d.push_str(rest);
-        }
-        d.push_str(" Z");
-        let mut attrs = vec![(ATTR_D, d)];
-        if let Some(color) = self.fill {
-            attrs.push((ATTR_FILL, color.hex()));
-            attrs.push((ATTR_FILL_OPACITY, convert_opacity(&color)));
-        }
-        if let Some(ref class) = self.class {
-            attrs.push((ATTR_CLASS, class.clone()));
-        }
-        SVGTag {
-            tag: TAG_PATH,
-            attrs,
-            dataset: &self.dataset,
-            data: title_data(&self.title),
-        }
-        .to_string()
+        let mut w = TagWriter::open(out, TAG_PATH);
+        w.attr_raw_fn(ATTR_D, |out| {
+            let _ = if monotone_y {
+                SmoothCurve::write_monotone_points(&self.top, false, out)
+            } else {
+                SmoothCurve::write_points(&self.top, false, out)
+            };
+            let _ = SmoothCurve::write_points_joined(&bottom, monotone_y, out);
+            out.push_str(" Z");
+        });
+        w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill)
+            .opt_text(ATTR_CLASS, self.class.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
 }
 
@@ -2369,33 +2452,67 @@ impl Grid {
         }
         points
     }
-    /// Renders the component to an SVG fragment.
-    pub fn svg(&self) -> String {
-        let points = self.segments();
-        if points.is_empty() {
-            return "".to_string();
+    /// Streams the grid SVG fragment directly into `out`.
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        if (self.verticals == 0 && self.horizontals == 0) || self.stroke_width <= 0.0 {
+            return;
+        }
+        let has_verticals = self.verticals != 0
+            && (0..=self.verticals).any(|index| !self.hidden_verticals.contains(&index));
+        let has_horizontals = self.horizontals != 0
+            && (0..=self.horizontals).any(|index| !self.hidden_horizontals.contains(&index));
+        if !has_verticals && !has_horizontals {
+            return;
         }
         // The stroke lives on the group; each line only carries its ends.
-        let mut out = String::with_capacity(points.len() * 40 + 64);
-        let mut w = TagWriter::open(&mut out, TAG_GROUP);
+        let mut w = TagWriter::open(out, TAG_GROUP);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
             .float(ATTR_STROKE_WIDTH, self.stroke_width)
             .opt_text(
                 ATTR_STROKE_DASH_ARRAY,
                 self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
             );
-        let mut lines = String::with_capacity(points.len() * 40);
-        for (left, top, right, bottom) in points.iter() {
-            Line {
-                left: *left,
-                top: *top,
-                right: *right,
-                bottom: *bottom,
-                ..Default::default()
+        w.close_with_fn(|out| {
+            if has_verticals {
+                let unit = (self.right - self.left) / (self.verticals) as f32;
+                for index in 0..=self.verticals {
+                    if self.hidden_verticals.contains(&index) {
+                        continue;
+                    }
+                    let x = self.left + unit * index as f32;
+                    Line {
+                        left: x,
+                        top: self.top,
+                        right: x,
+                        bottom: self.bottom,
+                        ..Default::default()
+                    }
+                    .write_bare(out);
+                }
             }
-            .write_bare(&mut lines);
-        }
-        w.close_with(&lines);
+            if has_horizontals {
+                let unit = (self.bottom - self.top) / (self.horizontals) as f32;
+                for index in 0..=self.horizontals {
+                    if self.hidden_horizontals.contains(&index) {
+                        continue;
+                    }
+                    let y = self.top + unit * index as f32;
+                    Line {
+                        left: self.left,
+                        top: y,
+                        right: self.right,
+                        bottom: y,
+                        ..Default::default()
+                    }
+                    .write_bare(out);
+                }
+            }
+        });
+    }
+    /// Renders the component to an SVG fragment.
+    pub fn svg(&self) -> String {
+        let mut out = String::new();
+        self.write_svg(&mut out);
         out
     }
 }
@@ -2490,20 +2607,6 @@ impl Default for Axis {
 /// The least there is between two labels of an axis where one of them was
 /// moved in from the edge of the chart.
 const AXIS_LABEL_GAP: f32 = 2.0;
-
-/// A `<line>` with only its end points, for use inside a stroked `<g>`.
-fn bare_line((left, top, right, bottom): (f32, f32, f32, f32)) -> String {
-    let mut out = String::with_capacity(48);
-    Line {
-        left,
-        top,
-        right,
-        bottom,
-        ..Default::default()
-    }
-    .write_bare(&mut out);
-    out
-}
 
 /// The label actually drawn at `index`: an ellipsized string when overflow
 /// asked for that, otherwise the raw category or its formatted form.
@@ -2846,42 +2949,51 @@ impl Axis {
             texts,
         })
     }
-    /// Renders the component to an SVG fragment.
-    pub fn svg(&self) -> Result<String> {
+    /// Streams the axis SVG fragment directly into `out`.
+    pub(crate) fn write_svg(&self, out: &mut String) -> Result<()> {
         let AxisParts {
             is_transparent: _,
             segments: line_segments,
             texts,
         } = self.build_parts()?;
-        let mut attrs = vec![];
-        if let Some(color) = self.stroke_color {
-            attrs.push((ATTR_STROKE, color.hex()));
-            attrs.push((ATTR_STROKE_OPACITY, convert_opacity(&color)));
-        }
-        // The stroke width lives on the group; the axis line and ticks only
-        // carry their ends.
-        attrs.push((ATTR_STROKE_WIDTH, format_float(self.stroke_width)));
-
-        let line_data: Vec<String> = line_segments.into_iter().map(bare_line).collect();
-        let text_data: Vec<String> = texts.into_iter().map(|t| t.svg()).collect();
-        Ok(SVGTag {
-            tag: TAG_GROUP,
-            data: Some(
-                [
-                    SVGTag {
-                        tag: TAG_GROUP,
-                        attrs,
-                        data: Some(line_data.join("\n")),
+        out.push_str("<g>\n");
+        if !line_segments.is_empty() {
+            let mut w = TagWriter::open(out, TAG_GROUP);
+            // The stroke width lives on the group; the axis line and ticks only
+            // carry their ends.
+            w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
+                .float(ATTR_STROKE_WIDTH, self.stroke_width);
+            w.close_with_fn(|out| {
+                for (i, (left, top, right, bottom)) in line_segments.iter().enumerate() {
+                    if i > 0 {
+                        out.push('\n');
+                    }
+                    Line {
+                        left: *left,
+                        top: *top,
+                        right: *right,
+                        bottom: *bottom,
                         ..Default::default()
                     }
-                    .to_string(),
-                    text_data.join("\n"),
-                ]
-                .join("\n"),
-            ),
-            ..Default::default()
+                    .write_bare(out);
+                }
+            });
         }
-        .to_string())
+        out.push('\n');
+        for (i, t) in texts.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            t.write_svg(out);
+        }
+        out.push_str("\n</g>");
+        Ok(())
+    }
+    /// Renders the component to an SVG fragment.
+    pub fn svg(&self) -> Result<String> {
+        let mut out = String::new();
+        self.write_svg(&mut out)?;
+        Ok(out)
     }
 }
 
@@ -2897,9 +3009,9 @@ pub(crate) fn measure_legend_widths(
 ) -> Vec<f32> {
     legends
         .iter()
-        .map(|item| {
-            let text_box = measure_text_width_family(font_family, font_size, item.to_owned())
-                .unwrap_or_default();
+        .map(|&item| {
+            let text_box =
+                measure_text_width_family(font_family, font_size, item).unwrap_or_default();
             text_box.width() + LEGEND_WIDTH + LEGEND_TEXT_MARGIN
         })
         .collect()
@@ -2991,103 +3103,93 @@ pub struct Legend {
     pub category: LegendCategory,
 }
 impl Legend {
-    /// Renders the component to an SVG fragment.
-    pub fn svg(&self) -> String {
+    /// Streams the legend entry SVG fragment directly into `out`.
+    pub(crate) fn write_svg(&self, out: &mut String) {
         let stroke_width = 2.0;
-        let mut data: Vec<String> = vec![];
+        out.push_str("<g>\n");
         match self.category {
             LegendCategory::Rect => {
                 let height = 10.0_f32;
-                data.push(
-                    Rect {
-                        color: self.stroke_color,
-                        fill: self.stroke_color.map(|c| c.into()),
-                        left: self.left,
-                        top: self.top + (LEGEND_HEIGHT - height) / 2.0,
-                        width: LEGEND_WIDTH,
-                        height,
-                        ..Default::default()
-                    }
-                    .svg(),
-                );
+                Rect {
+                    color: self.stroke_color,
+                    fill: self.stroke_color.map(|c| c.into()),
+                    left: self.left,
+                    top: self.top + (LEGEND_HEIGHT - height) / 2.0,
+                    width: LEGEND_WIDTH,
+                    height,
+                    ..Default::default()
+                }
+                .write_svg(out, None);
             }
             LegendCategory::RoundRect => {
                 let height = 10.0_f32;
-                data.push(
-                    Rect {
-                        color: self.stroke_color,
-                        fill: self.stroke_color.map(|c| c.into()),
-                        left: self.left,
-                        top: self.top + (LEGEND_HEIGHT - height) / 2.0,
-                        width: LEGEND_WIDTH,
-                        height,
-                        rx: Some(2.0),
-                        ry: Some(2.0),
-                        ..Default::default()
-                    }
-                    .svg(),
-                );
+                Rect {
+                    color: self.stroke_color,
+                    fill: self.stroke_color.map(|c| c.into()),
+                    left: self.left,
+                    top: self.top + (LEGEND_HEIGHT - height) / 2.0,
+                    width: LEGEND_WIDTH,
+                    height,
+                    rx: Some(2.0),
+                    ry: Some(2.0),
+                    ..Default::default()
+                }
+                .write_svg(out, None);
             }
             LegendCategory::Circle => {
-                data.push(
-                    Circle {
-                        stroke_width,
-                        stroke_color: self.stroke_color,
-                        fill: self.fill,
-                        cx: self.left + LEGEND_WIDTH * 0.6,
-                        cy: self.top + LEGEND_HEIGHT / 2.0,
-                        r: 5.5,
-                        ..Default::default()
-                    }
-                    .svg(),
-                );
+                Circle {
+                    stroke_width,
+                    stroke_color: self.stroke_color,
+                    fill: self.fill,
+                    cx: self.left + LEGEND_WIDTH * 0.6,
+                    cy: self.top + LEGEND_HEIGHT / 2.0,
+                    r: 5.5,
+                    ..Default::default()
+                }
+                .write_svg(out);
             }
             _ => {
-                data.push(
-                    Line {
-                        stroke_width,
-                        color: self.stroke_color,
-                        left: self.left,
-                        top: self.top + LEGEND_HEIGHT / 2.0,
-                        right: self.left + LEGEND_WIDTH,
-                        bottom: self.top + LEGEND_HEIGHT / 2.0,
-                        ..Default::default()
-                    }
-                    .svg(),
-                );
-                data.push(
-                    Circle {
-                        stroke_width,
-                        stroke_color: self.stroke_color,
-                        fill: self.fill,
-                        cx: self.left + LEGEND_WIDTH / 2.0,
-                        cy: self.top + LEGEND_HEIGHT / 2.0,
-                        r: 5.5,
-                        ..Default::default()
-                    }
-                    .svg(),
-                );
+                Line {
+                    stroke_width,
+                    color: self.stroke_color,
+                    left: self.left,
+                    top: self.top + LEGEND_HEIGHT / 2.0,
+                    right: self.left + LEGEND_WIDTH,
+                    bottom: self.top + LEGEND_HEIGHT / 2.0,
+                    ..Default::default()
+                }
+                .write_svg(out);
+                out.push('\n');
+                Circle {
+                    stroke_width,
+                    stroke_color: self.stroke_color,
+                    fill: self.fill,
+                    cx: self.left + LEGEND_WIDTH / 2.0,
+                    cy: self.top + LEGEND_HEIGHT / 2.0,
+                    r: 5.5,
+                    ..Default::default()
+                }
+                .write_svg(out);
             }
         }
-        data.push(
-            Text {
-                text: self.text.clone(),
-                font_family: Some(self.font_family.clone()),
-                font_color: self.font_color,
-                font_size: Some(self.font_size),
-                font_weight: self.font_weight.clone(),
-                x: Some(self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN),
-                y: Some(self.top + self.font_size),
-                ..Default::default()
-            }
-            .svg(),
-        );
-        SVGTag {
-            tag: TAG_GROUP,
-            data: Some(data.join("\n")),
-            ..Default::default()
+        out.push('\n');
+        if !self.text.is_empty() {
+            let mut w = TagWriter::open(out, TAG_TEXT);
+            w.float(ATTR_FONT_SIZE, self.font_size)
+                .float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)
+                .float(ATTR_Y, self.top + self.font_size)
+                .opt_text(ATTR_FONT_WEIGHT, self.font_weight.as_ref())
+                .text(ATTR_FONT_FAMILY, &self.font_family)
+                .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
+            w.close_with_fn(|out| write_escaped_text(out, &self.text));
         }
-        .to_string()
+        out.push_str("\n</g>");
+    }
+    /// Renders the component to an SVG fragment.
+    pub fn svg(&self) -> String {
+        let mut out = String::new();
+        self.write_svg(&mut out);
+        out
     }
 }
 
@@ -3095,8 +3197,8 @@ impl Legend {
 mod tests {
     use super::{
         Arrow, Axis, Bubble, Circle, Fill, Grid, Legend, LegendCategory, Line, Pie, Polygon,
-        Polyline, Rect, Ribbon, Sector, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill,
-        Text, wrap_legends_to_rows,
+        Polyline, Rect, Ribbon, Sector, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
+        StraightLineFill, Text, TextSpan, wrap_legends_to_rows, write_svg_open_with_view_box,
     };
     use crate::{Align, Color, DEFAULT_FONT_FAMILY, Position, Symbol};
     use pretty_assertions::assert_eq;
@@ -3983,6 +4085,121 @@ Line
                 ),
                 (181.0, vec!["M4 - End of Completion"])
             ]
+        );
+    }
+
+    #[test]
+    fn test_streaming_edge_cases() {
+        // Text escaping and spans streaming.
+        let t = Text {
+            text: "A & B < C > D".to_string(),
+            ..Default::default()
+        };
+        assert_eq!("<text>\nA &amp; B &lt; C &gt; D\n</text>", t.svg());
+
+        let spanned = Text {
+            spans: vec![
+                TextSpan {
+                    text: "plain ".to_string(),
+                    bold: false,
+                    italic: false,
+                },
+                TextSpan {
+                    text: "b&i".to_string(),
+                    bold: true,
+                    italic: true,
+                },
+                TextSpan {
+                    text: "".to_string(),
+                    bold: true,
+                    italic: false,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            "<text>\nplain <tspan font-weight=\"bold\" font-style=\"italic\">b&amp;i</tspan>\n</text>",
+            spanned.svg()
+        );
+
+        // Title escaping via TagWriter::close_with_title.
+        let r = Rect {
+            width: 10.0,
+            height: 20.0,
+            title: Some("x < y & z > 0".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"20\">\n<title>x &lt; y &amp; z &gt; 0</title>\n</rect>",
+            r.svg()
+        );
+
+        // SmoothBand streaming (standard & monotone) + short guard.
+        let empty_band = SmoothBand {
+            top: vec![(0.0, 10.0).into()],
+            bottom: vec![(0.0, 20.0).into()],
+            ..Default::default()
+        };
+        assert_eq!("", empty_band.svg());
+
+        let band = SmoothBand {
+            top: vec![(0.0, 10.0).into(), (50.0, 20.0).into(), (100.0, 5.0).into()],
+            bottom: vec![
+                (0.0, 40.0).into(),
+                (50.0, 50.0).into(),
+                (100.0, 35.0).into(),
+            ],
+            fill: Some((10, 20, 30, 128).into()),
+            class: Some("band".to_string()),
+            title: Some("A & B".to_string()),
+            dataset: vec![("k".to_string(), "v".to_string())],
+        };
+        let mut streamed_band = String::new();
+        band.write_svg(&mut streamed_band);
+        assert_eq!(band.svg(), streamed_band);
+        assert!(streamed_band.starts_with("<path d=\"M0,10 "));
+        assert!(
+            streamed_band
+                .contains("fill=\"#0A141E\" fill-opacity=\"0.5\" class=\"band\" data-k=\"v\"")
+        );
+        assert!(streamed_band.contains("<title>A &amp; B</title>"));
+
+        let mut streamed_monotone = String::new();
+        band.write_svg_monotone(&mut streamed_monotone);
+        assert_eq!(band.svg_monotone(), streamed_monotone);
+
+        // Grid with all lines hidden renders empty.
+        let hidden_grid = Grid {
+            left: 0.0,
+            top: 0.0,
+            right: 100.0,
+            bottom: 100.0,
+            stroke_width: 1.0,
+            verticals: 1,
+            hidden_verticals: vec![0, 1],
+            horizontals: 0,
+            ..Default::default()
+        };
+        assert_eq!("", hidden_grid.svg());
+
+        // Axis with transparent stroke_color and empty label preserves framing.
+        let transparent_axis = Axis {
+            stroke_color: Some((0, 0, 0, 0).into()),
+            data: vec!["".to_string(), "X".to_string()],
+            width: 100.0,
+            height: 20.0,
+            ..Default::default()
+        };
+        let axis_svg = transparent_axis.svg().unwrap();
+        assert!(axis_svg.starts_with("<g>\n\n\n<text "));
+        assert!(axis_svg.ends_with("\n</g>"));
+
+        // write_svg_open_with_view_box with offset and viewBox.
+        let mut svg_open = String::new();
+        write_svg_open_with_view_box(&mut svg_open, 100.0, 50.0, 10.5, 20.0, Some((200.0, 100.0)));
+        assert_eq!(
+            "<svg width=\"100\" height=\"50\" viewBox=\"0 0 200 100\" xmlns=\"http://www.w3.org/2000/svg\" x=\"10.5\" y=\"20\">\n",
+            svg_open
         );
     }
 }

@@ -15,7 +15,7 @@ use arc_swap::ArcSwap;
 use super::util::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use ttf_parser::{Face, GlyphId, Language, OutlineBuilder, PlatformId, name_id};
@@ -46,6 +46,8 @@ struct FontFace {
     // to the top of the next line.
     ascent: f32,
     new_line: f32,
+    // Precomputed ASCII glyphs (0..128) for O(1) lookup without touching TLS.
+    ascii_glyphs: std::boxed::Box<[Glyph; 128]>,
 }
 
 /// What a face is registered by: the names of its family, and how far it is
@@ -64,7 +66,7 @@ impl FontFace {
     /// Reads face `index` of a font: its names and what it is measured with.
     fn new(data: FontData, index: u32) -> Result<(FaceNames, FontFace)> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        let (names, units_per_em, ascent, new_line) = {
+        let (names, units_per_em, ascent, new_line, ascii_glyphs) = {
             let face = Face::parse((*data).as_ref(), index).map_err(|e| Error::ParseFont {
                 message: e.to_string(),
             })?;
@@ -83,11 +85,18 @@ impl FontFace {
                     face.width().to_number().abs_diff(5),
                 ),
             };
+            let units_per_em = f32::from(face.units_per_em());
+            let mut outline = OutlineBox::new(units_per_em);
+            let mut ascii_glyphs = std::boxed::Box::new([Glyph::default(); 128]);
+            for (code, slot) in ascii_glyphs.iter_mut().enumerate() {
+                *slot = read_glyph_from_face(&face, &mut outline, code as u8 as char);
+            }
             (
                 names,
-                f32::from(face.units_per_em()),
+                units_per_em,
                 ascent as f32,
                 new_line as f32,
+                ascii_glyphs,
             )
         };
         Ok((
@@ -99,14 +108,25 @@ impl FontFace {
                 units_per_em,
                 ascent,
                 new_line,
+                ascii_glyphs,
             },
         ))
     }
 
-    /// The glyph of a character, read from the font the first time a thread
-    /// asks for it.
+    /// The glyph of a character, served in O(1) for ASCII or read from the
+    /// font the first time a thread asks for a non-ASCII character.
+    #[inline]
     fn glyph(&self, c: char) -> Glyph {
-        let generation = FONT_GENERATION.load(Ordering::Relaxed);
+        let code = c as u32;
+        if code < 128 {
+            return self.ascii_glyphs[code as usize];
+        }
+        self.non_ascii_glyph(c)
+    }
+
+    #[inline(never)]
+    fn non_ascii_glyph(&self, c: char) -> Glyph {
+        let generation = FONT_GENERATION.load(Ordering::Acquire);
         GLYPHS.with(|cell| {
             let mut cache = cell.borrow_mut();
             if cache.0 != generation {
@@ -130,25 +150,30 @@ impl FontFace {
         let Ok(face) = Face::parse((*self.data).as_ref(), self.index) else {
             return Glyph::default();
         };
-        // A character the font does not have is measured as its glyph for
-        // those, the first one.
-        let id = face
-            .glyph_index(c)
-            .or_else(|| symbol_glyph(&face, c))
-            .unwrap_or(GlyphId(0));
-        if id.0 >= face.number_of_glyphs() {
-            return Glyph::default();
-        }
         let mut outline = OutlineBox::new(self.units_per_em);
-        face.outline_glyph(id, &mut outline);
-        let (xmin, ymin, width, height) = outline.finish();
-        Glyph {
-            advance: face.glyph_hor_advance(id).map(f32::from).unwrap_or(0.0),
-            xmin,
-            ymin,
-            width,
-            height,
-        }
+        read_glyph_from_face(&face, &mut outline, c)
+    }
+}
+
+fn read_glyph_from_face(face: &Face, outline: &mut OutlineBox, c: char) -> Glyph {
+    // A character the font does not have is measured as its glyph for
+    // those, the first one.
+    let id = face
+        .glyph_index(c)
+        .or_else(|| symbol_glyph(face, c))
+        .unwrap_or(GlyphId(0));
+    if id.0 >= face.number_of_glyphs() {
+        return Glyph::default();
+    }
+    outline.reset();
+    face.outline_glyph(id, outline);
+    let (xmin, ymin, width, height) = outline.finish_reset();
+    Glyph {
+        advance: face.glyph_hor_advance(id).map(f32::from).unwrap_or(0.0),
+        xmin,
+        ymin,
+        width,
+        height,
     }
 }
 
@@ -163,18 +188,114 @@ struct Glyph {
     height: f32,
 }
 
+const FX_SEED: u64 = 0x517cc1b727220a95;
+const ALT_SEED: u64 = 0x9e3779b97f4a7c15;
+
+#[inline]
+fn fx_step(hash: u64, word: u64) -> u64 {
+    (hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED)
+}
+
+#[inline]
+fn fx_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for &chunk in chunks {
+        hash = fx_step(hash, u64::from_le_bytes(chunk));
+    }
+    if rem.len() >= 4 {
+        let word = u32::from_le_bytes([rem[0], rem[1], rem[2], rem[3]]);
+        hash = fx_step(hash, u64::from(word));
+        for &b in &rem[4..] {
+            hash = fx_step(hash, u64::from(b));
+        }
+    } else {
+        for &b in rem {
+            hash = fx_step(hash, u64::from(b));
+        }
+    }
+    fx_step(hash, bytes.len() as u64)
+}
+
+#[inline]
+fn splitmix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d049bb133111eb);
+    x ^= x >> 31;
+    x
+}
+
+#[inline]
+fn fmix64(mut k: u64) -> u64 {
+    k ^= k >> 33;
+    k = k.wrapping_mul(0xff51afd7ed558ccd);
+    k ^= k >> 33;
+    k = k.wrapping_mul(0xc4ceb9fe1a85ec53);
+    k ^= k >> 33;
+    k
+}
+
+#[derive(Default, Clone, Copy)]
+struct IdentityU64Hasher(u64);
+
+impl Hasher for IdentityU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = fx_bytes(self.0, bytes);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+type IdentityBuildHasher = BuildHasherDefault<IdentityU64Hasher>;
+type FastU64Map<V> = HashMap<u64, V, IdentityBuildHasher>;
+
+#[derive(Default, Clone, Copy)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = fx_bytes(self.0, bytes);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = fx_step(self.0, u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = fx_step(self.0, i);
+    }
+}
+
+type FxBuildHasher = BuildHasherDefault<FxHasher>;
+
 // Upper bound of the per-thread glyph cache below: far more than the
 // characters of any chart, and cleared when full so that it stays bounded
 // whatever is measured.
 const GLYPH_CACHE_LIMIT: usize = 16384;
 
-// The generation of the registry the glyphs were read at, and the glyphs by
-// font and character.
-type GlyphCache = (u64, HashMap<(u64, char), Glyph>);
+// The generation of the registry the glyphs were read at, and the non-ASCII
+// glyphs by font and character.
+type GlyphCache = (u64, HashMap<(u64, char), Glyph, FxBuildHasher>);
 
 thread_local! {
-    // The glyphs a thread has read so far.
-    static GLYPHS: RefCell<GlyphCache> = RefCell::new((0, HashMap::new()));
+    // The non-ASCII glyphs a thread has read so far.
+    static GLYPHS: RefCell<GlyphCache> = RefCell::new((0, HashMap::default()));
 }
 
 /// The box around the outline of a glyph. The text of every chart was placed
@@ -211,6 +332,17 @@ impl OutlineBox {
             lines: false,
             pieces: Vec::new(),
         }
+    }
+
+    fn reset(&mut self) {
+        self.start = (0.0, 0.0);
+        self.previous = (0.0, 0.0);
+        self.xmin = f32::MAX;
+        self.xmax = f32::MIN;
+        self.ymin = f32::MAX;
+        self.ymax = f32::MIN;
+        self.lines = false;
+        self.pieces.clear();
     }
 
     fn line(&mut self, from: (f32, f32), to: (f32, f32)) {
@@ -256,8 +388,8 @@ impl OutlineBox {
         self.previous = end;
     }
 
-    /// `(xmin, ymin, width, height)`.
-    fn finish(self) -> (f32, f32, f32, f32) {
+    /// `(xmin, ymin, width, height)` without consuming `self`.
+    fn finish_reset(&mut self) -> (f32, f32, f32, f32) {
         if !self.lines {
             return (0.0, 0.0, 0.0, 0.0);
         }
@@ -504,7 +636,7 @@ pub fn add_fonts(fonts: &[&[u8]]) -> Result<()> {
         all.extend(datas.iter().cloned());
         FontRegistry { fonts, datas: all }
     });
-    FONT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    FONT_GENERATION.fetch_add(1, Ordering::Release);
     #[cfg(feature = "raster")]
     super::encoder::rebuild_fontdb(&cell.load().datas);
     Ok(())
@@ -517,8 +649,11 @@ pub(crate) fn registered_font_datas() -> Vec<FontData> {
         .unwrap_or_default()
 }
 
-/// Gets the font of a family, or the default one when it is not registered.
-fn get_font(name: &str) -> Result<Arc<FontFace>> {
+thread_local! {
+    static LAST_FONT: RefCell<Option<(u64, String, Arc<FontFace>)>> = const { RefCell::new(None) };
+}
+
+fn load_font_from_registry(name: &str) -> Result<Arc<FontFace>> {
     let registry = global_fonts()?.load();
     if let Some(font) = registry
         .fonts
@@ -531,6 +666,46 @@ fn get_font(name: &str) -> Result<Arc<FontFace>> {
             name: name.to_string(),
         })
     }
+}
+
+/// Gets the font of a family, or the default one when it is not registered.
+#[cfg(test)]
+fn get_font(name: &str) -> Result<Arc<FontFace>> {
+    let generation = FONT_GENERATION.load(Ordering::Acquire);
+    LAST_FONT.with(|cell| {
+        {
+            let slot = cell.borrow();
+            if let Some((cached_gen, cached_name, font)) = slot.as_ref()
+                && *cached_gen == generation
+                && cached_name == name
+            {
+                return Ok(font.clone());
+            }
+        }
+        let font = load_font_from_registry(name)?;
+        *cell.borrow_mut() = Some((generation, name.to_string(), font.clone()));
+        Ok(font)
+    })
+}
+
+/// Runs `f` with the resolved `FontFace`, avoiding `Arc` refcount traffic on TLS hits.
+fn with_font<R>(name: &str, f: impl FnOnce(&FontFace) -> R) -> Result<R> {
+    let generation = FONT_GENERATION.load(Ordering::Acquire);
+    LAST_FONT.with(|cell| {
+        {
+            let slot = cell.borrow();
+            if let Some((cached_gen, cached_name, font)) = slot.as_ref()
+                && *cached_gen == generation
+                && cached_name == name
+            {
+                return Ok(f(font));
+            }
+        }
+        let font = load_font_from_registry(name)?;
+        let result = f(&font);
+        *cell.borrow_mut() = Some((generation, name.to_string(), font));
+        Ok(result)
+    })
 }
 /// Gets all supported font family
 pub fn get_font_families() -> Result<Vec<String>> {
@@ -555,6 +730,7 @@ enum LineEnd {
 /// lines and the rounding to whole pixels are those of the layout of
 /// `fontdue`, which the charts were measured with before: a glyph starts on
 /// a whole pixel and its box is as many whole pixels as cover its outline.
+#[derive(Clone, Copy)]
 struct Extent<'a> {
     font: &'a FontFace,
     scale: f32,
@@ -648,11 +824,24 @@ impl<'a> Extent<'a> {
         self.position += (self.scale * glyph.advance).ceil();
     }
 
+    #[inline]
+    fn push_str(&mut self, text: &str) {
+        if text.is_ascii() {
+            for &b in text.as_bytes() {
+                self.push(b as char);
+            }
+        } else {
+            for c in text.chars() {
+                self.push(c);
+            }
+        }
+    }
+
     fn width(&self) -> f32 {
         self.right
     }
 
-    fn to_box(&self) -> Box {
+    fn to_box(self) -> Box {
         Box {
             right: self.right,
             bottom: self.bottom,
@@ -664,10 +853,41 @@ impl<'a> Extent<'a> {
 /// Measures the display area of text of a specified font size.
 fn measure_text(font: &FontFace, font_size: f32, text: &str) -> Box {
     let mut extent = Extent::new(font, font_size);
-    for c in text.chars() {
-        extent.push(c);
-    }
+    extent.push_str(text);
     extent.to_box()
+}
+
+enum CacheBucket<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> CacheBucket<T> {
+    #[inline]
+    fn find_map<R>(&self, pred: impl Fn(&T) -> Option<R>) -> Option<R> {
+        match self {
+            CacheBucket::One(entry) => pred(entry),
+            CacheBucket::Many(entries) => entries.iter().find_map(pred),
+        }
+    }
+
+    fn push(&mut self, item: T) {
+        match self {
+            CacheBucket::Many(entries) => entries.push(item),
+            CacheBucket::One(_) => {
+                // Swap out the single entry cleanly without unsafe.
+                let placeholder = CacheBucket::Many(Vec::new());
+                let CacheBucket::One(first) = std::mem::replace(self, placeholder) else {
+                    unreachable!();
+                };
+                if let CacheBucket::Many(entries) = self {
+                    entries.reserve(2);
+                    entries.push(first);
+                    entries.push(item);
+                }
+            }
+        }
+    }
 }
 
 // Upper bound for the measurement memo below; charts re-measure the same
@@ -686,14 +906,14 @@ struct CachedMeasure {
 
 // generation, entry count, hash → entries (compared on hit, so a lookup
 // borrows the caller's strings and allocates only on a miss).
-type MeasureCache = (u64, usize, HashMap<u64, Vec<CachedMeasure>>);
+type MeasureCache = (u64, usize, FastU64Map<CacheBucket<CachedMeasure>>);
 
+#[inline]
 fn hash_measure(family: &str, size_bits: u32, text: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    family.hash(&mut hasher);
-    size_bits.hash(&mut hasher);
-    text.hash(&mut hasher);
-    hasher.finish()
+    let mut h = fx_step(0, u64::from(size_bits));
+    h = fx_bytes(h, family.as_bytes());
+    h = fx_bytes(h, text.as_bytes());
+    splitmix64(h)
 }
 
 /// Measures the display area of text of a specified font size and font family.
@@ -701,10 +921,10 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
     thread_local! {
         // The generation detects font registry changes that would invalidate
         // cached widths.
-        static MEASURE_CACHE: std::cell::RefCell<MeasureCache> =
-            std::cell::RefCell::new((0, 0, HashMap::new()));
+        static MEASURE_CACHE: RefCell<MeasureCache> =
+            RefCell::new((0, 0, HashMap::default()));
     }
-    let generation = FONT_GENERATION.load(Ordering::Relaxed);
+    let generation = FONT_GENERATION.load(Ordering::Acquire);
     let size_bits = font_size.to_bits();
     let hash = hash_measure(font_family, size_bits, text);
     if let Some(b) = MEASURE_CACHE.with(|c| {
@@ -714,15 +934,11 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
             cache.2.clear();
             cache.0 = generation;
         }
-        cache.2.get(&hash).and_then(|entries| {
-            entries
-                .iter()
-                .find(|entry| {
-                    entry.size_bits == size_bits
-                        && entry.family == font_family
-                        && entry.text == text
-                })
-                .map(|entry| (entry.right, entry.bottom))
+        cache.2.get(&hash).and_then(|bucket| {
+            bucket.find_map(|entry| {
+                (entry.size_bits == size_bits && entry.family == font_family && entry.text == text)
+                    .then_some((entry.right, entry.bottom))
+            })
         })
     }) {
         return Ok(Box {
@@ -731,8 +947,7 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
             ..Default::default()
         });
     }
-    let font = get_font(font_family)?;
-    let b = measure_text(&font, font_size, text);
+    let b = with_font(font_family, |font| measure_text(font, font_size, text))?;
     MEASURE_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         if cache.0 == generation {
@@ -740,13 +955,21 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
                 cache.1 = 0;
                 cache.2.clear();
             }
-            cache.2.entry(hash).or_default().push(CachedMeasure {
+            let item = CachedMeasure {
                 family: font_family.to_string(),
                 size_bits,
                 text: text.to_string(),
                 right: b.right,
                 bottom: b.bottom,
-            });
+            };
+            match cache.2.entry(hash) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(CacheBucket::One(item));
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    e.get_mut().push(item);
+                }
+            }
             cache.1 += 1;
         }
     });
@@ -761,15 +984,16 @@ pub(crate) fn measure_text_advance_family(
     font_size: f32,
     text: &str,
 ) -> Result<f32> {
-    let font = get_font(font_family)?;
-    let scale = font_size / font.units_per_em;
-    let mut advance = 0.0_f32;
-    for c in text.chars() {
-        if !matches!(c, '\0'..='\x1F' | '\x7F') {
-            advance += font.glyph(c).advance * scale;
+    with_font(font_family, |font| {
+        let scale = font_size / font.units_per_em;
+        let mut advance = 0.0_f32;
+        for c in text.chars() {
+            if !matches!(c, '\0'..='\x1F' | '\x7F') {
+                advance += font.glyph(c).advance * scale;
+            }
         }
-    }
-    Ok(advance)
+        advance
+    })
 }
 
 /// One cached width of a joined axis-label row.
@@ -794,10 +1018,10 @@ pub(crate) fn measure_label_row_width(
         return Ok(0.0);
     }
     thread_local! {
-        static ROW_CACHE: std::cell::RefCell<(u64, HashMap<u64, Vec<LabelRowHit>>)> =
-            std::cell::RefCell::new((0, HashMap::new()));
+        static ROW_CACHE: RefCell<(u64, FastU64Map<CacheBucket<LabelRowHit>>)> =
+            RefCell::new((0, HashMap::default()));
     }
-    let generation = FONT_GENERATION.load(Ordering::Relaxed);
+    let generation = FONT_GENERATION.load(Ordering::Acquire);
     let (primary, check, count, bytes) =
         label_row_fingerprint(font_family, font_size.to_bits(), formatter, labels);
     if let Some(width) = ROW_CACHE.with(|c| {
@@ -806,27 +1030,25 @@ pub(crate) fn measure_label_row_width(
             cache.1.clear();
             cache.0 = generation;
         }
-        cache.1.get(&primary).and_then(|hits| {
-            hits.iter()
-                .find(|hit| hit.check == check && hit.count == count && hit.bytes == bytes)
-                .map(|hit| hit.width)
+        cache.1.get(&primary).and_then(|bucket| {
+            bucket.find_map(|hit| {
+                (hit.check == check && hit.count == count && hit.bytes == bytes)
+                    .then_some(hit.width)
+            })
         })
     }) {
         return Ok(width);
     }
-    let mut joined = String::with_capacity(bytes + count);
-    for (i, label) in labels.iter().enumerate() {
-        if i > 0 {
-            joined.push(' ');
+    let width = with_font(font_family, |font| {
+        let mut extent = Extent::new(font, font_size);
+        for (i, label) in labels.iter().enumerate() {
+            if i > 0 {
+                extent.push(' ');
+            }
+            push_formatted_label(&mut extent, label, formatter);
         }
-        if formatter.is_empty() {
-            joined.push_str(label);
-        } else {
-            joined.push_str(&format_string(label, formatter));
-        }
-    }
-    let font = get_font(font_family)?;
-    let width = measure_text(&font, font_size, &joined).width();
+        extent.width()
+    })?;
     ROW_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         if cache.0 != generation {
@@ -835,14 +1057,69 @@ pub(crate) fn measure_label_row_width(
         if cache.1.len() >= MEASURE_CACHE_LIMIT {
             cache.1.clear();
         }
-        cache.1.entry(primary).or_default().push(LabelRowHit {
+        let hit = LabelRowHit {
             check,
             count,
             bytes,
             width,
-        });
+        };
+        match cache.1.entry(primary) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(CacheBucket::One(hit));
+            }
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                e.get_mut().push(hit);
+            }
+        }
     });
     Ok(width)
+}
+
+fn push_formatted_label(extent: &mut Extent<'_>, label: &str, formatter: &str) {
+    if formatter.is_empty() {
+        extent.push_str(label);
+        return;
+    }
+    // If `label` contains no braces, replacing `{c}` then `{t}` on
+    // `formatter` cannot match across boundaries created by `label`, so we can
+    // stream directly into `extent` with zero allocations.
+    if !label.contains(['{', '}']) {
+        let mut rest = formatter;
+        while let Some(pos) = rest.find('{') {
+            extent.push_str(&rest[..pos]);
+            let tail = &rest[pos..];
+            if let Some(after) = tail
+                .strip_prefix(VALUE_FORMAT_LABEL)
+                .or_else(|| tail.strip_prefix(THOUSANDS_FORMAT_LABEL))
+            {
+                extent.push_str(label);
+                rest = after;
+            } else {
+                extent.push('{');
+                rest = &tail[1..];
+            }
+        }
+        extent.push_str(rest);
+    } else {
+        extent.push_str(&format_string(label, formatter));
+    }
+}
+
+#[inline]
+fn alt_step(hash: u64, word: u64) -> u64 {
+    (hash.rotate_left(17) ^ word).wrapping_mul(ALT_SEED)
+}
+
+#[inline]
+fn alt_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for &chunk in chunks {
+        hash = alt_step(hash, u64::from_be_bytes(chunk));
+    }
+    for &b in rem {
+        hash = alt_step(hash, u64::from(b));
+    }
+    alt_step(hash, bytes.len() as u64)
 }
 
 fn label_row_fingerprint(
@@ -851,25 +1128,26 @@ fn label_row_fingerprint(
     formatter: &str,
     labels: &[String],
 ) -> (u64, u64, usize, usize) {
-    let mut primary = std::collections::hash_map::DefaultHasher::new();
-    family.hash(&mut primary);
-    size_bits.hash(&mut primary);
-    formatter.hash(&mut primary);
+    let mut primary = fx_step(0, u64::from(size_bits));
+    primary = fx_bytes(primary, family.as_bytes());
+    primary = fx_bytes(primary, formatter.as_bytes());
+
+    let mut check = alt_step(0xA5A5_u64, u64::from(size_bits));
+    check = alt_bytes(check, family.as_bytes());
+    check = alt_bytes(check, formatter.as_bytes());
+    check = alt_step(check, labels.len() as u64);
+
     let mut bytes = 0usize;
     for (i, label) in labels.iter().enumerate() {
-        i.hash(&mut primary);
-        label.hash(&mut primary);
-        bytes += label.len();
+        let lb = label.as_bytes();
+        primary = fx_step(primary, i as u64);
+        primary = fx_bytes(primary, lb);
+        check = alt_bytes(check, lb);
+        check = alt_step(check, (i as u64).wrapping_add(1));
+        bytes += lb.len();
     }
-    let mut check = std::collections::hash_map::DefaultHasher::new();
-    0xA5A5_u64.hash(&mut check);
-    bytes.hash(&mut check);
-    labels.len().hash(&mut check);
-    formatter.hash(&mut check);
-    for label in labels.iter().rev() {
-        label.hash(&mut check);
-    }
-    (primary.finish(), check.finish(), labels.len(), bytes)
+    check = alt_step(check, bytes as u64);
+    (splitmix64(primary), fmix64(check), labels.len(), bytes)
 }
 
 /// Gets the max width of multi text.
@@ -896,34 +1174,75 @@ pub(crate) fn text_ellipsis(
     text: &str,
     max_width: f32,
 ) -> String {
-    let Ok(font) = get_font(font_family) else {
+    const ELLIPSIS: &str = "…";
+    let Ok(result) = with_font(font_family, |font| {
+        let mut extent = Extent::new(font, font_size);
+        let mut fits = true;
+        if text.is_ascii() {
+            for &b in text.as_bytes() {
+                extent.push(b as char);
+                if extent.width() > max_width {
+                    fits = false;
+                    break;
+                }
+            }
+        } else {
+            for c in text.chars() {
+                extent.push(c);
+                if extent.width() > max_width {
+                    fits = false;
+                    break;
+                }
+            }
+        }
+        if fits && extent.width() <= max_width {
+            return text.to_string();
+        }
+
+        let mut char_ends = Vec::new();
+        let len = if text.is_ascii() {
+            text.len()
+        } else {
+            char_ends.extend(text.char_indices().map(|(i, c)| i + c.len_utf8()));
+            char_ends.len()
+        };
+        let byte_of = |idx: usize| -> usize {
+            if idx == 0 {
+                0
+            } else if char_ends.is_empty() {
+                idx
+            } else {
+                char_ends[idx - 1]
+            }
+        };
+
+        // Binary search the longest prefix that fits together with the ellipsis.
+        // Advancing `lo_extent` as `lo` grows keeps total glyph layouts O(n)
+        // with zero per-iteration string allocations.
+        let (mut lo, mut hi) = (0_usize, len);
+        let mut lo_extent = Extent::new(font, font_size);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let mut probe = lo_extent;
+            probe.push_str(&text[byte_of(lo)..byte_of(mid)]);
+            let mut with_ellipsis = probe;
+            with_ellipsis.push('…');
+            if with_ellipsis.width() <= max_width {
+                lo = mid;
+                lo_extent = probe;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let end = byte_of(lo);
+        let mut out = String::with_capacity(end + ELLIPSIS.len());
+        out.push_str(&text[..end]);
+        out.push_str(ELLIPSIS);
+        out
+    }) else {
         return text.to_string();
     };
-    if measure_text(&font, font_size, text).width() <= max_width {
-        return text.to_string();
-    }
-    const ELLIPSIS: &str = "…";
-    let chars: Vec<char> = text.chars().collect();
-    // Binary search the longest prefix that fits together with the ellipsis.
-    let (mut lo, mut hi) = (0_usize, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let candidate: String = chars[..mid]
-            .iter()
-            .copied()
-            .chain(ELLIPSIS.chars())
-            .collect();
-        if measure_text(&font, font_size, &candidate).width() <= max_width {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    chars[..lo]
-        .iter()
-        .copied()
-        .chain(ELLIPSIS.chars())
-        .collect()
+    result
 }
 
 /// Cuts the text wrap fix size to muli text list.
@@ -933,44 +1252,114 @@ pub fn text_wrap_fit(
     text: &str,
     width: f32,
 ) -> Result<Vec<String>> {
-    let font = get_font(font_family)?;
-    let b = measure_text(&font, font_size, text);
-    if b.width() <= width {
-        return Ok(vec![text.to_string()]);
-    }
-
-    // Append char by char into one running extent instead of re-measuring
-    // every growing prefix (O(n²) glyph layouts → O(n)). No kerning is
-    // applied, so the running extent matches a fresh one of the same prefix.
-    let mut extent = Extent::new(&font, font_size);
-    let mut current = String::new();
-    let mut result = vec![];
-    for item in text.chars() {
-        extent.push(item);
-        if extent.width() > width {
-            result.push(current);
-            current = String::from(item);
-            // Start the next line's measurement from scratch.
-            extent = Extent::new(&font, font_size);
-            extent.push(item);
-            continue;
+    with_font(font_family, |font| {
+        if text.is_empty() {
+            return if 0.0 <= width {
+                vec![String::new()]
+            } else {
+                Vec::new()
+            };
         }
-        current.push(item);
-    }
-    if !current.is_empty() {
-        result.push(current);
-    }
-    Ok(result)
+        // Append char by char into one running extent instead of measuring the
+        // full string separately beforehand (O(n) single pass). No kerning is
+        // applied, so the running extent matches a fresh one of the same prefix.
+        let mut extent = Extent::new(font, font_size);
+        let mut line_start = 0usize;
+        let mut broke = false;
+        let mut result = Vec::new();
+        for (byte_idx, item) in text.char_indices() {
+            extent.push(item);
+            if extent.width() > width {
+                result.push(text[line_start..byte_idx].to_string());
+                line_start = byte_idx;
+                broke = true;
+                // Start the next line's measurement from scratch.
+                extent = Extent::new(font, font_size);
+                extent.push(item);
+            }
+        }
+        if !broke {
+            return vec![text.to_string()];
+        }
+        result.push(text[line_start..].to_string());
+        result
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        GLYPH_CACHE_LIMIT, GLYPHS, get_font, get_font_families, measure_label_row_width,
-        measure_text_width_family, text_wrap_fit,
+        Extent, GLYPH_CACHE_LIMIT, GLYPHS, get_font, get_font_families, measure_label_row_width,
+        measure_text as measure_font_text, measure_text_width_family, text_ellipsis, text_wrap_fit,
     };
-    use crate::format_string;
+    use crate::{DEFAULT_FONT_DATA, add_fonts, format_string};
     use pretty_assertions::assert_eq;
+
+    fn reference_text_ellipsis(
+        font_family: &str,
+        font_size: f32,
+        text: &str,
+        max_width: f32,
+    ) -> String {
+        let Ok(font) = get_font(font_family) else {
+            return text.to_string();
+        };
+        if measure_font_text(&font, font_size, text).width() <= max_width {
+            return text.to_string();
+        }
+        const ELLIPSIS: &str = "…";
+        let chars: Vec<char> = text.chars().collect();
+        let (mut lo, mut hi) = (0_usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let candidate: String = chars[..mid]
+                .iter()
+                .copied()
+                .chain(ELLIPSIS.chars())
+                .collect();
+            if measure_font_text(&font, font_size, &candidate).width() <= max_width {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        chars[..lo]
+            .iter()
+            .copied()
+            .chain(ELLIPSIS.chars())
+            .collect()
+    }
+
+    fn reference_text_wrap_fit(
+        font_family: &str,
+        font_size: f32,
+        text: &str,
+        width: f32,
+    ) -> Vec<String> {
+        let font = get_font(font_family).unwrap();
+        let b = measure_font_text(&font, font_size, text);
+        if b.width() <= width {
+            return vec![text.to_string()];
+        }
+        let mut extent = Extent::new(&font, font_size);
+        let mut current = String::new();
+        let mut result = vec![];
+        for item in text.chars() {
+            extent.push(item);
+            if extent.width() > width {
+                result.push(current);
+                current = String::from(item);
+                extent = Extent::new(&font, font_size);
+                extent.push(item);
+                continue;
+            }
+            current.push(item);
+        }
+        if !current.is_empty() {
+            result.push(current);
+        }
+        result
+    }
     #[test]
     fn measure_text() {
         let name = "Roboto";
@@ -1059,5 +1448,107 @@ mod tests {
             expected,
             measure_label_row_width(name, 14.0, formatter, &labels).unwrap()
         );
+
+        // Label containing braces must still match `format_string` identically.
+        let brace_labels = vec!["{t}".to_string(), "a{c}b".to_string()];
+        let brace_formatter = "{c} {t}";
+        let expected_brace = measure_text_width_family(
+            name,
+            14.0,
+            &brace_labels
+                .iter()
+                .map(|l| format_string(l, brace_formatter))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+        .unwrap()
+        .width();
+        assert_eq!(
+            expected_brace,
+            measure_label_row_width(name, 14.0, brace_formatter, &brace_labels).unwrap()
+        );
+    }
+
+    #[test]
+    fn ascii_glyph_table_matches_read_glyph() {
+        let font = get_font("Roboto").unwrap();
+        for code in 0_u8..128 {
+            let ch = code as char;
+            let cached = font.glyph(ch);
+            let direct = font.read_glyph(ch);
+            assert_eq!(
+                (
+                    cached.advance.to_bits(),
+                    cached.xmin.to_bits(),
+                    cached.ymin.to_bits(),
+                    cached.width.to_bits(),
+                    cached.height.to_bits()
+                ),
+                (
+                    direct.advance.to_bits(),
+                    direct.xmin.to_bits(),
+                    direct.ymin.to_bits(),
+                    direct.width.to_bits(),
+                    direct.height.to_bits()
+                ),
+                "ASCII mismatch at code {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn ellipsis_and_wrap_fit_match_reference() {
+        let samples = [
+            "",
+            "A",
+            "Hello World!",
+            "An event-driven, non-blocking I/O platform",
+            "line1\nline2\nlonger line three",
+            "中文测试标签很长很长",
+            "Mixed 中英文 café 🚀 label",
+        ];
+        for text in samples {
+            for max_w in [-5.0, 0.0, 5.0, 20.0, 45.0, 100.0, 500.0, f32::NAN] {
+                assert_eq!(
+                    reference_text_ellipsis("Roboto", 14.0, text, max_w),
+                    text_ellipsis("Roboto", 14.0, text, max_w),
+                    "ellipsis mismatch for {text:?} at {max_w}"
+                );
+                assert_eq!(
+                    reference_text_wrap_fit("Roboto", 14.0, text, max_w),
+                    text_wrap_fit("Roboto", 14.0, text, max_w).unwrap(),
+                    "wrap_fit mismatch for {text:?} at {max_w}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tls_font_slot_invalidates_after_add_fonts() {
+        // Warm TLS slot on an unregistered family (falls back to Roboto),
+        // then register it and verify the slot refreshes via FONT_GENERATION.
+        let before = get_font("Roboto").unwrap().id;
+        let miss = get_font("SlotTestFont").unwrap().id;
+        assert_eq!(before, miss);
+
+        // Clone embedded Roboto renaming "Roboto" -> "SlotTf" (6 chars), or
+        // test generation bump via add_fonts with DEFAULT_FONT_DATA.
+        let mut font_bytes = DEFAULT_FONT_DATA.to_vec();
+        let utf16_from: Vec<u8> = "Roboto".bytes().flat_map(|b| [0, b]).collect();
+        let utf16_to: Vec<u8> = "SlotTf".bytes().flat_map(|b| [0, b]).collect();
+        let mut idx = 0;
+        while idx + utf16_from.len() <= font_bytes.len() {
+            if font_bytes[idx..idx + utf16_from.len()] == utf16_from[..] {
+                font_bytes[idx..idx + utf16_to.len()].copy_from_slice(&utf16_to);
+                idx += utf16_from.len();
+            } else {
+                idx += 1;
+            }
+        }
+        let fallback_before = get_font("SlotTf").unwrap().id;
+        assert_eq!(before, fallback_before);
+        add_fonts(&[&font_bytes]).unwrap();
+        let registered = get_font("SlotTf").unwrap().id;
+        assert_ne!(fallback_before, registered);
     }
 }

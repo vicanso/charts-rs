@@ -108,6 +108,30 @@ fn encode_pixmap(pixmap: tiny_skia::Pixmap, format: image::ImageFormat) -> Resul
     // `take` hands over the pixel buffer without copying the whole frame.
     let data = pixmap.take();
     let size = data.len();
+    #[cfg(feature = "png")]
+    if format == ImageFormat::Png {
+        use image::ImageEncoder;
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        let Some(expected_len) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .filter(|&len| size >= len)
+        else {
+            return Err(Error::Raw { size });
+        };
+        // Charts are mostly solid background + crisp vector edges, so a PNG
+        // typically compresses well below a quarter of the raw RGBA size.
+        let mut buf = Vec::with_capacity((expected_len / 4).max(16 * 1024));
+        PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::Sub)
+            .write_image(
+                &data[..expected_len],
+                width,
+                height,
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|source| Error::Image { source })?;
+        return Ok(buf);
+    }
     let rgba_image = image::RgbaImage::from_raw(width, height, data).ok_or(Error::Raw { size })?;
     let mut buf = Cursor::new(vec![]);
     if format == ImageFormat::Jpeg {
@@ -207,4 +231,50 @@ pub fn svg_to_avif_with_size(
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
     save_image_with_size(svg, image::ImageFormat::Avif, width, height)
+}
+
+#[cfg(all(test, feature = "png"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_to_png_matches_lossless_raster_pixels() {
+        let mut chart = crate::BarChart::new(
+            vec![
+                ("Email", vec![120.0, 132.0, 101.0, 134.0]).into(),
+                ("Direct", vec![220.0, 182.0, 191.0, 234.0]).into(),
+            ],
+            vec![
+                "Mon".to_string(),
+                "Tue".to_string(),
+                "Wed".to_string(),
+                "Thu".to_string(),
+            ],
+        );
+        chart.title.text = "PNG Lossless Check".to_string();
+        let svg = chart.svg().unwrap();
+
+        let tree = parse_tree(&svg).unwrap();
+        let expected_pixmap = render_to_pixmap(&tree, None, None).unwrap();
+
+        let png_bytes = svg_to_png(&svg).unwrap();
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let decoded = image::load_from_memory_with_format(&png_bytes, ImageFormat::Png)
+            .expect("valid PNG")
+            .to_rgba8();
+        assert_eq!(decoded.width(), expected_pixmap.width());
+        assert_eq!(decoded.height(), expected_pixmap.height());
+        assert_eq!(decoded.as_raw().as_slice(), expected_pixmap.data());
+
+        // Also check scaled output via svg_to_png_with_size.
+        let scaled_pixmap = render_to_pixmap(&tree, Some(400), None).unwrap();
+        let scaled_png = svg_to_png_with_size(&svg, Some(400), None).unwrap();
+        let scaled_decoded = image::load_from_memory_with_format(&scaled_png, ImageFormat::Png)
+            .expect("valid scaled PNG")
+            .to_rgba8();
+        assert_eq!(scaled_decoded.width(), scaled_pixmap.width());
+        assert_eq!(scaled_decoded.height(), scaled_pixmap.height());
+        assert_eq!(scaled_decoded.as_raw().as_slice(), scaled_pixmap.data());
+    }
 }
