@@ -429,28 +429,44 @@ const M_VALUE: f32 = K_VALUE * K_VALUE;
 const G_VALUE: f32 = M_VALUE * K_VALUE;
 const T_VALUE: f32 = G_VALUE * K_VALUE;
 
-fn format_axis_value(value: f32, precision: Option<usize>) -> String {
-    let mut v = value;
-    let mut unit = "";
-    v = if v >= T_VALUE {
-        unit = "T";
-        v / T_VALUE
-    } else if v >= G_VALUE {
-        unit = "G";
-        v / G_VALUE
-    } else if v >= M_VALUE {
-        unit = "M";
-        v / M_VALUE
-    } else if v >= K_VALUE {
-        unit = "k";
-        v / K_VALUE
-    } else {
-        v
+/// Maximum decimal places accepted and rendered by `axis_precision`.
+pub(crate) const MAX_AXIS_PRECISION: usize = 20;
+
+/// Formats `value` with `precision` decimal places (clamped to
+/// [`MAX_AXIS_PRECISION`]), falling back to [`format_float`] when `None` and
+/// normalizing `-0` / `-0.00` on zero-crossing ticks to positive zero.
+pub(crate) fn format_float_with_precision(value: f32, precision: Option<usize>) -> String {
+    let Some(precision) = precision else {
+        return format_float(value);
     };
-    match precision {
-        Some(precision) => format!("{v:.precision$}{unit}"),
-        None => format_float(v) + unit,
+    if !value.is_finite() {
+        return "0".to_string();
     }
+    let p = precision.min(MAX_AXIS_PRECISION);
+    let s = format!("{value:.p$}");
+    if s.starts_with('-') && s.as_bytes()[1..].iter().all(|&b| b == b'0' || b == b'.') {
+        return s[1..].to_string();
+    }
+    s
+}
+
+fn format_axis_value(value: f32, precision: Option<usize>) -> String {
+    if !value.is_finite() {
+        return "0".to_string();
+    }
+    let abs = value.abs();
+    let (v, unit) = if abs >= T_VALUE {
+        (value / T_VALUE, "T")
+    } else if abs >= G_VALUE {
+        (value / G_VALUE, "G")
+    } else if abs >= M_VALUE {
+        (value / M_VALUE, "M")
+    } else if abs >= K_VALUE {
+        (value / K_VALUE, "k")
+    } else {
+        (value, "")
+    };
+    format_float_with_precision(v, precision) + unit
 }
 
 fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
@@ -916,8 +932,33 @@ mod tests {
             values.data
         );
         assert_eq!("1.50k", format_axis_value(1500.0, Some(2)));
+        assert_eq!("-1.50k", format_axis_value(-1500.0, Some(2)));
+        assert_eq!("-1.5k", format_axis_value(-1500.0, None));
         assert_eq!("-0.50", format_axis_value(-0.5, Some(2)));
         assert_eq!("3", format_axis_value(3.4, Some(0)));
+        assert_eq!("0", format_axis_value(-0.4, Some(0)));
+        assert_eq!("0", format_axis_value(f32::NAN, Some(2)));
+        assert_eq!("0", format_axis_value(f32::INFINITY, Some(2)));
+        assert_eq!("1.50000000000000000000", format_axis_value(1.5, Some(100)));
+
+        let zero_cross = get_axis_values(AxisValueParams {
+            data_list: vec![-0.5, 0.5],
+            min: Some(-0.6),
+            max: Some(0.6),
+            split_number: 6,
+            precision: Some(2),
+            ..Default::default()
+        });
+        assert!(
+            zero_cross.data.contains(&"0.00".to_string()),
+            "{:?}",
+            zero_cross.data
+        );
+        assert!(
+            !zero_cross.data.contains(&"-0.00".to_string()),
+            "{:?}",
+            zero_cross.data
+        );
     }
 
     #[test]

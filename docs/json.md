@@ -285,7 +285,7 @@ The same two lists as a band: a point has an error bar where both of its bounds 
 | `axis_scale` | scale | `"linear"` | Scale of the axis: linear or logarithmic. |
 | `axis_title` | string |  | Title of the axis, written along it. |
 | `axis_inverse` | boolean | `false` | Turns the axis upside down: the smallest value at the top, the largest at the bottom (a ranking, where 1 is the best place). |
-| `axis_precision` | integer 0–1000 |  | Decimal places of the axis labels, zeros kept: `2` writes `72.20`. By default at most one, without a trailing zero. Not applied to `{t}` labels. |
+| `axis_precision` | integer 0–20 |  | Decimal places of the axis labels, zeros kept: `2` writes `72.20`. By default at most one, without a trailing zero. Not applied to `{t}` labels. |
 
 ### `texts[]`
 
