@@ -650,6 +650,11 @@ pub struct YAxisConfig {
     pub margin: Option<Box>,
     /// Label format, supporting `{c}` value and `{t}` thousands.
     pub formatter: Option<String>,
+    /// Decimal places of the labels, zeros kept (`2` writes `72.20`);
+    /// `None` writes at most one and drops a trailing zero. Values above 20
+    /// are clamped to 20 decimal places. Not applied to `{t}` thousands
+    /// labels.
+    pub precision: Option<usize>,
     /// Fixed lower bound of the value range; `None` derives it from the data.
     pub min: Option<f32>,
     /// Fixed upper bound of the value range; `None` derives it from the data.

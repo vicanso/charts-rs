@@ -205,17 +205,22 @@ impl ParallelChart {
             } else {
                 (x + 3.0, "start")
             };
-            let formatter = self
-                .y_axis_configs
-                .get(j)
+            let axis_config = self.y_axis_configs.get(j);
+            let formatter = axis_config
                 .and_then(|c| c.formatter.as_deref())
                 .unwrap_or("");
+            let precision = axis_config.and_then(|c| c.precision);
             for (value, y) in [
                 (maxs[j], plot_top + font_size * 0.6),
                 (mins[j], plot_bottom - font_size * 0.6),
             ] {
+                let raw = if formatter.contains(THOUSANDS_FORMAT_LABEL) {
+                    thousands_format_float(value)
+                } else {
+                    format_float_with_precision(value, precision)
+                };
                 content.text(Text {
-                    text: format_string(&format_float(value), formatter),
+                    text: format_string(&raw, formatter),
                     font_family: Some(self.font_family.clone()),
                     font_color: Some(self.series.label.font.color),
                     font_size: Some(font_size * 0.85),

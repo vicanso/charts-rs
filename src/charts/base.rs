@@ -136,8 +136,8 @@ pub(crate) fn check_theme_name(theme: &str) -> canvas::Result<()> {
 }
 
 /// Builds the axis parameters from an axis config, so every chart applies
-/// `min` / `max`, the split count, the scale and thousands
-/// formatting the same way.
+/// `min` / `max`, the split count, the scale, the label precision and
+/// thousands formatting the same way.
 pub(crate) fn axis_value_params(
     config: &YAxisConfig,
     data_list: Vec<f32>,
@@ -154,6 +154,7 @@ pub(crate) fn axis_value_params(
         min: config.min,
         max: config.max,
         thousands_format,
+        precision: config.precision,
         scale: config.scale.clone(),
         inverse: config.inverse,
     }

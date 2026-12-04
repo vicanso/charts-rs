@@ -26,6 +26,7 @@ use super::MermaidChart;
 use super::color::Color;
 use super::error::{Error, Result};
 use super::theme::list_themes;
+use super::util::MAX_AXIS_PRECISION;
 use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChordChart, FunnelChart,
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
@@ -204,6 +205,10 @@ pub(crate) static Y_AXIS_FIELDS: &[Field] = &[
     f("axis_scale", Kind::Scale),
     f("axis_title", Kind::String),
     f("axis_inverse", Kind::Bool),
+    f(
+        "axis_precision",
+        Kind::IntRange(0, MAX_AXIS_PRECISION as u64),
+    ),
 ];
 
 static TEXT_FIELDS: &[Field] = &[

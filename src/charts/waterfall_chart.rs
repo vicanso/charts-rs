@@ -281,6 +281,7 @@ impl WaterfallChart {
                 .as_deref()
                 .unwrap_or("")
                 .contains(THOUSANDS_FORMAT_LABEL),
+            precision: y_axis_config.precision,
             scale: y_axis_config.scale.clone(),
             inverse: y_axis_config.inverse,
         });
