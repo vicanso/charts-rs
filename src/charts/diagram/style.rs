@@ -10,16 +10,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Theme-derived Mermaid palette and inline CSS style (`style` / `classDef` /
-//! `linkStyle`) parsing.
+//! Theme-derived diagram palette and inline CSS style (`style` / `classDef` /
+//! `linkStyle`) resolution.
 
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) use super::super::color::{Color, ensure_readable_text, mix_color, parse_css_color};
-use super::super::error::{Error, Result};
 use super::super::theme::Theme;
 
-/// Shared visual constants for the native Mermaid engines (flat, thin-stroke
+/// Shared visual constants for the native diagram engines (flat, thin-stroke
 /// style). Inline `style` / `classDef` overrides still take precedence.
 pub(crate) const NODE_STROKE_WIDTH: f32 = 1.0;
 pub(crate) const EDGE_STROKE_WIDTH: f32 = 1.25;
@@ -37,7 +36,7 @@ const USE_ACCENT_NODES: bool = true;
 /// the opaque background (`bg`) and the foreground text color (`fg`), with an
 /// optional accent tint used only for node fills / strokes.
 #[derive(Clone, Debug)]
-pub(crate) struct MermaidPalette {
+pub(crate) struct DiagramPalette {
     pub(crate) is_light: bool,
     pub(crate) bg: Color,
     pub(crate) opaque_bg: Color,
@@ -60,6 +59,13 @@ pub(crate) struct MermaidPalette {
     pub(crate) tertiary_fill: Color,
     pub(crate) subgraph_fill_override: Option<Color>,
     pub(crate) accent: Color,
+    pub(crate) has_primary_override: bool,
+    pub(crate) actor_line_color: Option<Color>,
+    pub(crate) activation_bkg_color: Option<Color>,
+    pub(crate) activation_border_color: Option<Color>,
+    pub(crate) actor_bkg_color: Option<Color>,
+    pub(crate) actor_border_color: Option<Color>,
+    pub(crate) actor_text_color: Option<Color>,
 }
 
 pub(crate) fn lookup_theme_var<'a>(
@@ -77,7 +83,7 @@ pub(crate) fn lookup_theme_color(vars: &BTreeMap<String, String>, key: &str) -> 
     lookup_theme_var(vars, key).and_then(parse_css_color)
 }
 
-impl MermaidPalette {
+impl DiagramPalette {
     pub(crate) fn from_theme(theme: &Theme, bg_override: Option<Color>) -> Self {
         let bg = bg_override.unwrap_or(theme.background_color);
         let is_light = if bg.is_transparent() {
@@ -202,6 +208,13 @@ impl MermaidPalette {
             tertiary_fill,
             subgraph_fill_override: None,
             accent,
+            has_primary_override: false,
+            actor_line_color: None,
+            activation_bkg_color: None,
+            activation_border_color: None,
+            actor_bkg_color: None,
+            actor_border_color: None,
+            actor_text_color: None,
         }
     }
 
@@ -274,6 +287,7 @@ impl MermaidPalette {
             .or_else(|| lookup_theme_color(vars, "nodeBorder"));
 
         if let Some(p) = primary {
+            self.has_primary_override = true;
             self.node_fill = p;
             self.accent = p;
             if theme_is_base || explicit_border.is_none() {
@@ -333,6 +347,13 @@ impl MermaidPalette {
         } else if primary.is_some() {
             self.node_text_color = ensure_readable_text(self.node_fill, self.node_text_color);
         }
+
+        self.actor_line_color = lookup_theme_color(vars, "actorLineColor");
+        self.activation_bkg_color = lookup_theme_color(vars, "activationBkgColor");
+        self.activation_border_color = lookup_theme_color(vars, "activationBorderColor");
+        self.actor_bkg_color = lookup_theme_color(vars, "actorBkg");
+        self.actor_border_color = lookup_theme_color(vars, "actorBorder");
+        self.actor_text_color = lookup_theme_color(vars, "actorTextColor");
     }
 
     pub(crate) fn subgraph_fill(&self, depth: usize) -> Color {
@@ -360,7 +381,7 @@ impl MermaidPalette {
     }
 }
 
-/// Inline CSS properties supported on Mermaid nodes, edges and classes.
+/// Inline CSS properties supported on diagram nodes, edges and classes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StyleProps {
     pub(crate) fill: Option<Color>,
@@ -474,92 +495,6 @@ pub(crate) fn split_inline_classes(token: &str) -> (&str, Vec<String>) {
     } else {
         (token.trim(), Vec::new())
     }
-}
-
-/// Shared `classDef`, `class` / `cssClass`, and `style` statements used across
-/// state, class and ER diagrams.
-pub(crate) enum StyleDirective {
-    ClassDef(String, StyleProps),
-    ClassAssign {
-        ids: Vec<String>,
-        classes: Vec<String>,
-    },
-    NodeStyle {
-        ids: Vec<String>,
-        props: StyleProps,
-    },
-}
-
-pub(crate) fn try_parse_style_directive(
-    trimmed: &str,
-    line_no: usize,
-) -> Result<Option<StyleDirective>> {
-    if let Some(rest) = trimmed.strip_prefix("classDef")
-        && rest.starts_with(char::is_whitespace)
-    {
-        let rest = rest.trim();
-        let Some((cls_name, css)) = rest.split_once(char::is_whitespace) else {
-            return Err(Error::Mermaid {
-                line: Some(line_no),
-                message: "expected `classDef <name> <styles>`".to_string(),
-            });
-        };
-        return Ok(Some(StyleDirective::ClassDef(
-            cls_name.trim().to_string(),
-            parse_style_props(css.trim()),
-        )));
-    }
-
-    if let Some(rest) = trimmed
-        .strip_prefix("cssClass")
-        .or_else(|| trimmed.strip_prefix("class"))
-        && rest.starts_with(char::is_whitespace)
-    {
-        let rest = rest.trim();
-        let Some((ids_raw, cls_raw)) = rest.split_once(char::is_whitespace) else {
-            return Err(Error::Mermaid {
-                line: Some(line_no),
-                message: "expected `class <ids> <className>`".to_string(),
-            });
-        };
-        let ids: Vec<String> = unquote_text(ids_raw)
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        let classes: Vec<String> = unquote_text(cls_raw)
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        return Ok(Some(StyleDirective::ClassAssign { ids, classes }));
-    }
-
-    if let Some(rest) = trimmed.strip_prefix("style")
-        && rest.starts_with(char::is_whitespace)
-    {
-        let rest = rest.trim();
-        let Some((ids_raw, css)) = rest.split_once(char::is_whitespace) else {
-            return Err(Error::Mermaid {
-                line: Some(line_no),
-                message: "expected `style <id> <styles>`".to_string(),
-            });
-        };
-        let ids: Vec<String> = ids_raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        return Ok(Some(StyleDirective::NodeStyle {
-            ids,
-            props: parse_style_props(css.trim()),
-        }));
-    }
-
-    Ok(None)
 }
 
 pub(crate) fn resolve_style(

@@ -361,7 +361,7 @@ fn parse_markdown_line(line: &str) -> FormattedLine {
     }
 }
 
-/// Cleans, wraps (`<br/>` / `\n`) and measures a Mermaid label.
+/// Cleans, wraps (`<br/>` / `\n`) and measures a diagram label.
 pub(crate) fn format_and_measure(raw: &str, font_family: &str, font_size: f32) -> FormattedText {
     let trimmed = raw.trim();
     let (is_markdown, body) = if let Some(inner) =

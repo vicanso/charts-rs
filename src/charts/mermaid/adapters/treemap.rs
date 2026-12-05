@@ -18,10 +18,8 @@ use super::super::super::error::{Error, Result};
 use super::super::super::sunburst_chart::SunburstData;
 use super::super::super::treemap_chart::TreemapChart;
 use super::super::MermaidChart;
-use super::super::preprocess::SourceLine;
-use super::super::style::{
-    StyleDirective, StyleProps, resolve_style, try_parse_style_directive, unquote_text,
-};
+use super::super::preprocess::{SourceLine, StyleDirective, try_parse_style_directive};
+use super::super::style::{StyleProps, resolve_style, unquote_text};
 use super::apply_base_options;
 
 #[derive(Debug)]

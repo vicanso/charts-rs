@@ -53,6 +53,8 @@ mod color;
 mod common;
 mod compact;
 mod component;
+#[cfg(feature = "mermaid")]
+pub(crate) mod diagram;
 #[cfg(feature = "dot")]
 mod dot;
 #[cfg(feature = "raster")]

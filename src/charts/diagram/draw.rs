@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Pure-SVG drawing helpers for Mermaid flowchart shapes, smooth cubic Bézier
+//! Pure-SVG drawing helpers for diagram node shapes, smooth cubic Bézier
 //! edges, arrowheads/markers, and pill-backed edge labels.
 
 use super::super::canvas::Canvas;
@@ -18,10 +18,10 @@ use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::util::{Point, format_float, write_float};
 use super::layout::EdgeRouting;
-use super::style::MermaidPalette;
+use super::style::DiagramPalette;
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 
-/// Mermaid flowchart node shapes (classic + v11 `@{ shape: ... }` core subset).
+/// Flowchart / state / block node shapes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NodeShape {
     #[default]
@@ -233,7 +233,7 @@ pub(crate) fn clip_point_to_shape(
     }
 }
 
-/// Draws a Mermaid flowchart node in pure SVG.
+/// Draws a diagram node in pure SVG.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_node(
     c: &mut Canvas,
@@ -1091,7 +1091,7 @@ pub(crate) fn draw_edge_label(
     c: &mut Canvas,
     mid: Point,
     label: &FormattedText,
-    palette: &MermaidPalette,
+    palette: &DiagramPalette,
     text_color: Color,
     font_family: &str,
     font_size: f32,
@@ -1138,7 +1138,7 @@ pub(crate) fn draw_note_box(
     w: f32,
     h: f32,
     label: &FormattedText,
-    palette: &MermaidPalette,
+    palette: &DiagramPalette,
     font_family: &str,
     font_size: f32,
 ) {
@@ -1198,7 +1198,7 @@ pub(crate) fn draw_cardinality_label(
     tip: Point,
     dir_into_node: (f32, f32),
     text: &str,
-    palette: &MermaidPalette,
+    palette: &DiagramPalette,
     text_color: Color,
     font_family: &str,
     font_size: f32,
@@ -1243,7 +1243,6 @@ pub(crate) fn draw_cardinality_label(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MermaidChart;
 
     #[test]
     fn polyline_box_target_truncates_at_entry_instead_of_corner() {
@@ -1289,16 +1288,5 @@ mod tests {
     fn cylinder_horizontal_ports_spread_while_vertical_converges() {
         assert!(NodeShape::Cylinder.spreads_ports_in(true));
         assert!(!NodeShape::Cylinder.spreads_ports_in(false));
-    }
-
-    #[test]
-    fn nested_subgraphs_linear_renders() {
-        let chart = MermaidChart::from_json(include_str!(
-            "../../../asset/mermaid_chart/flowchart_nested_subgraphs.json"
-        ))
-        .unwrap();
-        let svg = chart.svg().unwrap();
-        assert!(svg.starts_with("<svg"));
-        assert!(svg.contains("Storage Engine"));
     }
 }
