@@ -1,0 +1,4 @@
+{
+  "title_text": "SaaS Order Platform",
+  "source": "C4Container\n  Person(user, \"Customer\", \"Places and tracks orders\")\n  System_Boundary(b1, \"Order Platform\") {\n    Container(spa, \"Web Portal\", \"React, TypeScript\", \"Storefront and checkout UI\")\n    Container(api, \"Order API\", \"Rust, Axum\", \"Handles checkout and fulfillment\")\n    ContainerDb(db, \"Orders DB\", \"PostgreSQL 16\", \"Stores orders and line items\")\n    ContainerQueue(bus, \"Event Bus\", \"Apache Kafka\", \"Streams order lifecycle events\")\n  }\n  System_Ext(stripe, \"Stripe\", \"External payment processor\")\n  Rel(user, spa, \"Uses\", \"HTTPS\")\n  Rel(spa, api, \"Submits orders\", \"JSON/HTTPS\")\n  Rel(api, db, \"Reads/writes\", \"SQL\")\n  Rel(api, bus, \"Publishes events\", \"Kafka\")\n  Rel(api, stripe, \"Charges card\", \"REST/TLS\")\n  SHOW_LEGEND()\n"
+}

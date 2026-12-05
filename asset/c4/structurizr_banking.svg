@@ -1,0 +1,179 @@
+<svg width="1603.2" height="1391" viewBox="0 0 1603.2 1391" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="1603.2" height="1391" fill="#FFFFFF"/>
+<text font-size="18" x="662.1" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Internet Banking - Container View
+</text>
+<text font-size="14" x="679.1" y="45" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Structurizr DSL rendered in pure Rust
+</text>
+<rect x="29" y="79" width="882.2" height="968" rx="8" ry="8" stroke="#BCBCBC" stroke-width="1.1" stroke-dasharray="6,4" fill="#FBFBFB"/>
+<text font-size="12" x="41" y="95.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Internet Banking System
+</text>
+<text font-size="10" x="41" y="113" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#797979">
+[Software System]
+</text>
+<text font-size="10" x="41" y="127" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#797979">
+Allows customers to view account info and
+</text>
+<text font-size="10" x="41" y="141" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#797979">
+make payments.
+</text>
+<path d="M948.5 1184 L948.5 1138 Q948.5 1132,954.5 1132 L1553.2 1132 Q1559.2 1132,1559.2 1126 L1559.2 682.6 Q1559.2 676.6,1553.2 676.6 L1059.5 676.6 Q1053.5 676.6,1053.5 670.6 L1053.5 227.1 Q1053.5 221.1,1047.5 221.1 L797.8 221.1 Q791.8 221.1,791.8 215.1 L791.8 193" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="796.8,248 800.5,255.9 793,255.9" fill="#999999"/>
+<path d="M920.5 1184 L920.5 1086 Q920.5 1080,926.5 1080 L1493.2 1080 Q1499.2 1080,1499.2 1074 L1499.2 727.2 Q1499.2 721.2,1493.2 721.2 L935.2 721.2 Q929.2 721.2,929.2 715.2 L929.2 477 Q929.2 471,923.2 471 L705.8 471 Q699.8 471,699.8 465 L699.8 405" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="704.8,460 708.5,467.9 701,467.9" fill="#999999"/>
+<path d="M763.8 193 L763.8 310" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="768.8,365 765,357.1 772.5,357.1" fill="#999999"/>
+<path d="M671.8 405 L671.8 465 Q671.8 471,665.8 471 L463.5 471 Q457.5 471,457.5 477 L457.5 537" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="462.5,592 458.8,584.2 466.2,584.2" fill="#999999"/>
+<path d="M429.5 632 L429.5 670.6 Q429.5 676.6,423.5 676.6 L160 676.6 Q154 676.6,154 682.6 L154 855" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="159,910 155.3,902.2 162.7,902.2" fill="#999999"/>
+<path d="M457.5 632 L457.5 804.4 Q457.5 810.4,463.5 810.4 L1036.8 810.4 Q1042.8 810.4,1042.8 816.4 L1042.8 868" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1047.8,923 1044,915.2 1051.5,915.2" fill="#999999"/>
+<path d="M485.5 632 L485.5 759.8 Q485.5 765.8,491.5 765.8 L1314.8 765.8 Q1320.8 765.8,1320.8 771.8 L1320.8 868" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1325.8,923 1322,915.2 1329.5,915.2" fill="#999999"/>
+<path d="M1320.8 963 L1320.8 1022 Q1320.8 1028,1314.8 1028 L898.5 1028 Q892.5 1028,892.5 1034 L892.5 1184" transform="translate(5,55)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="897.5,1239 893.8,1231.2 901.2,1231.2" fill="#999999"/>
+<rect x="672.2" y="168" width="221" height="80" rx="8" ry="8" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<text font-size="13" x="782.8" y="189" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Web Application
+</text>
+<text font-size="10.5" x="782.8" y="207.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: Java and Spring MVC]
+</text>
+<text font-size="11" x="782.8" y="228.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Delivers static content and the SPA.
+</text>
+<rect x="571.8" y="365" width="238" height="95" rx="8" ry="8" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<text font-size="13" x="690.8" y="386" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Single-Page Application
+</text>
+<text font-size="10.5" x="690.8" y="404.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: TypeScript and Angular]
+</text>
+<text font-size="11" x="690.8" y="425.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Provides internet banking functionality
+</text>
+<text font-size="11" x="690.8" y="440.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+via browser.
+</text>
+<rect x="359" y="592" width="207" height="95" rx="8" ry="8" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<text font-size="13" x="462.5" y="613" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+API Application
+</text>
+<text font-size="10.5" x="462.5" y="631.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: Rust and Axum]
+</text>
+<text font-size="11" x="462.5" y="652.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Provides internet banking API via
+</text>
+<text font-size="11" x="462.5" y="667.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+JSON/HTTPS.
+</text>
+<path d="M42 864 A 112 9 0 0 1 266 864 L 266 967 A 112 9 0 0 1 42 967 Z" transform="translate(5,55)" fill="#F2F9EE" stroke-width="1.2" stroke="#9FC28E"/>
+<path d="M 42 864 A 112 9 0 0 0 266 864" transform="translate(5,55)" fill="none" stroke-width="1.2" stroke="#9FC28E"/>
+<text font-size="13" x="159" y="947" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Database
+</text>
+<text font-size="10.5" x="159" y="965.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: PostgreSQL]
+</text>
+<text font-size="11" x="159" y="986.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Stores user registration info, hashed
+</text>
+<text font-size="11" x="159" y="1001.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+credentials, and audit logs.
+</text>
+<rect x="809" y="1239" width="233" height="123" rx="10" ry="10" stroke="#7183BC" stroke-width="1.2" fill="#E1E6F5"/>
+<circle cx="925.5" cy="1253" r="5.2" fill="#626366"/>
+<path d="M 910 1214 A 10.5 9.0 0 0 1 931 1214 Z" transform="translate(5,55)" fill="#626366"/>
+<text font-size="13" x="925.5" y="1288" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Personal Banking Customer
+</text>
+<text font-size="10.5" x="925.5" y="1306.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#68696D">
+[Person]
+</text>
+<text font-size="11" x="925.5" y="1327.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+A customer of the bank, with personal
+</text>
+<text font-size="11" x="925.5" y="1342.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+bank accounts.
+</text>
+<rect x="929.2" y="923" width="237" height="95" rx="8" ry="8" stroke="#9AA5B4" stroke-width="1.2" stroke-dasharray="5,3" fill="#EEF0F2"/>
+<text font-size="13" x="1047.8" y="944" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Mainframe Banking System
+</text>
+<text font-size="10.5" x="1047.8" y="962.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6B6B6C">
+[External System]
+</text>
+<text font-size="11" x="1047.8" y="983.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Stores core banking information about
+</text>
+<text font-size="11" x="1047.8" y="998.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+customers, accounts, transactions.
+</text>
+<rect x="1218.2" y="923" width="215" height="95" rx="8" ry="8" stroke="#9AA5B4" stroke-width="1.2" stroke-dasharray="5,3" fill="#EEF0F2"/>
+<text font-size="13" x="1325.8" y="944" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+E-mail System
+</text>
+<text font-size="10.5" x="1325.8" y="962.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6B6B6C">
+[External System]
+</text>
+<text font-size="11" x="1325.8" y="983.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Internal Microsoft Exchange e-mail
+</text>
+<text font-size="11" x="1325.8" y="998.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+system.
+</text>
+<rect x="1440.8" y="714.1" width="114" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="1497.8" y="724.1" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Visits bigbank.com
+</text>
+<text font-size="11" x="1497.8" y="739.1" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[HTTPS]
+</text>
+<rect x="1439.2" y="758.7" width="56" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="1467.2" y="768.7" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Uses
+</text>
+<text font-size="11" x="1467.2" y="783.7" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[HTTPS]
+</text>
+<rect x="740.8" y="296.5" width="56" height="20" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="768.8" y="306.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Delivers
+</text>
+<rect x="515.1" y="508.5" width="109" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="569.6" y="518.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Makes API calls to
+</text>
+<text font-size="11" x="569.6" y="533.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[JSON/HTTPS]
+</text>
+<rect x="157.3" y="714.1" width="145" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="229.8" y="724.1" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Reads from and writes to
+</text>
+<text font-size="11" x="229.8" y="739.1" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[SQL/TCP]
+</text>
+<rect x="640.2" y="847.9" width="109" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="694.7" y="857.9" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Makes API calls to
+</text>
+<text font-size="11" x="694.7" y="872.9" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[XML/HTTPS]
+</text>
+<rect x="835.3" y="803.3" width="114" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="892.3" y="813.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Sends e-mail using
+</text>
+<text font-size="11" x="892.3" y="828.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[SMTP]
+</text>
+<rect x="1015.6" y="1073" width="101" height="20" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="1066.1" y="1083" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Sends e-mails to
+</text>
+</svg>

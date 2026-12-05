@@ -1,0 +1,135 @@
+<svg width="772" height="1056" viewBox="0 0 772 1056" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="772" height="1056" fill="#FFFFFF"/>
+<text font-size="18" x="299.5" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+SaaS Order Platform
+</text>
+<rect x="29" y="301" width="476" height="670" rx="8" ry="8" stroke="#BCBCBC" stroke-width="1.1" stroke-dasharray="6,4" fill="#FBFBFB"/>
+<text font-size="12" x="41" y="317.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Order Platform
+</text>
+<text font-size="10" x="41" y="335" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#797979">
+[Software System]
+</text>
+<path d="M378 132 L378 327" transform="translate(5,35)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="383,362 379.3,354.1 386.7,354.1" fill="#999999"/>
+<path d="M378 407 L378 539" transform="translate(5,35)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="383,574 379.3,566.2 386.7,566.2" fill="#999999"/>
+<path d="M350 619 L350 659.8 Q350 665.8,344 665.8 L138 665.8 Q132 665.8,132 671.8 L132 814" transform="translate(5,35)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="137,849 133.3,841.2 140.7,841.2" fill="#999999"/>
+<path d="M378 619 L378 827" transform="translate(5,35)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="383,862 379.3,854.2 386.7,854.2" fill="#999999"/>
+<path d="M406 619 L406 659.8 Q406 665.8,412 665.8 L642 665.8 Q648 665.8,648 671.8 L648 827" transform="translate(5,35)" fill="none" stroke-width="1.4" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="653,862 649.3,854.2 656.7,854.2" fill="#999999"/>
+<rect x="302.5" y="59" width="161" height="108" rx="10" ry="10" stroke="#7183BC" stroke-width="1.2" fill="#E1E6F5"/>
+<circle cx="383" cy="73" r="5.2" fill="#626366"/>
+<path d="M 367.5 54 A 10.5 9.0 0 0 1 388.5 54 Z" transform="translate(5,35)" fill="#626366"/>
+<text font-size="13" x="383" y="108" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Customer
+</text>
+<text font-size="10.5" x="383" y="126.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#68696D">
+[Person]
+</text>
+<text font-size="11" x="383" y="147.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Places and tracks orders
+</text>
+<rect x="293" y="362" width="180" height="80" rx="8" ry="8" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<text font-size="13" x="383" y="383" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Web Portal
+</text>
+<text font-size="10.5" x="383" y="401.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: React, TypeScript]
+</text>
+<text font-size="11" x="383" y="422.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Storefront and checkout UI
+</text>
+<rect x="279.5" y="574" width="207" height="80" rx="8" ry="8" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<text font-size="13" x="383" y="595" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Order API
+</text>
+<text font-size="10.5" x="383" y="613.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: Rust, Axum]
+</text>
+<text font-size="11" x="383" y="634.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Handles checkout and fulfillment
+</text>
+<path d="M42 823 A 90 9 0 0 1 222 823 L 222 911 A 90 9 0 0 1 42 911 Z" transform="translate(5,35)" fill="#F2F9EE" stroke-width="1.2" stroke="#9FC28E"/>
+<path d="M 42 823 A 90 9 0 0 0 222 823" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#9FC28E"/>
+<text font-size="13" x="137" y="886" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Orders DB
+</text>
+<text font-size="10.5" x="137" y="904.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: PostgreSQL 16]
+</text>
+<text font-size="11" x="137" y="925.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Stores orders and line items
+</text>
+<rect x="279" y="862" width="208" height="80" rx="14" ry="40" stroke="#9FC28E" stroke-width="1.2" fill="#F2F9EE"/>
+<path d="M 469.4 827 A 11.9 40 0 0 0 469.4 907" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#9FC28E"/>
+<text font-size="13" x="378" y="883" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Event Bus
+</text>
+<text font-size="10.5" x="378" y="901.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6C6D6B">
+[Container: Apache Kafka]
+</text>
+<text font-size="11" x="378" y="922.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Streams order lifecycle events
+</text>
+<rect x="563" y="862" width="180" height="80" rx="8" ry="8" stroke="#9AA5B4" stroke-width="1.2" stroke-dasharray="5,3" fill="#EEF0F2"/>
+<text font-size="13" x="653" y="883" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Stripe
+</text>
+<text font-size="10.5" x="653" y="901.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#6B6B6C">
+[External System]
+</text>
+<text font-size="11" x="653" y="922.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+External payment processor
+</text>
+<rect x="355" y="247" width="56" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="383" y="257" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Uses
+</text>
+<text font-size="11" x="383" y="272" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[HTTPS]
+</text>
+<rect x="335.5" y="490.5" width="95" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="383" y="500.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Submits orders
+</text>
+<text font-size="11" x="383" y="515.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[JSON/HTTPS]
+</text>
+<rect x="153.8" y="683.3" width="83" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="195.3" y="693.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Reads/writes
+</text>
+<text font-size="11" x="195.3" y="708.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[SQL]
+</text>
+<rect x="331" y="740.5" width="104" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="383" y="750.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Publishes events
+</text>
+<text font-size="11" x="383" y="765.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[Kafka]
+</text>
+<rect x="547.7" y="683.3" width="83" height="35" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="11" x="589.2" y="693.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Charges card
+</text>
+<text font-size="11" x="589.2" y="708.3" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+[REST/TLS]
+</text>
+<rect x="242" y="1001" width="288" height="38" rx="6" ry="6" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<rect x="254" y="1012.5" width="13" height="13" rx="3" ry="3" stroke="#7183BC" stroke-width="1.1" fill="#E1E6F5"/>
+<text font-size="11" x="272" y="1019" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Person
+</text>
+<rect x="322" y="1012.5" width="13" height="13" rx="3" ry="3" stroke="#9AA5B4" stroke-width="1.1" stroke-dasharray="3,2" fill="#EEF0F2"/>
+<text font-size="11" x="340" y="1019" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+External System
+</text>
+<rect x="438" y="1012.5" width="13" height="13" rx="3" ry="3" stroke="#9FC28E" stroke-width="1.1" fill="#F2F9EE"/>
+<text font-size="11" x="456" y="1019" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+Container
+</text>
+</svg>

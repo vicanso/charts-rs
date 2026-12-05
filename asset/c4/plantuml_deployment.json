@@ -1,0 +1,4 @@
+{
+  "title_text": "Production Deployment Topology",
+  "source": "@startuml\n!include <C4/C4_Deployment>\nLAYOUT_LEFT_RIGHT()\nDeployment_Node(browser, \"Customer Browser\", \"Chrome / Safari\") {\n  Container(spa, \"Single Page App\", \"TypeScript\", \"Browser SPA\")\n}\nDeployment_Node(aws, \"AWS us-east-1\", \"Production VPC\") {\n  Deployment_Node(eks, \"EKS Cluster\", \"Kubernetes 1.30\") {\n    Container(api, \"Core API Pod\", \"Rust\", \"REST & gRPC handlers\")\n    Container(worker, \"Async Worker\", \"Rust\", \"Background job runner\")\n  }\n  Deployment_Node(rds, \"RDS Multi-AZ\", \"Managed PostgreSQL\") {\n    ContainerDb(pg, \"Primary DB\", \"PostgreSQL\", \"Transactional store\")\n  }\n}\nRel(spa, api, \"API requests\", \"HTTPS\")\nRel(api, pg, \"Queries\", \"TLS/5432\")\nRel(worker, pg, \"Reads queue\", \"TLS/5432\")\n@enduml"
+}
