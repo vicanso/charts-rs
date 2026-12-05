@@ -118,7 +118,8 @@ impl DiagramLanguage {
             Self::Dot => cfg!(feature = "dot"),
             Self::WaveDrom => cfg!(feature = "wavedrom"),
             Self::Svgbob => cfg!(feature = "svgbob"),
-            Self::Dbml | Self::PlantUml | Self::C4 | Self::D2 => false,
+            Self::C4 => cfg!(feature = "c4"),
+            Self::Dbml | Self::PlantUml | Self::D2 => false,
         }
     }
 }
@@ -300,6 +301,35 @@ pub fn list_diagram_languages() -> Vec<DiagramLanguageInfo> {
         });
     }
 
+    #[cfg(feature = "c4")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::C4,
+            slug: DiagramLanguage::C4.as_str(),
+            aliases: &["structurizr"],
+            supported_diagrams: &[
+                "systemContext",
+                "container",
+                "component",
+                "dynamic",
+                "deployment",
+                "landscape",
+                "C4Context",
+                "C4Container",
+                "C4Component",
+                "C4Dynamic",
+                "C4Deployment",
+            ],
+            unsupported_diagrams: &[
+                "dynamic parallel animation steps",
+                "external !include URLs and filesystem paths (rejected with unsafe_include)",
+            ],
+            markdown_fences: &["c4", "structurizr"],
+            file_extensions: &[".dsl", ".c4"],
+            minimal_example: "workspace {\n  model {\n    user = person \"User\"\n    sys = softwareSystem \"System\"\n    user -> sys \"Uses\"\n  }\n  views {\n    systemContext sys {\n      include *\n      autoLayout lr\n    }\n  }\n}",
+        });
+    }
+
     out
 }
 
@@ -307,7 +337,8 @@ pub fn list_diagram_languages() -> Vec<DiagramLanguageInfo> {
     feature = "mermaid",
     feature = "dot",
     feature = "wavedrom",
-    feature = "svgbob"
+    feature = "svgbob",
+    feature = "c4"
 ))]
 macro_rules! render_backend_chart {
     ($ty:path, $language:expr, $source:expr, $options:expr) => {{
@@ -368,6 +399,12 @@ pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValid
             #[cfg(feature = "svgbob")]
             DiagramLanguage::Svgbob => {
                 if let Err(err) = super::svgbob::svgbob_validate(source) {
+                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
+                }
+            }
+            #[cfg(feature = "c4")]
+            DiagramLanguage::C4 => {
+                if let Err(err) = super::c4::c4_validate(source) {
                     issues.push(issue_from_diagram_error(map_backend_error(language, err)));
                 }
             }
@@ -450,6 +487,10 @@ pub fn render_diagram_with_limits(
         #[cfg(feature = "svgbob")]
         DiagramLanguage::Svgbob => {
             render_backend_chart!(super::svgbob::SvgbobChart, language, source, options)
+        }
+        #[cfg(feature = "c4")]
+        DiagramLanguage::C4 => {
+            render_backend_chart!(super::c4::C4Chart, language, source, options)
         }
         _ => unreachable!("check_enabled rejects disabled languages"),
     }
@@ -589,19 +630,27 @@ fn empty_suggestion(language: DiagramLanguage) -> &'static str {
     feature = "mermaid",
     feature = "dot",
     feature = "wavedrom",
-    feature = "svgbob"
+    feature = "svgbob",
+    feature = "c4"
 ))]
 fn map_backend_error(language: DiagramLanguage, err: Error) -> Error {
     match err {
         Error::Diagram { .. } => err,
         #[cfg(feature = "mermaid")]
         Error::Mermaid { line, message } => {
-            let code = if message.starts_with("unsupported ") {
-                "unsupported_syntax"
+            let (code, suggestion) = if message.contains("enable the `c4` Cargo feature") {
+                (
+                    "feature_disabled",
+                    Some(
+                        "enable the `c4` Cargo feature or pass `DiagramLanguage::C4` with `--features c4`"
+                            .to_string(),
+                    ),
+                )
+            } else if message.starts_with("unsupported ") {
+                ("unsupported_syntax", mermaid_suggestion(&message))
             } else {
-                "syntax_error"
+                ("syntax_error", mermaid_suggestion(&message))
             };
-            let suggestion = mermaid_suggestion(&message);
             Error::Diagram {
                 language: language.as_str(),
                 line,
@@ -642,7 +691,7 @@ fn mermaid_suggestion(message: &str) -> Option<String> {
     }
     if message.contains("unsupported Mermaid diagram type") {
         return Some(
-            "check `list_diagram_languages()` for the 19 supported Mermaid diagram types"
+            "check `mermaid_capabilities()` or `list_diagram_languages()` for supported Mermaid diagram types"
                 .to_string(),
         );
     }
@@ -689,11 +738,15 @@ fn first_meaningful_line(expected: DiagramLanguage, source: &str) -> Option<(usi
     let mut i = 0usize;
 
     // Skip UTF-8 BOM if present on line 1, handled via trim_start_matches below.
-    if expected == DiagramLanguage::Mermaid {
+    if matches!(expected, DiagramLanguage::Mermaid | DiagramLanguage::C4) {
         // Skip leading blank lines or `%%` comment lines before checking frontmatter.
         while i < lines.len() {
             let t = lines[i].trim().trim_start_matches('\u{feff}');
-            if t.is_empty() || t.starts_with("%%") {
+            if t.is_empty()
+                || t.starts_with("%%")
+                || (expected == DiagramLanguage::C4
+                    && (t.starts_with("//") || t.starts_with('\'') || t.starts_with('#')))
+            {
                 i += 1;
             } else {
                 break;
@@ -712,7 +765,11 @@ fn first_meaningful_line(expected: DiagramLanguage, source: &str) -> Option<(usi
         }
         while i < lines.len() {
             let t = lines[i].trim().trim_start_matches('\u{feff}');
-            if t.is_empty() || t.starts_with("%%") {
+            if t.is_empty()
+                || t.starts_with("%%")
+                || (expected == DiagramLanguage::C4
+                    && (t.starts_with("//") || t.starts_with('\'') || t.starts_with('#')))
+            {
                 i += 1;
             } else {
                 return Some((i + 1, t));
@@ -920,6 +977,33 @@ fn looks_like_c4_structurizr(line: &str) -> bool {
             .is_some_and(|rest| rest.trim_start().starts_with('{') || rest.starts_with(" \""))
 }
 
+fn looks_like_plantuml_c4(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    if lower.contains("<c4/c4") {
+        return true;
+    }
+    [
+        "person(",
+        "person_ext(",
+        "system(",
+        "system_ext(",
+        "systemdb(",
+        "systemqueue(",
+        "container(",
+        "container_ext(",
+        "containerdb(",
+        "containerqueue(",
+        "component(",
+        "component_ext(",
+        "system_boundary(",
+        "enterprise_boundary(",
+        "container_boundary(",
+        "deployment_node(",
+    ]
+    .iter()
+    .any(|pat| lower.contains(pat))
+}
+
 fn detect_language_mismatch(
     expected: DiagramLanguage,
     source: &str,
@@ -930,7 +1014,10 @@ fn detect_language_mismatch(
 
     let (line_no, first) = first_meaningful_line(expected, source)?;
 
-    if expected != DiagramLanguage::PlantUml && looks_like_plantuml(first) {
+    if expected != DiagramLanguage::PlantUml
+        && looks_like_plantuml(first)
+        && !(expected == DiagramLanguage::C4 && looks_like_plantuml_c4(source))
+    {
         return Some((DiagramLanguage::PlantUml, line_no));
     }
     if expected != DiagramLanguage::Dot && looks_like_dot_header(first) {

@@ -31,6 +31,9 @@ fn usage() -> &'static str {
         if cfg!(feature = "svgbob") {
             diagrams.push("svgbob");
         }
+        if cfg!(feature = "c4") {
+            diagrams.push("C4");
+        }
         let diagrams = diagrams.join("/");
 
         let mut inputs = vec!["Mermaid (.mmd)"];
@@ -39,6 +42,9 @@ fn usage() -> &'static str {
         }
         if cfg!(feature = "svgbob") {
             inputs.push("svgbob (.bob/.svgbob)");
+        }
+        if cfg!(feature = "c4") {
+            inputs.push("C4 (.dsl/.c4)");
         }
         inputs.push("JSON (.json)");
         let inputs = inputs.join(", ");
@@ -179,6 +185,7 @@ enum InputKind {
     Mermaid,
     Dot,
     Svgbob,
+    C4,
     Json,
     Auto,
 }
@@ -888,6 +895,7 @@ fn is_language_enabled(lang: DiagramLanguage) -> bool {
         || (lang == DiagramLanguage::Dot && cfg!(feature = "dot"))
         || (lang == DiagramLanguage::WaveDrom && cfg!(feature = "wavedrom"))
         || (lang == DiagramLanguage::Svgbob && cfg!(feature = "svgbob"))
+        || (lang == DiagramLanguage::C4 && cfg!(feature = "c4"))
 }
 
 fn parse_language_arg(raw: &str) -> Result<DiagramLanguage, Failure> {
@@ -995,6 +1003,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             Some("mmd" | "mermaid") => InputKind::Mermaid,
             Some("dot" | "gv") => InputKind::Dot,
             Some("bob" | "svgbob") => InputKind::Svgbob,
+            Some("dsl" | "c4") => InputKind::C4,
             Some("json") => InputKind::Json,
             _ => InputKind::Auto,
         }
@@ -1015,11 +1024,16 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
 
     let mut options = config.clone();
     let chart_type = match resolved {
-        InputKind::Mermaid | InputKind::Auto | InputKind::Dot | InputKind::Svgbob => {
+        InputKind::Mermaid
+        | InputKind::Auto
+        | InputKind::Dot
+        | InputKind::Svgbob
+        | InputKind::C4 => {
             let (slug, display_name, enabled) = match resolved {
                 InputKind::Mermaid | InputKind::Auto => ("mermaid", "Mermaid", true),
                 InputKind::Dot => ("dot", "DOT", cfg!(feature = "dot")),
                 InputKind::Svgbob => ("svgbob", "svgbob", cfg!(feature = "svgbob")),
+                InputKind::C4 => ("c4", "C4", cfg!(feature = "c4")),
                 InputKind::Json => unreachable!(),
             };
             check_source_input(

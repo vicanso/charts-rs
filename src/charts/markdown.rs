@@ -94,6 +94,7 @@ enum BlockKind {
     Dot,
     WaveDrom,
     Svgbob,
+    C4,
     Json,
     Other,
 }
@@ -203,6 +204,7 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
                         BlockKind::Dot => "dot diagram",
                         BlockKind::WaveDrom => "wavedrom diagram",
                         BlockKind::Svgbob => "svgbob diagram",
+                        BlockKind::C4 => "c4 diagram",
                         BlockKind::Json | BlockKind::Other => "chart",
                     };
                     output.markdown.push_str(open.indent);
@@ -277,6 +279,7 @@ fn parse_opening_fence(line: &str) -> Option<OpenFence<'_>> {
         "dot" | "graphviz" if cfg!(feature = "dot") => BlockKind::Dot,
         "wavedrom" if cfg!(feature = "wavedrom") => BlockKind::WaveDrom,
         "svgbob" | "bob" if cfg!(feature = "svgbob") => BlockKind::Svgbob,
+        "c4" | "structurizr" if cfg!(feature = "c4") => BlockKind::C4,
         "charts-rs" | "chart" => BlockKind::Json,
         _ => BlockKind::Other,
     };
@@ -352,6 +355,10 @@ fn render_block(
         BlockKind::Svgbob => {
             opts.insert("source".to_string(), Value::String(source.to_string()));
             "svgbob".to_string()
+        }
+        BlockKind::C4 => {
+            opts.insert("source".to_string(), Value::String(source.to_string()));
+            "c4".to_string()
         }
         BlockKind::Json => {
             let parsed: Value = serde_json::from_str(source).map_err(|e| {
@@ -679,5 +686,22 @@ mod tests {
         assert_eq!(out_bad.issues.len(), 1);
         assert_eq!(out_bad.issues[0].line, 4);
         assert!(out_bad.markdown.contains("<!-- charts-rs: line 4:"));
+    }
+
+    #[cfg(feature = "c4")]
+    #[test]
+    fn inline_c4_and_structurizr_fences_render_and_report_errors() {
+        let md = "```c4\nC4Context\n  Person(u, \"User\")\n  System(s, \"API\")\n  Rel(u, s, \"Uses\")\n```\n\n~~~structurizr\nworkspace {\n  model {\n    u = person \"User\"\n    s = softwareSystem \"App\"\n    u -> s \"Uses\"\n  }\n}\n~~~\n";
+        let out = render_markdown(md, &MarkdownOptions::default());
+        assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
+        assert_eq!(out.blocks, 2);
+        assert_eq!(out.markdown.matches("<svg").count(), 2);
+
+        let bad = "Intro\n\n```c4\n@startuml\n!include /etc/passwd\n@enduml\n```\n";
+        let out_bad = render_markdown(bad, &MarkdownOptions::default());
+        assert_eq!(out_bad.blocks, 1);
+        assert_eq!(out_bad.issues.len(), 1);
+        assert_eq!(out_bad.issues[0].line, 5);
+        assert!(out_bad.markdown.contains("<!-- charts-rs: line 5:"));
     }
 }

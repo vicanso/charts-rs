@@ -142,14 +142,16 @@ let linked_svg = dot.svg()?;
 | Graphviz DOT directed (`digraph`) & undirected (`graph`) | `dot` | `source` |
 | WaveDrom timing waveforms (`signal`) & bitfields (`reg`) | `wavedrom` | `source` |
 | svgbob ASCII/Unicode box & arrow diagrams | `svgbob` | `source` |
+| C4 architecture diagrams (Structurizr / Mermaid C4 / PlantUML C4) | `c4` | `source` |
 
 ## Minimal JSON Examples
 
-All 36 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
+All 37 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
 
 - `bar`: `{"title_text":"Visits","radius":3,"x_axis_data":["Mon","Tue","Wed"],"series_list":[{"name":"Email","data":[120,132,101],"label_show":true},{"name":"Search","data":[220,182,191],"category":"line"}]}`
 - `box_plot`: `{"x_axis_data":["Mon","Tue"],"box_series":[{"name":"Latency","data":[[655,850,940,980,1175],[672,800,845,885,1012]]}]}`
 - `bullet`: `{"label_show":true,"bullets":[{"name":"Done in time (%)","value":92,"target":95,"ranges":[80,90,100],"max":100},{"name":"Wait (min)","value":12,"target":10,"ranges":[10,20,30]}]}`
+- `c4`: `{"title_text":"Banking Context","source":"workspace {\n  model {\n    customer = person \"Customer\" \"Bank account holder\"\n    banking = softwareSystem \"Internet Banking\" \"Allows customers to manage accounts\"\n    ledger = softwareSystem \"Core Ledger\" \"Account ledger\"\n    customer -> banking \"Uses\" \"HTTPS\"\n    banking -> ledger \"Queries\" \"XML\"\n  }\n  views {\n    systemContext banking {\n      include *\n      autoLayout lr\n    }\n  }\n}"}`
 - `calendar`: `{"start_date":"2024-01-01","end_date":"2024-03-31","data":[["2024-01-05",3],["2024-02-10",7],["2024-03-21",5]]}`
 - `candlestick`: `{"x_axis_data":["2024-10-24","2024-10-25","2024-10-28"],"series_list":[{"name":"MA5","data":[20,34,10,38,40,35,30,50,31,38,33,44]}]}`
 - `chord`: `{"link_gradient":true,"links":[{"source":"Asia","target":"Europe","value":60},{"source":"Asia","target":"Americas","value":45},{"source":"Europe","target":"Americas","value":50}]}`
@@ -219,13 +221,13 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ## Chart Types & Themes
 
-### 34 Type Names (`list_chart_types()`)
+### 37 Type Names (`list_chart_types()`)
 
 - Cartesian & statistical: `bar`, `horizontal_bar`, `line`, `scatter`, `candlestick`, `histogram`, `box_plot`, `waterfall`, `theme_river`, `parallel`.
 - Part-to-whole & radial: `pie`, `polar_bar`, `radar`, `funnel`, `gauge`, `bullet`, `sunburst`, `treemap`.
 - Relational, hierarchy & matrix: `sankey`, `chord`, `graph`, `tree`, `heatmap`, `calendar`, `gantt`, `table`, `stat`, `timeline`, `word_cloud`.
 - Geospatial & flow: `map` (GeoJSON choropleth), `lines` (origin-destination flows, optional GeoJSON underlay).
-- Composition & diagrams: `multi` (`MultiChart`, stacks or positions multiple `child_charts` with optional `align_plots`), `mermaid` (requires `mermaid` feature), `dot` (requires `dot` feature).
+- Composition & diagrams: `multi` (`MultiChart`, stacks or positions multiple `child_charts` with optional `align_plots`), `mermaid` (requires `mermaid` feature), `dot` (requires `dot` feature), `wavedrom` (requires `wavedrom` feature), `svgbob` (requires `svgbob` feature), `c4` (requires `c4` feature).
 
 ### 10 Built-in Themes (`list_themes()`)
 
@@ -240,7 +242,7 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ### Explicitly Unsupported Diagrams (`unsupported_diagrams`)
 
-Do not generate these — they return `Error::Mermaid`: `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `requirementDiagram`, `zenuml`.
+Without the `c4` feature enabled, these return `Error::Mermaid`: `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `requirementDiagram`, `zenuml`. When the `c4` feature IS enabled, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, and `C4Deployment` are supported directly in both `MermaidChart` and `C4Chart`, leaving only `journey`, `requirementDiagram`, and `zenuml` unsupported.
 
 ### Flowchart v11 `@{ shape, label }` Names (`v11_shapes`)
 

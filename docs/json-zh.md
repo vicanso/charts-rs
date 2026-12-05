@@ -295,6 +295,7 @@
 <!-- keys: dot.texts = base.texts -->
 <!-- keys: wavedrom.texts = base.texts -->
 <!-- keys: svgbob.texts = base.texts -->
+<!-- keys: c4.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
 
 文字按它到图表各边的距离（像素）定位。给出 `left` 时从该处开始，给出 `right` 时在该处结束，两者都不给则水平居中；`top` 与 `bottom` 在垂直方向同理。文字最后绘制，位于其它内容之上——放在图表内容所在的位置时，会盖住那部分内容。需要独占空间的文字（例如坐标轴下方的一行数据来源），用 `reserve` 让图表为它让出位置。
@@ -339,6 +340,7 @@
 <!-- keys: dot.sketch = base.sketch -->
 <!-- keys: wavedrom.sketch = base.sketch -->
 <!-- keys: svgbob.sketch = base.sketch -->
+<!-- keys: c4.sketch = base.sketch -->
 <!-- keys: multi.sketch = base.sketch -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1788,6 +1790,51 @@
 }
 ```
 
+## C4
+
+`C4Chart::from_json`（需启用 `c4` feature）— C4 架构图渲染器，支持 Structurizr DSL（`workspace { ... }`）、Mermaid C4（`C4Context`..`C4Deployment`）和 PlantUML C4 宏语法。它不使用 `series_list` 与 `x_axis_data`：下面的键就是全部可用选项。
+
+<!-- keys: c4 -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `source` | 字符串 |  | C4 图表源码（Structurizr DSL、Mermaid C4 或 PlantUML C4）。 |
+| `theme` | 字符串 | `"light"` | 主题名：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `width` | > 0 的数字 | 自动 | 目标像素宽度；省略时按布局结果自动匹配图表内容尺寸。 |
+| `height` | > 0 的数字 | 自动 | 目标像素高度；省略时按布局结果自动匹配图表内容尺寸。 |
+| `x` | 数字 | `0` | 图表在 SVG 内的水平偏移。 |
+| `y` | 数字 | `0` | 图表在 SVG 内的垂直偏移。 |
+| `margin` | 边距 | 主题 | 图表四周的外边距。 |
+| `font_family` | 字符串 | `"Roboto"` | 所有文字使用的字体；未注册的字体名不会报错，仍会写入 SVG，但宽度测量会静默回退到 `"Roboto"`。 |
+| `background_color` | 颜色 | 主题 | 图表背景色。 |
+| `title_text` | 字符串 |  | 图表顶部标题文字。 |
+| `title_font_size` | 数字 | `18` | 标题字号。 |
+| `title_font_color` | 颜色 | 主题 | 标题字体颜色。 |
+| `title_font_weight` | 字符串 | `"bold"` | 标题字重。 |
+| `title_margin` | 边距 |  | 标题四周的边距。 |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 标题的水平对齐方式。 |
+| `title_height` | 数字 | `45` | 标题行占用的高度。 |
+| `sub_title_text` | 字符串 |  | 副标题文字，显示在标题下方。 |
+| `sub_title_font_size` | 数字 | `14` | 副标题字号。 |
+| `sub_title_font_color` | 颜色 | 主题 | 副标题字体颜色。 |
+| `sub_title_font_weight` | 字符串 |  | 副标题字重。 |
+| `sub_title_margin` | 边距 |  | 副标题四周的边距。 |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 副标题的水平对齐方式。 |
+| `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
+| `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
+| `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `$link` / `url` 属性会将元素与边界包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对链接，拒绝 `javascript:` / `data:`）；默认关闭。 |
+
+<!-- example: c4 -->
+
+```json
+{
+  "title_text": "银行系统上下文",
+  "source": "workspace {\n  model {\n    customer = person \"客户\" \"银行账户持有人\"\n    banking = softwareSystem \"网上银行\" \"账户管理与转账服务\"\n    ledger = softwareSystem \"核心账务\" \"后端账务主机\"\n    customer -> banking \"访问\" \"HTTPS\"\n    banking -> ledger \"读写\" \"XML\"\n  }\n  views {\n    systemContext banking {\n      include *\n      autoLayout lr\n    }\n  }\n}"
+}
+```
+
 ## Multi chart
 
 `MultiChart::from_json` — 把多个图表合并到一张 SVG 中，自上而下排列或各自指定位置。它不使用通用参数。
@@ -1816,7 +1863,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat`、`timeline`、`word_cloud`、`mermaid`（需启用 `mermaid` feature）或 `dot`（需启用 `dot` feature）。 |
+| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat`、`timeline`、`word_cloud`、`mermaid`（需启用 `mermaid` feature）、`dot`（需启用 `dot` feature）、`wavedrom`（需启用 `wavedrom` feature）、`svgbob`（需启用 `svgbob` feature）或 `c4`（需启用 `c4` feature）。 |
 | `x` | 数字 |  | 子图表的水平位置；设置了 `x` 或 `y` 后，子图表放在指定位置而不是排在上一个下方或进入网格。 |
 | `y` | 数字 |  | 子图表的垂直位置。 |
 | `col_span` | ≥ 0 的整数 | `1` | 网格模式下子图表横向跨越的列数（限制在 `1..=columns`）。 |

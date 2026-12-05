@@ -667,3 +667,40 @@ fn multi_chart_combines_wavedrom_and_svgbob_children() {
     assert!(programmatic.contains("req") && programmatic.contains('A'));
     assert_eq!(2, child_svgs(&programmatic).len());
 }
+
+#[cfg(feature = "c4")]
+#[test]
+fn multi_chart_supports_c4_child() {
+    let json = r#"{
+        "columns": 2,
+        "column_gap": 16,
+        "child_charts": [
+            {
+                "type": "c4",
+                "source": "C4Context\n  Person(user, \"Customer\")\n  System(api, \"Store API\")\n  Rel(user, api, \"Uses\")"
+            },
+            {
+                "type": "c4",
+                "source": "workspace {\n  model {\n    a = person \"Admin\"\n    b = softwareSystem \"Portal\"\n    a -> b \"Opens\"\n  }\n  views {\n    systemContext b {\n      include *\n      autoLayout lr\n    }\n  }\n}"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    assert!(svg.starts_with("<svg"), "{svg}");
+    let boxes = child_svgs(&svg);
+    assert_eq!(2, boxes.len(), "{svg}");
+    assert!(boxes[1].0 > boxes[0].0 + boxes[0].2, "{boxes:?}");
+    assert!(svg.contains("Customer") && svg.contains("Portal"));
+
+    let mut multi = MultiChart::new();
+    multi.columns = 1;
+    multi.add(ChildChart::C4(
+        charts_rs::C4Chart::new(
+            "C4Context\n  Person(u, \"Dev\")\n  System(s, \"Repo\")\n  Rel(u, s, \"Pushes\")",
+        ),
+        None,
+    ));
+    let programmatic = multi.svg().unwrap();
+    assert!(programmatic.contains("Dev") && programmatic.contains("Repo"));
+    assert_eq!(1, child_svgs(&programmatic).len());
+}

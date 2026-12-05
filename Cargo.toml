@@ -73,8 +73,10 @@ wavedrom = []
 svgbob = []
 # Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
 sources = []
+# Pure-Rust C4 architecture diagram rendering (Structurizr DSL, Mermaid C4, PlantUML C4). Zero extra dependencies.
+c4 = []
 # Command-line tool: cargo install charts-rs --features cli
-cli = ["mermaid", "dot", "wavedrom", "svgbob", "sources", "image-encoder"]
+cli = ["mermaid", "dot", "wavedrom", "svgbob", "sources", "c4", "image-encoder"]
 
 [[bin]]
 name = "charts-rs"

@@ -17,16 +17,29 @@
 //! Decoupled from individual diagram language front-ends (Mermaid, PlantUML,
 //! DBML, D2, etc.) so multiple front-ends share identical rendering pipelines.
 
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod architecture;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod block;
+#[cfg(feature = "c4")]
+pub(crate) mod c4;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod class;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod draw;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod er;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod flowchart;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod mindmap;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod sequence;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod state;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod style;
+#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod text;
 
 pub(crate) use super::layout;

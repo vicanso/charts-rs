@@ -295,6 +295,7 @@ The same two lists as a band: a point has an error bar where both of its bounds 
 <!-- keys: dot.texts = base.texts -->
 <!-- keys: wavedrom.texts = base.texts -->
 <!-- keys: svgbob.texts = base.texts -->
+<!-- keys: c4.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
 
 A text is placed by its distances from the edges of the chart, in pixels. With a `left` it starts there, with a `right` it ends there, and with neither it is centered; `top` and `bottom` do the same from above and from below. It is written last, over everything else — and over a part of the chart, where it is put on one. A text that is to have room of its own, such as a line of sources below the axis, asks for it with `reserve`.
@@ -339,6 +340,7 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 <!-- keys: dot.sketch = base.sketch -->
 <!-- keys: wavedrom.sketch = base.sketch -->
 <!-- keys: svgbob.sketch = base.sketch -->
+<!-- keys: c4.sketch = base.sketch -->
 <!-- keys: multi.sketch = base.sketch -->
 
 | Key | Type | Default | Description |
@@ -1788,6 +1790,51 @@ The names are written in the font of the x axis, and the scale below each row in
 }
 ```
 
+## C4
+
+`C4Chart::from_json` (requires the `c4` feature) — A C4 architecture diagram rendered from Structurizr DSL (`workspace { ... }`), Mermaid C4 (`C4Context`..`C4Deployment`), or PlantUML C4 stdlib macros into pure SVG. It does not use `series_list` or `x_axis_data`: the keys below are all it accepts.
+
+<!-- keys: c4 -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `source` | string |  | C4 diagram source text (Structurizr DSL, Mermaid C4, or PlantUML C4). |
+| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
+| `y` | number | `0` | Vertical offset of the chart inside the SVG. |
+| `margin` | margin | theme | Margin around the diagram. |
+| `font_family` | string | `"Roboto"` | Font family of every text; unregistered names stay in the SVG while text measurement silently falls back to `"Roboto"`. |
+| `background_color` | color | theme | Background color of the diagram. |
+| `title_text` | string |  | Title text rendered above the diagram. |
+| `title_font_size` | number | `18` | Title font size. |
+| `title_font_color` | color | theme | Title font color. |
+| `title_font_weight` | string | `"bold"` | Title font weight. |
+| `title_margin` | margin |  | Margin around the title. |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the title. |
+| `title_height` | number | `45` | Height reserved for the title row. |
+| `sub_title_text` | string |  | Sub-title text, drawn under the title. |
+| `sub_title_font_size` | number | `14` | Sub-title font size. |
+| `sub_title_font_color` | color | theme | Sub-title font color. |
+| `sub_title_font_weight` | string |  | Sub-title font weight. |
+| `sub_title_margin` | margin |  | Margin around the sub-title. |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the sub-title. |
+| `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
+| `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
+| `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `allow_links` | boolean | `false` | When `true`, safe `$link` / `url` attributes wrap elements and boundaries in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Defaults to `false`. |
+
+<!-- example: c4 -->
+
+```json
+{
+  "title_text": "Banking Context",
+  "source": "workspace {\n  model {\n    customer = person \"Customer\" \"Bank account holder\"\n    banking = softwareSystem \"Internet Banking\" \"Allows customers to manage accounts\"\n    ledger = softwareSystem \"Core Ledger\" \"Account ledger\"\n    customer -> banking \"Uses\" \"HTTPS\"\n    banking -> ledger \"Queries\" \"XML\"\n  }\n  views {\n    systemContext banking {\n      include *\n      autoLayout lr\n    }\n  }\n}"
+}
+```
+
 ## Multi chart
 
 `MultiChart::from_json` — Several charts in one SVG, one below the other or at positions of their own. It does not take the common options.
@@ -1816,7 +1863,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat`, `timeline`, `word_cloud`, `mermaid` (with the `mermaid` feature) or `dot` (with the `dot` feature). |
+| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat`, `timeline`, `word_cloud`, `mermaid` (with the `mermaid` feature), `dot` (with the `dot` feature), `wavedrom` (with the `wavedrom` feature), `svgbob` (with the `svgbob` feature) or `c4` (with the `c4` feature). |
 | `x` | number |  | Horizontal position of the child; with `x` or `y` set, the child is placed there instead of below the previous one or into the grid. |
 | `y` | number |  | Vertical position of the child. |
 | `col_span` | integer ≥ 0 | `1` | Number of grid columns the child spans when `columns > 0` (clamped to `1..=columns`). |

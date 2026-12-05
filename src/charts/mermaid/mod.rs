@@ -441,6 +441,32 @@ impl MermaidChart {
                 effective_init.xychart_show_legend,
                 &prep.lines,
             ),
+            #[cfg(feature = "c4")]
+            DiagramKind::C4 => {
+                let parsed = super::c4::parse_mermaid_c4(&self.source)?;
+                let (resolved_theme, palette) =
+                    chart_ref.resolve_theme_and_palette(&effective_theme);
+                let font_family = chart_ref.resolved_font_family(&resolved_theme);
+                let mut base_owned;
+                let base_ref = if chart_ref.base.sub_title.text.is_empty()
+                    && let Some(ref sub) = parsed.subtitle
+                    && !sub.is_empty()
+                {
+                    base_owned = chart_ref.base.clone();
+                    base_owned.sub_title.text = sub.clone();
+                    &base_owned
+                } else {
+                    &chart_ref.base
+                };
+                let ctx = DiagramRenderContext {
+                    base: base_ref,
+                    theme: &resolved_theme,
+                    palette: &palette,
+                    font_family: &font_family,
+                    allow_links: chart_ref.allow_links,
+                };
+                super::diagram::c4::render(&ctx, &parsed)
+            }
         }?;
         let svg =
             inject_svg_accessibility(svg, prep.acc_title.as_deref(), prep.acc_descr.as_deref());
@@ -841,27 +867,56 @@ pub struct MermaidCapabilities {
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_capabilities() -> MermaidCapabilities {
     MermaidCapabilities {
-        supported_diagrams: &[
-            "flowchart",
-            "sequenceDiagram",
-            "stateDiagram-v2",
-            "classDiagram",
-            "erDiagram",
-            "mindmap",
-            "quadrantChart",
-            "pie",
-            "gantt",
-            "sankey-beta",
-            "xychart-beta",
-            "radar-beta",
-            "treemap-beta",
-            "timeline",
-            "packet-beta",
-            "kanban",
-            "gitGraph",
-            "block-beta",
-            "architecture-beta",
-        ],
+        supported_diagrams: if cfg!(feature = "c4") {
+            &[
+                "flowchart",
+                "sequenceDiagram",
+                "stateDiagram-v2",
+                "classDiagram",
+                "erDiagram",
+                "mindmap",
+                "quadrantChart",
+                "pie",
+                "gantt",
+                "sankey-beta",
+                "xychart-beta",
+                "radar-beta",
+                "treemap-beta",
+                "timeline",
+                "packet-beta",
+                "kanban",
+                "gitGraph",
+                "block-beta",
+                "architecture-beta",
+                "C4Context",
+                "C4Container",
+                "C4Component",
+                "C4Dynamic",
+                "C4Deployment",
+            ]
+        } else {
+            &[
+                "flowchart",
+                "sequenceDiagram",
+                "stateDiagram-v2",
+                "classDiagram",
+                "erDiagram",
+                "mindmap",
+                "quadrantChart",
+                "pie",
+                "gantt",
+                "sankey-beta",
+                "xychart-beta",
+                "radar-beta",
+                "treemap-beta",
+                "timeline",
+                "packet-beta",
+                "kanban",
+                "gitGraph",
+                "block-beta",
+                "architecture-beta",
+            ]
+        },
         diagram_aliases: &[
             ("graph", "flowchart"),
             ("stateDiagram", "stateDiagram-v2"),
@@ -874,16 +929,20 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             ("block", "block-beta"),
             ("architecture", "architecture-beta"),
         ],
-        unsupported_diagrams: &[
-            "journey",
-            "C4Context",
-            "C4Container",
-            "C4Component",
-            "C4Dynamic",
-            "C4Deployment",
-            "requirementDiagram",
-            "zenuml",
-        ],
+        unsupported_diagrams: if cfg!(feature = "c4") {
+            &["journey", "requirementDiagram", "zenuml"]
+        } else {
+            &[
+                "journey",
+                "C4Context",
+                "C4Container",
+                "C4Component",
+                "C4Dynamic",
+                "C4Deployment",
+                "requirementDiagram",
+                "zenuml",
+            ]
+        },
         v11_shapes: &[
             "rect",
             "process",

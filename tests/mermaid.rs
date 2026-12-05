@@ -3750,3 +3750,78 @@ block-beta
         col_db.0 + col_db.2
     );
 }
+
+#[cfg(feature = "c4")]
+#[test]
+fn mermaid_c4_routes_through_c4_engine_across_all_keywords() {
+    for kw in [
+        "C4Context",
+        "C4Container",
+        "C4Component",
+        "C4Dynamic",
+        "C4Deployment",
+    ] {
+        let src = format!(
+            "---\ntitle: Architecture\n---\n{kw}\n  accTitle: C4 Diagram\n  accDescr: Overview\n  Person(u, \"User\")\n  System(s, \"Backend\")\n  Rel(u, s, \"Calls\")"
+        );
+        mermaid_validate(&src).unwrap_or_else(|e| panic!("{kw}: {e}"));
+        let svg = mermaid_to_svg(&src).unwrap_or_else(|e| panic!("{kw}: {e}"));
+        assert_valid_svg(&svg);
+        assert!(
+            svg.contains("User") && svg.contains("Backend"),
+            "{kw}: {svg}"
+        );
+        assert!(svg.contains("<title id=\"mermaid-title\">C4 Diagram</title>"));
+    }
+
+    let themed = mermaid_to_svg_with_theme(
+        "C4Context\n  Person(u, \"Alice\")\n  System(s, \"Service\")\n  Rel(u, s, \"Calls\")",
+        THEME_DARK,
+    )
+    .unwrap();
+    assert_valid_svg(&themed);
+
+    // JSON schema validation catches invalid Mermaid C4 syntax with 1-based line numbers.
+    let bad = serde_json::json!({
+        "source": "C4Context\n  Rel(u, missing, \"Uses\")"
+    });
+    let issues = validate_chart_json("mermaid", &bad).unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].code, "mermaid_syntax");
+    assert_eq!(issues[0].line, Some(2));
+}
+
+#[cfg(not(feature = "c4"))]
+#[test]
+fn mermaid_c4_without_c4_feature_reports_helpful_feature_disabled_hint() {
+    use charts_rs::{DiagramLanguage, validate_diagram};
+
+    for kw in [
+        "C4Context",
+        "C4Container",
+        "C4Component",
+        "C4Dynamic",
+        "C4Deployment",
+    ] {
+        let src = format!("{kw}\n  Person(u, \"User\")");
+        let err = mermaid_validate(&src).unwrap_err();
+        assert!(
+            matches!(err, charts_rs::Error::Mermaid { line: Some(1), .. }),
+            "expected Error::Mermaid at line 1 for `{kw}`, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("c4"),
+            "expected hint mentioning `c4` feature, got: {err}"
+        );
+
+        let val = validate_diagram(DiagramLanguage::Mermaid, &src);
+        assert!(!val.valid);
+        assert_eq!(val.issues[0].code, "feature_disabled", "{val:?}");
+        assert!(
+            val.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("c4"))
+        );
+    }
+}

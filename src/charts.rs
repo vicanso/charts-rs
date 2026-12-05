@@ -45,6 +45,8 @@ mod bar_chart;
 mod base;
 mod box_plot_chart;
 mod bullet_chart;
+#[cfg(feature = "c4")]
+mod c4;
 mod calendar_chart;
 mod candlestick_chart;
 mod canvas;
@@ -53,7 +55,7 @@ mod color;
 mod common;
 mod compact;
 mod component;
-#[cfg(feature = "mermaid")]
+#[cfg(any(feature = "mermaid", feature = "c4"))]
 pub(crate) mod diagram;
 mod diagram_lang;
 #[cfg(feature = "dot")]
@@ -131,6 +133,8 @@ pub use component::{
 pub use encoder::*;
 pub use error::{Error, Result};
 
+#[cfg(feature = "c4")]
+pub use c4::{C4Chart, c4_to_svg, c4_to_svg_with_theme, c4_validate};
 pub use calendar_chart::CalendarChart;
 pub use candlestick_chart::{CandlestickChart, CandlestickStyle};
 pub use chord_chart::{ChordChart, ChordLink, ChordNode};
@@ -308,5 +312,15 @@ impl Chart for SvgbobChart {
     }
     fn from_json(json: &str) -> Result<Self> {
         SvgbobChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "c4")]
+impl Chart for C4Chart {
+    fn svg(&self) -> Result<String> {
+        C4Chart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        C4Chart::from_json(json)
     }
 }

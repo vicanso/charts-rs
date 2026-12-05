@@ -24,7 +24,8 @@ fn list_chart_types_is_complete_sorted_and_unique() {
         + usize::from(cfg!(feature = "mermaid"))
         + usize::from(cfg!(feature = "dot"))
         + usize::from(cfg!(feature = "wavedrom"))
-        + usize::from(cfg!(feature = "svgbob"));
+        + usize::from(cfg!(feature = "svgbob"))
+        + usize::from(cfg!(feature = "c4"));
     assert_eq!(types.len(), expected_len, "chart types: {types:?}");
 
     let unique: HashSet<&str> = types.iter().copied().collect();
@@ -40,6 +41,7 @@ fn list_chart_types_is_complete_sorted_and_unique() {
     assert_eq!(types.contains(&"dot"), cfg!(feature = "dot"));
     assert_eq!(types.contains(&"wavedrom"), cfg!(feature = "wavedrom"));
     assert_eq!(types.contains(&"svgbob"), cfg!(feature = "svgbob"));
+    assert_eq!(types.contains(&"c4"), cfg!(feature = "c4"));
 }
 
 #[test]
@@ -155,6 +157,13 @@ fn chart_json_schema_is_valid_draft_2020_12_for_every_chart_type() {
         assert_eq!(bob["required"], serde_json::json!(["source"]));
         assert_eq!(bob["properties"]["allow_links"]["type"], "boolean");
     }
+
+    #[cfg(feature = "c4")]
+    {
+        let c4 = chart_json_schema("c4").unwrap();
+        assert_eq!(c4["required"], serde_json::json!(["source"]));
+        assert_eq!(c4["properties"]["allow_links"]["type"], "boolean");
+    }
 }
 
 #[test]
@@ -227,6 +236,8 @@ fn render_chart_from_json_works_for_every_chart_type() {
             "wavedrom" => r#"{"source":"{ \"signal\": [{ \"name\": \"clk\", \"wave\": \"p..\" }] }"}"#.to_string(),
             #[cfg(feature = "svgbob")]
             "svgbob" => r#"{"source":"+---+\n| A |\n+---+"}"#.to_string(),
+            #[cfg(feature = "c4")]
+            "c4" => r#"{"source":"C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")"}"#.to_string(),
             other => panic!("missing fixture for chart type `{other}`"),
         }
     };
@@ -253,12 +264,13 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    assert_eq!(caps.supported_diagrams.len(), 19);
+    let expected_diagrams = if cfg!(feature = "c4") { 24 } else { 19 };
+    assert_eq!(caps.supported_diagrams.len(), expected_diagrams);
     assert_eq!(caps.diagram_aliases.len(), 10);
     assert!(
         json["supported_diagrams"]
             .as_array()
-            .is_some_and(|a| a.len() == 19)
+            .is_some_and(|a| a.len() == expected_diagrams)
     );
     assert!(
         json["diagram_aliases"]
@@ -333,6 +345,9 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
             }
             "architecture-beta" | "architecture" => {
                 format!("{kw}\n  service a(server)[API]\n  service b(database)[DB]\n  a:R --> L:b")
+            }
+            "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
+                format!("{kw}\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")")
             }
             other => panic!("missing sample for supported Mermaid keyword `{other}`"),
         };
@@ -763,6 +778,28 @@ fn validate_chart_json_checks_svgbob_required_and_syntax() {
     assert!(syntax[0].suggestion.is_some());
 }
 
+#[cfg(feature = "c4")]
+#[test]
+fn validate_chart_json_checks_c4_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("c4", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json(
+        "c4",
+        &serde_json::json!({"source": "C4Context\n  Rel(u, missing, \"Uses\")"}),
+    )
+    .unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "c4_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert_eq!(syntax[0].line, Some(2));
+    assert!(syntax[0].suggestion.is_some());
+}
+
 #[test]
 fn chart_catalog_and_render_chart_from_value() {
     use charts_rs::{chart_catalog, render_chart_from_value};
@@ -940,6 +977,27 @@ fn render_limits_enforce_json_canvas_points_and_mermaid_bounds() {
         assert_eq!(mb_issues[0].code, "limit_exceeded");
         assert_eq!(mb_issues[0].path, "child_charts[0].source");
     }
+
+    // 8. max_c4_source
+    #[cfg(feature = "c4")]
+    {
+        let mut c4_limits = RenderLimits::default();
+        c4_limits.max_c4_source = 16;
+        let doc = serde_json::json!({"source": "C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")"});
+        let c_issues = validate_chart_json_with_limits("c4", &doc, &c4_limits).unwrap();
+        assert_eq!(c_issues.len(), 1);
+        assert_eq!(c_issues[0].code, "limit_exceeded");
+        assert_eq!(c_issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("c4", &doc, &c4_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "c4", "source": "C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")"}]
+        });
+        let mc_issues = validate_chart_json_with_limits("multi", &multi_doc, &c4_limits).unwrap();
+        assert_eq!(mc_issues.len(), 1);
+        assert_eq!(mc_issues[0].code, "limit_exceeded");
+        assert_eq!(mc_issues[0].path, "child_charts[0].source");
+    }
 }
 
 #[test]
@@ -1043,6 +1101,10 @@ fn llms_txt_minimal_examples_validate_and_render() {
             if chart_type == "svgbob" {
                 continue;
             }
+            #[cfg(not(feature = "c4"))]
+            if chart_type == "c4" {
+                continue;
+            }
             let issues = validate_chart_json(chart_type, &value).unwrap();
             assert!(issues.is_empty(), "{chart_type}: {issues:?}");
             let svg = render_chart_from_value(chart_type, &value)
@@ -1051,7 +1113,7 @@ fn llms_txt_minimal_examples_validate_and_render() {
         }
     }
 
-    assert_eq!(parsed.len(), 36, "expected 36 minimal examples in llms.txt");
+    assert_eq!(parsed.len(), 37, "expected 37 minimal examples in llms.txt");
     for &t in list_chart_types() {
         assert!(parsed.contains(&t), "missing minimal example for `{t}`");
     }

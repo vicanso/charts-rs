@@ -19,6 +19,8 @@
 //! silently ignored, which used to leave the caller with a default-looking
 //! chart and no hint why.
 
+#[cfg(feature = "c4")]
+use super::C4Chart;
 #[cfg(feature = "dot")]
 use super::DotChart;
 #[cfg(feature = "mermaid")]
@@ -855,6 +857,10 @@ pub(crate) static WAVEDROM_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
 #[cfg_attr(not(feature = "svgbob"), allow(dead_code))]
 pub(crate) static SVGBOB_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
 
+/// Field table for `C4Chart::from_json`.
+#[cfg_attr(not(feature = "c4"), allow(dead_code))]
+pub(crate) static C4_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
 pub(crate) static THEME_RIVER_FIELDS: &[Field] = &[f("stream_opacity", Kind::Number)];
 
 pub(crate) static TREE_FIELDS: &[Field] = &[
@@ -1660,6 +1666,8 @@ const CHART_TYPES: &[&str] = &[
     "bar",
     "box_plot",
     "bullet",
+    #[cfg(feature = "c4")]
+    "c4",
     "calendar",
     "candlestick",
     "chord",
@@ -1704,6 +1712,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "bar",
     "box_plot",
     "bullet",
+    #[cfg(feature = "c4")]
+    "c4",
     "calendar",
     "candlestick",
     "chord",
@@ -1745,8 +1755,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
 /// Returns all supported chart type names in alphabetical order.
 ///
 /// Includes the 31 core chart types plus `"multi"` composition (32 default
-/// names), plus `"mermaid"`, `"dot"`, `"wavedrom"`, and `"svgbob"` when those
-/// optional features are enabled. Every returned name is accepted by
+/// names), plus `"mermaid"`, `"dot"`, `"wavedrom"`, `"svgbob"`, and `"c4"`
+/// when those optional features are enabled. Every returned name is accepted by
 /// [`chart_json_schema`] and [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
     CHART_TYPES
@@ -1916,6 +1926,14 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "svgbob ASCII diagram options",
             description: "Pure-Rust svgbob ASCII and Unicode box-drawing diagram renderer from an ASCII art `source` string.",
             tables: [SVGBOB_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "c4")]
+        "c4" => ChartSchemaMeta {
+            title: "C4 architecture diagram options",
+            description: "Pure-Rust C4 architecture diagram renderer supporting Structurizr DSL (`workspace`), Mermaid C4 (`C4Context`..`C4Deployment`), and PlantUML C4 from a `source` string.",
+            tables: [C4_FIELDS, &[]],
             table_count: 1,
             required: &["source"],
         },
@@ -2369,7 +2387,7 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "allow_links",
             ],
         ),
-        "wavedrom" | "svgbob" => (
+        "wavedrom" | "svgbob" | "c4" => (
             false,
             &[],
             &[
@@ -2936,34 +2954,25 @@ pub fn validate_chart_json(
             if child_type == "mermaid"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && let Err(Error::Mermaid { line, message }) = super::mermaid::mermaid_validate(src)
+                && let Err(err) = super::mermaid::mermaid_validate(src)
             {
                 path.push(PathPart::Key("source"));
-                issues.push(ValidationIssue {
-                    code: "mermaid_syntax",
-                    path: format_path(&path),
-                    message,
-                    expected: None,
-                    suggestion: None,
-                    line,
-                });
+                push_diagram_validation_issue(
+                    &mut issues,
+                    "mermaid_syntax",
+                    format_path(&path),
+                    err,
+                );
                 path.pop();
             }
             #[cfg(feature = "dot")]
             if child_type == "dot"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && let Err(Error::Dot { line, message }) = super::dot::dot_validate(src)
+                && let Err(err) = super::dot::dot_validate(src)
             {
                 path.push(PathPart::Key("source"));
-                issues.push(ValidationIssue {
-                    code: "dot_syntax",
-                    path: format_path(&path),
-                    message,
-                    expected: None,
-                    suggestion: None,
-                    line,
-                });
+                push_diagram_validation_issue(&mut issues, "dot_syntax", format_path(&path), err);
                 path.pop();
             }
             #[cfg(feature = "wavedrom")]
@@ -2973,23 +2982,12 @@ pub fn validate_chart_json(
                 && let Err(err) = super::wavedrom::wavedrom_validate(src)
             {
                 path.push(PathPart::Key("source"));
-                let (line, message, suggestion) = match err {
-                    Error::Diagram {
-                        line,
-                        message,
-                        suggestion,
-                        ..
-                    } => (line, message, suggestion),
-                    other => (None, other.to_string(), None),
-                };
-                issues.push(ValidationIssue {
-                    code: "wavedrom_syntax",
-                    path: format_path(&path),
-                    message,
-                    expected: None,
-                    suggestion,
-                    line,
-                });
+                push_diagram_validation_issue(
+                    &mut issues,
+                    "wavedrom_syntax",
+                    format_path(&path),
+                    err,
+                );
                 path.pop();
             }
             #[cfg(feature = "svgbob")]
@@ -2999,23 +2997,22 @@ pub fn validate_chart_json(
                 && let Err(err) = super::svgbob::svgbob_validate(src)
             {
                 path.push(PathPart::Key("source"));
-                let (line, message, suggestion) = match err {
-                    Error::Diagram {
-                        line,
-                        message,
-                        suggestion,
-                        ..
-                    } => (line, message, suggestion),
-                    other => (None, other.to_string(), None),
-                };
-                issues.push(ValidationIssue {
-                    code: "svgbob_syntax",
-                    path: format_path(&path),
-                    message,
-                    expected: None,
-                    suggestion,
-                    line,
-                });
+                push_diagram_validation_issue(
+                    &mut issues,
+                    "svgbob_syntax",
+                    format_path(&path),
+                    err,
+                );
+                path.pop();
+            }
+            #[cfg(feature = "c4")]
+            if child_type == "c4"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::c4::c4_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                push_diagram_validation_issue(&mut issues, "c4_syntax", format_path(&path), err);
                 path.pop();
             }
         }
@@ -3025,32 +3022,18 @@ pub fn validate_chart_json(
     if chart_type == "mermaid"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && let Err(Error::Mermaid { line, message }) = super::mermaid::mermaid_validate(src)
+        && let Err(err) = super::mermaid::mermaid_validate(src)
     {
-        issues.push(ValidationIssue {
-            code: "mermaid_syntax",
-            path: "source".to_string(),
-            message,
-            expected: None,
-            suggestion: None,
-            line,
-        });
+        push_diagram_validation_issue(&mut issues, "mermaid_syntax", "source".to_string(), err);
     }
 
     #[cfg(feature = "dot")]
     if chart_type == "dot"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && let Err(Error::Dot { line, message }) = super::dot::dot_validate(src)
+        && let Err(err) = super::dot::dot_validate(src)
     {
-        issues.push(ValidationIssue {
-            code: "dot_syntax",
-            path: "source".to_string(),
-            message,
-            expected: None,
-            suggestion: None,
-            line,
-        });
+        push_diagram_validation_issue(&mut issues, "dot_syntax", "source".to_string(), err);
     }
 
     #[cfg(feature = "wavedrom")]
@@ -3059,23 +3042,7 @@ pub fn validate_chart_json(
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
         && let Err(err) = super::wavedrom::wavedrom_validate(src)
     {
-        let (line, message, suggestion) = match err {
-            Error::Diagram {
-                line,
-                message,
-                suggestion,
-                ..
-            } => (line, message, suggestion),
-            other => (None, other.to_string(), None),
-        };
-        issues.push(ValidationIssue {
-            code: "wavedrom_syntax",
-            path: "source".to_string(),
-            message,
-            expected: None,
-            suggestion,
-            line,
-        });
+        push_diagram_validation_issue(&mut issues, "wavedrom_syntax", "source".to_string(), err);
     }
 
     #[cfg(feature = "svgbob")]
@@ -3084,41 +3051,72 @@ pub fn validate_chart_json(
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
         && let Err(err) = super::svgbob::svgbob_validate(src)
     {
-        let (line, message, suggestion) = match err {
-            Error::Diagram {
-                line,
-                message,
-                suggestion,
-                ..
-            } => (line, message, suggestion),
-            other => (None, other.to_string(), None),
-        };
-        issues.push(ValidationIssue {
-            code: "svgbob_syntax",
-            path: "source".to_string(),
-            message,
-            expected: None,
-            suggestion,
-            line,
-        });
+        push_diagram_validation_issue(&mut issues, "svgbob_syntax", "source".to_string(), err);
+    }
+
+    #[cfg(feature = "c4")]
+    if chart_type == "c4"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::c4::c4_validate(src)
+    {
+        push_diagram_validation_issue(&mut issues, "c4_syntax", "source".to_string(), err);
     }
 
     issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "c4"
+))]
+fn push_diagram_validation_issue(
+    issues: &mut Vec<ValidationIssue>,
+    code: &'static str,
+    path: String,
+    err: Error,
+) {
+    let (line, message, suggestion) = match err {
+        #[cfg(feature = "mermaid")]
+        Error::Mermaid { line, message } => (line, message, None),
+        #[cfg(feature = "dot")]
+        Error::Dot { line, message } => (line, message, None),
+        Error::Diagram {
+            line,
+            message,
+            suggestion,
+            ..
+        } => (line, message, suggestion),
+        other => (None, other.to_string(), None),
+    };
+    issues.push(ValidationIssue {
+        code,
+        path,
+        message,
+        expected: None,
+        suggestion,
+        line,
+    });
+}
+
 /// Parses a JSON options document for `chart_type` and renders it directly to
 /// an SVG string.
 ///
 /// Supports every chart type returned by [`list_chart_types`] (including
-/// `"multi"`, `"mermaid"`, `"dot"`, `"wavedrom"`, and `"svgbob"` when their
-/// optional features are enabled). Returns [`Error::Params`] listing all
+/// `"multi"`, `"mermaid"`, `"dot"`, `"wavedrom"`, `"svgbob"`, and `"c4"` when
+/// their optional features are enabled). Returns [`Error::Params`] listing all
 /// valid chart types when `chart_type` is unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
     match chart_type {
         "bar" => BarChart::from_json(json)?.svg(),
         "box_plot" => BoxPlotChart::from_json(json)?.svg(),
         "bullet" => BulletChart::from_json(json)?.svg(),
+        #[cfg(feature = "c4")]
+        "c4" => C4Chart::from_json(json)?.svg(),
         "calendar" => CalendarChart::from_json(json)?.svg(),
         "candlestick" => CandlestickChart::from_json(json)?.svg(),
         "chord" => ChordChart::from_json(json)?.svg(),
@@ -3193,6 +3191,8 @@ pub struct RenderLimits {
     pub max_wavedrom_source: usize,
     /// Maximum svgbob `source` string length in bytes (default: 64 KiB).
     pub max_svgbob_source: usize,
+    /// Maximum C4 diagram `source` string length in bytes (default: 64 KiB).
+    pub max_c4_source: usize,
     /// Maximum diagram `source` string length in bytes for
     /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) (default: 64 KiB).
     pub max_diagram_source: usize,
@@ -3208,6 +3208,7 @@ impl Default for RenderLimits {
             max_dot_source: 64 * 1024,
             max_wavedrom_source: 64 * 1024,
             max_svgbob_source: 64 * 1024,
+            max_c4_source: 64 * 1024,
             max_diagram_source: 64 * 1024,
         }
     }
@@ -3299,6 +3300,7 @@ fn check_source_limit(
             limits.max_wavedrom_source,
         ),
         "svgbob" => ("svgbob", "max_svgbob_source", limits.max_svgbob_source),
+        "c4" => ("C4", "max_c4_source", limits.max_c4_source),
         _ => return,
     };
     if let Some(src) = obj.get("source").and_then(|v| v.as_str())
@@ -3658,6 +3660,8 @@ mod tests {
             chart!("wavedrom", WaveDromChart, WAVEDROM_FIELDS),
             #[cfg(feature = "svgbob")]
             chart!("svgbob", SvgbobChart, SVGBOB_FIELDS),
+            #[cfg(feature = "c4")]
+            chart!("c4", C4Chart, C4_FIELDS),
         ]
     }
 
@@ -3971,6 +3975,8 @@ mod tests {
             );
             #[cfg(not(feature = "svgbob"))]
             check_reference(&reference, "svgbob", SVGBOB_FIELDS, &mut seen, &mut errors);
+            #[cfg(not(feature = "c4"))]
+            check_reference(&reference, "c4", C4_FIELDS, &mut seen, &mut errors);
             check_reference(&reference, "multi", MULTI_FIELDS, &mut seen, &mut errors);
             check_reference(
                 &reference,
@@ -4046,6 +4052,7 @@ mod tests {
         charts.push("dot");
         charts.push("wavedrom");
         charts.push("svgbob");
+        charts.push("c4");
         for chart in charts {
             let Ok(meta) = chart_schema_meta(chart) else {
                 continue;

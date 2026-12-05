@@ -47,6 +47,8 @@ pub(crate) enum DiagramKind {
     XyChart {
         horizontal: bool,
     },
+    #[cfg(feature = "c4")]
+    C4,
 }
 
 /// One non-empty preprocessed logical statement line with its 1-based source line number.
@@ -853,6 +855,21 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             };
             DiagramKind::XyChart { horizontal }
         }
+        "c4context" | "c4container" | "c4component" | "c4dynamic" | "c4deployment" => {
+            #[cfg(feature = "c4")]
+            {
+                DiagramKind::C4
+            }
+            #[cfg(not(feature = "c4"))]
+            {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!(
+                        "unsupported Mermaid C4 diagram `{keyword}`: C4 support is disabled in this build (enable the `c4` Cargo feature)"
+                    ),
+                });
+            }
+        }
         _ => {
             let hint = suggest_diagram_kind(keyword)
                 .map(|s| format!(" (did you mean `{s}`?)"))
@@ -1010,6 +1027,16 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "block-beta",
         "architecture-beta",
         "xychart-beta",
+        #[cfg(feature = "c4")]
+        "C4Context",
+        #[cfg(feature = "c4")]
+        "C4Container",
+        #[cfg(feature = "c4")]
+        "C4Component",
+        #[cfg(feature = "c4")]
+        "C4Dynamic",
+        #[cfg(feature = "c4")]
+        "C4Deployment",
     ];
     let lower = keyword.to_ascii_lowercase();
     if lower.is_empty() {

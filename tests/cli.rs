@@ -893,6 +893,7 @@ fn cli_list_languages_and_usage_conflicts() {
     assert_eq!(lines.contains(&"dot"), cfg!(feature = "dot"));
     assert_eq!(lines.contains(&"wavedrom"), cfg!(feature = "wavedrom"));
     assert_eq!(lines.contains(&"svgbob"), cfg!(feature = "svgbob"));
+    assert_eq!(lines.contains(&"c4"), cfg!(feature = "c4"));
 
     let dir = tmp("lang_usage");
     let mmd = write_file(&dir.0, "a.mmd", "flowchart LR\n  A --> B\n");
@@ -1229,4 +1230,88 @@ fn cli_source_format_transpile_check_and_render() {
         let gomod_svg = String::from_utf8_lossy(&gomod_out.stdout);
         assert!(gomod_svg.starts_with("<svg") && gomod_svg.contains("example.com/app"));
     }
+}
+
+#[cfg(feature = "c4")]
+#[test]
+fn cli_c4_files_check_and_markdown() {
+    let dir = tmp("c4_cli");
+    let dsl = write_file(
+        &dir.0,
+        "arch.dsl",
+        "workspace {\n  model {\n    u = person \"User\"\n    s = softwareSystem \"Store\"\n    u -> s \"Shops\"\n  }\n  views {\n    systemContext s {\n      include *\n      autoLayout lr\n    }\n  }\n}\n",
+    );
+    let c4_file = write_file(
+        &dir.0,
+        "ctx.c4",
+        "C4Context\n  Person(u, \"Reader\")\n  System(b, \"Library\")\n  Rel(u, b, \"Reads\")\n",
+    );
+
+    let dsl_out = bin()
+        .args(["-i", dsl.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        dsl_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dsl_out.stderr)
+    );
+    let svg1 = String::from_utf8_lossy(&dsl_out.stdout);
+    assert!(svg1.starts_with("<svg") && svg1.contains("User") && svg1.contains("Store"));
+
+    let c4_out = bin()
+        .args(["-i", c4_file.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        c4_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&c4_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&c4_out.stdout).contains("Library"));
+
+    let check_ok = bin()
+        .args(["--check", dsl.to_str().unwrap(), c4_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(check_ok.status.success());
+
+    let bad_c4 = write_file(&dir.0, "bad.c4", "C4Context\n  Rel(u, missing, \"Uses\")\n");
+    let check_bad = bin()
+        .args(["--check", bad_c4.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check_bad.stderr).contains("bad.c4:2:"));
+
+    let stdin_c4 = run_with_stdin(
+        &["-i", "-", "--language", "c4", "-o", "-"],
+        Some(
+            "C4Container\n  Container(api, \"API\", \"Rust\")\n  ContainerDb(db, \"PG\")\n  Rel(api, db, \"SQL\")",
+        ),
+    );
+    assert!(
+        stdin_c4.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_c4.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stdin_c4.stdout).contains("API"));
+
+    let md_path = write_file(
+        &dir.0,
+        "c4.md",
+        "# C4\n\n```c4\nC4Context\n  Person(u, \"A\")\n  System(s, \"B\")\n  Rel(u, s, \"Uses\")\n```\n\n~~~structurizr\nworkspace {\n  model {\n    p = person \"P\"\n    sys = softwareSystem \"Sys\"\n    p -> sys \"Calls\"\n  }\n}\n~~~\n",
+    );
+    let md_out = bin()
+        .args(["-i", md_path.to_str().unwrap(), "--inline", "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        md_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&md_out.stderr)
+    );
+    let md_svg = String::from_utf8_lossy(&md_out.stdout);
+    assert_eq!(md_svg.matches("<svg").count(), 2);
+    assert!(md_svg.contains("Sys"));
 }
