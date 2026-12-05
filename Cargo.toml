@@ -74,7 +74,7 @@ svgbob = []
 # Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
 sources = []
 # Command-line tool: cargo install charts-rs --features cli
-cli = ["mermaid", "dot", "image-encoder"]
+cli = ["mermaid", "dot", "wavedrom", "svgbob", "sources", "image-encoder"]
 
 [[bin]]
 name = "charts-rs"

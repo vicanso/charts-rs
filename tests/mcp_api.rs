@@ -20,8 +20,11 @@ use std::collections::HashSet;
 #[test]
 fn list_chart_types_is_complete_sorted_and_unique() {
     let types = list_chart_types();
-    let expected_len =
-        32 + usize::from(cfg!(feature = "mermaid")) + usize::from(cfg!(feature = "dot"));
+    let expected_len = 32
+        + usize::from(cfg!(feature = "mermaid"))
+        + usize::from(cfg!(feature = "dot"))
+        + usize::from(cfg!(feature = "wavedrom"))
+        + usize::from(cfg!(feature = "svgbob"));
     assert_eq!(types.len(), expected_len, "chart types: {types:?}");
 
     let unique: HashSet<&str> = types.iter().copied().collect();
@@ -35,6 +38,8 @@ fn list_chart_types_is_complete_sorted_and_unique() {
     assert!(types.contains(&"multi"));
     assert_eq!(types.contains(&"mermaid"), cfg!(feature = "mermaid"));
     assert_eq!(types.contains(&"dot"), cfg!(feature = "dot"));
+    assert_eq!(types.contains(&"wavedrom"), cfg!(feature = "wavedrom"));
+    assert_eq!(types.contains(&"svgbob"), cfg!(feature = "svgbob"));
 }
 
 #[test]
@@ -136,6 +141,20 @@ fn chart_json_schema_is_valid_draft_2020_12_for_every_chart_type() {
         assert_eq!(dot["required"], serde_json::json!(["source"]));
         assert_eq!(dot["properties"]["allow_links"]["type"], "boolean");
     }
+
+    #[cfg(feature = "wavedrom")]
+    {
+        let wd = chart_json_schema("wavedrom").unwrap();
+        assert_eq!(wd["required"], serde_json::json!(["source"]));
+        assert_eq!(wd["properties"]["allow_links"]["type"], "boolean");
+    }
+
+    #[cfg(feature = "svgbob")]
+    {
+        let bob = chart_json_schema("svgbob").unwrap();
+        assert_eq!(bob["required"], serde_json::json!(["source"]));
+        assert_eq!(bob["properties"]["allow_links"]["type"], "boolean");
+    }
 }
 
 #[test]
@@ -204,6 +223,10 @@ fn render_chart_from_json_works_for_every_chart_type() {
             "sunburst" => r#"{"series_data":[{"name":"Root","children":[{"name":"A","value":3},{"name":"B","value":2}]}]}"#.to_string(),
             "treemap" => r#"{"series_data":[{"name":"A","value":60},{"name":"B","value":40}]}"#.to_string(),
             "waterfall" => r#"{"x_axis_data":["Start","Up","Down","End"],"data":[[100,false],[40,false],[-20,false],[120,true]]}"#.to_string(),
+            #[cfg(feature = "wavedrom")]
+            "wavedrom" => r#"{"source":"{ \"signal\": [{ \"name\": \"clk\", \"wave\": \"p..\" }] }"}"#.to_string(),
+            #[cfg(feature = "svgbob")]
+            "svgbob" => r#"{"source":"+---+\n| A |\n+---+"}"#.to_string(),
             other => panic!("missing fixture for chart type `{other}`"),
         }
     };
@@ -696,6 +719,50 @@ fn validate_chart_json_checks_dot_required_and_syntax() {
     assert_eq!(syntax[0].line, Some(2));
 }
 
+#[cfg(feature = "wavedrom")]
+#[test]
+fn validate_chart_json_checks_wavedrom_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("wavedrom", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json(
+        "wavedrom",
+        &serde_json::json!({"source": "{\n  \"signal\": [{ \"wave\": \"0?1\" }]\n}"}),
+    )
+    .unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "wavedrom_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert_eq!(syntax[0].line, Some(2));
+    assert!(syntax[0].suggestion.is_some());
+}
+
+#[cfg(feature = "svgbob")]
+#[test]
+fn validate_chart_json_checks_svgbob_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("svgbob", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json(
+        "svgbob",
+        &serde_json::json!({"source": "flowchart LR\n  A --> B"}),
+    )
+    .unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "svgbob_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert_eq!(syntax[0].line, Some(1));
+    assert!(syntax[0].suggestion.is_some());
+}
+
 #[test]
 fn chart_catalog_and_render_chart_from_value() {
     use charts_rs::{chart_catalog, render_chart_from_value};
@@ -831,6 +898,48 @@ fn render_limits_enforce_json_canvas_points_and_mermaid_bounds() {
         assert_eq!(md_issues[0].code, "limit_exceeded");
         assert_eq!(md_issues[0].path, "child_charts[0].source");
     }
+
+    // 6. max_wavedrom_source
+    #[cfg(feature = "wavedrom")]
+    {
+        let mut wd_limits = RenderLimits::default();
+        wd_limits.max_wavedrom_source = 16;
+        let doc = serde_json::json!({"source": "{ \"signal\": [{ \"name\": \"clk\", \"wave\": \"p..\" }] }"});
+        let w_issues = validate_chart_json_with_limits("wavedrom", &doc, &wd_limits).unwrap();
+        assert_eq!(w_issues.len(), 1);
+        assert_eq!(w_issues[0].code, "limit_exceeded");
+        assert_eq!(w_issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("wavedrom", &doc, &wd_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "wavedrom", "source": "{ \"signal\": [{ \"name\": \"clk\", \"wave\": \"p..\" }] }"}]
+        });
+        let mw_issues = validate_chart_json_with_limits("multi", &multi_doc, &wd_limits).unwrap();
+        assert_eq!(mw_issues.len(), 1);
+        assert_eq!(mw_issues[0].code, "limit_exceeded");
+        assert_eq!(mw_issues[0].path, "child_charts[0].source");
+    }
+
+    // 7. max_svgbob_source
+    #[cfg(feature = "svgbob")]
+    {
+        let mut bob_limits = RenderLimits::default();
+        bob_limits.max_svgbob_source = 12;
+        let doc = serde_json::json!({"source": "+---+   +---+\n| A |-->| B |\n+---+   +---+"});
+        let b_issues = validate_chart_json_with_limits("svgbob", &doc, &bob_limits).unwrap();
+        assert_eq!(b_issues.len(), 1);
+        assert_eq!(b_issues[0].code, "limit_exceeded");
+        assert_eq!(b_issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("svgbob", &doc, &bob_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "svgbob", "source": "+---+   +---+\n| A |-->| B |\n+---+   +---+"}]
+        });
+        let mb_issues = validate_chart_json_with_limits("multi", &multi_doc, &bob_limits).unwrap();
+        assert_eq!(mb_issues.len(), 1);
+        assert_eq!(mb_issues[0].code, "limit_exceeded");
+        assert_eq!(mb_issues[0].path, "child_charts[0].source");
+    }
 }
 
 #[test]
@@ -926,6 +1035,14 @@ fn llms_txt_minimal_examples_validate_and_render() {
             if chart_type == "dot" {
                 continue;
             }
+            #[cfg(not(feature = "wavedrom"))]
+            if chart_type == "wavedrom" {
+                continue;
+            }
+            #[cfg(not(feature = "svgbob"))]
+            if chart_type == "svgbob" {
+                continue;
+            }
             let issues = validate_chart_json(chart_type, &value).unwrap();
             assert!(issues.is_empty(), "{chart_type}: {issues:?}");
             let svg = render_chart_from_value(chart_type, &value)
@@ -934,7 +1051,7 @@ fn llms_txt_minimal_examples_validate_and_render() {
         }
     }
 
-    assert_eq!(parsed.len(), 34, "expected 34 minimal examples in llms.txt");
+    assert_eq!(parsed.len(), 36, "expected 36 minimal examples in llms.txt");
     for &t in list_chart_types() {
         assert!(parsed.contains(&t), "missing minimal example for `{t}`");
     }

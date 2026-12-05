@@ -80,6 +80,8 @@ fn cli_help_and_version() {
     assert!(help.status.success());
     let help_text = String::from_utf8_lossy(&help.stdout);
     assert!(help_text.contains("-i, --input"));
+    assert!(help_text.contains("--language"));
+    assert!(help_text.contains("--list-languages"));
     if cfg!(feature = "dot") {
         assert!(help_text.contains("Mermaid/DOT"));
         assert!(help_text.contains("DOT (.dot/.gv)"));
@@ -879,4 +881,352 @@ fn cli_markdown_external_raster_cache_respects_scale_and_fonts() {
     assert_ne!(rel_ff, rel_1x);
     assert_ne!(rel_ff, rel_2x);
     assert_ne!(rel_ff, rel_font);
+}
+
+#[test]
+fn cli_list_languages_and_usage_conflicts() {
+    let langs = bin().arg("--list-languages").output().unwrap();
+    assert!(langs.status.success());
+    let text = String::from_utf8_lossy(&langs.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"mermaid"), "{lines:?}");
+    assert_eq!(lines.contains(&"dot"), cfg!(feature = "dot"));
+    assert_eq!(lines.contains(&"wavedrom"), cfg!(feature = "wavedrom"));
+    assert_eq!(lines.contains(&"svgbob"), cfg!(feature = "svgbob"));
+
+    let dir = tmp("lang_usage");
+    let mmd = write_file(&dir.0, "a.mmd", "flowchart LR\n  A --> B\n");
+    let mmd_s = mmd.to_str().unwrap();
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let doc_s = doc.to_str().unwrap();
+
+    let cases: &[&[&str]] = &[
+        &["-i", mmd_s, "--language", "unknown_lang", "-o", "-"],
+        &[
+            "-i",
+            mmd_s,
+            "--language",
+            "mermaid",
+            "--type",
+            "bar",
+            "-o",
+            "-",
+        ],
+        &["-i", doc_s, "--language", "mermaid", "-o", "-"],
+        &["-i", mmd_s, "--source-format", "bogus_format", "-o", "-"],
+        &[
+            "-i",
+            mmd_s,
+            "--language",
+            "mermaid",
+            "--source-format",
+            "sql_ddl",
+            "-o",
+            "-",
+        ],
+        &[
+            "-i",
+            mmd_s,
+            "--source-format",
+            "sql_ddl",
+            "--type",
+            "bar",
+            "-o",
+            "-",
+        ],
+    ];
+    for args in cases {
+        let out = bin().args(*args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for args {args:?}, got {:?}, stderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let disabled = bin()
+        .args(["-i", mmd_s, "--language", "plantuml", "-o", "-"])
+        .output()
+        .unwrap();
+    assert_eq!(disabled.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&disabled.stderr).contains("plantuml"),
+        "stderr: {}",
+        String::from_utf8_lossy(&disabled.stderr)
+    );
+}
+
+#[cfg(feature = "svgbob")]
+#[test]
+fn cli_svgbob_files_check_and_markdown() {
+    let dir = tmp("svgbob_cli");
+    let bob = write_file(
+        &dir.0,
+        "arch.bob",
+        "+-----+     +-----+\n| Api | --> | Db  |\n+-----+     +-----+\n",
+    );
+    let svgbob = write_file(&dir.0, "box.svgbob", "+------+\n| Node |\n+------+\n");
+
+    let bob_out = bin()
+        .args(["-i", bob.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        bob_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bob_out.stderr)
+    );
+    let svg1 = String::from_utf8_lossy(&bob_out.stdout);
+    assert!(svg1.starts_with("<svg") && svg1.contains("Api") && svg1.contains("Db"));
+
+    let svgbob_out = bin()
+        .args(["-i", svgbob.to_str().unwrap(), "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        svgbob_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svgbob_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&svgbob_out.stdout).contains("Node"));
+
+    let check_ok = bin()
+        .args(["--check", bob.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(check_ok.status.success());
+
+    let empty_bob = write_file(&dir.0, "empty.bob", "   \n");
+    let check_bad = bin()
+        .args(["--check", empty_bob.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+
+    let md_path = write_file(
+        &dir.0,
+        "ascii.md",
+        "# ASCII\n\n```svgbob\n+---+\n| X |\n+---+\n```\n\n```bob\n+---+\n| Y |\n+---+\n```\n",
+    );
+    let md_out = bin()
+        .args(["-i", md_path.to_str().unwrap(), "--inline", "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        md_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&md_out.stderr)
+    );
+    let md_svg = String::from_utf8_lossy(&md_out.stdout);
+    assert_eq!(md_svg.matches("<svg").count(), 2);
+    assert!(md_svg.contains('X') && md_svg.contains('Y'));
+}
+
+#[cfg(feature = "wavedrom")]
+#[test]
+fn cli_wavedrom_language_json_stdin_check_and_png() {
+    let dir = tmp("wavedrom_cli");
+    let wave_json = write_file(
+        &dir.0,
+        "wave.json",
+        r#"{"signal": [{"name": "clk", "wave": "p...."}, {"name": "req", "wave": "01..0"}]}"#,
+    );
+
+    let svg_out = bin()
+        .args([
+            "-i",
+            wave_json.to_str().unwrap(),
+            "--language",
+            "wavedrom",
+            "-o",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        svg_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg_out.stderr)
+    );
+    let svg = String::from_utf8_lossy(&svg_out.stdout);
+    assert!(svg.starts_with("<svg") && svg.contains("clk") && svg.contains("req"));
+
+    let png_path = dir.0.join("wave.png");
+    let png_res = bin()
+        .args([
+            "-i",
+            wave_json.to_str().unwrap(),
+            "--language",
+            "wavedrom",
+            "-t",
+            "dark",
+            "-o",
+            png_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        png_res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&png_res.stderr)
+    );
+    assert!(fs::read(&png_path).unwrap().starts_with(b"\x89PNG"));
+
+    let stdin_out = run_with_stdin(
+        &["-i", "-", "--language", "wavedrom", "-o", "-"],
+        Some("{ signal: [{ name: 'bus', wave: '=.=' }] }"),
+    );
+    assert!(
+        stdin_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stdin_out.stdout).contains("bus"));
+
+    let check_ok = bin()
+        .args([
+            "--check",
+            "--language",
+            "wavedrom",
+            wave_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(check_ok.status.success());
+
+    let bad_wave = write_file(&dir.0, "bad.json", "{ signal: [ }");
+    let check_bad = bin()
+        .args([
+            "--check",
+            "--language",
+            "wavedrom",
+            bad_wave.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+
+    let mmd = write_file(&dir.0, "flow.mmd", "flowchart LR\n  A --> B\n");
+    let mismatch = bin()
+        .args(["--check", "--language", "wavedrom", mmd.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(mismatch.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr).contains("Mermaid"),
+        "stderr: {}",
+        String::from_utf8_lossy(&mismatch.stderr)
+    );
+
+    let md_path = write_file(
+        &dir.0,
+        "wave.md",
+        "# Timing\n\n```wavedrom\n{\"signal\":[{\"name\":\"ack\",\"wave\":\"0.1.0\"}]}\n```\n",
+    );
+    let md_out = bin()
+        .args(["-i", md_path.to_str().unwrap(), "--inline", "-o", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        md_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&md_out.stderr)
+    );
+    let md_svg = String::from_utf8_lossy(&md_out.stdout);
+    assert_eq!(md_svg.matches("<svg").count(), 1);
+    assert!(md_svg.contains("ack"));
+}
+
+#[cfg(feature = "sources")]
+#[test]
+fn cli_source_format_transpile_check_and_render() {
+    let dir = tmp("sources_cli");
+    let sql = write_file(
+        &dir.0,
+        "schema.sql",
+        "CREATE TABLE users (id INT PRIMARY KEY, email VARCHAR(255) NOT NULL);\n\
+         CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));\n",
+    );
+    let sql_out = bin()
+        .args([
+            "-i",
+            sql.to_str().unwrap(),
+            "--source-format",
+            "sql_ddl",
+            "-o",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sql_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sql_out.stderr)
+    );
+    let sql_svg = String::from_utf8_lossy(&sql_out.stdout);
+    assert!(sql_svg.starts_with("<svg") && sql_svg.contains("users") && sql_svg.contains("orders"));
+
+    let check_sql = bin()
+        .args([
+            "--check",
+            "--source-format",
+            "sql_ddl",
+            sql.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(check_sql.status.success());
+
+    // `.md` file with `--source-format markdown_outline` renders as mindmap instead of fenced blocks.
+    let outline = write_file(&dir.0, "outline.md", "# Architecture\n## API\n## Storage\n");
+    let outline_out = bin()
+        .args([
+            "-i",
+            outline.to_str().unwrap(),
+            "--source-format",
+            "markdown_outline",
+            "-o",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        outline_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&outline_out.stderr)
+    );
+    let outline_svg = String::from_utf8_lossy(&outline_out.stdout);
+    assert!(
+        outline_svg.starts_with("<svg")
+            && outline_svg.contains("Architecture")
+            && outline_svg.contains("Storage")
+    );
+
+    let bad_proto = write_file(&dir.0, "bad.proto", "not valid protobuf");
+    let check_bad = bin()
+        .args([
+            "--check",
+            "--source-format",
+            "protobuf",
+            bad_proto.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(check_bad.status.code(), Some(1));
+
+    if cfg!(feature = "dot") {
+        let gomod_out = run_with_stdin(
+            &["-i", "-", "--source-format", "go_mod_graph", "-o", "-"],
+            Some("example.com/app example.com/lib@v1.0.0\n"),
+        );
+        assert!(
+            gomod_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&gomod_out.stderr)
+        );
+        let gomod_svg = String::from_utf8_lossy(&gomod_out.stdout);
+        assert!(gomod_svg.starts_with("<svg") && gomod_svg.contains("example.com/app"));
+    }
 }

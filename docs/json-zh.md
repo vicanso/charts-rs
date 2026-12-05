@@ -293,6 +293,8 @@
 <!-- keys: table.texts = base.texts -->
 <!-- keys: mermaid.texts = base.texts -->
 <!-- keys: dot.texts = base.texts -->
+<!-- keys: wavedrom.texts = base.texts -->
+<!-- keys: svgbob.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
 
 文字按它到图表各边的距离（像素）定位。给出 `left` 时从该处开始，给出 `right` 时在该处结束，两者都不给则水平居中；`top` 与 `bottom` 在垂直方向同理。文字最后绘制，位于其它内容之上——放在图表内容所在的位置时，会盖住那部分内容。需要独占空间的文字（例如坐标轴下方的一行数据来源），用 `reserve` 让图表为它让出位置。
@@ -335,6 +337,8 @@
 <!-- keys: table.sketch = base.sketch -->
 <!-- keys: mermaid.sketch = base.sketch -->
 <!-- keys: dot.sketch = base.sketch -->
+<!-- keys: wavedrom.sketch = base.sketch -->
+<!-- keys: svgbob.sketch = base.sketch -->
 <!-- keys: multi.sketch = base.sketch -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1691,6 +1695,96 @@
 {
   "title_text": "请求链路",
   "source": "digraph {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#eef2ff\"];\n  Client -> Gateway [label=\"HTTPS\"];\n  Gateway -> Database [label=\"SQL\"];\n}"
+}
+```
+
+## WaveDrom
+
+`WaveDromChart::from_json`（需启用 `wavedrom` feature）— 从 WaveDrom JSON / JSON5 源码文本渲染数字时序波形图（`signal`）或寄存器位域图（`reg`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
+
+<!-- keys: wavedrom -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `source` | 字符串 |  | WaveDrom JSON 或 JSON5 源码文本（`signal` 时序波形或 `reg` 位域）。 |
+| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时按布局后图表内容自动计算宽度。 |
+| `height` | 正数 | 自动 | 目标高度（像素）；不设置时按布局后图表内容自动计算高度。 |
+| `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
+| `y` | 数字 | `0` | 图表在 SVG 中的垂直偏移。 |
+| `margin` | 边距 | 主题 | 图表四周的外边距。 |
+| `font_family` | 字符串 | `"Roboto"` | 所有文字使用的字体；未注册的字体名不会报错，仍会写入 SVG，但宽度测量会静默回退到 `"Roboto"`。 |
+| `background_color` | 颜色 | 主题 | 图表背景色。 |
+| `title_text` | 字符串 |  | 图表顶部标题文字。 |
+| `title_font_size` | 数字 | `18` | 标题字号。 |
+| `title_font_color` | 颜色 | 主题 | 标题字体颜色。 |
+| `title_font_weight` | 字符串 | `"bold"` | 标题字重。 |
+| `title_margin` | 边距 |  | 标题四周的边距。 |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 标题的水平对齐方式。 |
+| `title_height` | 数字 | `45` | 标题行占用的高度。 |
+| `sub_title_text` | 字符串 |  | 副标题文字，显示在标题下方。 |
+| `sub_title_font_size` | 数字 | `14` | 副标题字号。 |
+| `sub_title_font_color` | 颜色 | 主题 | 副标题字体颜色。 |
+| `sub_title_font_weight` | 字符串 |  | 副标题字重。 |
+| `sub_title_margin` | 边距 |  | 副标题四周的边距。 |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 副标题的水平对齐方式。 |
+| `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
+| `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
+| `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `allow_links` | 布尔 | `false` | 统一图语言超链接开关（WaveDrom 暂不输出超链接）；默认关闭。 |
+
+<!-- example: wavedrom -->
+
+```json
+{
+  "title_text": "AXI 握手时序",
+  "source": "{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"valid\", \"wave\": \"01.0.\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"PKT\"] }\n  ]\n}"
+}
+```
+
+## Svgbob
+
+`SvgbobChart::from_json`（需启用 `svgbob` feature）— 将 svgbob ASCII / Unicode 线框图识别并渲染为矢量 SVG。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
+
+<!-- keys: svgbob -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `source` | 字符串 |  | ASCII 或 Unicode 框线图源码文本（`+`、`-`、`|`、制表符框线、箭头与标签）。 |
+| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时按布局后图表内容自动计算宽度。 |
+| `height` | 正数 | 自动 | 目标高度（像素）；不设置时按布局后图表内容自动计算高度。 |
+| `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
+| `y` | 数字 | `0` | 图表在 SVG 中的垂直偏移。 |
+| `margin` | 边距 | 主题 | 图表四周的外边距。 |
+| `font_family` | 字符串 | `"Roboto"` | 所有文字使用的字体；未注册的字体名不会报错，仍会写入 SVG，但宽度测量会静默回退到 `"Roboto"`。 |
+| `background_color` | 颜色 | 主题 | 图表背景色。 |
+| `title_text` | 字符串 |  | 图表顶部标题文字。 |
+| `title_font_size` | 数字 | `18` | 标题字号。 |
+| `title_font_color` | 颜色 | 主题 | 标题字体颜色。 |
+| `title_font_weight` | 字符串 | `"bold"` | 标题字重。 |
+| `title_margin` | 边距 |  | 标题四周的边距。 |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 标题的水平对齐方式。 |
+| `title_height` | 数字 | `45` | 标题行占用的高度。 |
+| `sub_title_text` | 字符串 |  | 副标题文字，显示在标题下方。 |
+| `sub_title_font_size` | 数字 | `14` | 副标题字号。 |
+| `sub_title_font_color` | 颜色 | 主题 | 副标题字体颜色。 |
+| `sub_title_font_weight` | 字符串 |  | 副标题字重。 |
+| `sub_title_margin` | 边距 |  | 副标题四周的边距。 |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | 副标题的水平对齐方式。 |
+| `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
+| `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
+| `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `allow_links` | 布尔 | `false` | 为 `true` 时，识别到的安全 `http://` 与 `https://` 链接会包裹在 SVG `<a href="...">` 元素中；默认关闭。 |
+
+<!-- example: svgbob -->
+
+```json
+{
+  "title_text": "流水线",
+  "source": "+-------+     +-------+\n| Parse | --> |  Emit |\n+-------+     +-------+"
 }
 ```
 

@@ -1,11 +1,12 @@
 //! Batch conversion of chart code blocks inside Markdown documents.
 //!
 //! Recognizes fenced code blocks tagged with `charts-rs`, `chart`, (when
-//! the `mermaid` feature is enabled) `mermaid`, or (when the `dot` feature is
-//! enabled) `dot` / `graphviz`, validates and renders each block without
-//! performing any filesystem IO, and returns the rewritten Markdown, optional
-//! SVG image payloads, and per-block diagnostics with 1-based Markdown line
-//! numbers.
+//! the `mermaid` feature is enabled) `mermaid`, (when the `dot` feature is
+//! enabled) `dot` / `graphviz`, (when the `wavedrom` feature is enabled)
+//! `wavedrom`, or (when the `svgbob` feature is enabled) `svgbob` / `bob`,
+//! validates and renders each block without performing any filesystem IO, and
+//! returns the rewritten Markdown, optional SVG image payloads, and per-block
+//! diagnostics with 1-based Markdown line numbers.
 
 use serde_json::{Map, Value};
 
@@ -91,6 +92,8 @@ pub struct MarkdownOutput {
 enum BlockKind {
     Mermaid,
     Dot,
+    WaveDrom,
+    Svgbob,
     Json,
     Other,
 }
@@ -105,8 +108,9 @@ struct OpenFence<'a> {
 
 /// Scans `markdown` for fenced chart code blocks (`mermaid` when the
 /// `mermaid` feature is enabled, `dot` / `graphviz` when the `dot` feature
-/// is enabled, plus `charts-rs` / `chart` JSON blocks) and rewrites them
-/// according to `options`.
+/// is enabled, `wavedrom` when `wavedrom` is enabled, `svgbob` / `bob` when
+/// `svgbob` is enabled, plus `charts-rs` / `chart` JSON blocks) and rewrites
+/// them according to `options`.
 ///
 /// Rendering never aborts on a failing block: failing blocks keep their
 /// original fenced source preceded by HTML diagnostic comments and record
@@ -197,6 +201,8 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
                     let alt = match open.kind {
                         BlockKind::Mermaid => "mermaid diagram",
                         BlockKind::Dot => "dot diagram",
+                        BlockKind::WaveDrom => "wavedrom diagram",
+                        BlockKind::Svgbob => "svgbob diagram",
                         BlockKind::Json | BlockKind::Other => "chart",
                     };
                     output.markdown.push_str(open.indent);
@@ -269,6 +275,8 @@ fn parse_opening_fence(line: &str) -> Option<OpenFence<'_>> {
     let kind = match lang.as_str() {
         "mermaid" if cfg!(feature = "mermaid") => BlockKind::Mermaid,
         "dot" | "graphviz" if cfg!(feature = "dot") => BlockKind::Dot,
+        "wavedrom" if cfg!(feature = "wavedrom") => BlockKind::WaveDrom,
+        "svgbob" | "bob" if cfg!(feature = "svgbob") => BlockKind::Svgbob,
         "charts-rs" | "chart" => BlockKind::Json,
         _ => BlockKind::Other,
     };
@@ -336,6 +344,14 @@ fn render_block(
         BlockKind::Dot => {
             opts.insert("source".to_string(), Value::String(source.to_string()));
             "dot".to_string()
+        }
+        BlockKind::WaveDrom => {
+            opts.insert("source".to_string(), Value::String(source.to_string()));
+            "wavedrom".to_string()
+        }
+        BlockKind::Svgbob => {
+            opts.insert("source".to_string(), Value::String(source.to_string()));
+            "svgbob".to_string()
         }
         BlockKind::Json => {
             let parsed: Value = serde_json::from_str(source).map_err(|e| {
@@ -629,5 +645,39 @@ mod tests {
         assert_eq!(out_bad.issues.len(), 1);
         assert_eq!(out_bad.issues[0].line, 5);
         assert!(out_bad.markdown.contains("<!-- charts-rs: line 5:"));
+    }
+
+    #[cfg(feature = "wavedrom")]
+    #[test]
+    fn inline_wavedrom_fences_render_and_report_errors() {
+        let md = "Intro\n\n```wavedrom\n{\n  \"signal\": [{ \"name\": \"clk\", \"wave\": \"p..\" }]\n}\n```\n";
+        let out = render_markdown(md, &MarkdownOptions::default());
+        assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
+        assert_eq!(out.blocks, 1);
+        assert_eq!(out.markdown.matches("<svg").count(), 1);
+
+        let bad = "Intro\n\n```wavedrom\n{\n  \"signal\": [{ \"wave\": \"0?1\" }]\n}\n```\n";
+        let out_bad = render_markdown(bad, &MarkdownOptions::default());
+        assert_eq!(out_bad.blocks, 1);
+        assert_eq!(out_bad.issues.len(), 1);
+        assert_eq!(out_bad.issues[0].line, 5);
+        assert!(out_bad.markdown.contains("<!-- charts-rs: line 5:"));
+    }
+
+    #[cfg(feature = "svgbob")]
+    #[test]
+    fn inline_svgbob_and_bob_fences_render_and_report_errors() {
+        let md = "```svgbob\n+---+   +---+\n| A |-->| B |\n+---+   +---+\n```\n\n~~~bob\n+---+\n| C |\n+---+\n~~~\n";
+        let out = render_markdown(md, &MarkdownOptions::default());
+        assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
+        assert_eq!(out.blocks, 2);
+        assert_eq!(out.markdown.matches("<svg").count(), 2);
+
+        let bad = "Intro\n\n```bob\nflowchart LR\n  A --> B\n```\n";
+        let out_bad = render_markdown(bad, &MarkdownOptions::default());
+        assert_eq!(out_bad.blocks, 1);
+        assert_eq!(out_bad.issues.len(), 1);
+        assert_eq!(out_bad.issues[0].line, 4);
+        assert!(out_bad.markdown.contains("<!-- charts-rs: line 4:"));
     }
 }

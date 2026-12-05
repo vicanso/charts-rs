@@ -14,6 +14,10 @@
 use super::DotChart;
 #[cfg(feature = "mermaid")]
 use super::MermaidChart;
+#[cfg(feature = "svgbob")]
+use super::SvgbobChart;
+#[cfg(feature = "wavedrom")]
+use super::WaveDromChart;
 use super::base::{overlay_texts, reserved_margin, with_plot_edges};
 use super::canvas;
 use super::common::{SketchConfig, TextConfig};
@@ -107,6 +111,12 @@ pub enum ChildChart {
     /// A Graphviz DOT diagram child (requires the `dot` feature).
     #[cfg(feature = "dot")]
     Dot(DotChart, Option<(f32, f32)>),
+    /// A WaveDrom diagram child (requires the `wavedrom` feature).
+    #[cfg(feature = "wavedrom")]
+    WaveDrom(WaveDromChart, Option<(f32, f32)>),
+    /// An svgbob ASCII/Unicode diagram child (requires the `svgbob` feature).
+    #[cfg(feature = "svgbob")]
+    Svgbob(SvgbobChart, Option<(f32, f32)>),
 }
 /// Several charts composed into one SVG: children are stacked vertically
 /// with `gap` between them, or placed at an explicit position.
@@ -201,6 +211,10 @@ macro_rules! with_child_base {
             ChildChart::Mermaid($ident, _) => $body,
             #[cfg(feature = "dot")]
             ChildChart::Dot($ident, _) => $body,
+            #[cfg(feature = "wavedrom")]
+            ChildChart::WaveDrom($ident, _) => $body,
+            #[cfg(feature = "svgbob")]
+            ChildChart::Svgbob($ident, _) => $body,
         }
     };
 }
@@ -243,6 +257,10 @@ impl ChildChart {
             ChildChart::Mermaid(_, pos) => *pos,
             #[cfg(feature = "dot")]
             ChildChart::Dot(_, pos) => *pos,
+            #[cfg(feature = "wavedrom")]
+            ChildChart::WaveDrom(_, pos) => *pos,
+            #[cfg(feature = "svgbob")]
+            ChildChart::Svgbob(_, pos) => *pos,
         }
     }
 
@@ -251,7 +269,12 @@ impl ChildChart {
         if width > 0.0 {
             return Ok(width);
         }
-        #[cfg(any(feature = "mermaid", feature = "dot"))]
+        #[cfg(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob"
+        ))]
         {
             let item = self.with_inherited_sketch(sketch);
             match item.as_ref() {
@@ -262,6 +285,16 @@ impl ChildChart {
                 }
                 #[cfg(feature = "dot")]
                 ChildChart::Dot(c, _) => {
+                    let (_, w, _) = c.render()?;
+                    return Ok(w);
+                }
+                #[cfg(feature = "wavedrom")]
+                ChildChart::WaveDrom(c, _) => {
+                    let (_, w, _) = c.render()?;
+                    return Ok(w);
+                }
+                #[cfg(feature = "svgbob")]
+                ChildChart::Svgbob(c, _) => {
                     let (_, w, _) = c.render()?;
                     return Ok(w);
                 }
@@ -314,6 +347,20 @@ impl ChildChart {
             }
             #[cfg(feature = "dot")]
             ChildChart::Dot(c, _) => {
+                let mut c = c.clone();
+                c.width = width;
+                let (_, _, height) = c.render()?;
+                Ok(height)
+            }
+            #[cfg(feature = "wavedrom")]
+            ChildChart::WaveDrom(c, _) => {
+                let mut c = c.clone();
+                c.width = width;
+                let (_, _, height) = c.render()?;
+                Ok(height)
+            }
+            #[cfg(feature = "svgbob")]
+            ChildChart::Svgbob(c, _) => {
                 let mut c = c.clone();
                 c.width = width;
                 let (_, _, height) = c.render()?;
@@ -424,6 +471,36 @@ impl ChildChart {
             }
             #[cfg(feature = "dot")]
             ChildChart::Dot(c, _) => {
+                let mut c = c.clone();
+                c.x = x;
+                c.y = y;
+                if let Some(w) = width {
+                    c.width = w;
+                }
+                let (svg, w, h) = c.render()?;
+                Ok(ChildChartResult {
+                    svg,
+                    right: c.x + w,
+                    bottom: c.y + h,
+                })
+            }
+            #[cfg(feature = "wavedrom")]
+            ChildChart::WaveDrom(c, _) => {
+                let mut c = c.clone();
+                c.x = x;
+                c.y = y;
+                if let Some(w) = width {
+                    c.width = w;
+                }
+                let (svg, w, h) = c.render()?;
+                Ok(ChildChartResult {
+                    svg,
+                    right: c.x + w,
+                    bottom: c.y + h,
+                })
+            }
+            #[cfg(feature = "svgbob")]
+            ChildChart::Svgbob(c, _) => {
                 let mut c = c.clone();
                 c.x = x;
                 c.y = y;
@@ -605,6 +682,10 @@ impl MultiChart {
                     "mermaid" => child!(MermaidChart, Mermaid),
                     #[cfg(feature = "dot")]
                     "dot" => child!(DotChart, Dot),
+                    #[cfg(feature = "wavedrom")]
+                    "wavedrom" => child!(WaveDromChart, WaveDrom),
+                    #[cfg(feature = "svgbob")]
+                    "svgbob" => child!(SvgbobChart, Svgbob),
                     other => {
                         return Err(canvas::Error::Params {
                             message: format!("unsupported child chart type: {other}"),
@@ -947,6 +1028,26 @@ impl MultiChart {
                     }
                     #[cfg(feature = "dot")]
                     ChildChart::Dot(c, position) => {
+                        let c = place_child!(c, position);
+                        let (svg, width, height) = c.render()?;
+                        ChildChartResult {
+                            svg,
+                            right: c.x + width,
+                            bottom: c.y + height,
+                        }
+                    }
+                    #[cfg(feature = "wavedrom")]
+                    ChildChart::WaveDrom(c, position) => {
+                        let c = place_child!(c, position);
+                        let (svg, width, height) = c.render()?;
+                        ChildChartResult {
+                            svg,
+                            right: c.x + width,
+                            bottom: c.y + height,
+                        }
+                    }
+                    #[cfg(feature = "svgbob")]
+                    ChildChart::Svgbob(c, position) => {
                         let c = place_child!(c, position);
                         let (svg, width, height) = c.render()?;
                         ChildChartResult {

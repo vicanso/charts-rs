@@ -7,32 +7,62 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use charts_rs::{
-    MarkdownMode, MarkdownOptions, add_fonts, list_chart_types, list_theme_name,
-    render_chart_from_value, render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size,
-    svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json,
+    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, add_fonts, list_chart_types,
+    list_diagram_languages, list_theme_name, render_chart_from_value, render_diagram,
+    render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size, svg_to_png_with_size,
+    svg_to_webp_with_size, validate_chart_json, validate_diagram,
 };
+#[cfg(feature = "sources")]
+use charts_rs::{SourceFormat, convert_source, list_source_formats};
 use serde_json::{Map, Value};
 
 const MAX_RASTER_DIM: f32 = 16_384.0;
 
-macro_rules! build_usage {
-    ($diagrams:literal, $inputs:literal) => {
-        concat!(
-            "charts-rs: render ",
-            $diagrams,
-            " diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF\n\
+fn usage() -> &'static str {
+    static USAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    USAGE.get_or_init(|| {
+        let mut diagrams = vec!["Mermaid"];
+        if cfg!(feature = "dot") {
+            diagrams.push("DOT");
+        }
+        if cfg!(feature = "wavedrom") {
+            diagrams.push("WaveDrom");
+        }
+        if cfg!(feature = "svgbob") {
+            diagrams.push("svgbob");
+        }
+        let diagrams = diagrams.join("/");
+
+        let mut inputs = vec!["Mermaid (.mmd)"];
+        if cfg!(feature = "dot") {
+            inputs.push("DOT (.dot/.gv)");
+        }
+        if cfg!(feature = "svgbob") {
+            inputs.push("svgbob (.bob/.svgbob)");
+        }
+        inputs.push("JSON (.json)");
+        let inputs = inputs.join(", ");
+
+        let source_format_line = if cfg!(feature = "sources") {
+            "      --source-format <fmt>   Transpile structured input (sql_ddl, openapi, protobuf, ...)\n"
+        } else {
+            ""
+        };
+
+        format!(
+            "charts-rs: render {diagrams} diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF\n\
 \n\
 Usage: charts-rs -i <input> [-o <output>] [options]\n\
        charts-rs --check <input>...\n\
 \n\
 Input and output:\n\
-  -i, --input <file>          ",
-            $inputs,
-            " or Markdown (.md); - reads stdin\n\
+  -i, --input <file>          {inputs} or Markdown (.md); - reads stdin\n\
   -o, --output <file>         Output file, its extension picks the format; - writes stdout\n\
                               (default: <input>.svg, or stdout when reading stdin)\n\
   -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)\n\
       --type <chart>          Chart type of a JSON document without a \"type\" key\n\
+      --language <lang>       Diagram language override (e.g. wavedrom, svgbob; see --list-languages)\n\
+{source_format_line}\
       --check                 Validate only: print errors with line numbers, write nothing\n\
   -a, --artefacts <dir>       Image folder for Markdown input, relative to the output file\n\
       --inline                Markdown input: embed SVG instead of writing image files\n\
@@ -48,24 +78,14 @@ Look:\n\
 Other:\n\
   -q, --quiet                 Print no \"ok\" lines or warnings\n\
       --list-types            Print the chart types\n\
+      --list-languages        Print the diagram languages\n\
       --list-themes           Print the themes\n\
   -h, --help                  Print this help\n\
   -V, --version               Print the version\n\
 \n\
 Exit status: 0 success, 1 invalid input or render error, 2 usage error.\n"
         )
-    };
-}
-
-fn usage() -> &'static str {
-    if cfg!(feature = "dot") {
-        build_usage!(
-            "Mermaid/DOT",
-            "Mermaid (.mmd), DOT (.dot/.gv), JSON (.json)"
-        )
-    } else {
-        build_usage!("Mermaid", "Mermaid (.mmd), JSON (.json)")
-    }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +132,8 @@ struct Args {
     scale: Option<f32>,
     config: Option<String>,
     chart_type: Option<String>,
+    language: Option<String>,
+    source_format: Option<String>,
     fonts: Vec<String>,
     font_family: Option<String>,
     artefacts: Option<String>,
@@ -125,6 +147,7 @@ enum Command {
     Help,
     Version,
     ListTypes,
+    ListLanguages,
     ListThemes,
     Run(Box<Args>),
 }
@@ -155,6 +178,7 @@ impl Failure {
 enum InputKind {
     Mermaid,
     Dot,
+    Svgbob,
     Json,
     Auto,
 }
@@ -163,6 +187,8 @@ struct Job {
     input_path: String,
     label: String,
     chart_type: String,
+    language: Option<DiagramLanguage>,
+    source: Option<String>,
     options: Value,
 }
 
@@ -180,6 +206,12 @@ fn main() -> ExitCode {
         Ok(Command::ListTypes) => {
             for kind in list_chart_types() {
                 println!("{kind}");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Command::ListLanguages) => {
+            for info in list_diagram_languages() {
+                println!("{}", info.slug);
             }
             ExitCode::SUCCESS
         }
@@ -210,6 +242,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
     let mut want_help = false;
     let mut want_version = false;
     let mut want_list_types = false;
+    let mut want_list_languages = false;
     let mut want_list_themes = false;
     let mut first_err: Option<Failure> = None;
     let mut end_of_opts = false;
@@ -254,6 +287,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 | "-V"
                 | "--version"
                 | "--list-types"
+                | "--list-languages"
                 | "--list-themes"
         );
         if is_bool {
@@ -267,6 +301,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 "-h" | "--help" => want_help = true,
                 "-V" | "--version" => want_version = true,
                 "--list-types" => want_list_types = true,
+                "--list-languages" => want_list_languages = true,
                 "--list-themes" => want_list_themes = true,
                 _ => {}
             }
@@ -297,6 +332,8 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 | "--configFile"
                 | "--config"
                 | "--type"
+                | "--language"
+                | "--source-format"
                 | "-a"
                 | "--artefacts"
                 | "--artifacts"
@@ -353,6 +390,8 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
             },
             "-c" | "--configFile" | "--config" => args.config = Some(val),
             "--type" => args.chart_type = Some(val),
+            "--language" => args.language = Some(val),
+            "--source-format" => args.source_format = Some(val),
             "-a" | "--artefacts" | "--artifacts" => args.artefacts = Some(val),
             "--font" => args.fonts.push(val),
             "--font-family" => args.font_family = Some(val),
@@ -371,6 +410,9 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
     }
     if want_list_types {
         return Ok(Command::ListTypes);
+    }
+    if want_list_languages {
+        return Ok(Command::ListLanguages);
     }
     if want_list_themes {
         return Ok(Command::ListThemes);
@@ -436,6 +478,27 @@ fn run(args: &Args) -> Result<(), Failure> {
             "no input; pass -i <file>, or -i - for stdin",
         ));
     }
+    if args.language.is_some() && args.source_format.is_some() {
+        return Err(Failure::usage(
+            "--language and --source-format cannot be used together",
+        ));
+    }
+    if args.language.is_some() && args.chart_type.is_some() {
+        return Err(Failure::usage(
+            "--language and --type cannot be used together",
+        ));
+    }
+    if args.source_format.is_some() && args.chart_type.is_some() {
+        return Err(Failure::usage(
+            "--source-format and --type cannot be used together",
+        ));
+    }
+    if let Some(raw_lang) = &args.language {
+        parse_language_arg(raw_lang)?;
+    }
+    if let Some(raw_fmt) = &args.source_format {
+        validate_source_format_arg(raw_fmt)?;
+    }
 
     if args.check {
         if args.output.is_some() {
@@ -444,7 +507,7 @@ fn run(args: &Args) -> Result<(), Failure> {
         let total = args.inputs.len();
         let mut failed = 0usize;
         for input in &args.inputs {
-            if is_markdown_path(input) {
+            if args.source_format.is_none() && is_markdown_path(input) {
                 match check_markdown(input, args, &config) {
                     Ok(true) => {}
                     Ok(false) => failed += 1,
@@ -493,7 +556,7 @@ fn run(args: &Args) -> Result<(), Failure> {
     }
 
     let input = &args.inputs[0];
-    if is_markdown_path(input) {
+    if args.source_format.is_none() && is_markdown_path(input) {
         return render_markdown_input(input, args, &config, font_salt.as_deref());
     }
 
@@ -555,6 +618,11 @@ fn check_markdown(input: &str, args: &Args, config: &Map<String, Value>) -> Resu
     if args.chart_type.is_some() {
         return Err(Failure::usage("--type does not apply to Markdown input"));
     }
+    if args.language.is_some() {
+        return Err(Failure::usage(
+            "--language does not apply to Markdown input",
+        ));
+    }
     let text = fs::read_to_string(input)
         .map_err(|e| Failure::fail(format!("cannot read {input}: {e}")))?;
     let opts = build_markdown_options(args, config, MarkdownMode::Inline, None, None);
@@ -580,6 +648,11 @@ fn render_markdown_input(
 ) -> Result<(), Failure> {
     if args.chart_type.is_some() {
         return Err(Failure::usage("--type does not apply to Markdown input"));
+    }
+    if args.language.is_some() {
+        return Err(Failure::usage(
+            "--language does not apply to Markdown input",
+        ));
     }
     let Some(out_arg) = args.output.as_deref() else {
         return Err(Failure::usage(
@@ -810,26 +883,67 @@ fn looks_like_dot_source(text: &str) -> bool {
     false
 }
 
+fn is_language_enabled(lang: DiagramLanguage) -> bool {
+    (lang == DiagramLanguage::Mermaid && cfg!(feature = "mermaid"))
+        || (lang == DiagramLanguage::Dot && cfg!(feature = "dot"))
+        || (lang == DiagramLanguage::WaveDrom && cfg!(feature = "wavedrom"))
+        || (lang == DiagramLanguage::Svgbob && cfg!(feature = "svgbob"))
+}
+
+fn parse_language_arg(raw: &str) -> Result<DiagramLanguage, Failure> {
+    DiagramLanguage::parse(raw).ok_or_else(|| {
+        Failure::usage(format!(
+            "unknown diagram language `{raw}` (see --list-languages)"
+        ))
+    })
+}
+
+#[cfg(feature = "sources")]
+fn validate_source_format_arg(raw_fmt: &str) -> Result<SourceFormat, Failure> {
+    SourceFormat::parse(raw_fmt).ok_or_else(|| {
+        let known: Vec<&str> = list_source_formats().into_iter().map(|i| i.slug).collect();
+        Failure::usage(format!(
+            "unknown source format `{raw_fmt}`; expected one of: {}",
+            known.join(", ")
+        ))
+    })
+}
+
+#[cfg(not(feature = "sources"))]
+fn validate_source_format_arg(_raw_fmt: &str) -> Result<(), Failure> {
+    Err(Failure::usage(
+        "source transpilation (`--source-format`) is disabled in this build (rebuild with `--features cli` or `--features sources`)",
+    ))
+}
+
+fn build_diagram_job(
+    input_path: &str,
+    label: String,
+    lang: DiagramLanguage,
+    source: String,
+    args: &Args,
+    config: &Map<String, Value>,
+) -> Job {
+    let mut options = config.clone();
+    options.insert("source".to_string(), Value::String(source.clone()));
+    for (k, v) in flag_overrides(args) {
+        options.insert(k, v);
+    }
+    Job {
+        input_path: input_path.to_string(),
+        label,
+        chart_type: lang.as_str().to_string(),
+        language: Some(lang),
+        source: Some(source),
+        options: Value::Object(options),
+    }
+}
+
 fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job, Failure> {
     let label = if path == "-" {
         "<stdin>".to_string()
     } else {
         path.to_string()
-    };
-
-    let kind = if path == "-" {
-        InputKind::Auto
-    } else {
-        let ext = Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase);
-        match ext.as_deref() {
-            Some("mmd" | "mermaid") => InputKind::Mermaid,
-            Some("dot" | "gv") => InputKind::Dot,
-            Some("json") => InputKind::Json,
-            _ => InputKind::Auto,
-        }
     };
 
     let mut text = if path == "-" {
@@ -842,6 +956,49 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         fs::read_to_string(path).map_err(|e| Failure::fail(format!("cannot read {path}: {e}")))?
     };
     strip_utf8_bom(&mut text);
+
+    if let Some(raw_fmt) = &args.source_format {
+        #[cfg(feature = "sources")]
+        {
+            let fmt = validate_source_format_arg(raw_fmt)?;
+            let converted =
+                convert_source(fmt, &text).map_err(|e| Failure::fail(format!("{label}: {e}")))?;
+            return Ok(build_diagram_job(
+                path,
+                label,
+                converted.language,
+                converted.source,
+                args,
+                config,
+            ));
+        }
+        #[cfg(not(feature = "sources"))]
+        {
+            let () = validate_source_format_arg(raw_fmt)?;
+            unreachable!();
+        }
+    }
+
+    if let Some(raw_lang) = &args.language {
+        let lang = parse_language_arg(raw_lang)?;
+        return Ok(build_diagram_job(path, label, lang, text, args, config));
+    }
+
+    let kind = if path == "-" {
+        InputKind::Auto
+    } else {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some("mmd" | "mermaid") => InputKind::Mermaid,
+            Some("dot" | "gv") => InputKind::Dot,
+            Some("bob" | "svgbob") => InputKind::Svgbob,
+            Some("json") => InputKind::Json,
+            _ => InputKind::Auto,
+        }
+    };
 
     let resolved = match kind {
         InputKind::Auto => {
@@ -858,32 +1015,22 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
 
     let mut options = config.clone();
     let chart_type = match resolved {
-        InputKind::Mermaid | InputKind::Auto => {
-            if let Some(t) = &args.chart_type
-                && t != "mermaid"
-            {
-                return Err(Failure::usage(format!(
-                    "--type {t} needs a JSON document; {label} is Mermaid source"
-                )));
-            }
+        InputKind::Mermaid | InputKind::Auto | InputKind::Dot | InputKind::Svgbob => {
+            let (slug, display_name, enabled) = match resolved {
+                InputKind::Mermaid | InputKind::Auto => ("mermaid", "Mermaid", true),
+                InputKind::Dot => ("dot", "DOT", cfg!(feature = "dot")),
+                InputKind::Svgbob => ("svgbob", "svgbob", cfg!(feature = "svgbob")),
+                InputKind::Json => unreachable!(),
+            };
+            check_source_input(
+                args.chart_type.as_deref(),
+                &label,
+                slug,
+                display_name,
+                enabled,
+            )?;
             options.insert("source".to_string(), Value::String(text));
-            "mermaid".to_string()
-        }
-        InputKind::Dot => {
-            if !cfg!(feature = "dot") {
-                return Err(Failure::usage(format!(
-                    "{label}: DOT support is disabled in this build (rebuild with `--features cli` or `--features dot`)"
-                )));
-            }
-            if let Some(t) = &args.chart_type
-                && t != "dot"
-            {
-                return Err(Failure::usage(format!(
-                    "--type {t} needs a JSON document; {label} is DOT source"
-                )));
-            }
-            options.insert("source".to_string(), Value::String(text));
-            "dot".to_string()
+            slug.to_string()
         }
         InputKind::Json => {
             let doc: Value = serde_json::from_str(&text)
@@ -921,11 +1068,35 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         input_path: path.to_string(),
         label,
         chart_type,
+        language: None,
+        source: None,
         options: Value::Object(options),
     })
 }
 
-fn validate_job(job: &Job) -> Vec<String> {
+fn check_source_input(
+    chart_type_flag: Option<&str>,
+    label: &str,
+    slug: &str,
+    display_name: &str,
+    enabled: bool,
+) -> Result<(), Failure> {
+    if !enabled {
+        return Err(Failure::usage(format!(
+            "{label}: {display_name} support is disabled in this build (rebuild with `--features cli` or `--features {slug}`)"
+        )));
+    }
+    if let Some(t) = chart_type_flag
+        && t != slug
+    {
+        return Err(Failure::usage(format!(
+            "--type {t} needs a JSON document; {label} is {display_name} source"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_chart_job_issues(job: &Job) -> Vec<String> {
     match validate_chart_json(&job.chart_type, &job.options) {
         Ok(issues) => issues
             .into_iter()
@@ -947,6 +1118,35 @@ fn validate_job(job: &Job) -> Vec<String> {
             .collect(),
         Err(err) => vec![format!("{}: {err}", job.label)],
     }
+}
+
+fn validate_job(job: &Job) -> Vec<String> {
+    if let (Some(lang), Some(src)) = (job.language, job.source.as_deref()) {
+        let diag = validate_diagram(lang, src);
+        let msgs: Vec<String> = diag
+            .issues
+            .into_iter()
+            .filter(|issue| issue.severity == DiagramSeverity::Error)
+            .map(|issue| {
+                let mut line = if let Some(line_no) = issue.line {
+                    format!("{}:{line_no}: {}", job.label, issue.message)
+                } else {
+                    format!("{}: {}", job.label, issue.message)
+                };
+                if let Some(suggestion) = issue.suggestion
+                    && !issue.message.contains(&suggestion)
+                {
+                    line.push_str(&format!(" ({suggestion})"));
+                }
+                line
+            })
+            .collect();
+        if !msgs.is_empty() || !is_language_enabled(lang) {
+            return msgs;
+        }
+    }
+
+    validate_chart_job_issues(job)
 }
 
 fn encode(
@@ -1012,6 +1212,12 @@ fn write_output(dest: Option<&Path>, bytes: &[u8]) -> Result<(), Failure> {
 }
 
 fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
+    if let (Some(lang), Some(src)) = (job.language, job.source.as_deref())
+        && (!is_language_enabled(lang) || !validate_diagram(lang, src).valid)
+    {
+        render_diagram(lang, src, &Default::default())
+            .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
+    }
     let svg = render_chart_from_value(&job.chart_type, &job.options)
         .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
 

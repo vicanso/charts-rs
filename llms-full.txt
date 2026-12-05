@@ -140,10 +140,12 @@ let linked_svg = dot.svg()?;
 | Stacked / aligned composite dashboard | `multi` | `child_charts` |
 | Flowcharts, sequence, ER, class, state, mindmap, etc. | `mermaid` | `source` |
 | Graphviz DOT directed (`digraph`) & undirected (`graph`) | `dot` | `source` |
+| WaveDrom timing waveforms (`signal`) & bitfields (`reg`) | `wavedrom` | `source` |
+| svgbob ASCII/Unicode box & arrow diagrams | `svgbob` | `source` |
 
 ## Minimal JSON Examples
 
-All 34 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
+All 36 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
 
 - `bar`: `{"title_text":"Visits","radius":3,"x_axis_data":["Mon","Tue","Wed"],"series_list":[{"name":"Email","data":[120,132,101],"label_show":true},{"name":"Search","data":[220,182,191],"category":"line"}]}`
 - `box_plot`: `{"x_axis_data":["Mon","Tue"],"box_series":[{"name":"Latency","data":[[655,850,940,980,1175],[672,800,845,885,1012]]}]}`
@@ -172,12 +174,14 @@ All 34 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 - `scatter`: `{"series_symbol_sizes":[6,6],"series_list":[{"name":"Female","data":[161.2,51.6,167.5,59,159.5,49.2]},{"name":"Male","data":[174,65.6,175.3,71.8,193.5,80.7]}]}`
 - `stat`: `{"items":[{"label":"Orders","value":3204,"delta":12.5,"sparkline":[3,4,3.5,5,6]},{"label":"Latency","value":182,"unit":"ms","delta":-8.1}]}`
 - `sunburst`: `{"inner_radius":30,"series_data":[{"name":"Grandpa","children":[{"name":"Uncle Leo","value":15},{"name":"Father","children":[{"name":"Me","value":5},{"name":"Brother","value":1}]}]}]}`
+- `svgbob`: `{"title_text":"Pipeline","source":"+-------+     +-------+\n| Parse | --> |  Emit |\n+-------+     +-------+"}`
 - `table`: `{"title_text":"NASDAQ","data":[["Name","Price","Change"],["Datadog Inc","97.32","-7.49%"],["Hashicorp Inc","28.66","-9.25%"]],"text_aligns":["left","center","right"],"body_font_weight":"bold","cell_styles":[{"indexes":[1,2],"font_color":"#fff","background_color":"#2d7c2b"}]}`
 - `theme_river`: `{"x_axis_data":["Jan","Feb","Mar","Apr"],"series_list":[{"name":"News","data":[10,25,18,30]},{"name":"Sport","data":[15,12,22,16]}]}`
 - `timeline`: `{"periods":[{"label":"2024 Q1","events":["Beta"]},{"label":"2024 Q2","events":["GA","1k users"]}]}`
 - `tree`: `{"orient":"TB","series_data":[{"name":"root","children":[{"name":"a","children":[{"name":"a1"},{"name":"a2"}]},{"name":"b"}]}]}`
 - `treemap`: `{"series_data":[{"name":"Docs","children":[{"name":"Guides","value":6},{"name":"API","value":4}]},{"name":"Media","value":5}]}`
 - `waterfall`: `{"x_axis_data":["Revenue","Cost","Tax","Profit"],"data":[[900,false],[-345,false],[-108,false],[0,true]]}`
+- `wavedrom`: `{"title_text":"AXI Handshake","source":"{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"valid\", \"wave\": \"01.0.\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"PKT\"] }\n  ]\n}"}`
 - `word_cloud`: `{"rotation_angles":[0,0,-90],"words":[{"name":"Rust","value":95},{"name":"SVG","value":76},{"name":"Mermaid","value":64},{"name":"Schema","value":52},{"name":"Themes","value":41}]}`
 
 ## Error Format & Self-Correction Loop
@@ -1851,6 +1855,8 @@ The same two lists as a band: a point has an error bar where both of its bounds 
 <!-- keys: table.texts = base.texts -->
 <!-- keys: mermaid.texts = base.texts -->
 <!-- keys: dot.texts = base.texts -->
+<!-- keys: wavedrom.texts = base.texts -->
+<!-- keys: svgbob.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
 
 A text is placed by its distances from the edges of the chart, in pixels. With a `left` it starts there, with a `right` it ends there, and with neither it is centered; `top` and `bottom` do the same from above and from below. It is written last, over everything else — and over a part of the chart, where it is put on one. A text that is to have room of its own, such as a line of sources below the axis, asks for it with `reserve`.
@@ -1893,6 +1899,8 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 <!-- keys: table.sketch = base.sketch -->
 <!-- keys: mermaid.sketch = base.sketch -->
 <!-- keys: dot.sketch = base.sketch -->
+<!-- keys: wavedrom.sketch = base.sketch -->
+<!-- keys: svgbob.sketch = base.sketch -->
 <!-- keys: multi.sketch = base.sketch -->
 
 | Key | Type | Default | Description |
@@ -3249,6 +3257,96 @@ The names are written in the font of the x axis, and the scale below each row in
 {
   "title_text": "Request Flow",
   "source": "digraph {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#eef2ff\"];\n  Client -> Gateway [label=\"HTTPS\"];\n  Gateway -> Database [label=\"SQL\"];\n}"
+}
+```
+
+## WaveDrom
+
+`WaveDromChart::from_json` (requires the `wavedrom` feature) — A WaveDrom digital timing waveform (`signal`) or register bitfield (`reg`) diagram rendered from WaveDrom JSON/JSON5 `source`. It does not use `series_list` or `x_axis_data`: the keys below are all it accepts.
+
+<!-- keys: wavedrom -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `source` | string |  | WaveDrom JSON or JSON5 diagram source (`signal` waveform or `reg` bitfield). |
+| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
+| `y` | number | `0` | Vertical offset of the chart inside the SVG. |
+| `margin` | margin | theme | Margin around the diagram. |
+| `font_family` | string | `"Roboto"` | Font family of every text; unregistered names stay in the SVG while text measurement silently falls back to `"Roboto"`. |
+| `background_color` | color | theme | Background color of the diagram. |
+| `title_text` | string |  | Title text rendered above the diagram. |
+| `title_font_size` | number | `18` | Title font size. |
+| `title_font_color` | color | theme | Title font color. |
+| `title_font_weight` | string | `"bold"` | Title font weight. |
+| `title_margin` | margin |  | Margin around the title. |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the title. |
+| `title_height` | number | `45` | Height reserved for the title row. |
+| `sub_title_text` | string |  | Sub-title text, drawn under the title. |
+| `sub_title_font_size` | number | `14` | Sub-title font size. |
+| `sub_title_font_color` | color | theme | Sub-title font color. |
+| `sub_title_font_weight` | string |  | Sub-title font weight. |
+| `sub_title_margin` | margin |  | Margin around the sub-title. |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the sub-title. |
+| `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
+| `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
+| `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `allow_links` | boolean | `false` | Uniform hyperlink opt-in flag across diagram types (WaveDrom diagrams emit no links). Defaults to `false`. |
+
+<!-- example: wavedrom -->
+
+```json
+{
+  "title_text": "AXI Handshake",
+  "source": "{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"valid\", \"wave\": \"01.0.\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"PKT\"] }\n  ]\n}"
+}
+```
+
+## Svgbob
+
+`SvgbobChart::from_json` (requires the `svgbob` feature) — An svgbob ASCII/Unicode box-drawing diagram converted into crisp SVG vectors. It does not use `series_list` or `x_axis_data`: the keys below are all it accepts.
+
+<!-- keys: svgbob -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `source` | string |  | ASCII or Unicode diagram source text (`+`, `-`, `|`, box-drawing characters, arrows, and labels). |
+| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
+| `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
+| `y` | number | `0` | Vertical offset of the chart inside the SVG. |
+| `margin` | margin | theme | Margin around the diagram. |
+| `font_family` | string | `"Roboto"` | Font family of every text; unregistered names stay in the SVG while text measurement silently falls back to `"Roboto"`. |
+| `background_color` | color | theme | Background color of the diagram. |
+| `title_text` | string |  | Title text rendered above the diagram. |
+| `title_font_size` | number | `18` | Title font size. |
+| `title_font_color` | color | theme | Title font color. |
+| `title_font_weight` | string | `"bold"` | Title font weight. |
+| `title_margin` | margin |  | Margin around the title. |
+| `title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the title. |
+| `title_height` | number | `45` | Height reserved for the title row. |
+| `sub_title_text` | string |  | Sub-title text, drawn under the title. |
+| `sub_title_font_size` | number | `14` | Sub-title font size. |
+| `sub_title_font_color` | color | theme | Sub-title font color. |
+| `sub_title_font_weight` | string |  | Sub-title font weight. |
+| `sub_title_margin` | margin |  | Margin around the sub-title. |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the sub-title. |
+| `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
+| `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
+| `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `allow_links` | boolean | `false` | When `true`, safe `http://` and `https://` URLs detected in text labels wrap text in SVG `<a href="...">` elements. Defaults to `false`. |
+
+<!-- example: svgbob -->
+
+```json
+{
+  "title_text": "Pipeline",
+  "source": "+-------+     +-------+\n| Parse | --> |  Emit |\n+-------+     +-------+"
 }
 ```
 

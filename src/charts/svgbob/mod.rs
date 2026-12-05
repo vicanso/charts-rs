@@ -99,7 +99,7 @@ impl SvgbobChart {
     /// Creates an svgbob chart from a JSON options document.
     pub fn from_json(data: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::DOT_FIELDS])?;
+        super::schema::validate(&value, &[super::schema::SVGBOB_FIELDS])?;
 
         let theme = get_string_from_value(&value, "theme").unwrap_or_default();
         check_theme_name(&theme)?;

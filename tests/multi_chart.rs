@@ -628,3 +628,42 @@ fn multi_chart_grid_omitted_width_measures_auto_mermaid_child() {
         "row 2 mermaid child collapsed: {boxes:?}"
     );
 }
+
+#[cfg(all(feature = "wavedrom", feature = "svgbob"))]
+#[test]
+fn multi_chart_combines_wavedrom_and_svgbob_children() {
+    let json = r#"{
+        "columns": 2,
+        "column_gap": 16,
+        "child_charts": [
+            {
+                "type": "wavedrom",
+                "source": "{\"signal\":[{\"name\":\"clk\",\"wave\":\"p....\"},{\"name\":\"data\",\"wave\":\"x.==.\",\"data\":[\"H\",\"L\"]}]}"
+            },
+            {
+                "type": "svgbob",
+                "source": "+------+     +------+\n| Host | --> | Chip |\n+------+     +------+"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    assert!(svg.starts_with("<svg"), "{svg}");
+    let boxes = child_svgs(&svg);
+    assert_eq!(2, boxes.len(), "{svg}");
+    assert!(boxes[1].0 > boxes[0].0 + boxes[0].2, "{boxes:?}");
+    assert!(svg.contains("clk") && svg.contains("Host") && svg.contains("Chip"));
+
+    let mut multi = MultiChart::new();
+    multi.columns = 2;
+    multi.add(ChildChart::WaveDrom(
+        charts_rs::WaveDromChart::new(r#"{"signal":[{"name":"req","wave":"01..0"}]}"#),
+        None,
+    ));
+    multi.add(ChildChart::Svgbob(
+        charts_rs::SvgbobChart::new("+---+\n| A |\n+---+"),
+        None,
+    ));
+    let programmatic = multi.svg().unwrap();
+    assert!(programmatic.contains("req") && programmatic.contains('A'));
+    assert_eq!(2, child_svgs(&programmatic).len());
+}

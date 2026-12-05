@@ -140,10 +140,12 @@ let linked_svg = dot.svg()?;
 | Stacked / aligned composite dashboard | `multi` | `child_charts` |
 | Flowcharts, sequence, ER, class, state, mindmap, etc. | `mermaid` | `source` |
 | Graphviz DOT directed (`digraph`) & undirected (`graph`) | `dot` | `source` |
+| WaveDrom timing waveforms (`signal`) & bitfields (`reg`) | `wavedrom` | `source` |
+| svgbob ASCII/Unicode box & arrow diagrams | `svgbob` | `source` |
 
 ## Minimal JSON Examples
 
-All 34 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
+All 36 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
 
 - `bar`: `{"title_text":"Visits","radius":3,"x_axis_data":["Mon","Tue","Wed"],"series_list":[{"name":"Email","data":[120,132,101],"label_show":true},{"name":"Search","data":[220,182,191],"category":"line"}]}`
 - `box_plot`: `{"x_axis_data":["Mon","Tue"],"box_series":[{"name":"Latency","data":[[655,850,940,980,1175],[672,800,845,885,1012]]}]}`
@@ -172,12 +174,14 @@ All 34 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 - `scatter`: `{"series_symbol_sizes":[6,6],"series_list":[{"name":"Female","data":[161.2,51.6,167.5,59,159.5,49.2]},{"name":"Male","data":[174,65.6,175.3,71.8,193.5,80.7]}]}`
 - `stat`: `{"items":[{"label":"Orders","value":3204,"delta":12.5,"sparkline":[3,4,3.5,5,6]},{"label":"Latency","value":182,"unit":"ms","delta":-8.1}]}`
 - `sunburst`: `{"inner_radius":30,"series_data":[{"name":"Grandpa","children":[{"name":"Uncle Leo","value":15},{"name":"Father","children":[{"name":"Me","value":5},{"name":"Brother","value":1}]}]}]}`
+- `svgbob`: `{"title_text":"Pipeline","source":"+-------+     +-------+\n| Parse | --> |  Emit |\n+-------+     +-------+"}`
 - `table`: `{"title_text":"NASDAQ","data":[["Name","Price","Change"],["Datadog Inc","97.32","-7.49%"],["Hashicorp Inc","28.66","-9.25%"]],"text_aligns":["left","center","right"],"body_font_weight":"bold","cell_styles":[{"indexes":[1,2],"font_color":"#fff","background_color":"#2d7c2b"}]}`
 - `theme_river`: `{"x_axis_data":["Jan","Feb","Mar","Apr"],"series_list":[{"name":"News","data":[10,25,18,30]},{"name":"Sport","data":[15,12,22,16]}]}`
 - `timeline`: `{"periods":[{"label":"2024 Q1","events":["Beta"]},{"label":"2024 Q2","events":["GA","1k users"]}]}`
 - `tree`: `{"orient":"TB","series_data":[{"name":"root","children":[{"name":"a","children":[{"name":"a1"},{"name":"a2"}]},{"name":"b"}]}]}`
 - `treemap`: `{"series_data":[{"name":"Docs","children":[{"name":"Guides","value":6},{"name":"API","value":4}]},{"name":"Media","value":5}]}`
 - `waterfall`: `{"x_axis_data":["Revenue","Cost","Tax","Profit"],"data":[[900,false],[-345,false],[-108,false],[0,true]]}`
+- `wavedrom`: `{"title_text":"AXI Handshake","source":"{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"valid\", \"wave\": \"01.0.\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"PKT\"] }\n  ]\n}"}`
 - `word_cloud`: `{"rotation_angles":[0,0,-90],"words":[{"name":"Rust","value":95},{"name":"SVG","value":76},{"name":"Mermaid","value":64},{"name":"Schema","value":52},{"name":"Themes","value":41}]}`
 
 ## Error Format & Self-Correction Loop

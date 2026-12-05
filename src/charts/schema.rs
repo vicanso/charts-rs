@@ -23,6 +23,10 @@
 use super::DotChart;
 #[cfg(feature = "mermaid")]
 use super::MermaidChart;
+#[cfg(feature = "svgbob")]
+use super::SvgbobChart;
+#[cfg(feature = "wavedrom")]
+use super::WaveDromChart;
 use super::color::Color;
 use super::error::{Error, Result};
 use super::theme::list_themes;
@@ -807,9 +811,7 @@ pub(crate) static MERMAID_FIELDS: &[Field] = &[
 ];
 
 /// Graphviz DOT diagram fields; shares the same chart chrome / header /
-/// overlay keys as `MermaidChart` minus `theme_variables`.
-#[cfg_attr(not(feature = "dot"), allow(dead_code))]
-pub(crate) static DOT_FIELDS: &[Field] = &[
+static DIAGRAM_SOURCE_FIELDS: [Field; 27] = [
     f("source", Kind::String),
     f("theme", Kind::Theme),
     f("width", Kind::Size),
@@ -838,6 +840,20 @@ pub(crate) static DOT_FIELDS: &[Field] = &[
     f("sketch", SKETCH_KIND),
     f("allow_links", Kind::Bool),
 ];
+
+/// Field table for [`DotChart::from_json`]: shares the standard diagram header,
+/// layout, theme, compact, sketch, and overlay keys as `MermaidChart` minus
+/// `theme_variables`.
+#[cfg_attr(not(feature = "dot"), allow(dead_code))]
+pub(crate) static DOT_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
+/// Field table for `WaveDromChart::from_json`.
+#[cfg_attr(not(feature = "wavedrom"), allow(dead_code))]
+pub(crate) static WAVEDROM_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
+/// Field table for `SvgbobChart::from_json`.
+#[cfg_attr(not(feature = "svgbob"), allow(dead_code))]
+pub(crate) static SVGBOB_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
 
 pub(crate) static THEME_RIVER_FIELDS: &[Field] = &[f("stream_opacity", Kind::Number)];
 
@@ -1670,12 +1686,16 @@ const CHART_TYPES: &[&str] = &[
     "scatter",
     "stat",
     "sunburst",
+    #[cfg(feature = "svgbob")]
+    "svgbob",
     "table",
     "theme_river",
     "timeline",
     "tree",
     "treemap",
     "waterfall",
+    #[cfg(feature = "wavedrom")]
+    "wavedrom",
     "word_cloud",
 ];
 
@@ -1709,21 +1729,25 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "scatter",
     "stat",
     "sunburst",
+    #[cfg(feature = "svgbob")]
+    "svgbob",
     "table",
     "theme_river",
     "timeline",
     "tree",
     "treemap",
     "waterfall",
+    #[cfg(feature = "wavedrom")]
+    "wavedrom",
     "word_cloud",
 ];
 
 /// Returns all supported chart type names in alphabetical order.
 ///
 /// Includes the 31 core chart types plus `"multi"` composition (32 default
-/// names), plus `"mermaid"` and `"dot"` when those optional features are
-/// enabled. Every returned name is accepted by [`chart_json_schema`] and
-/// [`render_chart_from_json`].
+/// names), plus `"mermaid"`, `"dot"`, `"wavedrom"`, and `"svgbob"` when those
+/// optional features are enabled. Every returned name is accepted by
+/// [`chart_json_schema`] and [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
     CHART_TYPES
 }
@@ -1876,6 +1900,22 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "Graphviz DOT diagram options",
             description: "Pure-Rust Graphviz DOT diagram renderer supporting `digraph` (layered Sugiyama) and `graph` (force/circular) from a DOT `source` string.",
             tables: [DOT_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "wavedrom")]
+        "wavedrom" => ChartSchemaMeta {
+            title: "WaveDrom diagram options",
+            description: "Pure-Rust WaveDrom timing waveform (`signal`) and register bitfield (`reg`) renderer from a WaveDrom JSON/JSON5 `source` string.",
+            tables: [WAVEDROM_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "svgbob")]
+        "svgbob" => ChartSchemaMeta {
+            title: "svgbob ASCII diagram options",
+            description: "Pure-Rust svgbob ASCII and Unicode box-drawing diagram renderer from an ASCII art `source` string.",
+            tables: [SVGBOB_FIELDS, &[]],
             table_count: 1,
             required: &["source"],
         },
@@ -2315,6 +2355,21 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
             ],
         ),
         "dot" => (
+            false,
+            &[],
+            &[
+                "source",
+                "theme",
+                "width",
+                "height",
+                "background_color",
+                "font_family",
+                "title_text",
+                "sub_title_text",
+                "allow_links",
+            ],
+        ),
+        "wavedrom" | "svgbob" => (
             false,
             &[],
             &[
@@ -2911,6 +2966,58 @@ pub fn validate_chart_json(
                 });
                 path.pop();
             }
+            #[cfg(feature = "wavedrom")]
+            if child_type == "wavedrom"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::wavedrom::wavedrom_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                let (line, message, suggestion) = match err {
+                    Error::Diagram {
+                        line,
+                        message,
+                        suggestion,
+                        ..
+                    } => (line, message, suggestion),
+                    other => (None, other.to_string(), None),
+                };
+                issues.push(ValidationIssue {
+                    code: "wavedrom_syntax",
+                    path: format_path(&path),
+                    message,
+                    expected: None,
+                    suggestion,
+                    line,
+                });
+                path.pop();
+            }
+            #[cfg(feature = "svgbob")]
+            if child_type == "svgbob"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::svgbob::svgbob_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                let (line, message, suggestion) = match err {
+                    Error::Diagram {
+                        line,
+                        message,
+                        suggestion,
+                        ..
+                    } => (line, message, suggestion),
+                    other => (None, other.to_string(), None),
+                };
+                issues.push(ValidationIssue {
+                    code: "svgbob_syntax",
+                    path: format_path(&path),
+                    message,
+                    expected: None,
+                    suggestion,
+                    line,
+                });
+                path.pop();
+            }
         }
     }
 
@@ -2946,6 +3053,56 @@ pub fn validate_chart_json(
         });
     }
 
+    #[cfg(feature = "wavedrom")]
+    if chart_type == "wavedrom"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::wavedrom::wavedrom_validate(src)
+    {
+        let (line, message, suggestion) = match err {
+            Error::Diagram {
+                line,
+                message,
+                suggestion,
+                ..
+            } => (line, message, suggestion),
+            other => (None, other.to_string(), None),
+        };
+        issues.push(ValidationIssue {
+            code: "wavedrom_syntax",
+            path: "source".to_string(),
+            message,
+            expected: None,
+            suggestion,
+            line,
+        });
+    }
+
+    #[cfg(feature = "svgbob")]
+    if chart_type == "svgbob"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::svgbob::svgbob_validate(src)
+    {
+        let (line, message, suggestion) = match err {
+            Error::Diagram {
+                line,
+                message,
+                suggestion,
+                ..
+            } => (line, message, suggestion),
+            other => (None, other.to_string(), None),
+        };
+        issues.push(ValidationIssue {
+            code: "svgbob_syntax",
+            path: "source".to_string(),
+            message,
+            expected: None,
+            suggestion,
+            line,
+        });
+    }
+
     issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
 }
@@ -2954,8 +3111,8 @@ pub fn validate_chart_json(
 /// an SVG string.
 ///
 /// Supports every chart type returned by [`list_chart_types`] (including
-/// `"multi"`, `"mermaid"` when the `mermaid` feature is enabled, and `"dot"`
-/// when the `dot` feature is enabled). Returns [`Error::Params`] listing all
+/// `"multi"`, `"mermaid"`, `"dot"`, `"wavedrom"`, and `"svgbob"` when their
+/// optional features are enabled). Returns [`Error::Params`] listing all
 /// valid chart types when `chart_type` is unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
     match chart_type {
@@ -2988,12 +3145,16 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "scatter" => ScatterChart::from_json(json)?.svg(),
         "stat" => StatChart::from_json(json)?.svg(),
         "sunburst" => SunburstChart::from_json(json)?.svg(),
+        #[cfg(feature = "svgbob")]
+        "svgbob" => SvgbobChart::from_json(json)?.svg(),
         "table" => TableChart::from_json(json)?.svg(),
         "theme_river" => ThemeRiverChart::from_json(json)?.svg(),
         "timeline" => TimelineChart::from_json(json)?.svg(),
         "tree" => TreeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
         "waterfall" => WaterfallChart::from_json(json)?.svg(),
+        #[cfg(feature = "wavedrom")]
+        "wavedrom" => WaveDromChart::from_json(json)?.svg(),
         "word_cloud" => WordCloudChart::from_json(json)?.svg(),
         _ => Err(unknown_chart_type(chart_type)),
     }
@@ -3028,6 +3189,10 @@ pub struct RenderLimits {
     pub max_mermaid_source: usize,
     /// Maximum Graphviz DOT `source` string length in bytes (default: 64 KiB).
     pub max_dot_source: usize,
+    /// Maximum WaveDrom `source` string length in bytes (default: 64 KiB).
+    pub max_wavedrom_source: usize,
+    /// Maximum svgbob `source` string length in bytes (default: 64 KiB).
+    pub max_svgbob_source: usize,
     /// Maximum diagram `source` string length in bytes for
     /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) (default: 64 KiB).
     pub max_diagram_source: usize,
@@ -3041,6 +3206,8 @@ impl Default for RenderLimits {
             max_data_points: 100_000,
             max_mermaid_source: 64 * 1024,
             max_dot_source: 64 * 1024,
+            max_wavedrom_source: 64 * 1024,
+            max_svgbob_source: 64 * 1024,
             max_diagram_source: 64 * 1024,
         }
     }
@@ -3126,6 +3293,12 @@ fn check_source_limit(
     let (label, field_name, max_bytes) = match chart_type {
         "mermaid" => ("Mermaid", "max_mermaid_source", limits.max_mermaid_source),
         "dot" => ("DOT", "max_dot_source", limits.max_dot_source),
+        "wavedrom" => (
+            "WaveDrom",
+            "max_wavedrom_source",
+            limits.max_wavedrom_source,
+        ),
+        "svgbob" => ("svgbob", "max_svgbob_source", limits.max_svgbob_source),
         _ => return,
     };
     if let Some(src) = obj.get("source").and_then(|v| v.as_str())
@@ -3481,6 +3654,10 @@ mod tests {
             chart!("mermaid", MermaidChart, MERMAID_FIELDS),
             #[cfg(feature = "dot")]
             chart!("dot", DotChart, DOT_FIELDS),
+            #[cfg(feature = "wavedrom")]
+            chart!("wavedrom", WaveDromChart, WAVEDROM_FIELDS),
+            #[cfg(feature = "svgbob")]
+            chart!("svgbob", SvgbobChart, SVGBOB_FIELDS),
         ]
     }
 
@@ -3784,6 +3961,16 @@ mod tests {
             );
             #[cfg(not(feature = "dot"))]
             check_reference(&reference, "dot", DOT_FIELDS, &mut seen, &mut errors);
+            #[cfg(not(feature = "wavedrom"))]
+            check_reference(
+                &reference,
+                "wavedrom",
+                WAVEDROM_FIELDS,
+                &mut seen,
+                &mut errors,
+            );
+            #[cfg(not(feature = "svgbob"))]
+            check_reference(&reference, "svgbob", SVGBOB_FIELDS, &mut seen, &mut errors);
             check_reference(&reference, "multi", MULTI_FIELDS, &mut seen, &mut errors);
             check_reference(
                 &reference,
@@ -3857,6 +4044,8 @@ mod tests {
         let mut charts: Vec<&str> = CHART_TYPES.to_vec();
         charts.push("mermaid");
         charts.push("dot");
+        charts.push("wavedrom");
+        charts.push("svgbob");
         for chart in charts {
             let Ok(meta) = chart_schema_meta(chart) else {
                 continue;
