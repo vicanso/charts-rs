@@ -1,0 +1,77 @@
+<svg width="379" height="403" viewBox="0 0 379 403" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="379" height="403" fill="#FFFFFF"/>
+<path d="M172.8 157 L172.8 200.5 Q172.8 206.5,166.8 206.5 L102 206.5 Q96 206.5,96 212.5 L96 256" transform="translate(5,5)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M96 256 L89.5 243 L102.5 243 Z" transform="translate(5,5)" fill="#FFFFFF" stroke-width="1.6" stroke="#999999" stroke-linejoin="round"/>
+<path d="M200.8 157 L200.8 200.5 Q200.8 206.5,206.8 206.5 L271.5 206.5 Q277.5 206.5,277.5 212.5 L277.5 256" transform="translate(5,5)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="282.5,261 278.8,253.2 286.2,253.2" fill="#999999"/>
+<rect x="110.4" y="200.5" width="58" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="139.4" y="211.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+extends
+</text>
+<rect x="218.6" y="200.5" width="51" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="244.1" y="211.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+issues
+</text>
+<rect x="212.8" y="176.5" width="12" height="19" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="11" x="218.8" y="186" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+1
+</text>
+<rect x="263" y="227.5" width="13" height="19" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="11" x="269.5" y="237" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+*
+</text>
+<rect x="29" y="261" width="144" height="113" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<rect x="29.5" y="261.5" width="143" height="33" rx="4" ry="4" fill="#E7EBF7"/>
+<rect x="29.5" y="290.5" width="143" height="4" fill="#E7EBF7"/>
+<text font-size="13.5" x="101" y="277.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Entity
+</text>
+<line stroke-width="1" x1="29" y1="294" x2="173" y2="294" stroke="#8C9ACA"/>
+<text font-size="11.5" x="41" y="309" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ id: UUID
+</text>
+<text font-size="11.5" x="41" y="329" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+# created_at: Instant
+</text>
+<line stroke-width="1" x1="29" y1="344" x2="173" y2="344" stroke="#8C9ACA"/>
+<text font-size="11.5" x="41" y="359" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ getId(): UUID
+</text>
+<rect x="85.2" y="29" width="213" height="133" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<rect x="85.8" y="29.5" width="212" height="33" rx="4" ry="4" fill="#E7EBF7"/>
+<rect x="85.8" y="58.5" width="212" height="4" fill="#E7EBF7"/>
+<text font-size="13.5" x="191.8" y="45.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+User
+</text>
+<line stroke-width="1" x1="85.2" y1="62" x2="298.2" y2="62" stroke="#8C9ACA"/>
+<text font-size="11.5" x="97.2" y="77" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+- email: String
+</text>
+<text font-size="11.5" x="97.2" y="97" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+- passwordHash: String
+</text>
+<line stroke-width="1" x1="85.2" y1="112" x2="298.2" y2="112" stroke="#8C9ACA"/>
+<text font-size="11.5" x="97.2" y="127" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ authenticate(pw: String): bool
+</text>
+<text font-size="11.5" x="97.2" y="147" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ updateEmail(email: String): void
+</text>
+<rect x="215" y="261" width="135" height="113" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<rect x="215.5" y="261.5" width="134" height="33" rx="4" ry="4" fill="#E7EBF7"/>
+<rect x="215.5" y="290.5" width="134" height="4" fill="#E7EBF7"/>
+<text font-size="13.5" x="282.5" y="277.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Session
+</text>
+<line stroke-width="1" x1="215" y1="294" x2="350" y2="294" stroke="#8C9ACA"/>
+<text font-size="11.5" x="227" y="309" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ token: String
+</text>
+<text font-size="11.5" x="227" y="329" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ expiresAt: Instant
+</text>
+<line stroke-width="1" x1="215" y1="344" x2="350" y2="344" stroke="#8C9ACA"/>
+<text font-size="11.5" x="227" y="359" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ isValid(): bool
+</text>
+</svg>
