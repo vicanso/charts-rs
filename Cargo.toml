@@ -67,6 +67,12 @@ image-encoder = ["png", "jpeg", "webp", "avif"]
 mermaid = []
 # Pure-Rust Graphviz DOT diagram rendering (`digraph` / `graph`). Zero extra dependencies.
 dot = []
+# Pure-Rust WaveDrom timing and bitfield diagram rendering. Zero extra dependencies.
+wavedrom = []
+# Pure-Rust svgbob ASCII/Unicode diagram rendering. Zero extra dependencies.
+svgbob = []
+# Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
+sources = []
 # Command-line tool: cargo install charts-rs --features cli
 cli = ["mermaid", "dot", "image-encoder"]
 

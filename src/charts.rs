@@ -89,8 +89,12 @@ mod scatter_chart;
 mod schema;
 mod schema_doc;
 mod sketch;
+#[cfg(feature = "sources")]
+mod sources;
 mod stat_chart;
 mod sunburst_chart;
+#[cfg(feature = "svgbob")]
+mod svgbob;
 mod table_chart;
 mod theme;
 mod theme_river_chart;
@@ -99,6 +103,8 @@ mod tree_chart;
 mod treemap_chart;
 mod util;
 mod waterfall_chart;
+#[cfg(feature = "wavedrom")]
+mod wavedrom;
 mod word_cloud_chart;
 mod x_axis;
 
@@ -175,8 +181,15 @@ pub use schema::{
     render_chart_from_json_with_limits, render_chart_from_value,
     render_chart_from_value_with_limits, validate_chart_json, validate_chart_json_with_limits,
 };
+#[cfg(feature = "sources")]
+pub use sources::{
+    ConvertedDiagram, SourceFormat, SourceFormatInfo, convert_and_render_source, convert_source,
+    list_source_formats,
+};
 pub use stat_chart::{StatChart, StatItem};
 pub use sunburst_chart::{SunburstChart, SunburstData};
+#[cfg(feature = "svgbob")]
+pub use svgbob::{SvgbobChart, svgbob_to_svg, svgbob_to_svg_with_theme, svgbob_validate};
 pub use table_chart::{
     SparklineType, TableBodyConfig, TableCellStyle, TableChart, TableHeaderConfig, TableSparkline,
 };
@@ -194,6 +207,8 @@ pub use treemap_chart::TreemapChart;
 pub use util::{AxisValues, convert_to_points, get_quadrant};
 pub use util::{Box, Margin, NIL_VALUE, Point, format_string};
 pub use waterfall_chart::{WaterfallChart, WaterfallData};
+#[cfg(feature = "wavedrom")]
+pub use wavedrom::{WaveDromChart, wavedrom_to_svg, wavedrom_to_svg_with_theme, wavedrom_validate};
 pub use word_cloud_chart::{WordCloudChart, WordCloudItem};
 
 /// Behavior shared by every chart type, so mixed charts can be held and
@@ -273,5 +288,25 @@ impl Chart for DotChart {
     }
     fn from_json(json: &str) -> Result<Self> {
         DotChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "wavedrom")]
+impl Chart for WaveDromChart {
+    fn svg(&self) -> Result<String> {
+        WaveDromChart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        WaveDromChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "svgbob")]
+impl Chart for SvgbobChart {
+    fn svg(&self) -> Result<String> {
+        SvgbobChart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        SvgbobChart::from_json(json)
     }
 }

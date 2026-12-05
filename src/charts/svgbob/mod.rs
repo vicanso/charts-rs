@@ -180,6 +180,21 @@ impl SvgbobChart {
         self.base.background_color != orig_theme.background_color
     }
 
+    pub(crate) fn set_explicit_background_color(&mut self, color: super::color::Color) {
+        self.base.background_color = color;
+        self.explicit_background = true;
+    }
+
+    pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
+        self.base.font_family = font_family;
+        self.explicit_font_family = true;
+    }
+
+    pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
+        self.base.sketch = sketch;
+        self.explicit_sketch = true;
+    }
+
     pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
         if !self.base.font_family.is_empty() {
             self.base.font_family.clone()

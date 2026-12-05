@@ -494,8 +494,8 @@
 //! [`render_chart_from_value_with_limits`] expose machine-readable discovery,
 //! two-tier Draft 2020-12 JSON Schemas (`Essential` and `Full`) populated
 //! from `docs/json.md`, structured multi-issue validation, and resource-bounded
-//! SVG rendering. With the `mermaid` feature enabled, [`mermaid_capabilities`]
-//! also returns a `Serialize`-able [`MermaidCapabilities`] summary of the 19
+//! SVG rendering. With the `mermaid` feature enabled, `mermaid_capabilities`
+//! also returns a `Serialize`-able `MermaidCapabilities` summary of the 19
 //! canonical diagrams, aliases, unsupported diagrams, v11 shapes, init config
 //! keys, features, and limitations:
 //! ```rust

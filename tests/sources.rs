@@ -1,7 +1,8 @@
 #![cfg(feature = "sources")]
 
 use charts_rs::{
-    ConvertedDiagram, DiagramLanguage, Error, SourceFormat, convert_source, list_source_formats,
+    ConvertedDiagram, DiagramLanguage, Error, SourceFormat, convert_and_render_source,
+    convert_source, list_source_formats,
 };
 
 struct Fixture {
@@ -1555,5 +1556,67 @@ fn end_to_end_transpile_and_render_to_valid_svg() {
             _ => unreachable!(),
         };
         assert_valid_svg(info.slug, &converted.source, &svg);
+    }
+}
+
+#[cfg(all(feature = "mermaid", feature = "dot"))]
+#[test]
+fn convert_and_render_source_renders_all_formats_with_options() {
+    use charts_rs::{Color, DiagramRenderOptions, THEME_DARK};
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.background_color = Some(Color::from("#0b1120"));
+
+    for info in list_source_formats() {
+        let (converted, svg) = convert_and_render_source(info.format, info.minimal_example, &opts)
+            .unwrap_or_else(|e| panic!("convert_and_render_source failed for {}: {e}", info.slug));
+        assert_eq!(converted.language, info.target_language);
+        assert!(!converted.source.trim().is_empty());
+        assert!(svg.starts_with("<svg"), "{}: {svg}", info.slug);
+        assert!(svg.ends_with("</svg>"), "{}: {svg}", info.slug);
+        assert!(!svg.contains("NaN"), "{}: NaN in SVG", info.slug);
+        assert!(
+            svg.to_ascii_lowercase().contains("#0b1120"),
+            "{}: custom bg missing",
+            info.slug
+        );
+    }
+}
+
+#[cfg(not(all(feature = "mermaid", feature = "dot")))]
+#[test]
+fn convert_and_render_source_respects_disabled_target_language() {
+    use charts_rs::DiagramRenderOptions;
+
+    #[cfg(not(feature = "mermaid"))]
+    {
+        let info = list_source_formats()
+            .into_iter()
+            .find(|i| i.format == SourceFormat::SqlDdl)
+            .unwrap();
+        let err = convert_and_render_source(
+            SourceFormat::SqlDdl,
+            info.minimal_example,
+            &DiagramRenderOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+    }
+
+    #[cfg(not(feature = "dot"))]
+    {
+        let info = list_source_formats()
+            .into_iter()
+            .find(|i| i.format == SourceFormat::GoModGraph)
+            .unwrap();
+        let err = convert_and_render_source(
+            SourceFormat::GoModGraph,
+            info.minimal_example,
+            &DiagramRenderOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
     }
 }

@@ -243,3 +243,21 @@ pub fn convert_source(format: SourceFormat, input: &str) -> Result<ConvertedDiag
         source,
     })
 }
+
+/// Deterministically transpiles structured `input` from `format` into target
+/// diagram source text via [`convert_source`], then renders it into a pure SVG
+/// string via [`crate::render_diagram`].
+///
+/// Returns both the [`ConvertedDiagram`] (language + generated diagram source)
+/// and the rendered SVG string. Fails cleanly with `code: "feature_disabled"`
+/// when the target diagram language feature (`mermaid` or `dot`) is disabled.
+#[cfg_attr(docsrs, doc(cfg(feature = "sources")))]
+pub fn convert_and_render_source(
+    format: SourceFormat,
+    input: &str,
+    options: &crate::DiagramRenderOptions,
+) -> Result<(ConvertedDiagram, String)> {
+    let converted = convert_source(format, input)?;
+    let svg = crate::render_diagram(converted.language, &converted.source, options)?;
+    Ok((converted, svg))
+}

@@ -10,7 +10,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#[cfg(any(feature = "mermaid", feature = "dot"))]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "wavedrom",
+    feature = "svgbob"
+))]
 use charts_rs::{Color, SketchConfig, THEME_SHADCN, render_diagram, render_diagram_with_limits};
 use charts_rs::{
     DiagramLanguage, DiagramRenderOptions, DiagramSeverity, Error, RenderLimits, THEME_DARK,
@@ -106,6 +111,16 @@ fn list_diagram_languages_matches_compiled_features() {
         langs.iter().any(|l| l.language == DiagramLanguage::Dot),
         cfg!(feature = "dot")
     );
+    assert_eq!(
+        langs
+            .iter()
+            .any(|l| l.language == DiagramLanguage::WaveDrom),
+        cfg!(feature = "wavedrom")
+    );
+    assert_eq!(
+        langs.iter().any(|l| l.language == DiagramLanguage::Svgbob),
+        cfg!(feature = "svgbob")
+    );
 
     let json = serde_json::to_value(&langs).unwrap();
     assert!(json.is_array());
@@ -134,10 +149,6 @@ fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
     let candidates = [
         (DiagramLanguage::Dbml, "Table users { id int [pk] }"),
         (
-            DiagramLanguage::WaveDrom,
-            r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#,
-        ),
-        (
             DiagramLanguage::PlantUml,
             "@startuml\nAlice -> Bob\n@enduml",
         ),
@@ -145,7 +156,6 @@ fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
             DiagramLanguage::C4,
             "workspace { model { user = person \"User\" } }",
         ),
-        (DiagramLanguage::Svgbob, "+---+\n| A |\n+---+"),
         (DiagramLanguage::D2, "a -> b"),
     ];
 
@@ -189,6 +199,22 @@ fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
         let err = diagram_to_svg(DiagramLanguage::Dot, "digraph G { A -> B; }").unwrap_err();
         assert_eq!(err.code(), "feature_disabled");
         assert!(!validate_diagram(DiagramLanguage::Dot, "digraph G { A -> B; }").valid);
+    }
+
+    #[cfg(not(feature = "wavedrom"))]
+    {
+        let sample = r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#;
+        let err = diagram_to_svg(DiagramLanguage::WaveDrom, sample).unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+        assert!(!validate_diagram(DiagramLanguage::WaveDrom, sample).valid);
+    }
+
+    #[cfg(not(feature = "svgbob"))]
+    {
+        let sample = "+---+\n| A |\n+---+";
+        let err = diagram_to_svg(DiagramLanguage::Svgbob, sample).unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+        assert!(!validate_diagram(DiagramLanguage::Svgbob, sample).valid);
     }
 }
 
@@ -460,6 +486,138 @@ digraph G {
     let limit_err = render_diagram_with_limits(
         DiagramLanguage::Dot,
         dot_src,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(limit_err.code(), "limit_exceeded");
+}
+
+#[cfg(feature = "wavedrom")]
+#[test]
+fn wavedrom_render_validate_options_mismatch_and_limits() {
+    let wd_src = r#"{
+  "signal": [
+    { "name": "clk", "wave": "p...." },
+    { "name": "req", "wave": "0.1.0" }
+  ]
+}"#;
+    let val = validate_diagram(DiagramLanguage::WaveDrom, wd_src);
+    assert!(val.valid, "{:?}", val.issues);
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(540.0);
+    opts.height = Some(220.0);
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#1e293b"));
+    let svg = render_diagram(DiagramLanguage::WaveDrom, wd_src, &opts).unwrap();
+    assert!(svg.starts_with("<svg"));
+    assert!(svg.to_ascii_lowercase().contains("#1e293b"));
+
+    let themed =
+        diagram_to_svg_with_theme(DiagramLanguage::WaveDrom, wd_src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    // Clear cross-language mismatches never auto-switch
+    for (src, detected) in [
+        ("flowchart LR\n  A --> B", "mermaid"),
+        ("digraph G { A -> B; }", "dot"),
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml"),
+        ("Table users { id int [pk] }", "dbml"),
+    ] {
+        let v = validate_diagram(DiagramLanguage::WaveDrom, src);
+        assert!(!v.valid);
+        assert_eq!(v.issues[0].code, "language_mismatch", "src={src}");
+        assert!(
+            v.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    // Empty / invalid WaveDrom retains WaveDrom's structured Error::Diagram
+    let empty = validate_diagram(DiagramLanguage::WaveDrom, "");
+    assert!(!empty.valid);
+    assert_eq!(empty.issues[0].code, "empty_input");
+
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 10;
+    let limit_err = render_diagram_with_limits(
+        DiagramLanguage::WaveDrom,
+        wd_src,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(limit_err.code(), "limit_exceeded");
+}
+
+#[cfg(feature = "svgbob")]
+#[test]
+fn svgbob_render_validate_options_mismatch_and_limits() {
+    let bob_src = r#"
++-------------------------------+     +-------+
+| Docs https://example.com/docs | --> |  Out  |
++-------------------------------+     +-------+
+"#;
+    let val = validate_diagram(DiagramLanguage::Svgbob, bob_src);
+    assert!(val.valid, "{:?}", val.issues);
+
+    // Default (`allow_links: false`) must not emit `<a href>`
+    let svg_default = diagram_to_svg(DiagramLanguage::Svgbob, bob_src).unwrap();
+    assert!(svg_default.starts_with("<svg"));
+    assert!(!svg_default.contains("<a "));
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.allow_links = true;
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(560.0);
+    opts.height = Some(200.0);
+    opts.font_family = Some("monospace".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#09090b"));
+    let svg_linked = render_diagram(DiagramLanguage::Svgbob, bob_src, &opts).unwrap();
+    assert!(svg_linked.contains("https://example.com/docs"));
+    assert!(svg_linked.to_ascii_lowercase().contains("#09090b"));
+
+    let themed = diagram_to_svg_with_theme(DiagramLanguage::Svgbob, bob_src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    // ASCII box containing Mermaid-like text is STILL svgbob (not false mismatch)
+    let boxed_text = "+--------------+\n| flowchart LR |\n+--------------+";
+    assert!(validate_diagram(DiagramLanguage::Svgbob, boxed_text).valid);
+
+    // Clear mismatches without box glyphs fail cleanly
+    for (src, detected) in [
+        ("flowchart LR\n  A --> B", "mermaid"),
+        ("digraph G {\n  A -> B;\n}", "dot"),
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml"),
+        (
+            r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#,
+            "wavedrom",
+        ),
+    ] {
+        let v = validate_diagram(DiagramLanguage::Svgbob, src);
+        assert!(!v.valid);
+        assert_eq!(v.issues[0].code, "language_mismatch", "src={src}");
+        assert!(
+            v.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 16;
+    let limit_err = render_diagram_with_limits(
+        DiagramLanguage::Svgbob,
+        bob_src,
         &DiagramRenderOptions::default(),
         &limits,
     )

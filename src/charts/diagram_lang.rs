@@ -116,9 +116,9 @@ impl DiagramLanguage {
         match self {
             Self::Mermaid => cfg!(feature = "mermaid"),
             Self::Dot => cfg!(feature = "dot"),
-            Self::Dbml | Self::WaveDrom | Self::PlantUml | Self::C4 | Self::Svgbob | Self::D2 => {
-                false
-            }
+            Self::WaveDrom => cfg!(feature = "wavedrom"),
+            Self::Svgbob => cfg!(feature = "svgbob"),
+            Self::Dbml | Self::PlantUml | Self::C4 | Self::D2 => false,
         }
     }
 }
@@ -266,7 +266,74 @@ pub fn list_diagram_languages() -> Vec<DiagramLanguageInfo> {
         });
     }
 
+    #[cfg(feature = "wavedrom")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::WaveDrom,
+            slug: DiagramLanguage::WaveDrom.as_str(),
+            aliases: &["wave_drom"],
+            supported_diagrams: &["signal", "reg"],
+            unsupported_diagrams: &["assign", "JsonML array head/foot text"],
+            markdown_fences: &["wavedrom"],
+            file_extensions: &[".json", ".wavedrom"],
+            minimal_example: "{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"OK\"] }\n  ]\n}",
+        });
+    }
+
+    #[cfg(feature = "svgbob")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::Svgbob,
+            slug: DiagramLanguage::Svgbob.as_str(),
+            aliases: &["bob"],
+            supported_diagrams: &[
+                "ascii_boxes",
+                "unicode_boxes",
+                "arrows",
+                "bridges",
+                "circles",
+            ],
+            unsupported_diagrams: &["inline CSS classes", "non-grid freehand curves"],
+            markdown_fences: &["svgbob", "bob"],
+            file_extensions: &[".bob", ".svgbob"],
+            minimal_example: "+-------+     +-------+\n| Input | --> |  Out  |\n+-------+     +-------+",
+        });
+    }
+
     out
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "wavedrom",
+    feature = "svgbob"
+))]
+macro_rules! render_backend_chart {
+    ($ty:path, $language:expr, $source:expr, $options:expr) => {{
+        let mut chart = match $options.theme.as_deref() {
+            Some(theme) => <$ty>::new_with_theme($source, theme),
+            None => <$ty>::new($source),
+        };
+        if let Some(w) = $options.width {
+            chart.width = w;
+        }
+        if let Some(h) = $options.height {
+            chart.height = h;
+        }
+        if let Some(bg) = $options.background_color {
+            chart.set_explicit_background_color(bg);
+        }
+        if let Some(ref ff) = $options.font_family {
+            chart.set_explicit_font_family(ff.clone());
+        }
+        if let Some(ref sketch) = $options.sketch {
+            chart.set_explicit_sketch(Some(sketch.clone()));
+        }
+        chart.compact = $options.compact;
+        chart.allow_links = $options.allow_links;
+        chart.svg().map_err(|err| map_backend_error($language, err))
+    }};
 }
 
 /// Validates `source` explicitly as `language` without rendering an SVG string.
@@ -289,6 +356,18 @@ pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValid
             #[cfg(feature = "dot")]
             DiagramLanguage::Dot => {
                 if let Err(err) = super::dot::dot_validate(source) {
+                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
+                }
+            }
+            #[cfg(feature = "wavedrom")]
+            DiagramLanguage::WaveDrom => {
+                if let Err(err) = super::wavedrom::wavedrom_validate(source) {
+                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
+                }
+            }
+            #[cfg(feature = "svgbob")]
+            DiagramLanguage::Svgbob => {
+                if let Err(err) = super::svgbob::svgbob_validate(source) {
                     issues.push(issue_from_diagram_error(map_backend_error(language, err)));
                 }
             }
@@ -358,53 +437,19 @@ pub fn render_diagram_with_limits(
     match language {
         #[cfg(feature = "mermaid")]
         DiagramLanguage::Mermaid => {
-            let mut chart = match options.theme.as_deref() {
-                Some(theme) => super::mermaid::MermaidChart::new_with_theme(source, theme),
-                None => super::mermaid::MermaidChart::new(source),
-            };
-            if let Some(w) = options.width {
-                chart.width = w;
-            }
-            if let Some(h) = options.height {
-                chart.height = h;
-            }
-            if let Some(bg) = options.background_color {
-                chart.set_explicit_background_color(bg);
-            }
-            if let Some(ref ff) = options.font_family {
-                chart.set_explicit_font_family(ff.clone());
-            }
-            if let Some(ref sketch) = options.sketch {
-                chart.set_explicit_sketch(Some(sketch.clone()));
-            }
-            chart.compact = options.compact;
-            chart.allow_links = options.allow_links;
-            chart.svg().map_err(|err| map_backend_error(language, err))
+            render_backend_chart!(super::mermaid::MermaidChart, language, source, options)
         }
         #[cfg(feature = "dot")]
         DiagramLanguage::Dot => {
-            let mut chart = match options.theme.as_deref() {
-                Some(theme) => super::dot::DotChart::new_with_theme(source, theme),
-                None => super::dot::DotChart::new(source),
-            };
-            if let Some(w) = options.width {
-                chart.width = w;
-            }
-            if let Some(h) = options.height {
-                chart.height = h;
-            }
-            if let Some(bg) = options.background_color {
-                chart.set_explicit_background_color(bg);
-            }
-            if let Some(ref ff) = options.font_family {
-                chart.set_explicit_font_family(ff.clone());
-            }
-            if let Some(ref sketch) = options.sketch {
-                chart.set_explicit_sketch(Some(sketch.clone()));
-            }
-            chart.compact = options.compact;
-            chart.allow_links = options.allow_links;
-            chart.svg().map_err(|err| map_backend_error(language, err))
+            render_backend_chart!(super::dot::DotChart, language, source, options)
+        }
+        #[cfg(feature = "wavedrom")]
+        DiagramLanguage::WaveDrom => {
+            render_backend_chart!(super::wavedrom::WaveDromChart, language, source, options)
+        }
+        #[cfg(feature = "svgbob")]
+        DiagramLanguage::Svgbob => {
+            render_backend_chart!(super::svgbob::SvgbobChart, language, source, options)
         }
         _ => unreachable!("check_enabled rejects disabled languages"),
     }
@@ -484,7 +529,12 @@ fn check_canvas_option(
 }
 
 fn check_empty_or_mismatch(language: DiagramLanguage, source: &str) -> Result<()> {
-    if source.trim().is_empty() {
+    if source.trim().is_empty()
+        && !matches!(
+            language,
+            DiagramLanguage::WaveDrom | DiagramLanguage::Svgbob
+        )
+    {
         return Err(Error::Diagram {
             language: language.as_str(),
             line: None,
@@ -535,7 +585,12 @@ fn empty_suggestion(language: DiagramLanguage) -> &'static str {
     }
 }
 
-#[cfg(any(feature = "mermaid", feature = "dot"))]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "wavedrom",
+    feature = "svgbob"
+))]
 fn map_backend_error(language: DiagramLanguage, err: Error) -> Error {
     match err {
         Error::Diagram { .. } => err,
@@ -666,7 +721,18 @@ fn first_meaningful_line(expected: DiagramLanguage, source: &str) -> Option<(usi
         return None;
     }
 
-    // DOT and other languages: skip `//`, `/* ... */`, `#` comments and blank lines.
+    if expected == DiagramLanguage::Svgbob {
+        for (idx, raw) in lines.iter().enumerate() {
+            let t = raw.trim().trim_start_matches('\u{feff}');
+            if !t.is_empty() {
+                return Some((idx + 1, t));
+            }
+        }
+        return None;
+    }
+
+    // DOT, WaveDrom, and other languages: skip `//`, `/* ... */` (and `#` except for JSON5 WaveDrom).
+    let skip_hash = expected != DiagramLanguage::WaveDrom;
     let mut in_block_comment = false;
     for (idx, raw) in lines.iter().enumerate() {
         let mut t = raw.trim().trim_start_matches('\u{feff}');
@@ -687,7 +753,7 @@ fn first_meaningful_line(expected: DiagramLanguage, source: &str) -> Option<(usi
                 break;
             }
         }
-        if t.is_empty() || t.starts_with("//") || t.starts_with('#') {
+        if t.is_empty() || t.starts_with("//") || (skip_hash && t.starts_with('#')) {
             continue;
         }
         return Some((idx + 1, t));
@@ -812,7 +878,38 @@ fn looks_like_wavedrom(source: &str, line: &str) -> bool {
         return false;
     }
     let trimmed = source.trim();
-    trimmed.contains("\"signal\"") || trimmed.contains("\"reg\"")
+    trimmed.contains("\"signal\"")
+        || trimmed.contains("\"reg\"")
+        || trimmed.contains("'signal'")
+        || trimmed.contains("'reg'")
+        || trimmed.contains("signal:")
+        || trimmed.contains("reg:")
+}
+
+fn has_svgbob_box_glyphs(source: &str) -> bool {
+    source.lines().any(|l| {
+        l.chars().any(|c| {
+            matches!(
+                c,
+                '─' | '│'
+                    | '┌'
+                    | '┐'
+                    | '└'
+                    | '┘'
+                    | '╭'
+                    | '╮'
+                    | '╰'
+                    | '╯'
+                    | '╔'
+                    | '╗'
+                    | '╚'
+                    | '╝'
+            )
+        }) || l.contains("+-")
+            || l.contains("-+")
+            || l.contains("| ")
+            || l.contains(" |")
+    })
 }
 
 fn looks_like_c4_structurizr(line: &str) -> bool {
@@ -827,6 +924,10 @@ fn detect_language_mismatch(
     expected: DiagramLanguage,
     source: &str,
 ) -> Option<(DiagramLanguage, usize)> {
+    if expected == DiagramLanguage::Svgbob && has_svgbob_box_glyphs(source) {
+        return None;
+    }
+
     let (line_no, first) = first_meaningful_line(expected, source)?;
 
     if expected != DiagramLanguage::PlantUml && looks_like_plantuml(first) {
@@ -835,7 +936,11 @@ fn detect_language_mismatch(
     if expected != DiagramLanguage::Dot && looks_like_dot_header(first) {
         return Some((DiagramLanguage::Dot, line_no));
     }
-    if expected != DiagramLanguage::Mermaid && looks_like_mermaid_header(first) {
+    if expected != DiagramLanguage::Mermaid
+        && !(expected == DiagramLanguage::Svgbob
+            && source.lines().any(|l| l.contains('|') || l.contains('+')))
+        && looks_like_mermaid_header(first)
+    {
         return Some((DiagramLanguage::Mermaid, line_no));
     }
     if expected != DiagramLanguage::Dbml && looks_like_dbml(first) {
