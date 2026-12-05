@@ -564,6 +564,17 @@ fn typed_array_schemas_have_element_constraints() {
 
 #[test]
 fn all_asset_json_fixtures_render_under_validation() {
+    const OPTIONAL_DIAGRAMS: &[(&str, bool, usize)] = &[
+        ("mermaid", cfg!(feature = "mermaid"), 20),
+        ("dot", cfg!(feature = "dot"), 1),
+        ("dbml", cfg!(feature = "dbml"), 1),
+        ("wavedrom", cfg!(feature = "wavedrom"), 1),
+        ("svgbob", cfg!(feature = "svgbob"), 1),
+        ("plantuml", cfg!(feature = "plantuml"), 1),
+        ("c4", cfg!(feature = "c4"), 1),
+        ("d2", cfg!(feature = "d2"), 1),
+    ];
+
     let asset_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("asset");
     let mut tested = 0usize;
     for entry in std::fs::read_dir(&asset_dir).unwrap() {
@@ -577,12 +588,10 @@ fn all_asset_json_fixtures_render_under_validation() {
         let Some(chart_type) = dir_name.strip_suffix("_chart") else {
             continue;
         };
-        #[cfg(not(feature = "mermaid"))]
-        if chart_type == "mermaid" {
-            continue;
-        }
-        #[cfg(not(feature = "dot"))]
-        if chart_type == "dot" {
+        if OPTIONAL_DIAGRAMS
+            .iter()
+            .any(|&(name, enabled, _)| name == chart_type && !enabled)
+        {
             continue;
         }
         for file_entry in std::fs::read_dir(&dir).unwrap() {
@@ -600,7 +609,11 @@ fn all_asset_json_fixtures_render_under_validation() {
             tested += 1;
         }
     }
-    let min_expected = if cfg!(feature = "mermaid") { 60 } else { 40 };
+    let min_expected: usize = 40
+        + OPTIONAL_DIAGRAMS
+            .iter()
+            .filter_map(|&(_, enabled, min)| enabled.then_some(min))
+            .sum::<usize>();
     assert!(
         tested >= min_expected,
         "expected >={min_expected} fixtures, tested {tested}"
