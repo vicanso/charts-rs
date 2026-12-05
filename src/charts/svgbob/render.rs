@@ -370,7 +370,7 @@ fn prepare_text(item: &TextElem, font_family: &str) -> PreparedText {
     }
 
     let x = item.gx * CELL_W;
-    let y = (item.row as f32 + 0.5) * CELL_H;
+    let y = item.gy * CELL_H;
     let (anchor, right_extent) = match item.anchor {
         TextAnchor::Start => ("start", x + effective_w),
         TextAnchor::Middle => ("middle", x + effective_w * 0.5),
@@ -800,7 +800,6 @@ fn write_quad(out: &mut String, p0: (f32, f32), ctrl: (f32, f32), p1: (f32, f32)
 
 fn draw_arrow(canvas: &mut Canvas, arrow: &ArrowElem, ox: f32, oy: f32, palette: &SvgbobPalette) {
     let x0 = ox + arrow.c as f32 * CELL_W;
-    let xm = x0 + CELL_W * 0.5;
     let x1 = x0 + CELL_W;
     let y0 = oy + arrow.r as f32 * CELL_H;
     let ym = y0 + CELL_H * 0.5;
@@ -847,6 +846,7 @@ fn draw_arrow(canvas: &mut Canvas, arrow: &ArrowElem, ox: f32, oy: f32, palette:
             ]
         }
         ArrowDir::Up => {
+            let xm = ox + arrow.gx * CELL_W;
             let tip_y = if arrow.touches_bottom_line {
                 y0 + 1.0
             } else if arrow.touches_wall {
@@ -868,6 +868,7 @@ fn draw_arrow(canvas: &mut Canvas, arrow: &ArrowElem, ox: f32, oy: f32, palette:
             ]
         }
         ArrowDir::Down => {
+            let xm = ox + arrow.gx * CELL_W;
             let tip_y = if arrow.touches_wall {
                 y1 + CELL_H * 0.5 - 1.0
             } else {

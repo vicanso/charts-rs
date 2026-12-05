@@ -945,3 +945,351 @@ fn negative_error_cases_return_structured_diagram_errors() {
         Err(Error::Params { .. })
     ));
 }
+
+fn parse_polygon_points(svg: &str) -> Vec<Vec<(f32, f32)>> {
+    svg.split("<polygon points=\"")
+        .skip(1)
+        .map(|rest| {
+            let pts_str = rest.split('"').next().unwrap();
+            pts_str
+                .split_whitespace()
+                .map(|pair| {
+                    let mut nums = pair.split(',');
+                    let x: f32 = nums.next().unwrap().parse().unwrap();
+                    let y: f32 = nums.next().unwrap().parse().unwrap();
+                    (x, y)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn parse_straight_paths(svg: &str) -> Vec<(f32, f32, f32, f32)> {
+    svg.split("<path d=\"M ")
+        .skip(1)
+        .filter_map(|rest| {
+            let d = rest.split('"').next()?;
+            let parts: Vec<&str> = d.split_whitespace().collect();
+            if parts.len() == 5 && parts[2] == "L" {
+                Some((
+                    parts[0].parse().ok()?,
+                    parts[1].parse().ok()?,
+                    parts[3].parse().ok()?,
+                    parts[4].parse().ok()?,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn parse_text_coords(svg: &str, label: &str) -> (f32, f32) {
+    for chunk in svg.split("<text ").skip(1) {
+        let body = chunk.split("</text>").next().unwrap();
+        if body.contains(label) {
+            let x: f32 = chunk
+                .split("x=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let y: f32 = chunk
+                .split("y=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            return (x, y);
+        }
+    }
+    panic!("missing text `{label}` in SVG:\n{svg}");
+}
+
+#[test]
+fn diamond_apex_vertical_stem_arrow_and_text_alignment() {
+    // 1. `\/ -> | -> v` with stem in left apex column `cl` and right apex column `cl+1`
+    let stem_cl = r#"
+       /\
+      /  \
+     /判断\
+     \    /
+      \  /
+       \/
+       |
+       v
++--------------+
+| 数据库服务   |
++--------------+"#
+        .trim_start_matches('\n');
+    let stem_cl_plus_1 = r#"
+       /\
+      /  \
+     /判断\
+     \    /
+      \  /
+       \/
+        |
+        v
++--------------+
+| 数据库服务   |
++--------------+"#
+        .trim_start_matches('\n');
+
+    for (label, src) in [("cl", stem_cl), ("cl+1", stem_cl_plus_1)] {
+        let svg = svgbob_to_svg(src).unwrap();
+        assert_valid_svg(&svg);
+
+        let polys = parse_polygon_points(&svg);
+        let diamond = polys
+            .iter()
+            .find(|pts| pts.len() == 4)
+            .unwrap_or_else(|| panic!("{label}: missing diamond polygon:\n{svg}"));
+        let arrow_tip = polys
+            .iter()
+            .find(|pts| pts.len() == 3)
+            .unwrap_or_else(|| panic!("{label}: missing arrow polygon:\n{svg}"))[0];
+
+        let top_apex_x = diamond[0].0;
+        let bot_apex_x = diamond[2].0;
+        let diamond_mid_y = (diamond[0].1 + diamond[2].1) * 0.5;
+        assert_eq!(top_apex_x, bot_apex_x, "{label}: diamond not symmetric");
+
+        // Stem is the vertical path starting at the diamond bottom apex (`y1 == diamond[2].1`).
+        let stem = parse_straight_paths(&svg)
+            .into_iter()
+            .find(|&(x1, y1, x2, y2)| {
+                (x1 - x2).abs() < 0.01 && (y1 - diamond[2].1).abs() < 0.01 && y2 > y1
+            })
+            .unwrap_or_else(|| panic!("{label}: missing diamond stem path:\n{svg}"));
+
+        assert_eq!(
+            stem.0, bot_apex_x,
+            "{label}: vertical stem x should match diamond bottom apex x"
+        );
+        assert_eq!(
+            arrow_tip.0, bot_apex_x,
+            "{label}: arrowhead tip x should match diamond bottom apex x"
+        );
+
+        let (label_x, label_y) = parse_text_coords(&svg, "判断");
+        assert_eq!(label_x, bot_apex_x, "{label}: diamond text x misaligned");
+        assert_eq!(
+            label_y, diamond_mid_y,
+            "{label}: single-line diamond text y should be centered vertically"
+        );
+    }
+
+    // 2. `| -> v -> /\` with stem in left apex column `cl` and right apex column `cl+1`
+    let into_top_cl = r#"
++--------------+
+|   Upstream   |
++--------------+
+       |
+       v
+       /\
+      /  \
+     / OK \
+     \    /
+      \  /
+       \/"#
+    .trim_start_matches('\n');
+    let into_top_cl_plus_1 = r#"
++--------------+
+|   Upstream   |
++--------------+
+        |
+        v
+       /\
+      /  \
+     /    \
+     \ OK /
+      \  /
+       \/"#
+    .trim_start_matches('\n');
+
+    for (label, src) in [("cl", into_top_cl), ("cl+1", into_top_cl_plus_1)] {
+        let svg = svgbob_to_svg(src).unwrap();
+        assert_valid_svg(&svg);
+
+        let polys = parse_polygon_points(&svg);
+        let diamond = polys
+            .iter()
+            .find(|pts| pts.len() == 4)
+            .unwrap_or_else(|| panic!("{label}: missing diamond polygon:\n{svg}"));
+        let arrow_tip = polys
+            .iter()
+            .find(|pts| pts.len() == 3)
+            .unwrap_or_else(|| panic!("{label}: missing arrow polygon:\n{svg}"))[0];
+
+        let top_apex_x = diamond[0].0;
+        let top_apex_y = diamond[0].1;
+        let diamond_mid_y = (diamond[0].1 + diamond[2].1) * 0.5;
+
+        // Vertical stem starts on the box bottom border and ends inside the `v` arrow above `top_apex_y`.
+        let stem = parse_straight_paths(&svg)
+            .into_iter()
+            .find(|&(x1, y1, x2, y2)| {
+                (x1 - x2).abs() < 0.01 && y2 < top_apex_y && y2 > y1 && y1 > 50.0
+            })
+            .unwrap_or_else(|| panic!("{label}: missing incoming vertical stem:\n{svg}"));
+
+        assert_eq!(
+            stem.0, top_apex_x,
+            "{label}: incoming vertical stem x should match diamond top apex x"
+        );
+        assert_eq!(
+            arrow_tip.0, top_apex_x,
+            "{label}: incoming arrowhead tip x should match diamond top apex x"
+        );
+
+        let (ok_x, ok_y) = parse_text_coords(&svg, "OK");
+        assert_eq!(ok_x, top_apex_x);
+        assert_eq!(ok_y, diamond_mid_y);
+    }
+
+    // 3. `\/ -> ^ -> |` upward arrow into bottom apex (both `cl` and `cl+1`)
+    let up_into_bot_cl = r#"
+  /\
+ /  \
+ \  /
+  \/
+  ^
+  |
++----+"#
+        .trim_start_matches('\n');
+    let up_into_bot_cl_plus_1 = r#"
+  /\
+ /  \
+ \  /
+  \/
+   ^
+   |
++----+"#
+        .trim_start_matches('\n');
+    for (label, up_into_bot) in [
+        ("up_cl", up_into_bot_cl),
+        ("up_cl+1", up_into_bot_cl_plus_1),
+    ] {
+        let up_svg = svgbob_to_svg(up_into_bot).unwrap();
+        assert_valid_svg(&up_svg);
+        let up_polys = parse_polygon_points(&up_svg);
+        let up_diamond = up_polys.iter().find(|p| p.len() == 4).unwrap();
+        let up_tip = up_polys.iter().find(|p| p.len() == 3).unwrap()[0];
+        let up_stem = parse_straight_paths(&up_svg)
+            .into_iter()
+            .find(|&(x1, y1, x2, y2)| (x1 - x2).abs() < 0.01 && y1 > up_diamond[2].1 && y2 > y1)
+            .unwrap_or_else(|| panic!("{label}: missing stem:\n{up_svg}"));
+        assert_eq!(up_tip.0, up_diamond[2].0, "{label}: tip x mismatch");
+        assert_eq!(up_stem.0, up_diamond[2].0, "{label}: stem x mismatch");
+    }
+
+    // 3b. Standalone arrow direct abutment (`\/ -> v`, `^ -> /\`, and `| -> v -> /\` without upper box)
+    for (label, src) in [
+        (
+            "direct_v_below_cl",
+            "  /\\\n /  \\\n \\  /\n  \\/\n  v\n+----+",
+        ),
+        (
+            "direct_v_below_cl+1",
+            "  /\\\n /  \\\n \\  /\n  \\/\n   v\n+----+",
+        ),
+        ("direct_caret_above", "  ^\n  /\\\n /  \\\n \\  /\n  \\/"),
+        ("free_stem_cl", "  |\n  v\n  /\\\n /  \\\n \\  /\n  \\/"),
+        ("free_stem_cl+1", "   |\n   v\n  /\\\n /  \\\n \\  /\n  \\/"),
+    ] {
+        let svg = svgbob_to_svg(src).unwrap();
+        assert_valid_svg(&svg);
+        let polys = parse_polygon_points(&svg);
+        let diamond = polys.iter().find(|p| p.len() == 4).unwrap();
+        let tip = polys.iter().find(|p| p.len() == 3).unwrap()[0];
+        assert_eq!(tip.0, diamond[0].0, "{label}: arrow tip misaligned");
+        if label.starts_with("free_stem") {
+            let stem = parse_straight_paths(&svg)
+                .into_iter()
+                .find(|&(x1, y1, x2, y2)| (x1 - x2).abs() < 0.01 && y2 < diamond[0].1 && y2 > y1)
+                .unwrap_or_else(|| panic!("{label}: missing stem:\n{svg}"));
+            assert_eq!(stem.0, diamond[0].0, "{label}: stem misaligned");
+        }
+    }
+
+    // 4. Guards: parallel stems (`||`) and stem hitting box corner wall must NOT align to apex_x,
+    //    and two-line text inside a pointed diamond stays unshifted on its two rows.
+    let parallel_and_multiline = r#"
+   /\
+  /  \
+ /Top1\
+ \Bot2/
+  \  /
+   \/
+   ||
+   ▼▼
++------+
+| Box  |
++------+"#
+        .trim_start_matches('\n');
+    let par_svg = svgbob_to_svg(parallel_and_multiline).unwrap();
+    assert_valid_svg(&par_svg);
+    let par_polys = parse_polygon_points(&par_svg);
+    let par_diamond = par_polys.iter().find(|p| p.len() == 4).unwrap();
+    let par_arrows: Vec<_> = par_polys
+        .iter()
+        .filter(|p| p.len() == 3)
+        .map(|p| p[0].0)
+        .collect();
+    assert_eq!(par_arrows.len(), 2);
+    assert_ne!(
+        par_arrows[0], par_arrows[1],
+        "parallel arrows must stay distinct"
+    );
+    assert_ne!(par_arrows[0], par_diamond[2].0);
+    assert_ne!(par_arrows[1], par_diamond[2].0);
+    let par_stems: Vec<_> = parse_straight_paths(&par_svg)
+        .into_iter()
+        .filter(|&(x1, y1, x2, y2)| {
+            (x1 - x2).abs() < 0.01 && (y1 - par_diamond[2].1).abs() < 0.01 && y2 > y1
+        })
+        .map(|(x1, _, _, _)| x1)
+        .collect();
+    assert_eq!(par_stems.len(), 2);
+    assert_ne!(
+        par_stems[0], par_stems[1],
+        "parallel stems must stay distinct"
+    );
+    assert_ne!(par_stems[0], par_diamond[2].0);
+    assert_ne!(par_stems[1], par_diamond[2].0);
+
+    let (_, y_l1) = parse_text_coords(&par_svg, "Top1");
+    let (_, y_l2) = parse_text_coords(&par_svg, "Bot2");
+    assert!(y_l1 < y_l2, "multi-line diamond text must stay on two rows");
+
+    let corner_wall_src = r#"
+  /\
+ /  \
+ \  /
+  \/
+  |
+  +----+
+  | A  |
+  +----+"#
+        .trim_start_matches('\n');
+    let cw_svg = svgbob_to_svg(corner_wall_src).unwrap();
+    assert_valid_svg(&cw_svg);
+    let cw_diamond = parse_polygon_points(&cw_svg)
+        .into_iter()
+        .find(|p| p.len() == 4)
+        .unwrap();
+    let has_box_left_wall = parse_straight_paths(&cw_svg)
+        .into_iter()
+        .any(|(x1, _, x2, y2)| (x1 - x2).abs() < 0.01 && x1 < cw_diamond[2].0 && y2 > 100.0);
+    assert!(
+        has_box_left_wall,
+        "box corner wall must not shift off the rect:\n{cw_svg}"
+    );
+}

@@ -81,6 +81,7 @@ pub(crate) struct ArcElem {
 pub(crate) struct ArrowElem {
     pub(crate) r: usize,
     pub(crate) c: usize,
+    pub(crate) gx: f32,
     pub(crate) dir: ArrowDir,
     pub(crate) style: ArrowStyle,
     pub(crate) touches_wall: bool,
@@ -106,6 +107,7 @@ pub(crate) enum TextAnchor {
 pub(crate) struct TextElem {
     pub(crate) row: usize,
     pub(crate) gx: f32,
+    pub(crate) gy: f32,
     pub(crate) anchor: TextAnchor,
     pub(crate) max_width_cells: Option<f32>,
     pub(crate) text: String,
@@ -128,15 +130,16 @@ pub(crate) struct Scene {
 
 pub(crate) fn extract_scene(grid: &DiagramGrid) -> Scene {
     let boxes = detect_boxes(grid);
-    let polygons = detect_closed_polygons(grid);
+    let (polygons, pointed_diamonds) = detect_closed_polygons(grid);
     let mut lines = Vec::new();
     extract_horizontal_lines(grid, &mut lines);
-    extract_vertical_lines(grid, &mut lines);
+    let vert_stems = extract_vertical_lines(grid, &mut lines);
     extract_diagonal_lines(grid, &mut lines);
     let arcs = extract_arcs(grid);
-    let arrows = extract_arrows(grid);
+    let arrows = extract_arrows(grid, &vert_stems);
     let markers = extract_markers(grid);
-    let texts = extract_texts(grid);
+    let mut texts = extract_texts(grid);
+    center_pointed_diamond_texts(&mut texts, &pointed_diamonds);
 
     Scene {
         cols: grid.cols,
@@ -279,10 +282,19 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
     filtered
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PointedDiamond {
+    r0: usize,
+    cl: usize,
+    mid_r: usize,
+    bot_r: usize,
+}
+
 /// Detects symmetric closed ASCII/Unicode diamonds (`/\` ... `\/`) and
 /// bottom-lined triangles/trapezoids (`/___\`) for clean themed fill.
-fn detect_closed_polygons(grid: &DiagramGrid) -> Vec<PolygonShape> {
+fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<PointedDiamond>) {
     let mut polys = Vec::new();
+    let mut pointed_diamonds = Vec::new();
     let rows = grid.rows;
     let cols = grid.cols;
 
@@ -403,12 +415,20 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> Vec<PolygonShape> {
                     }
                     pts.push((left_c as f32, mid_y));
                     polys.push(PolygonShape { points: pts });
+                    if !flat_top {
+                        pointed_diamonds.push(PointedDiamond {
+                            r0,
+                            cl,
+                            mid_r,
+                            bot_r,
+                        });
+                    }
                 }
             }
         }
     }
 
-    polys
+    (polys, pointed_diamonds)
 }
 
 fn horiz_pattern_at(role: CellRole) -> Option<StrokePattern> {
@@ -596,9 +616,165 @@ fn extract_horizontal_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
     }
 }
 
-fn extract_vertical_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
+#[derive(Clone, Copy, Debug)]
+struct DiamondApex {
+    other_c: usize,
+    apex_x: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VerticalStem {
+    col: usize,
+    r0: usize,
+    r1: usize,
+    aligned_gx: Option<f32>,
+}
+
+fn two_cell_apex_at(
+    grid: &DiagramGrid,
+    r: usize,
+    c: usize,
+    left_role: CellRole,
+    right_role: CellRole,
+) -> Option<DiamondApex> {
+    let ri = r as isize;
+    let ci = c as isize;
+    if grid.role_at(ri, ci) == left_role && grid.role_at(ri, ci + 1) == right_role {
+        Some(DiamondApex {
+            other_c: c + 1,
+            apex_x: (c + 1) as f32,
+        })
+    } else if c > 0 && grid.role_at(ri, ci - 1) == left_role && grid.role_at(ri, ci) == right_role {
+        Some(DiamondApex {
+            other_c: c - 1,
+            apex_x: c as f32,
+        })
+    } else {
+        None
+    }
+}
+
+/// Detects a 2-char `\/` bottom apex at `(r, cl)` / `(r, cl + 1)` containing `c`.
+fn bottom_apex_at(grid: &DiagramGrid, r: usize, c: usize) -> Option<DiamondApex> {
+    two_cell_apex_at(grid, r, c, CellRole::DiagBackslash, CellRole::DiagSlash)
+}
+
+/// Detects a 2-char `/\` top apex at `(r, cl)` / `(r, cl + 1)` containing `c`.
+fn top_apex_at(grid: &DiagramGrid, r: usize, c: usize) -> Option<DiamondApex> {
+    two_cell_apex_at(grid, r, c, CellRole::DiagSlash, CellRole::DiagBackslash)
+}
+
+fn is_vert_stem_or_arrow(role: CellRole) -> bool {
+    vert_pattern_at(role).is_some()
+        || matches!(role, CellRole::Arrow(ArrowDir::Up | ArrowDir::Down, _))
+}
+
+fn is_box_side_corner_wall(role: CellRole) -> bool {
+    match role {
+        CellRole::RoundCorner(_) | CellRole::SideArc(_) => true,
+        CellRole::Box(a) => a.w.is_some() != a.e.is_some(),
+        _ => false,
+    }
+}
+
+fn apex_touching_stem_end(
+    grid: &DiagramGrid,
+    stem_r: usize,
+    c: usize,
+    step: isize,
+    arrow_dir: ArrowDir,
+    is_bottom_apex: bool,
+) -> Option<f32> {
+    let adj_r = stem_r as isize + step;
+    if adj_r < 0 || adj_r >= grid.rows as isize {
+        return None;
+    }
+    let find_apex = |r: usize| {
+        if is_bottom_apex {
+            bottom_apex_at(grid, r, c)
+        } else {
+            top_apex_at(grid, r, c)
+        }
+    };
+    if let Some(apex) = find_apex(adj_r as usize) {
+        return (!is_vert_stem_or_arrow(grid.role_at(stem_r as isize, apex.other_c as isize)))
+            .then_some(apex.apex_x);
+    }
+    let far_r = adj_r + step;
+    if far_r >= 0
+        && far_r < grid.rows as isize
+        && matches!(grid.role_at(adj_r, c as isize), CellRole::Arrow(d, _) if d == arrow_dir)
+    {
+        return find_apex(far_r as usize).and_then(|apex| {
+            let clear = !is_vert_stem_or_arrow(grid.role_at(adj_r, apex.other_c as isize))
+                && !is_vert_stem_or_arrow(grid.role_at(stem_r as isize, apex.other_c as isize));
+            clear.then_some(apex.apex_x)
+        });
+    }
+    None
+}
+
+fn hits_corner_wall_beyond(
+    grid: &DiagramGrid,
+    stem_r: usize,
+    ci: isize,
+    step: isize,
+    arrow_dir: ArrowDir,
+) -> bool {
+    let adj = stem_r as isize + step;
+    let role = grid.role_at(adj, ci);
+    if matches!(role, CellRole::Arrow(d, _) if d == arrow_dir) {
+        is_box_side_corner_wall(grid.role_at(adj + step, ci))
+    } else {
+        is_box_side_corner_wall(role)
+    }
+}
+
+fn stem_aligned_gx(
+    grid: &DiagramGrid,
+    c: usize,
+    r0: usize,
+    r1: usize,
+    first_role: CellRole,
+    last_role: CellRole,
+) -> Option<f32> {
+    let ci = c as isize;
+    let has_side_corner = (r0..r1).any(|rr| {
+        matches!(
+            grid.role_at(rr as isize, ci),
+            CellRole::Box(a) if a.w.is_some() != a.e.is_some()
+        )
+    });
+    if has_side_corner {
+        return None;
+    }
+
+    let top_apex = first_role
+        .has_north()
+        .then(|| apex_touching_stem_end(grid, r0, c, -1, ArrowDir::Up, true))
+        .flatten();
+    let bot_apex = last_role
+        .has_south()
+        .then(|| apex_touching_stem_end(grid, r1 - 1, c, 1, ArrowDir::Down, false))
+        .flatten();
+
+    let hits_wall_at_top =
+        first_role.has_north() && hits_corner_wall_beyond(grid, r0, ci, -1, ArrowDir::Up);
+    let hits_wall_at_bot = (last_role.has_south() || last_role == CellRole::Bridge)
+        && hits_corner_wall_beyond(grid, r1 - 1, ci, 1, ArrowDir::Down);
+
+    match (top_apex, bot_apex) {
+        (Some(a), Some(b)) if (a - b).abs() < 0.01 => Some(a),
+        (Some(a), None) if !hits_wall_at_bot => Some(a),
+        (None, Some(b)) if !hits_wall_at_top => Some(b),
+        _ => None,
+    }
+}
+
+fn extract_vertical_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) -> Vec<VerticalStem> {
     let rows = grid.rows;
     let cols = grid.cols;
+    let mut stems = Vec::new();
 
     for c in 0..cols {
         let ci = c as isize;
@@ -673,7 +849,8 @@ fn extract_vertical_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
             };
 
             if y2 > y1 {
-                let x = c as f32 + 0.5;
+                let aligned_gx = stem_aligned_gx(grid, c, r0, r1, first_role, last_role);
+                let x = aligned_gx.unwrap_or(c as f32 + 0.5);
                 out.push(LineSegment {
                     x1: x,
                     y1,
@@ -683,9 +860,17 @@ fn extract_vertical_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
                     horizontal: false,
                     vertical: true,
                 });
+                stems.push(VerticalStem {
+                    col: c,
+                    r0,
+                    r1,
+                    aligned_gx,
+                });
             }
         }
     }
+
+    stems
 }
 
 fn extract_diagonal_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
@@ -956,7 +1141,7 @@ fn extract_arcs(grid: &DiagramGrid) -> Vec<ArcElem> {
     arcs
 }
 
-fn extract_arrows(grid: &DiagramGrid) -> Vec<ArrowElem> {
+fn extract_arrows(grid: &DiagramGrid, vert_stems: &[VerticalStem]) -> Vec<ArrowElem> {
     let mut arrows = Vec::new();
     for r in 0..grid.rows {
         for c in 0..grid.cols {
@@ -998,9 +1183,47 @@ fn extract_arrows(grid: &DiagramGrid) -> Vec<ArrowElem> {
                         (wall, false, false)
                     }
                 };
+                let gx = match dir {
+                    ArrowDir::Up | ArrowDir::Down => {
+                        let attached_stem = match dir {
+                            ArrowDir::Up => vert_stems
+                                .iter()
+                                .find(|s| s.col == c && s.r0 == r + 1)
+                                .or_else(|| vert_stems.iter().find(|s| s.col == c && s.r1 == r)),
+                            ArrowDir::Down => vert_stems
+                                .iter()
+                                .find(|s| s.col == c && s.r1 == r)
+                                .or_else(|| {
+                                    vert_stems.iter().find(|s| s.col == c && s.r0 == r + 1)
+                                }),
+                            ArrowDir::Left | ArrowDir::Right => None,
+                        };
+                        if let Some(stem) = attached_stem {
+                            stem.aligned_gx.unwrap_or(c as f32 + 0.5)
+                        } else {
+                            let mut aligned = None;
+                            if r > 0
+                                && let Some(apex) = bottom_apex_at(grid, r - 1, c)
+                                && !is_vert_stem_or_arrow(grid.role_at(ri, apex.other_c as isize))
+                            {
+                                aligned = Some(apex.apex_x);
+                            }
+                            if aligned.is_none()
+                                && r + 1 < grid.rows
+                                && let Some(apex) = top_apex_at(grid, r + 1, c)
+                                && !is_vert_stem_or_arrow(grid.role_at(ri, apex.other_c as isize))
+                            {
+                                aligned = Some(apex.apex_x);
+                            }
+                            aligned.unwrap_or(c as f32 + 0.5)
+                        }
+                    }
+                    ArrowDir::Left | ArrowDir::Right => c as f32 + 0.5,
+                };
                 arrows.push(ArrowElem {
                     r,
                     c,
+                    gx,
                     dir,
                     style,
                     touches_wall,
@@ -1201,6 +1424,7 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
             result.push(TextElem {
                 row: r,
                 gx,
+                gy: r as f32 + 0.5,
                 anchor,
                 max_width_cells,
                 text: span.text.clone(),
@@ -1211,6 +1435,36 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
     }
 
     result
+}
+
+fn center_pointed_diamond_texts(texts: &mut [TextElem], diamonds: &[PointedDiamond]) {
+    for d in diamonds {
+        if d.bot_r <= d.r0 + 1 {
+            continue;
+        }
+        let mut inside_indices = Vec::new();
+        for (idx, t) in texts.iter().enumerate() {
+            if t.row <= d.r0 || t.row >= d.bot_r {
+                continue;
+            }
+            let step = if t.row <= d.mid_r {
+                t.row - d.r0
+            } else {
+                d.bot_r - t.row
+            };
+            let lw = d.cl - step;
+            let rw = d.cl + 1 + step;
+            if t.gx > lw as f32 + 0.5 && t.gx < rw as f32 + 0.5 {
+                inside_indices.push(idx);
+            }
+        }
+        if inside_indices.len() == 1 {
+            let t = &mut texts[inside_indices[0]];
+            if (t.row == d.mid_r || t.row == d.mid_r + 1) && t.anchor == TextAnchor::Middle {
+                t.gy = (d.mid_r + 1) as f32;
+            }
+        }
+    }
 }
 
 fn extract_safe_link_token(text: &str) -> Option<String> {
