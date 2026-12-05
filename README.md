@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts, Mermaid &amp; Graphviz DOT for Rust, without a browser.** `charts-rs` renders 31 chart types, `MultiChart` compositions, 19 Mermaid diagrams (`mermaid` feature), and Graphviz DOT diagrams (`dot` feature) as SVG, PNG, JPEG, WebP, or AVIF — from a few lines of Rust or an ECharts-style JSON document.
+**Charts &amp; Diagrams for Rust, without a browser.** `charts-rs` renders 31 chart types, `MultiChart` compositions, and 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2` — 40 total type names when all features are enabled) as SVG, PNG, JPEG, WebP, or AVIF, plus 10 source-format transpilers (`sources` feature) — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 31 chart types, MultiChart, Mermaid &amp; DOT →</b></a>
+  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 31 chart types, MultiChart &amp; 8 diagram languages →</b></a>
   &nbsp;·&nbsp;
   <a href="https://charts.vicanso.dev/"><b>Try it in the browser →</b></a>
 </p>
@@ -49,10 +49,13 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   and dashboards that are rendered on a server.
 - **Fast.** An SVG in well under a millisecond, a PNG in a few milliseconds
   ([benchmark](#benchmark)).
-- **31 chart types + `MultiChart` + 19 Mermaid diagrams + Graphviz DOT** (34 total
-  chart types), from bars, lines and pies to candlesticks, heatmaps, sankey,
-  gantt charts and maps — plus pure-Rust, zero-dependency Mermaid (`mermaid`)
-  and Graphviz DOT (`dot`) rendering — and several of them in one picture.
+- **31 chart types + `MultiChart` + 8 diagram languages** (40 total type
+  names), from bars, lines and pies to candlesticks, heatmaps, sankey, gantt
+  charts and maps — plus pure-Rust, zero-dependency rendering for 19 Mermaid
+  diagrams (`mermaid`), Graphviz DOT (`dot`), DBML (`dbml`), WaveDrom
+  (`wavedrom`), svgbob (`svgbob`), PlantUML (`plantuml`), C4 (`c4`), and D2
+  (`d2`), plus 10 source-format transpilers (`sources`) — and several of them in
+  one picture.
 - **Rust or JSON.** A typed API, or a JSON document with the same options.
   Every key is [documented](./docs/json.md) and checked: a typo returns an error
   with a hint instead of silently ignoring options.
@@ -151,7 +154,7 @@ assert!(svg.starts_with("<svg"));
 # }
 ```
 
-(For untrusted input, `MermaidChart::allow_links = false` disables SVG `<a>` links — see the [Guide](./docs/guide.md#mermaid-diagrams). Graphviz DOT diagrams are also supported via the optional `dot` feature and `dot_to_svg` / `DotChart` — see the [Guide](./docs/guide.md#graphviz-dot-diagrams).)
+(For untrusted input, `MermaidChart::allow_links = false` disables SVG `<a>` links — see the [Guide](./docs/guide.md#mermaid-diagrams). All 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`) share a unified `DiagramLanguage` / `diagram_to_svg` / `validate_diagram` API, and `sources` transpiles 10 structured inputs via `convert_source` — see the [Guide](./docs/guide.md#unified-diagram-language-api).)
 
 ## Features
 
@@ -170,11 +173,20 @@ assert!(svg.starts_with("<svg"));
   rounded orthogonal routing, per-subgraph `direction`, frontmatter /
   `%%{init}%%` config, `accTitle` / `accDescr`, v11 shapes, and Markdown labels
   ([Guide](./docs/guide.md#mermaid-diagrams), [Design](./docs/mermaid-design.md)).
-- **Graphviz DOT** (optional `dot` feature): pure-Rust, zero-extra-dependency
-  SVG rendering and syntax validation (`dot_validate`) for directed (`digraph`)
-  and undirected (`graph` / `neato` / `circo`) graphs, supporting nested clusters,
-  `record`/`Mrecord` and HTML `<table>` ports, CSS/X11/HSV colors, `MultiChart`
-  embedding, and opt-in safe links ([Guide](./docs/guide.md#graphviz-dot-diagrams)).
+- **Graphviz DOT, DBML, WaveDrom, svgbob, PlantUML, C4 &amp; D2** (optional
+  zero-dependency features `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`,
+  `d2`): pure-Rust SVG rendering and line-numbered validation for directed and
+  undirected DOT graphs, DBML ER schemas, WaveDrom timing waveforms &amp;
+  bitfields, svgbob ASCII/Unicode art, PlantUML subset (including C4 stdlib
+  routing when `c4` is enabled), C4 architecture (Structurizr DSL, Mermaid C4,
+  PlantUML C4), and D2 diagrams ([Guide](./docs/guide.md#unified-diagram-language-api)).
+- **Unified diagram API &amp; source transpilers**: always-compiled
+  `DiagramLanguage` / `validate_diagram` / `render_diagram` /
+  `list_diagram_languages` discovery and rendering across all enabled backends,
+  plus optional `sources` feature (`SourceFormat` / `convert_source` /
+  `list_source_formats`) for deterministic SQL DDL, Markdown outline, JSON,
+  OpenAPI, JSON Schema, GraphQL SDL, Protobuf, `cargo metadata`, `go mod graph`,
+  and `package-lock.json` transpilation ([Guide](./docs/guide.md#source-format-transpilers)).
 - **Series**: stacked and 100% stacked, bars mixed with lines, two y axes,
   smooth and step lines, areas, bands and error bars, mark lines, points and
   areas, regression curves, marginal histograms, density contours, missing values.
@@ -185,7 +197,7 @@ assert!(svg.starts_with("<svg"));
   watermark anywhere on the chart.
 - **Output**: SVG — compact on request, 20–30% smaller — and PNG, JPEG, WebP
   or AVIF at any size.
-- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, JSON, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `charts-rs` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
+- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 
@@ -193,7 +205,7 @@ assert!(svg.starts_with("<svg"));
 |---|---|
 | [Guide](./docs/guide.md) | Building charts in Rust and from JSON, axes, labels, fonts, images |
 | [JSON reference](./docs/json.md) | Every option of every chart: its type, its default, what it does |
-| [llms.txt](./llms.txt) | Compact LLM & MCP-ready reference (APIs, schemas, chart catalog, Mermaid spec) |
+| [llms.txt](./llms.txt) | Compact LLM &amp; MCP-ready reference (APIs, schemas, chart &amp; diagram catalog) |
 | [llms-full.txt](./llms-full.txt) | Full LLM bundle (`llms.txt` + Guide + JSON reference, built with `make llms`) |
 | [Gallery](./docs/gallery.md) | Every chart type and its variants |
 | [Mermaid architecture & design](./docs/mermaid-design.md) | Pure-Rust Mermaid engine architecture, layout engines, and adapter design |

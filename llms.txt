@@ -1,6 +1,6 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting, Mermaid, and Graphviz DOT diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 33 with `mermaid`, 34 with `mermaid` + `dot`), 19 Mermaid diagram types, and Graphviz DOT (`digraph` / `graph`) to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting & diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 40 total when all 8 optional diagram languages are enabled: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), plus 10 deterministic source-format transpilers (`sources` feature), to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
 `charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
@@ -14,19 +14,29 @@ charts-rs = "2"
 # Add pure-Rust Mermaid rendering (19 diagram types, zero extra dependencies)
 charts-rs = { version = "2", features = ["mermaid"] }
 
-# Add pure-Rust Graphviz DOT rendering (zero extra dependencies)
-charts-rs = { version = "2", features = ["dot"] }
+# Add unified diagram backends (any subset of the 8 zero-dependency diagram features)
+charts-rs = { version = "2", features = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2"] }
+
+# Add deterministic source-format transpilers (SQL DDL, OpenAPI, GraphQL, Protobuf, etc.)
+charts-rs = { version = "2", features = ["sources"] }
 
 # Add per-format raster export (uses resvg + image; pick only what you need)
 charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
-- `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), & unified dispatch APIs.
+- `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), unified `DiagramLanguage` API (`list_diagram_languages`, `validate_diagram`, `render_diagram`), & unified dispatch APIs.
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (19 canonical diagram types + 10 aliases, zero extra dependencies).
 - `dot`: Pure-Rust Graphviz DOT parser & SVG renderer (`digraph` / `graph`, zero extra dependencies).
+- `dbml`: Pure-Rust DBML entity-relationship renderer (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`, zero extra dependencies).
+- `wavedrom`: Pure-Rust WaveDrom timing waveform (`signal`) & register bitfield (`reg`) renderer (zero extra dependencies).
+- `svgbob`: Pure-Rust svgbob ASCII/Unicode box-and-arrow SVG renderer (zero extra dependencies).
+- `plantuml`: Pure-Rust PlantUML subset renderer (sequence, class, modern activity, state, component, mindmap, WBS, gantt; plus PlantUML C4 when `c4` is enabled; zero extra dependencies).
+- `c4`: Pure-Rust C4 architecture diagram renderer (Structurizr DSL, Mermaid C4, PlantUML C4; zero extra dependencies).
+- `d2`: Pure-Rust D2 declarative diagram renderer (`sql_table`, `class`, containers, 21 shapes; zero extra dependencies).
+- `sources`: Deterministic source-format transpilers (`SourceFormat`, `convert_source`, `list_source_formats`) converting 10 structured inputs (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) to Mermaid or DOT text (zero extra dependencies).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
-- `cli`: Enables `mermaid` + `dot` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, JSON, and Markdown documents (or validating with `--check`).
+- `cli`: Enables all 8 diagram languages + `sources` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, `.dbml`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, `--source-format`, JSON, and Markdown documents (or validating with `--check`).
 
 ## Quickstart
 
@@ -55,9 +65,9 @@ use charts_rs::{
 };
 
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
-// render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`charts-rs`/`chart` fenced blocks.
+// render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`dbml`/`wavedrom`/`svgbob`/`bob`/`plantuml`/`puml`/`c4`/`structurizr`/`d2`/`charts-rs`/`chart` fenced blocks.
 
-let types: &'static [&'static str] = list_chart_types(); // 32 default, 33 with `mermaid`, 34 with `mermaid` + `dot`
+let types: &'static [&'static str] = list_chart_types(); // 32 default; up to 40 when all 8 diagram features are enabled
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, example
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
 let fonts: Vec<String> = get_font_families()?;           // loaded font families
@@ -112,6 +122,46 @@ let dark_svg = dot_to_svg_with_theme(dot_src, "dark")?;
 let mut dot = DotChart::new(dot_src);
 dot.allow_links = true;                          // opt in to safe <a> URL/href hyperlinks (default: false)
 let linked_svg = dot.svg()?;
+```
+
+### Unified DiagramLanguage API (always compiled)
+
+```rust
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, RenderLimits, diagram_to_svg,
+    list_diagram_languages, render_diagram_with_limits, validate_diagram,
+};
+
+let langs = list_diagram_languages();            // compiled backends + aliases, fences, examples
+let val = validate_diagram(DiagramLanguage::Dbml, "Table users { id int [pk] }");
+// Returns code="feature_disabled" if backend feature is off, or "language_mismatch" if input belongs to another DSL.
+let svg = diagram_to_svg(DiagramLanguage::D2, "web -> api: HTTPS")?;
+let bounded = render_diagram_with_limits(
+    DiagramLanguage::PlantUml,
+    "@startuml\nAlice -> Bob : Hi\n@enduml",
+    &DiagramRenderOptions::default(),            // allow_links defaults to false
+    &RenderLimits::default(),
+)?;
+```
+
+### Source-Format Transpilers (`features = ["sources"]`)
+
+```rust
+use charts_rs::{
+    DiagramRenderOptions, SourceFormat, convert_and_render_source, convert_source,
+    list_source_formats,
+};
+
+let formats = list_source_formats();             // 10 deterministic transpilers
+let converted = convert_source(
+    SourceFormat::SqlDdl,
+    "CREATE TABLE users (id INT PRIMARY KEY);",
+)?; // converted.language == DiagramLanguage::Mermaid; converted.source is Mermaid erDiagram text
+let (_conv, svg) = convert_and_render_source(
+    SourceFormat::SqlDdl,
+    "CREATE TABLE users (id INT PRIMARY KEY);",
+    &DiagramRenderOptions::default(),
+)?;
 ```
 
 ## Chart Selection Guide
@@ -194,23 +244,23 @@ All 40 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Error Format & Self-Correction Loop
 
-- `Error::code(&self)` returns a stable category string: `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature).
+- `Error::code(&self)` returns a stable category string: `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), `"feature_disabled"` / `"language_mismatch"` / `"syntax_error"` / `"unsupported_syntax"` / `"unsafe_include"` / `"unsafe_import"` / `"limit_exceeded"` (diagram backends & `sources`), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature).
 - `validate_chart_json` / `validate_chart_json_with_limits` collect up to 50 `ValidationIssue` entries in one pass (`serde::Serialize`):
-  - `code`: `"unknown_field"` | `"invalid_type"` | `"invalid_enum"` | `"out_of_range"` | `"invalid_color"` | `"unknown_theme"` | `"unknown_map"` | `"missing_required"` | `"limit_exceeded"` | `"mermaid_syntax"` | `"dot_syntax"`
+  - `code`: `"unknown_field"` | `"invalid_type"` | `"invalid_enum"` | `"out_of_range"` | `"invalid_color"` | `"unknown_theme"` | `"unknown_map"` | `"missing_required"` | `"limit_exceeded"` | `"mermaid_syntax"` | `"dot_syntax"` | `"dbml_syntax"` | `"wavedrom_syntax"` | `"svgbob_syntax"` | `"plantuml_syntax"` | `"c4_syntax"` | `"d2_syntax"`
   - `path`: dotted/indexed path (e.g. `"series_list[0].lable_show"`, `"child_charts[1].width"`, or `""` for root)
   - `message`: human-readable message (identical to `Error::Params`)
   - `expected` (optional): allowed values, type, or bound
   - `suggestion` (optional): full replacement path for typos (e.g. `"series_list[0].label_show"`)
-  - `line` (optional): 1-based line number for Mermaid or DOT syntax errors
+  - `line` (optional): 1-based line number for diagram syntax errors
 - Recommended LLM loop: `validate_chart` -> apply all `suggestion` / `expected` / `line` fixes -> retry `render_chart`.
 
 ## Server Deployment & Output Formats
 
 - **Output format (`svg` vs `png`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource.
-- **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source: 64 KiB`, `max_dot_source: 64 KiB`).
+- **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` (or `render_diagram_with_limits`) with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source`, `max_dot_source`, `max_wavedrom_source`, `max_svgbob_source`, `max_c4_source`, `max_dbml_source`, `max_plantuml_source`, `max_d2_source`, `max_diagram_source`: 64 KiB each).
 - **Fonts & CJK**: unregistered `font_family` names are NOT rejected — they remain in the SVG while text width measurement silently falls back to `"Roboto"`. Load CJK fonts at server startup with `add_fonts(&[...])`, expose `get_font_families()` via `charts://fonts`, and optionally patch `properties.font_family.enum` in returned schemas.
 - **Named GeoJSON maps**: preload maps once at startup with `register_geo_json(name, geojson)` so models pass `"geo_json": "<name>"` instead of giant polygons (China province/city GeoJSON files live under `asset/geo/china/` in the repository, excluded from the published crate).
-- **Async HTTP isolation**: chart rendering and PNG rasterization are synchronous CPU tasks; run them inside `tokio::task::spawn_blocking` with a request timeout, and set `allow_links = false` on untrusted Mermaid diagrams.
+- **Async HTTP isolation**: chart rendering and PNG rasterization are synchronous CPU tasks; run them inside `tokio::task::spawn_blocking` with a request timeout, and keep `allow_links = false` (the default) on untrusted diagram inputs.
 
 ## MCP Integration Recipe
 
@@ -220,10 +270,11 @@ Recommended MCP server surface backed by `charts-rs`:
 2. `get_chart_schema(chart_type: string, level?: "essential" | "full")` -> calls `chart_json_schema_with(chart_type, level)` (default `SchemaLevel::Essential`, open `additionalProperties: true` with `examples`; use `Full` for advanced styling).
 3. `validate_chart(chart_type: string, options: object)` -> calls `validate_chart_json_with_limits(chart_type, &options, &limits)` returning structured `Vec<ValidationIssue>`.
 4. `render_chart(chart_type: string, options: object, format?: "svg" | "png")` -> calls `render_chart_from_value_with_limits(chart_type, &options, &limits)`, optionally rasterizing with `svg_to_png`.
-5. `validate_mermaid(source: string)` -> calls `mermaid_validate(source)` returning line-numbered `Error::Mermaid`.
-6. `render_mermaid(source: string, theme?: string, allow_links?: bool)` -> builds `MermaidChart::new_with_theme(source, theme.unwrap_or_default())`, sets `chart.allow_links = allow_links.unwrap_or(false)`, and renders SVG (or PNG).
+5. `validate_diagram(language: string, source: string)` -> parses `DiagramLanguage::parse(language)` and calls `validate_diagram(lang, source)` returning `DiagramValidation` (`valid`, warnings/errors with line numbers & mismatch suggestions).
+6. `render_diagram(language: string, source: string, theme?: string, allow_links?: bool)` -> calls `render_diagram_with_limits(lang, source, &opts, &limits)` (`opts.allow_links` defaults to `false`).
+7. `convert_source(source_format: string, input: string)` (`sources` feature) -> parses `SourceFormat::parse(source_format)` and calls `convert_source(fmt, input)` returning `{language, source}`.
 
-Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fonts` (`get_font_families()`), `charts://maps` (`list_geo_json()`), `charts://mermaid/capabilities` (`mermaid_capabilities()`), `charts://examples/{type}` (`chart_example(type)`).
+Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fonts` (`get_font_families()`), `charts://maps` (`list_geo_json()`), `charts://diagrams` (`list_diagram_languages()`), `charts://sources` (`list_source_formats()`), `charts://mermaid/capabilities` (`mermaid_capabilities()`), `charts://examples/{type}` (`chart_example(type)`).
 
 ## Chart Types & Themes
 
@@ -268,11 +319,11 @@ Without the `c4` feature enabled, these return `Error::Mermaid`: `journey`, `C4C
 - [llms-full.txt](./llms-full.txt): Concatenated LLM bundle (`llms.txt` + User Guide + JSON Reference, generated via `make llms`).
 - [README](./README.md): Overview, quickstart, feature summary, and benchmarks (English).
 - [README (Chinese)](./README-zh.md): Overview, quickstart, feature summary, and benchmarks (中文).
-- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, raster export, Mermaid, and Graphviz DOT diagrams.
+- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, raster export, all 8 diagram languages, and source-format transpilers.
 - [User Guide (Chinese)](./docs/guide-zh.md): 使用指南（中文）.
 - [JSON Reference](./docs/json.md): Complete key-by-key reference for every chart type, types, defaults, and examples.
 - [JSON Reference (Chinese)](./docs/json-zh.md): JSON 参数参考（中文）.
-- [Gallery](./docs/gallery.md): Visual catalog of all 31 chart types, `MultiChart`, Mermaid diagrams, and Graphviz DOT.
+- [Gallery](./docs/gallery.md): Visual catalog of all 31 chart types, `MultiChart`, and all 8 diagram languages.
 - [Themes](./theme.md): Preview of all 10 built-in themes.
 - [Mermaid Architecture & Design](./docs/mermaid-design.md): Pure-Rust Mermaid engine architecture, layout engines, and adapter design.
 - [Mermaid Issues & Roadmap](./docs/mermaid-issues.md): Known Mermaid edge cases, resolved issues, and compatibility tracker.

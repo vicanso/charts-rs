@@ -4,7 +4,7 @@ Every chart type of `charts-rs`, with its variants. The JSON these pictures
 are made of is under [`asset/`](../asset) and in [`tests/image.rs`](../tests/image.rs);
 every option is described in the [JSON reference](./json.md).
 
-[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [Themes](#themes)
+[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [DBML](#dbml) · [WaveDrom](#wavedrom) · [PlantUML](#plantuml) · [C4](#c4) · [svgbob](#svgbob) · [D2](#d2) · [Themes](#themes)
 
 ## Bar
 
@@ -352,6 +352,60 @@ every option is described in the [JSON reference](./json.md).
 <p align="center">
   <img src="../asset/image/dot-digraph.png" width="52%" alt="Graphviz DOT directed service architecture">
   <img src="../asset/image/dot-graph.png" width="45%" alt="Graphviz DOT undirected cluster network">
+</p>
+
+## DBML
+
+<p align="center">
+  <img src="../asset/image/dbml-ecommerce.png" width="51%" alt="DBML e-commerce ER schema">
+  <img src="../asset/image/dbml-saas-rbac.png" width="47%" alt="DBML multi-tenant SaaS RBAC ER schema">
+</p>
+
+## WaveDrom
+
+<p align="center">
+  <img src="../asset/image/wavedrom-timing.png" width="45%" alt="WaveDrom AXI4-Lite timing waveform">
+  <img src="../asset/image/wavedrom-bitfield.png" width="53%" alt="WaveDrom 32-bit UART register bitfield">
+</p>
+
+## PlantUML
+
+<p align="center">
+  <img src="../asset/image/plantuml-sequence.png" width="51%" alt="PlantUML checkout sequence diagram">
+  <img src="../asset/image/plantuml-class.png" width="47%" alt="PlantUML commerce domain class diagram">
+</p>
+
+<p align="center">
+  <img src="../asset/image/plantuml-activity.png" width="49%" alt="PlantUML CI pipeline activity diagram">
+  <img src="../asset/image/plantuml-state.png" width="49%" alt="PlantUML job state machine diagram">
+</p>
+
+## C4
+
+<p align="center">
+  <img src="../asset/image/c4-structurizr.png" width="54%" alt="C4 Internet Banking containers from Structurizr DSL">
+  <img src="../asset/image/c4-containers.png" width="44%" alt="C4 SaaS order platform from Mermaid C4">
+</p>
+
+<p align="center">
+  <img src="../asset/image/c4-deployment.png" width="85%" alt="C4 production deployment topology from PlantUML C4">
+</p>
+
+## svgbob
+
+<p align="center">
+  <img src="../asset/image/svgbob-architecture.png" width="53%" alt="svgbob ASCII service architecture diagram">
+  <img src="../asset/image/svgbob-unicode.png" width="45%" alt="svgbob Unicode box-drawing pipeline">
+</p>
+
+## D2
+
+<p align="center">
+  <img src="../asset/image/d2-architecture.png" width="98%" alt="D2 nested container service architecture">
+</p>
+
+<p align="center">
+  <img src="../asset/image/d2-sql-schema.png" width="80%" alt="D2 SQL table schema with crow-foot relations">
 </p>
 
 ## Themes

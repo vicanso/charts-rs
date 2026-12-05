@@ -8,7 +8,7 @@
 - [输出](#输出)：[图片](#图片)、[精简 SVG](#精简-svg)
 - [数据与标签](#数据与标签)：[空值](#空值数据点)、[标签格式化](#标签格式化占位符)、[标签防重叠](#数据标签防重叠)、[版权声明与水印](#版权声明与水印)
 - [坐标轴](#坐标轴)：[数值轴与时间轴](#数值轴与时间轴)、[坐标轴标题](#坐标轴标题)
-- [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[坡度图](#坡度图与端点标签)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)
+- [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[坡度图](#坡度图与端点标签)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)、[统一图语言 API](#统一图语言-api)、[DBML 数据库 ER 图](#dbml-数据库-er-图)、[WaveDrom 波形与寄存器位域](#wavedrom-波形与寄存器位域)、[svgbob ASCII 框图](#svgbob-ascii-框图)、[PlantUML 子集图表](#plantuml-子集图表)、[C4 架构图](#c4-架构图)、[D2 图表](#d2-图表)、[源格式转译器](#源格式转译器)
 - [命令行](#命令行)：[Markdown 文档](#markdown-文档)
 - [字体](#字体)
 
@@ -863,6 +863,225 @@ let _linked = chart.svg().unwrap();
 - **支持的语法子集**：`strict`、`digraph`（`->`）与无向 `graph`（`--`）、作用域级 `graph`/`node`/`edge` 默认属性、嵌套 `subgraph cluster_*`、`rank=same|min|max|source|sink`、`record`/`Mrecord` 与 HTML `<table ...>` 端口锚点（`node:port[:compass]`）、CSS/X11/HSV 配色、自动文本对比度兜底以及 `splines=ortho|spline|polyline|line|none`。
 - **超链接安全策略**：为避免不受信任的 DOT 文本注入链接，`allow_links` 默认为 `false`；设为 `true` 后会对符合协议白名单的 `URL`/`href` 渲染 `<a href="...">`。
 
+### 统一图语言 API
+
+无论编译时启用了哪些图语言 feature，`DiagramLanguage`、`list_diagram_languages`、`validate_diagram`、`render_diagram`、`render_diagram_with_limits`、`diagram_to_svg` 与 `diagram_to_svg_with_theme` 始终可用：
+
+```rust
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, RenderLimits, list_diagram_languages,
+    render_diagram_with_limits, validate_diagram,
+};
+
+let enabled = list_diagram_languages();
+assert!(enabled.len() <= 8);
+assert_eq!(DiagramLanguage::parse("puml"), Some(DiagramLanguage::PlantUml));
+
+let src = "Table users {\n  id int [pk]\n}";
+let validation = validate_diagram(DiagramLanguage::Dbml, src);
+if cfg!(feature = "dbml") {
+    assert!(validation.valid);
+    let mut opts = DiagramRenderOptions::default();
+    opts.compact = true;
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        src,
+        &opts,
+        &RenderLimits::default(),
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg"));
+} else {
+    assert!(!validation.valid);
+    assert_eq!(validation.issues[0].code, "feature_disabled");
+}
+```
+
+- **显式语言与错配诊断**：`validate_diagram` 与 `render_diagram` 从不静默切换语言；例如把 Mermaid 传给 `DiagramLanguage::Dot` 或 `DiagramLanguage::Dbml` 时，会返回 `code: "language_mismatch"` 及包含检测结果的 `suggestion`。
+- **默认禁用超链接**：`DiagramRenderOptions::default()` 默认将 `allow_links` 设为 `false`，确保不可信输入不会输出可点击 `<a href>`。
+
+### DBML 数据库 ER 图
+
+开启可选 `dbml` feature（`features = ["dbml"]`），可通过共享 ER 图引擎渲染 DBML 表结构（`Table`、`Ref`、`Enum`、`TableGroup`、`Project`、`Note`、`indexes`）：
+
+<p align="center">
+  <img src="../asset/image/dbml-ecommerce.png" width="70%" alt="DBML 电商表结构 ER 图">
+</p>
+
+```rust
+use charts_rs::{DbmlChart, dbml_to_svg, dbml_validate};
+
+let src = r#"
+Table users {
+  id int [pk, increment]
+  email varchar [unique, not null]
+}
+Table orders {
+  id int [pk]
+  user_id int [ref: > users.id]
+}
+"#;
+dbml_validate(src).unwrap();
+let svg = dbml_to_svg(src).unwrap();
+let chart = DbmlChart::new(src);
+let _svg2 = chart.svg().unwrap();
+```
+
+### WaveDrom 波形与寄存器位域
+
+开启可选 `wavedrom` feature（`features = ["wavedrom"]`），可渲染 JSON/JSON5 硬件时序波形（`signal`）与寄存器位域（`reg`）：
+
+<p align="center">
+  <img src="../asset/image/wavedrom-timing.png" width="46%" alt="WaveDrom 时序波形图">
+  <img src="../asset/image/wavedrom-bitfield.png" width="52%" alt="WaveDrom 寄存器位域图">
+</p>
+
+```rust
+use charts_rs::{WaveDromChart, wavedrom_to_svg, wavedrom_validate};
+
+let src = r#"{
+  signal: [
+    { name: 'clk', wave: 'p....' },
+    { name: 'req', wave: '01..0' },
+    { name: 'data', wave: 'x3.x.', data: ['0x42'] }
+  ]
+}"#;
+wavedrom_validate(src).unwrap();
+let svg = wavedrom_to_svg(src).unwrap();
+let _svg2 = WaveDromChart::new(src).svg().unwrap();
+```
+
+### svgbob ASCII 框图
+
+开启可选 `svgbob` feature（`features = ["svgbob"]`），可将 ASCII 与 Unicode 盒线箭头草图转换为干净的矢量 SVG：
+
+<p align="center">
+  <img src="../asset/image/svgbob-architecture.png" width="65%" alt="svgbob ASCII 系统架构图">
+</p>
+
+```rust
+use charts_rs::{SvgbobChart, svgbob_to_svg, svgbob_validate};
+
+let src = "+--------+     +--------+\n| Client | --> | Server |\n+--------+     +--------+";
+svgbob_validate(src).unwrap();
+let svg = svgbob_to_svg(src).unwrap();
+let _svg2 = SvgbobChart::new(src).svg().unwrap();
+```
+
+### PlantUML 子集图表
+
+开启可选 `plantuml` feature（`features = ["plantuml"]`），可校验并渲染 PlantUML 时序图、类图/对象图、现代活动图（`start`、`:action;`、`if/else/endif`、`fork`、`|swimlane|`）、状态图、组件/部署/用例图、`@startmindmap`、`@startwbs` 与 `@startgantt`：
+
+<p align="center">
+  <img src="../asset/image/plantuml-sequence.png" width="51%" alt="PlantUML 时序图">
+  <img src="../asset/image/plantuml-class.png" width="47%" alt="PlantUML 类图">
+</p>
+
+```rust
+use charts_rs::{
+    DiagramSeverity, PlantUmlChart, plantuml_to_svg, plantuml_validate,
+    plantuml_validate_with_warnings,
+};
+
+let src = "@startuml\nskinparam sequenceArrowThickness 2\nAlice -> Bob : Hello\nBob --> Alice : Hi\n@enduml";
+plantuml_validate(src).unwrap();
+let diag = plantuml_validate_with_warnings(src);
+assert!(diag.valid);
+assert!(diag.issues.iter().any(|i| i.severity == DiagramSeverity::Warning));
+
+let svg = plantuml_to_svg(src).unwrap();
+let _svg2 = PlantUmlChart::new(src).svg().unwrap();
+```
+
+- **安全边界与子集规则**：禁止读取本地文件与网络 URL 的 `!include`，并拒绝 `!define` / `!procedure` / `!if` / `!foreach` 等通用预处理指令；白名单外的 `skinparam` 指令会忽略并发出 `DiagramSeverity::Warning`，同时保持 `valid: true`。
+- **PlantUML C4 联动**：同时启用 `plantuml` 与 `c4` feature 时，`@startuml` 内的 `!include <C4/C4_*>` 与 C4 stdlib 宏（`Person`、`System`、`Container`、`Rel` 等）会自动路由至共享 C4 引擎渲染。
+
+### C4 架构图
+
+开启可选 `c4` feature（`features = ["c4"]`），可通过同一套 C4 引擎渲染 **Structurizr DSL**、**Mermaid C4**（`C4Context`..`C4Deployment`）与 **PlantUML C4** 五级架构视图：
+
+<p align="center">
+  <img src="../asset/image/c4-structurizr.png" width="75%" alt="基于 Structurizr DSL 的 C4 容器图">
+</p>
+
+```rust
+use charts_rs::{C4Chart, c4_to_svg, c4_validate};
+
+let src = r#"
+workspace {
+  model {
+    user = person "Customer"
+    api = softwareSystem "Order API"
+    user -> api "Places orders" "HTTPS"
+  }
+  views {
+    systemContext api {
+      include *
+      autoLayout lr
+    }
+  }
+}
+"#;
+c4_validate(src).unwrap();
+let svg = c4_to_svg(src).unwrap();
+let _svg2 = C4Chart::new(src).svg().unwrap();
+```
+
+### D2 图表
+
+开启可选 `d2` feature（`features = ["d2"]`），可渲染声明式 D2 架构图、嵌套容器、21 种内置形状、`sql_table`、`class` 类图及 `style.*` 样式：
+
+<p align="center">
+  <img src="../asset/image/d2-architecture.png" width="85%" alt="D2 嵌套容器架构图">
+</p>
+
+```rust
+use charts_rs::{D2Chart, d2_to_svg, d2_validate};
+
+let src = "direction: right\nweb: Web App\napi: API Gateway\ndb: Postgres { shape: cylinder }\nweb -> api: HTTPS\napi -> db: SQL";
+d2_validate(src).unwrap();
+let svg = d2_to_svg(src).unwrap();
+let mut chart = D2Chart::new(src);
+chart.allow_links = false;
+let _svg2 = chart.svg().unwrap();
+```
+
+### 源格式转译器
+
+开启可选 `sources` feature（`features = ["sources"]`），可将 10 种结构化工程制品确定性转译为 Mermaid 或 Graphviz DOT 源码（默认只输出图语言文本；如需直接出图可调用 `convert_and_render_source`）：
+
+| 源格式（`SourceFormat`） | 标识（Slug） | 目标图语言与图种 |
+|---|---|---|
+| `SqlDdl` | `sql_ddl` | Mermaid `erDiagram` |
+| `MarkdownOutline` | `markdown_outline` | Mermaid `mindmap` |
+| `Json` | `json` | Mermaid `mindmap` |
+| `OpenApi` | `open_api` | Mermaid `classDiagram` |
+| `JsonSchema` | `json_schema` | Mermaid `classDiagram` |
+| `GraphqlSdl` | `graphql_sdl` | Mermaid `classDiagram` |
+| `Protobuf` | `protobuf` | Mermaid `classDiagram` |
+| `CargoMetadata` | `cargo_metadata` | Graphviz DOT `digraph` |
+| `GoModGraph` | `go_mod_graph` | Graphviz DOT `digraph` |
+| `PackageLock` | `package_lock` | Graphviz DOT `digraph` |
+
+```rust
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, SourceFormat, convert_and_render_source,
+    convert_source, list_source_formats,
+};
+
+assert_eq!(list_source_formats().len(), 10);
+let ddl = "CREATE TABLE users (id INT PRIMARY KEY);\nCREATE TABLE posts (id INT PRIMARY KEY, user_id INT REFERENCES users(id));";
+let converted = convert_source(SourceFormat::SqlDdl, ddl).unwrap();
+assert_eq!(converted.language, DiagramLanguage::Mermaid);
+
+let (_conv, svg) = convert_and_render_source(
+    SourceFormat::SqlDdl,
+    ddl,
+    &DiagramRenderOptions::default(),
+)
+.unwrap();
+```
+
 ## 命令行
 
 安装单文件 `charts-rs` 命令行工具（无需 Node.js 或无头浏览器）：
@@ -890,16 +1109,16 @@ cat a.mmd | charts-rs -i - -o - > a.svg
 charts-rs --check docs/*.mmd
 ```
 
-运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-themes`）。
+运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--language`、`--source-format`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-languages`、`--list-themes`）。
 
-- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定）；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
-- **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 Mermaid。
+- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom JSON 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
+- **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 8 种图语言。
 - **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
 - **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
 
 ### Markdown 文档
 
-输入 `.md` / `.markdown` 文件时，CLI 会扫描围栏代码块中的 `mermaid`（开启 `mermaid` feature 时）、`dot` / `graphviz`（开启 `dot` feature 时）、`charts-rs` 与 `chart`（需含顶层 `"type"` 字段的 JSON）；其他语言代码块以及更外层嵌套围栏（如四反引号包裹的三反引号示例）会原样保留：
+输入 `.md` / `.markdown` 文件时，CLI 会扫描围栏代码块中的 `mermaid`（`mermaid`）、`dot` / `graphviz`（`dot`）、`dbml`（`dbml`）、`wavedrom`（`wavedrom`）、`svgbob` / `bob`（`svgbob`）、`plantuml` / `puml`（`plantuml`）、`c4` / `structurizr`（`c4`）、`d2`（`d2`）、`charts-rs` 与 `chart`（需含顶层 `"type"` 字段的 JSON）；其他语言代码块以及更外层嵌套围栏（如四反引号包裹的三反引号示例）会原样保留：
 
 ```sh
 # 将代码块渲染为按内容哈希命名的 SVG 文件，连同输出文档写入 out/

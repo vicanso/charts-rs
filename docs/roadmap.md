@@ -84,16 +84,16 @@
 | [R-17](#r-17-mermaid-themevariables-自定义主题变量) | v2.6 | Mermaid | `themeVariables` 自定义主题变量（对应 [E-02](./mermaid-issues.md#e-02-themevariables-自定义主题变量)） | M | — | 已完成 |
 | [R-18](#r-18-内部布局层下沉与质量提升) | v2.7 | 内部重构 | 内部布局层下沉（抽离 Sugiyama 与力导向，解除 `mermaid` feature 绑定，顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升)） | L–XL | — | 已完成 |
 | [R-19](#r-19-graphviz-dot-子集渲染器) | v2.7 | 新 DSL | Graphviz DOT 子集渲染器（`dot` feature） | L | R-18 | 已完成 |
-| [R-20](#r-20-图引擎层下沉与-mermaid-解耦) | v2.8 | 内部重构 | 图引擎层下沉（Mermaid 降为前端，见 [ADR-0001](./adr/0001-diagram-engine-layer.md)） | L | R-18 | 待开始 |
-| [R-21](#r-21-统一图语言-api-与能力自省) | v2.8 | API | 统一图语言 API：`DiagramLanguage`（`#[non_exhaustive]`）、统一 validate/render、`list_diagram_languages` 能力自省 | M | R-20 | 待开始 |
-| [R-22](#r-22-dbml-图语言前端) | v2.8 | 图语言 | DBML → `er` 引擎 | S | R-21 | 待开始 |
-| [R-23](#r-23-wavedrom-波形与寄存器位域) | v2.8 | 图语言 | WaveDrom（波形 + 寄存器位域，独立渲染） | M | R-21 | 待开始 |
-| [R-24](#r-24-源格式-p0-转译器) | v2.8 | 源格式 | 源格式 P0：SQL DDL → `erDiagram`、Markdown 标题大纲 → `mindmap`、任意 JSON → `mindmap`/树 | M | R-21 | 待开始 |
-| [R-25](#r-25-plantuml-子集前端) | v2.9 | 图语言 | PlantUML 子集 | L–XL | R-20, R-21 | 待开始 |
-| [R-26](#r-26-c4-图引擎与多入口适配) | v2.10 | 图引擎 | C4 引擎（Mermaid `C4Context` 系列、PlantUML C4 stdlib、Structurizr DSL 三入口） | L | R-25 | 待开始 |
-| [R-27](#r-27-svgbob-ascii-图转-svg) | v2.10 | 图语言 | svgbob（ASCII 图 → SVG，独立渲染） | M | R-21 | 待开始 |
-| [R-28](#r-28-d2-子集前端) | v2.10 | 图语言 | D2 子集 → `sugiyama` + 嵌套容器 | L | R-20 | 待开始 |
-| [R-29](#r-29-源格式-p1-转译器) | v2.10 | 源格式 | 源格式 P1：OpenAPI(JSON)/JSON Schema、GraphQL SDL、Protobuf → `classDiagram`；`cargo metadata` JSON、`go mod graph`、`package-lock.json` → DOT `digraph` | M | R-24 | 待开始 |
+| [R-20](#r-20-图引擎层下沉与-mermaid-解耦) | v2.8 | 内部重构 | 图引擎层下沉（Mermaid 降为前端，见 [ADR-0001](./adr/0001-diagram-engine-layer.md)） | L | R-18 | 已完成 |
+| [R-21](#r-21-统一图语言-api-与能力自省) | v2.8 | API | 统一图语言 API：`DiagramLanguage`（`#[non_exhaustive]`）、统一 validate/render、`list_diagram_languages` 能力自省 | M | R-20 | 已完成 |
+| [R-22](#r-22-dbml-图语言前端) | v2.8 | 图语言 | DBML → `er` 引擎 | S | R-21 | 已完成 |
+| [R-23](#r-23-wavedrom-波形与寄存器位域) | v2.8 | 图语言 | WaveDrom（波形 + 寄存器位域，独立渲染） | M | R-21 | 已完成 |
+| [R-24](#r-24-源格式-p0-转译器) | v2.8 | 源格式 | 源格式 P0：SQL DDL → `erDiagram`、Markdown 标题大纲 → `mindmap`、任意 JSON → `mindmap`/树 | M | R-21 | 已完成 |
+| [R-25](#r-25-plantuml-子集前端) | v2.9 | 图语言 | PlantUML 子集 | L–XL | R-20, R-21 | 已完成 |
+| [R-26](#r-26-c4-图引擎与多入口适配) | v2.10 | 图引擎 | C4 引擎（Mermaid `C4Context` 系列、PlantUML C4 stdlib、Structurizr DSL 三入口） | L | R-25 | 已完成 |
+| [R-27](#r-27-svgbob-ascii-图转-svg) | v2.10 | 图语言 | svgbob（ASCII 图 → SVG，独立渲染） | M | R-21 | 已完成 |
+| [R-28](#r-28-d2-子集前端) | v2.10 | 图语言 | D2 子集 → `sugiyama` + 嵌套容器 | L | R-20 | 已完成 |
+| [R-29](#r-29-源格式-p1-转译器) | v2.10 | 源格式 | 源格式 P1：OpenAPI(JSON)/JSON Schema、GraphQL SDL、Protobuf → `classDiagram`；`cargo metadata` JSON、`go mod graph`、`package-lock.json` → DOT `digraph` | M | R-24 | 已完成 |
 
 ---
 

@@ -15,30 +15,56 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! Charts supports thirty-one chart types plus `MultiChart` composition (32
-//! default type names): bar, horizontal bar, line, lines, pie, radar, scatter,
+//! default type names, and 40 total when all 8 optional diagram languages are
+//! enabled): bar, horizontal bar, line, lines, pie, radar, scatter,
 //! candlestick, table, heatmap, funnel, waterfall, multi chart, calendar,
 //! gauge, bullet, stat, timeline, treemap, box plot, sunburst, sankey, tree,
 //! graph, parallel, theme river, histogram, polar bar, chord, gantt, map and
 //! word cloud.
 //!
-//! With the optional `mermaid` feature enabled (zero extra dependencies), it
-//! also renders 19 Mermaid diagram types (`flowchart` / `graph`,
-//! `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` /
-//! `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`,
-//! `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, `treemap-beta` /
-//! `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`, `gitGraph`,
-//! `block-beta` / `block`, and `architecture-beta` / `architecture`) to pure SVG via `MermaidChart`, `mermaid_to_svg`,
-//! `mermaid_to_svg_with_theme`, and `mermaid_validate`. It supports YAML
-//! frontmatter / `%%{init}%%` configuration passthrough, `accTitle` /
-//! `accDescr` SVG accessibility metadata, safe `click` hyperlinks (controllable
-//! via `MermaidChart.allow_links`), v11 `@{ shape }` node syntax, and multiline
-//! Markdown strings.
+//! With zero-dependency optional diagram features enabled, it also renders and
+//! validates 8 text-based diagram languages to pure SVG:
 //!
-//! With the optional `dot` feature enabled (zero extra dependencies), it also
-//! renders Graphviz DOT diagrams (`digraph` via layered Sugiyama layout and
-//! `graph` / `layout=neato|circo` via force-directed or circular layout) to
-//! pure SVG via `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and
-//! `dot_validate`.
+//! - `mermaid`: 19 Mermaid diagram types (`flowchart` / `graph`,
+//!   `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` /
+//!   `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`,
+//!   `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, `treemap-beta` /
+//!   `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`, `gitGraph`,
+//!   `block-beta` / `block`, and `architecture-beta` / `architecture`) via
+//!   `MermaidChart`, `mermaid_to_svg`, `mermaid_to_svg_with_theme`, and
+//!   `mermaid_validate`.
+//! - `dot`: Graphviz DOT (`digraph` via Sugiyama layout and `graph` /
+//!   `layout=neato|circo` via force-directed or circular layout) via
+//!   `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and `dot_validate`.
+//! - `dbml`: DBML entity-relationship diagrams (`Table`, `Ref`, `Enum`,
+//!   `TableGroup`, `Project`) via `DbmlChart`, `dbml_to_svg`, and `dbml_validate`.
+//! - `wavedrom`: WaveDrom timing waveforms (`signal`) and register bitfields
+//!   (`reg`) via `WaveDromChart`, `wavedrom_to_svg`, and `wavedrom_validate`.
+//! - `svgbob`: svgbob ASCII and Unicode box-and-arrow diagrams via `SvgbobChart`,
+//!   `svgbob_to_svg`, and `svgbob_validate`.
+//! - `plantuml`: PlantUML subset (sequence, class/object, modern activity,
+//!   state, component/deployment/usecase, `@startmindmap`, `@startwbs`,
+//!   `@startgantt`, plus C4 stdlib routing when `c4` is enabled) via
+//!   `PlantUmlChart`, `plantuml_to_svg`, `plantuml_validate`, and
+//!   `plantuml_validate_with_warnings`.
+//! - `c4`: C4 architecture diagrams (Structurizr DSL, Mermaid C4, PlantUML C4)
+//!   via `C4Chart`, `c4_to_svg`, and `c4_validate`.
+//! - `d2`: D2 declarative diagrams (containers, edges, `sql_table`, `class`,
+//!   21 shapes) via `D2Chart`, `d2_to_svg`, and `d2_validate`.
+//!
+//! Regardless of which backend features are compiled in, [`DiagramLanguage`],
+//! [`list_diagram_languages`], [`validate_diagram`], [`render_diagram`],
+//! [`render_diagram_with_limits`], [`diagram_to_svg`], and
+//! [`diagram_to_svg_with_theme`] provide a unified discovery, validation, and
+//! rendering API (defaulting `allow_links` to `false`, and reporting clear
+//! `"feature_disabled"` or `"language_mismatch"` diagnostics).
+//!
+//! With the optional `sources` feature enabled, `SourceFormat`,
+//! `list_source_formats`, `convert_source`, and
+//! `convert_and_render_source` deterministically transpile 10 structured
+//! engineering formats (`sql_ddl`, `markdown_outline`, `json`, `open_api`,
+//! `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`,
+//! and `package_lock`) into Mermaid or Graphviz DOT source text.
 //!
 //! It supports ten built-in themes and is very easy to use.
 //! Each attribute can be customized, it can be saved as svg, png, jpeg,
@@ -482,6 +508,48 @@
 //!
 //! let chart = DotChart::new(src);
 //! assert!(!chart.allow_links);
+//! # }
+//! ```
+//!
+//! # Unified diagram language API & source transpilers
+//!
+//! [`DiagramLanguage`], [`list_diagram_languages`], [`validate_diagram`], and
+//! [`render_diagram`] are always compiled regardless of which diagram features
+//! are enabled:
+//! ```rust
+//! use charts_rs::{
+//!     DiagramLanguage, DiagramRenderOptions, list_diagram_languages,
+//!     render_diagram, validate_diagram,
+//! };
+//!
+//! let langs = list_diagram_languages();
+//! assert!(langs.len() <= 8);
+//! assert_eq!(DiagramLanguage::parse("puml"), Some(DiagramLanguage::PlantUml));
+//!
+//! let sample = "Table users {\n  id int [pk]\n}";
+//! let val = validate_diagram(DiagramLanguage::Dbml, sample);
+//! if cfg!(feature = "dbml") {
+//!     assert!(val.valid);
+//!     let svg = render_diagram(DiagramLanguage::Dbml, sample, &DiagramRenderOptions::default()).unwrap();
+//!     assert!(svg.starts_with("<svg"));
+//! } else {
+//!     assert!(!val.valid);
+//!     assert_eq!(val.issues[0].code, "feature_disabled");
+//! }
+//! ```
+//!
+//! With the `sources` feature enabled, `convert_source` transpiles 10
+//! structured engineering formats into Mermaid or Graphviz DOT source text:
+//! ```rust
+//! # #[cfg(feature = "sources")]
+//! # {
+//! use charts_rs::{DiagramLanguage, SourceFormat, convert_source, list_source_formats};
+//!
+//! assert_eq!(list_source_formats().len(), 10);
+//! let ddl = "CREATE TABLE users (id INT PRIMARY KEY);\nCREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));";
+//! let converted = convert_source(SourceFormat::SqlDdl, ddl).unwrap();
+//! assert_eq!(converted.language, DiagramLanguage::Mermaid);
+//! assert!(converted.source.contains("erDiagram"));
 //! # }
 //! ```
 //!

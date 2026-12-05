@@ -1579,3 +1579,293 @@ fn generate_dot_image() {
         common::save_asset(&format!("image/{name}.png"), &buf);
     }
 }
+
+#[test]
+#[cfg(all(feature = "dbml", feature = "png"))]
+fn generate_dbml_image() {
+    use charts_rs::{DbmlChart, svg_to_png};
+
+    for (name, json) in [
+        (
+            "dbml-ecommerce",
+            include_str!("../asset/dbml/ecommerce.json"),
+        ),
+        (
+            "dbml-saas-rbac",
+            include_str!("../asset/dbml/saas_rbac.json"),
+        ),
+    ] {
+        let svg = DbmlChart::from_json(json).unwrap().svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "wavedrom", feature = "png"))]
+fn generate_wavedrom_image() {
+    use charts_rs::{WaveDromChart, svg_to_png};
+
+    for (name, json) in [
+        (
+            "wavedrom-timing",
+            include_str!("../asset/wavedrom/axi_handshake.json"),
+        ),
+        (
+            "wavedrom-bitfield",
+            include_str!("../asset/wavedrom/csr_bitfield.json"),
+        ),
+    ] {
+        let svg = WaveDromChart::from_json(json).unwrap().svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "plantuml", feature = "png"))]
+fn generate_plantuml_image() {
+    use charts_rs::{PlantUmlChart, svg_to_png};
+
+    let seq = r#"
+@startuml
+title Checkout Sequence
+autonumber
+actor Customer
+box "Backend Services" #EFF6FF
+  participant "Order API" as API
+  database "Orders DB" as DB
+end box
+Customer -> API++ : POST /checkout
+API -> DB : INSERT order
+DB --> API : order_id
+alt Payment Approved
+  API --> Customer : 201 Created
+else Insufficient Funds
+  API --> Customer : 402 Payment Required
+end
+deactivate API
+@enduml
+"#;
+    let class_src = r#"
+@startuml
+title Commerce Domain Model
+package Commerce {
+  interface Payable {
+    +pay(amount: Decimal) : bool {abstract}
+  }
+  abstract class BaseEntity {
+    +id: UUID
+    +{static} version() : int
+  }
+  class Order {
+    -status: OrderStatus
+    +total() : Decimal
+  }
+  enum OrderStatus {
+    PENDING
+    PAID
+  }
+  BaseEntity <|-- Order
+  Payable <|.. Order
+  Order "1" *-- "1..*" OrderStatus : tracks
+}
+note right of Order : Aggregate Root
+@enduml
+"#;
+    let act_src = r#"
+@startuml
+title CI Pipeline
+|Developer|
+start
+:Push Commit;
+|CI Runner|
+:Run Unit Tests;
+if (Tests Pass?) then (yes)
+  fork
+    :Build Container;
+  fork again
+    :Security Scan;
+  end fork
+  :Deploy Staging;
+else (no)
+  :Notify Author;
+endif
+stop
+@enduml
+"#;
+    let state_src = r#"
+@startuml
+title Job State Machine
+[*] --> Queued
+Queued --> Running : dispatch
+state Running {
+  [*] --> Fetch
+  Fetch --> Compute
+  --
+  [*] --> Heartbeat
+}
+state Check <<choice>>
+Running --> Check : complete
+Check --> Succeeded : exit=0
+Check --> Failed : exit!=0
+Succeeded --> [*]
+Failed --> [*]
+@enduml
+"#;
+
+    for (name, src) in [
+        ("plantuml-sequence", seq),
+        ("plantuml-class", class_src),
+        ("plantuml-activity", act_src),
+        ("plantuml-state", state_src),
+    ] {
+        let svg = PlantUmlChart::new(src).svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "c4", feature = "png"))]
+fn generate_c4_image() {
+    use charts_rs::{C4Chart, svg_to_png};
+
+    for (name, json) in [
+        (
+            "c4-structurizr",
+            include_str!("../asset/c4/structurizr_banking.json"),
+        ),
+        (
+            "c4-containers",
+            include_str!("../asset/c4/mermaid_containers.json"),
+        ),
+        (
+            "c4-deployment",
+            include_str!("../asset/c4/plantuml_deployment.json"),
+        ),
+    ] {
+        let svg = C4Chart::from_json(json).unwrap().svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "svgbob", feature = "png"))]
+fn generate_svgbob_image() {
+    use charts_rs::{SvgbobChart, svg_to_png};
+
+    let arch = r#"
++-------------+       HTTP/2        +--------------+
+| my-client   |-------------------->| api-gateway  |
+| (v1.0)      |                     |   (auth)     |
++-------------+                     +--------------+
+       |                                   |
+       |           |                       v
+       '-----------)----------------> .----------.
+                   |                  | database |
+                   v                  '----------'
+             +-----------+
+             | telemetry |
+             +-----------+"#;
+    let unicode = r#"
+╭──────────────╮      ╔══════════════╗
+│ Ingress Edge │─────►║ Core Router  ║
+╰──────────────╯      ╠══════════════╣
+       ┆              ║ Worker Pool  ║
+       ▼              ╚══════════════╝
+   ○───●───►  [Done]"#;
+
+    for (name, title, src) in [
+        ("svgbob-architecture", "ASCII Architecture", arch),
+        ("svgbob-unicode", "Unicode Pipeline", unicode),
+    ] {
+        let mut chart = SvgbobChart::new(src);
+        chart.title.text = title.to_string();
+        let svg = chart.svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "d2", feature = "png"))]
+fn generate_d2_image() {
+    use charts_rs::{D2Chart, svg_to_png};
+
+    let arch_src = r##"
+direction: right
+classes: {
+  service: {
+    shape: rectangle
+    style.border-radius: 6
+    style.shadow: true
+  }
+  store: {
+    shape: cylinder
+  }
+}
+
+client: Web Client { shape: person }
+edge: Edge Network {
+  cdn: CDN
+  waf: WAF { shape: hexagon }
+  cdn -> waf: TLS
+}
+backend: Backend Cluster {
+  api: API Server { class: service }
+  worker: Queue Worker { class: service }
+  mq: Job Queue { shape: queue }
+  api -> mq: enqueue { style.stroke-dash: 4 }
+  mq -> worker: consume
+}
+db: Postgres { class: store; style.3d: true }
+
+client -> edge.cdn: HTTPS
+edge.waf -> backend.api: Proxy
+backend.api -> db: Read/Write
+backend.worker -> db: Persist
+"##;
+
+    let sql_src = r##"
+direction: right
+users: Users {
+  shape: sql_table
+  id: bigint { constraint: primary_key }
+  org_id: bigint { constraint: foreign_key }
+  email: varchar(255) { constraint: [unique; not_null] }
+  created_at: timestamp
+}
+orgs: Organizations {
+  shape: sql_table
+  id: bigint { constraint: primary_key }
+  slug: varchar(64) { constraint: unique }
+}
+orders: Orders {
+  shape: sql_table
+  id: bigint { constraint: primary_key }
+  user_id: bigint { constraint: foreign_key }
+  total_cents: int
+}
+users.org_id -> orgs.id: belongs to {
+  source-arrowhead: "*" { shape: cf-many }
+  target-arrowhead: "1" { shape: cf-one-required }
+}
+orders.user_id -> users.id: placed by {
+  source-arrowhead: "*" { shape: cf-many }
+  target-arrowhead: "1" { shape: cf-one }
+}
+"##;
+
+    for (name, title, src) in [
+        ("d2-architecture", "D2 Service Architecture", arch_src),
+        ("d2-sql-schema", "D2 SQL Tables", sql_src),
+    ] {
+        let mut chart = D2Chart::new(src);
+        chart.title.text = title.to_string();
+        let svg = chart.svg().unwrap();
+        let buf = svg_to_png(&svg).unwrap();
+        common::save_asset(&format!("image/{name}.png"), &buf);
+    }
+}

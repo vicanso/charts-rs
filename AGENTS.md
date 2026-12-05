@@ -33,10 +33,10 @@ cargo fmt --all --check
 
 ## Architecture
 
-**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 31 chart types plus `MultiChart` composition (32 default type names; 33 with `mermaid` rendering 19 Mermaid diagram types; 34 total types with `mermaid` and `dot` rendering Graphviz DOT) and 10 built-in themes, with an API inspired by Apache ECharts.
+**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 31 chart types plus `MultiChart` composition (32 default type names; up to 40 total type names across 8 zero-dependency diagram language features: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), 10 deterministic source-format transpilers (`sources` feature), and 10 built-in themes, with an API inspired by Apache ECharts.
 
 ### Chart Types
-`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `WordCloudChart`, plus `MermaidChart` (when `mermaid` feature is enabled) and `DotChart` (when `dot` feature is enabled)
+`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `WordCloudChart`, plus feature-gated `MermaidChart` (`mermaid`), `DotChart` (`dot`), `DbmlChart` (`dbml`), `WaveDromChart` (`wavedrom`), `SvgbobChart` (`svgbob`), `PlantUmlChart` (`plantuml`), `C4Chart` (`c4`), and `D2Chart` (`d2`).
 
 ### Two Creation Paths
 
@@ -73,14 +73,23 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/params.rs` | JSON parsing utilities (`get_*_from_value()` functions) used in `from_json()` implementations |
 | `src/charts/schema.rs` | JSON validation (`validate_chart_json`), two-tier Draft 2020-12 JSON Schema (`chart_json_schema_with`), `chart_catalog()`, `RenderLimits`, and `render_chart_from_*` dispatch |
 | `src/charts/schema_doc.rs` | Parses `docs/json.md` at runtime (`include_str!`) so schema descriptions, defaults, chart intros, and examples stay single-sourced |
-| `src/charts/markdown.rs` | `render_markdown`: rewrites `mermaid` / `dot` / `graphviz` / `charts-rs` / `chart` fenced blocks into inline SVG or hash-named image links (no IO; used by the CLI for `.md` input) |
+| `src/charts/markdown.rs` | `render_markdown`: rewrites `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` fenced blocks into inline SVG or hash-named image links (no IO; used by the CLI for `.md` input) |
 | `src/charts/color.rs` | `Color` type with hex parsing (`"#345"`, `"#ffcc00"`) and opacity |
 | `src/charts/font.rs` | Font registry and text measurement via `ttf-parser` (glyphs are read lazily from the font bytes); custom TTF/OTF loading; default: embedded `Roboto.ttf` |
 | `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (gated on `image-encoder` feature) |
-| `src/charts/mermaid/` | `MermaidChart`, preprocessor, pure-SVG engines (Sugiyama flowchart/state/class/ER, sequence, mindmap, quadrant), and adapters (`pie`, `gantt`, `sankey`, `xychart`, `radar`, `treemap`), gated on `mermaid` feature |
+| `src/charts/diagram/` | Shared language-agnostic diagram IR & rendering engines (`flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `block`, `architecture`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
+| `src/charts/diagram_lang.rs` | Always-compiled unified diagram API (`DiagramLanguage`, `list_diagram_languages()`, `validate_diagram()`, `render_diagram()`, `diagram_to_svg()`) |
+| `src/charts/mermaid/` | `MermaidChart`, preprocessor, and front-end adapters lowering into `diagram::*` (19 diagram types), gated on `mermaid` feature |
 | `src/charts/dot/` | `DotChart`, DOT lexer/parser, and pure-SVG Graphviz DOT renderer (Sugiyama `digraph` + force/circular `graph`), gated on `dot` feature |
+| `src/charts/dbml/` | `DbmlChart`, DBML parser & lowering into `diagram::er`, gated on `dbml` feature |
+| `src/charts/wavedrom/` | `WaveDromChart`, JSON5 timing waveform (`signal`) and register bitfield (`reg`) renderer, gated on `wavedrom` feature |
+| `src/charts/svgbob/` | `SvgbobChart`, ASCII/Unicode grid geometry parser and SVG renderer, gated on `svgbob` feature |
+| `src/charts/plantuml/` | `PlantUmlChart`, PlantUML subset preprocessor & parsers lowering into `diagram::*` and `GanttChart` (plus C4 stdlib routing when `c4` is enabled), gated on `plantuml` feature |
+| `src/charts/c4/` | `C4Chart`, Structurizr DSL / Mermaid C4 / PlantUML C4 front-ends lowering into `diagram::c4`, gated on `c4` feature |
+| `src/charts/d2/` | `D2Chart`, D2 lexer/parser and Sugiyama + nested-container SVG renderer, gated on `d2` feature |
+| `src/charts/sources/` | Deterministic source-format transpilers (`SourceFormat`, `list_source_formats()`, `convert_source()`, `convert_and_render_source()` for 10 formats), gated on `sources` feature |
 | `src/charts/base.rs` | `ChartBase` — the shared chart options, grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
-| `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON, Mermaid, Graphviz DOT + Markdown input, `--check`) |
+| `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON, 8 diagram languages, `--language`, `--source-format`, Markdown input, `--check`) |
 
 ### Important Conventions
 
@@ -92,7 +101,9 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 - **`image-encoder` feature**: optional; enables PNG/JPEG/WebP/AVIF export
 - **`mermaid` feature**: optional (zero extra dependencies); enables pure-Rust SVG rendering for 19 Mermaid diagram types via `MermaidChart`, `mermaid_to_svg`, and `mermaid_to_svg_with_theme`
 - **`dot` feature**: optional (zero extra dependencies); enables pure-Rust Graphviz DOT (`digraph` / `graph`) SVG rendering via `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and `dot_validate`
-- **`cli` feature**: equals `mermaid` + `dot` + `image-encoder`; builds the `charts-rs` binary (`src/bin/charts-rs.rs`); tested by `tests/cli.rs`
+- **`dbml` / `wavedrom` / `svgbob` / `plantuml` / `c4` / `d2` features**: optional (zero extra dependencies); enable pure-Rust SVG rendering and validation for DBML, WaveDrom, svgbob, PlantUML subset, C4 (Structurizr / Mermaid C4 / PlantUML C4), and D2, and plug into `DiagramLanguage`, `MultiChart`, `schema`, `render_markdown`, and the CLI
+- **`sources` feature**: optional (zero extra dependencies); enables deterministic source-format transpilation (`SourceFormat`, `convert_source`, `list_source_formats`) across 10 formats (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`)
+- **`cli` feature**: equals `mermaid` + `dot` + `dbml` + `wavedrom` + `svgbob` + `plantuml` + `c4` + `d2` + `sources` + `image-encoder`; builds the `charts-rs` binary (`src/bin/charts-rs.rs`); tested by `tests/cli.rs`
 - **Docs layout**: `README.md` / `README-zh.md` are the landing pages — six thumbnails (2×3), a full-width Mermaid flowchart banner, a collapsible showcase video, the selling points, a quick start, the benchmark; keep them short. How-to detail goes into `docs/guide.md` (its Rust snippets are compiled as doctests with the README's) and `docs/guide-zh.md`, every picture into `docs/gallery.md`, every JSON key into `docs/json.md` / `docs/json-zh.md`
 - **Options in Rust and JSON**: a JSON key is the Rust field path joined with `_` (`title_font_size` ↔ `title.font.size`); the exceptions are `x_boundary_gap` (`x_axis.boundary_gap`), `x_axis_type` (`x_axis.kind`), the `axis_` prefix of y axis keys, which the Rust fields leave out, and the `series` object of a heatmap (`heatmap_series`). JSON keys never change with the Rust structs
 

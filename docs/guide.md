@@ -29,7 +29,15 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [grid layout](#grid-layout),
   [hand-drawn sketch mode](#hand-drawn-sketch-mode),
   [Mermaid diagrams](#mermaid-diagrams),
-  [Graphviz DOT diagrams](#graphviz-dot-diagrams)
+  [Graphviz DOT diagrams](#graphviz-dot-diagrams),
+  [Unified diagram language API](#unified-diagram-language-api),
+  [DBML ER diagrams](#dbml-er-diagrams),
+  [WaveDrom waveforms &amp; bitfields](#wavedrom-waveforms--bitfields),
+  [svgbob ASCII diagrams](#svgbob-ascii-diagrams),
+  [PlantUML subset diagrams](#plantuml-subset-diagrams),
+  [C4 architecture diagrams](#c4-architecture-diagrams),
+  [D2 diagrams](#d2-diagrams),
+  [Source-format transpilers](#source-format-transpilers)
 - [Command line](#command-line): [Markdown documents](#markdown-documents)
 - [Fonts](#fonts)
 - [Development](#development)
@@ -1166,6 +1174,264 @@ assert!(chart.svg().unwrap().starts_with("<svg"));
 - **DOT coverage**: supports `strict`, `digraph` (`->`) and `graph` (`--`), scoped `graph`/`node`/`edge` default attributes, nested `subgraph cluster_*`, `rank=same|min|max|source|sink`, `record`/`Mrecord` and HTML `<table ...>` port anchors (`node:port[:compass]`), CSS/X11/HSV colors, contrast-safe labels, and `splines=ortho|spline|polyline|line|none`.
 - **Safe links**: unlike Mermaid `click` links, DOT `URL`/`href` hyperlinks default to disabled (`allow_links = false`); set `allow_links = true` to wrap nodes/clusters in allowlisted `<a href="...">` links.
 
+### Unified diagram language API
+
+Regardless of which optional diagram features are compiled in, [`DiagramLanguage`](https://docs.rs/charts-rs), [`list_diagram_languages`](https://docs.rs/charts-rs), [`validate_diagram`](https://docs.rs/charts-rs), [`render_diagram`](https://docs.rs/charts-rs), [`render_diagram_with_limits`](https://docs.rs/charts-rs), [`diagram_to_svg`](https://docs.rs/charts-rs), and [`diagram_to_svg_with_theme`](https://docs.rs/charts-rs) are always available:
+
+```rust
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, RenderLimits, list_diagram_languages,
+    render_diagram_with_limits, validate_diagram,
+};
+
+let enabled = list_diagram_languages();
+assert!(enabled.len() <= 8);
+assert_eq!(DiagramLanguage::parse("puml"), Some(DiagramLanguage::PlantUml));
+
+let src = "Table users {\n  id int [pk]\n}";
+let validation = validate_diagram(DiagramLanguage::Dbml, src);
+if cfg!(feature = "dbml") {
+    assert!(validation.valid);
+    let mut opts = DiagramRenderOptions::default();
+    opts.compact = true;
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        src,
+        &opts,
+        &RenderLimits::default(),
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg"));
+} else {
+    assert!(!validation.valid);
+    assert_eq!(validation.issues[0].code, "feature_disabled");
+}
+```
+
+- **Explicit language & mismatch diagnostics**: `validate_diagram` and `render_diagram` never silently switch languages; passing Mermaid input to `DiagramLanguage::Dot` or `DiagramLanguage::Dbml` returns `code: "language_mismatch"` with a `suggestion` naming the detected language.
+- **Safe links by default**: `DiagramRenderOptions::default()` sets `allow_links = false` across all diagram languages so untrusted inputs never emit clickable `<a href>` tags unless opted in.
+
+### DBML ER diagrams
+
+Enable the optional `dbml` feature (`features = ["dbml"]`) to render DBML schemas (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`, `Note`, `indexes`) through the shared ER diagram engine:
+
+<p align="center">
+  <img src="../asset/image/dbml-ecommerce.png" width="70%" alt="DBML e-commerce ER schema">
+</p>
+
+```rust
+# #[cfg(feature = "dbml")]
+# {
+use charts_rs::{DbmlChart, dbml_to_svg, dbml_validate};
+
+let src = r#"
+Table users {
+  id int [pk, increment]
+  email varchar [unique, not null]
+}
+Table orders {
+  id int [pk]
+  user_id int [ref: > users.id]
+}
+"#;
+dbml_validate(src).unwrap();
+let svg = dbml_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let chart = DbmlChart::new(src);
+assert!(chart.svg().unwrap().contains("orders"));
+# }
+```
+
+### WaveDrom waveforms &amp; bitfields
+
+Enable the optional `wavedrom` feature (`features = ["wavedrom"]`) to render JSON/JSON5 hardware timing waveforms (`signal`) and register bitfields (`reg`):
+
+<p align="center">
+  <img src="../asset/image/wavedrom-timing.png" width="46%" alt="WaveDrom timing waveform">
+  <img src="../asset/image/wavedrom-bitfield.png" width="52%" alt="WaveDrom register bitfield">
+</p>
+
+```rust
+# #[cfg(feature = "wavedrom")]
+# {
+use charts_rs::{WaveDromChart, wavedrom_to_svg, wavedrom_validate};
+
+let src = r#"{
+  signal: [
+    { name: 'clk', wave: 'p....' },
+    { name: 'req', wave: '01..0' },
+    { name: 'data', wave: 'x3.x.', data: ['0x42'] }
+  ]
+}"#;
+wavedrom_validate(src).unwrap();
+let svg = wavedrom_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let chart = WaveDromChart::new(src);
+assert!(chart.svg().unwrap().contains("0x42"));
+# }
+```
+
+### svgbob ASCII diagrams
+
+Enable the optional `svgbob` feature (`features = ["svgbob"]`) to convert ASCII and Unicode box-and-arrow diagrams directly into crisp vector SVG:
+
+<p align="center">
+  <img src="../asset/image/svgbob-architecture.png" width="65%" alt="svgbob ASCII architecture diagram">
+</p>
+
+```rust
+# #[cfg(feature = "svgbob")]
+# {
+use charts_rs::{SvgbobChart, svgbob_to_svg, svgbob_validate};
+
+let src = "+--------+     +--------+\n| Client | --> | Server |\n+--------+     +--------+";
+svgbob_validate(src).unwrap();
+let svg = svgbob_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let mut chart = SvgbobChart::new(src);
+chart.allow_links = false;
+assert!(chart.svg().unwrap().contains("Server"));
+# }
+```
+
+### PlantUML subset diagrams
+
+Enable the optional `plantuml` feature (`features = ["plantuml"]`) to validate and render PlantUML sequence, class/object, modern activity (`start`, `:action;`, `if/else/endif`, `fork`, `|swimlane|`), state, component/deployment/usecase, `@startmindmap`, `@startwbs`, and `@startgantt` diagrams:
+
+<p align="center">
+  <img src="../asset/image/plantuml-sequence.png" width="51%" alt="PlantUML sequence diagram">
+  <img src="../asset/image/plantuml-class.png" width="47%" alt="PlantUML class diagram">
+</p>
+
+```rust
+# #[cfg(feature = "plantuml")]
+# {
+use charts_rs::{
+    DiagramSeverity, PlantUmlChart, plantuml_to_svg, plantuml_validate,
+    plantuml_validate_with_warnings,
+};
+
+let src = "@startuml\nskinparam sequenceArrowThickness 2\nAlice -> Bob : Hello\nBob --> Alice : Hi\n@enduml";
+plantuml_validate(src).unwrap();
+let diag = plantuml_validate_with_warnings(src);
+assert!(diag.valid);
+assert!(diag.issues.iter().any(|i| i.severity == DiagramSeverity::Warning));
+
+let svg = plantuml_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+assert!(PlantUmlChart::new(src).svg().unwrap().contains("Alice"));
+# }
+```
+
+- **Security & subset boundary**: local-file and URL `!include` directives and general preprocessor macros (`!define`, `!procedure`, `!if`, `!foreach`) are rejected with line-numbered `Error::Diagram`. Non-allowlisted `skinparam` directives emit `DiagramSeverity::Warning` while keeping `valid: true`.
+- **PlantUML C4 integration**: when both `plantuml` and `c4` features are enabled, `!include <C4/C4_*>` and C4 stdlib macros (`Person`, `System`, `Container`, `Rel`, etc.) inside `@startuml` route automatically through the shared C4 engine.
+
+### C4 architecture diagrams
+
+Enable the optional `c4` feature (`features = ["c4"]`) to render C4 context, container, component, dynamic, and deployment diagrams from **Structurizr DSL**, **Mermaid C4** (`C4Context`..`C4Deployment`), or **PlantUML C4**:
+
+<p align="center">
+  <img src="../asset/image/c4-structurizr.png" width="75%" alt="C4 container diagram from Structurizr DSL">
+</p>
+
+```rust
+# #[cfg(feature = "c4")]
+# {
+use charts_rs::{C4Chart, c4_to_svg, c4_validate};
+
+let src = r#"
+workspace {
+  model {
+    user = person "Customer"
+    api = softwareSystem "Order API"
+    user -> api "Places orders" "HTTPS"
+  }
+  views {
+    systemContext api {
+      include *
+      autoLayout lr
+    }
+  }
+}
+"#;
+c4_validate(src).unwrap();
+let svg = c4_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+assert!(C4Chart::new(src).svg().unwrap().contains("Order API"));
+# }
+```
+
+### D2 diagrams
+
+Enable the optional `d2` feature (`features = ["d2"]`) to render declarative D2 architecture diagrams, nested containers, 21 node shapes, `sql_table`, `class` boxes, and `style.*` customization:
+
+<p align="center">
+  <img src="../asset/image/d2-architecture.png" width="85%" alt="D2 nested container architecture diagram">
+</p>
+
+```rust
+# #[cfg(feature = "d2")]
+# {
+use charts_rs::{D2Chart, d2_to_svg, d2_validate};
+
+let src = "direction: right\nweb: Web App\napi: API Gateway\ndb: Postgres { shape: cylinder }\nweb -> api: HTTPS\napi -> db: SQL";
+d2_validate(src).unwrap();
+let svg = d2_to_svg(src).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let mut chart = D2Chart::new(src);
+chart.allow_links = false;
+assert!(chart.svg().unwrap().contains("Postgres"));
+# }
+```
+
+### Source-format transpilers
+
+Enable the optional `sources` feature (`features = ["sources"]`) to deterministically convert 10 structured engineering artifacts into Mermaid or Graphviz DOT source text (never emitting SVG directly unless you call `convert_and_render_source`):
+
+| Format (`SourceFormat`) | Slug | Target Language &amp; Diagram |
+|---|---|---|
+| `SqlDdl` | `sql_ddl` | Mermaid `erDiagram` |
+| `MarkdownOutline` | `markdown_outline` | Mermaid `mindmap` |
+| `Json` | `json` | Mermaid `mindmap` |
+| `OpenApi` | `open_api` | Mermaid `classDiagram` |
+| `JsonSchema` | `json_schema` | Mermaid `classDiagram` |
+| `GraphqlSdl` | `graphql_sdl` | Mermaid `classDiagram` |
+| `Protobuf` | `protobuf` | Mermaid `classDiagram` |
+| `CargoMetadata` | `cargo_metadata` | Graphviz DOT `digraph` |
+| `GoModGraph` | `go_mod_graph` | Graphviz DOT `digraph` |
+| `PackageLock` | `package_lock` | Graphviz DOT `digraph` |
+
+```rust
+# #[cfg(feature = "sources")]
+# {
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, SourceFormat, convert_and_render_source,
+    convert_source, list_source_formats,
+};
+
+assert_eq!(list_source_formats().len(), 10);
+let ddl = "CREATE TABLE users (id INT PRIMARY KEY);\nCREATE TABLE posts (id INT PRIMARY KEY, user_id INT REFERENCES users(id));";
+let converted = convert_source(SourceFormat::SqlDdl, ddl).unwrap();
+assert_eq!(converted.language, DiagramLanguage::Mermaid);
+assert!(converted.source.contains("erDiagram"));
+
+# #[cfg(feature = "mermaid")]
+# {
+let (_conv, svg) = convert_and_render_source(
+    SourceFormat::SqlDdl,
+    ddl,
+    &DiagramRenderOptions::default(),
+)
+.unwrap();
+assert!(svg.starts_with("<svg"));
+# }
+# }
+```
+
 ## Command line
 
 Install the standalone `charts-rs` binary (requires no Node.js or headless browser):
@@ -1193,16 +1459,16 @@ cat a.mmd | charts-rs -i - -o - > a.svg
 charts-rs --check docs/*.mmd
 ```
 
-Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-themes`).
+Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--language`, `--source-format`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-languages`, `--list-themes`).
 
-- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` files as Graphviz DOT; `.json` files as JSON (`--type` sets the chart type when the document has no `"type"` key); `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid. Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
-- **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as Mermaid.
+- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom JSON files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
+- **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as all 8 diagram languages.
 - **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
 - **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
 
 ### Markdown documents
 
-Passing a `.md` or `.markdown` input scans fenced code blocks tagged with `mermaid` (when compiled with the `mermaid` feature), `dot` or `graphviz` (when compiled with the `dot` feature), `charts-rs`, or `chart` (JSON documents with a top-level `"type"` key). Other languages and outer nested fences (such as a four-backtick block containing a triple-backtick example) are left untouched:
+Passing a `.md` or `.markdown` input scans fenced code blocks tagged with `mermaid` (`mermaid`), `dot` / `graphviz` (`dot`), `dbml` (`dbml`), `wavedrom` (`wavedrom`), `svgbob` / `bob` (`svgbob`), `plantuml` / `puml` (`plantuml`), `c4` / `structurizr` (`c4`), `d2` (`d2`), `charts-rs`, or `chart` (JSON documents with a top-level `"type"` key) whenever the corresponding feature is enabled. Other languages and outer nested fences (such as a four-backtick block containing a triple-backtick example) are left untouched:
 
 ```sh
 # Render chart blocks to content-hashed SVG files next to out/README.md
@@ -1272,6 +1538,6 @@ intentional rendering change, regenerate them and review the diff:
 
 ```bash
 UPDATE_SNAPSHOTS=1 cargo test --features image-encoder
-UPDATE_SNAPSHOTS=1 cargo test --features "mermaid,image-encoder" --test mermaid
+UPDATE_SNAPSHOTS=1 cargo test --all-features --test mermaid --test dot --test dbml --test wavedrom --test svgbob --test plantuml --test c4 --test d2 --test image
 git diff --stat asset/
 ```
