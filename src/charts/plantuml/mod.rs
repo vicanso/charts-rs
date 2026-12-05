@@ -107,7 +107,7 @@ impl PlantUmlChart {
     /// Creates a PlantUML chart from a JSON options document.
     pub fn from_json(data: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::DOT_FIELDS])?;
+        super::schema::validate(&value, &[super::schema::PLANTUML_FIELDS])?;
 
         let theme = get_string_from_value(&value, "theme").unwrap_or_default();
         check_theme_name(&theme)?;
@@ -145,6 +145,7 @@ impl PlantUmlChart {
         }
         if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
             chart.base.sketch = sketch;
+            chart.base.explicit_sketch = true;
             chart.explicit_sketch = true;
         }
 
@@ -207,6 +208,7 @@ impl PlantUmlChart {
     #[cfg_attr(not(feature = "plantuml"), allow(dead_code))]
     pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<SketchConfig>) {
         self.base.sketch = sketch;
+        self.base.explicit_sketch = true;
         self.explicit_sketch = true;
     }
 
@@ -349,6 +351,26 @@ impl PlantUmlChart {
     }
 }
 
+#[cfg(feature = "c4")]
+fn retag_c4_err_as_plantuml(err: Error) -> Error {
+    match err {
+        Error::Diagram {
+            line,
+            code,
+            message,
+            suggestion,
+            ..
+        } => Error::Diagram {
+            language: "plantuml",
+            line,
+            code,
+            message,
+            suggestion,
+        },
+        other => other,
+    }
+}
+
 fn to_grayscale(c: Color) -> Color {
     if c.is_transparent() || c.is_zero() {
         return c;
@@ -397,7 +419,10 @@ fn apply_monochrome_theme(t: &mut Theme) {
     }
 }
 
-fn validate_preprocessed(prep: &Preprocessed) -> Result<()> {
+fn validate_preprocessed(
+    #[cfg_attr(not(feature = "c4"), allow(unused_variables))] source: &str,
+    prep: &Preprocessed,
+) -> Result<()> {
     match prep.kind {
         PlantUmlKind::Sequence => sequence::parse(&prep.lines).map(|_| ()),
         PlantUmlKind::Class => class::parse(&prep.lines, prep.skinparam.direction).map(|_| ()),
@@ -410,6 +435,10 @@ fn validate_preprocessed(prep: &Preprocessed) -> Result<()> {
         }
         PlantUmlKind::Mindmap | PlantUmlKind::Wbs => mindmap::parse(&prep.lines).map(|_| ()),
         PlantUmlKind::Gantt => gantt::parse(&prep.lines).map(|_| ()),
+        #[cfg(feature = "c4")]
+        PlantUmlKind::C4 => super::c4::parse_plantuml_c4(source)
+            .map(|_| ())
+            .map_err(retag_c4_err_as_plantuml),
     }
 }
 
@@ -426,6 +455,33 @@ fn render_preprocessed(
         PlantUmlKind::Component => component::render(chart, theme_name, prep),
         PlantUmlKind::Mindmap | PlantUmlKind::Wbs => mindmap::render(chart, theme_name, prep),
         PlantUmlKind::Gantt => gantt::render(chart, theme_name, prep),
+        #[cfg(feature = "c4")]
+        PlantUmlKind::C4 => {
+            let parsed =
+                super::c4::parse_plantuml_c4(&chart.source).map_err(retag_c4_err_as_plantuml)?;
+            let (resolved_theme, palette) =
+                chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
+            let font_family = chart.resolved_font_family(&resolved_theme);
+            let mut base_owned;
+            let base_ref = if chart.base.sub_title.text.is_empty()
+                && let Some(ref sub) = parsed.subtitle
+                && !sub.is_empty()
+            {
+                base_owned = chart.base.clone();
+                base_owned.sub_title.text = sub.clone();
+                &base_owned
+            } else {
+                &chart.base
+            };
+            let ctx = DiagramRenderContext {
+                base: base_ref,
+                theme: &resolved_theme,
+                palette: &palette,
+                font_family: &font_family,
+                allow_links: chart.allow_links,
+            };
+            super::diagram::c4::render(&ctx, &parsed)
+        }
     }
 }
 
@@ -446,7 +502,7 @@ pub fn plantuml_validate(source: &str) -> Result<()> {
         ));
     }
     let prep = preprocess(source)?;
-    validate_preprocessed(&prep)
+    validate_preprocessed(source, &prep)
 }
 
 /// Validates a PlantUML diagram and returns structured [`DiagramValidation`]
@@ -475,7 +531,7 @@ pub fn plantuml_validate_with_warnings(source: &str) -> DiagramValidation {
         },
         Ok(prep) => {
             let mut issues = prep.warnings.clone();
-            if let Err(err) = validate_preprocessed(&prep) {
+            if let Err(err) = validate_preprocessed(source, &prep) {
                 issues.push(issue_from_err(err));
             }
             let valid = !issues.iter().any(|i| i.severity == DiagramSeverity::Error);

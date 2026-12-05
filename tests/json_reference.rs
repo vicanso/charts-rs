@@ -59,6 +59,12 @@ fn render(chart: &str, json: &str) -> Result<String> {
         "svgbob" => SvgbobChart::from_json(json)?.svg(),
         #[cfg(feature = "c4")]
         "c4" => C4Chart::from_json(json)?.svg(),
+        #[cfg(feature = "dbml")]
+        "dbml" => DbmlChart::from_json(json)?.svg(),
+        #[cfg(feature = "plantuml")]
+        "plantuml" => PlantUmlChart::from_json(json)?.svg(),
+        #[cfg(feature = "d2")]
+        "d2" => D2Chart::from_json(json)?.svg(),
         "multi" => MultiChart::from_json(json)?.svg(),
         other => panic!("no chart for the example `{other}`"),
     }
@@ -71,11 +77,11 @@ fn reference_examples_render() {
         ("docs/json-zh.md", include_str!("../docs/json-zh.md")),
     ] {
         let examples = examples(page);
-        // One for each of the 37 JSON chart types (31 core + multi + mermaid + dot + wavedrom + svgbob + c4).
+        // One for each of the 40 JSON chart types (31 core + multi + 8 diagram types).
         let mut charts: Vec<&str> = examples.iter().map(|(chart, _)| *chart).collect();
         charts.sort_unstable();
         charts.dedup();
-        assert_eq!(37, charts.len(), "{name}: {charts:?}");
+        assert_eq!(40, charts.len(), "{name}: {charts:?}");
         for (chart, json) in examples {
             #[cfg(not(feature = "mermaid"))]
             if chart == "mermaid" {
@@ -95,6 +101,18 @@ fn reference_examples_render() {
             }
             #[cfg(not(feature = "c4"))]
             if chart == "c4" {
+                continue;
+            }
+            #[cfg(not(feature = "dbml"))]
+            if chart == "dbml" {
+                continue;
+            }
+            #[cfg(not(feature = "plantuml"))]
+            if chart == "plantuml" {
+                continue;
+            }
+            #[cfg(not(feature = "d2"))]
+            if chart == "d2" {
                 continue;
             }
             let svg = render(chart, json).unwrap_or_else(|e| panic!("{name}: {chart}: {e}"));

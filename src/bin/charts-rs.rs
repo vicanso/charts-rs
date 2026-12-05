@@ -34,6 +34,15 @@ fn usage() -> &'static str {
         if cfg!(feature = "c4") {
             diagrams.push("C4");
         }
+        if cfg!(feature = "dbml") {
+            diagrams.push("DBML");
+        }
+        if cfg!(feature = "plantuml") {
+            diagrams.push("PlantUML");
+        }
+        if cfg!(feature = "d2") {
+            diagrams.push("D2");
+        }
         let diagrams = diagrams.join("/");
 
         let mut inputs = vec!["Mermaid (.mmd)"];
@@ -45,6 +54,15 @@ fn usage() -> &'static str {
         }
         if cfg!(feature = "c4") {
             inputs.push("C4 (.dsl/.c4)");
+        }
+        if cfg!(feature = "dbml") {
+            inputs.push("DBML (.dbml)");
+        }
+        if cfg!(feature = "plantuml") {
+            inputs.push("PlantUML (.puml/.plantuml/.iuml)");
+        }
+        if cfg!(feature = "d2") {
+            inputs.push("D2 (.d2)");
         }
         inputs.push("JSON (.json)");
         let inputs = inputs.join(", ");
@@ -186,6 +204,9 @@ enum InputKind {
     Dot,
     Svgbob,
     C4,
+    Dbml,
+    PlantUml,
+    D2,
     Json,
     Auto,
 }
@@ -893,9 +914,12 @@ fn looks_like_dot_source(text: &str) -> bool {
 fn is_language_enabled(lang: DiagramLanguage) -> bool {
     (lang == DiagramLanguage::Mermaid && cfg!(feature = "mermaid"))
         || (lang == DiagramLanguage::Dot && cfg!(feature = "dot"))
+        || (lang == DiagramLanguage::Dbml && cfg!(feature = "dbml"))
         || (lang == DiagramLanguage::WaveDrom && cfg!(feature = "wavedrom"))
+        || (lang == DiagramLanguage::PlantUml && cfg!(feature = "plantuml"))
         || (lang == DiagramLanguage::Svgbob && cfg!(feature = "svgbob"))
         || (lang == DiagramLanguage::C4 && cfg!(feature = "c4"))
+        || (lang == DiagramLanguage::D2 && cfg!(feature = "d2"))
 }
 
 fn parse_language_arg(raw: &str) -> Result<DiagramLanguage, Failure> {
@@ -1004,6 +1028,9 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             Some("dot" | "gv") => InputKind::Dot,
             Some("bob" | "svgbob") => InputKind::Svgbob,
             Some("dsl" | "c4") => InputKind::C4,
+            Some("dbml") => InputKind::Dbml,
+            Some("puml" | "plantuml" | "iuml" | "pu") => InputKind::PlantUml,
+            Some("d2") => InputKind::D2,
             Some("json") => InputKind::Json,
             _ => InputKind::Auto,
         }
@@ -1028,12 +1055,18 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         | InputKind::Auto
         | InputKind::Dot
         | InputKind::Svgbob
-        | InputKind::C4 => {
+        | InputKind::C4
+        | InputKind::Dbml
+        | InputKind::PlantUml
+        | InputKind::D2 => {
             let (slug, display_name, enabled) = match resolved {
                 InputKind::Mermaid | InputKind::Auto => ("mermaid", "Mermaid", true),
                 InputKind::Dot => ("dot", "DOT", cfg!(feature = "dot")),
                 InputKind::Svgbob => ("svgbob", "svgbob", cfg!(feature = "svgbob")),
                 InputKind::C4 => ("c4", "C4", cfg!(feature = "c4")),
+                InputKind::Dbml => ("dbml", "DBML", cfg!(feature = "dbml")),
+                InputKind::PlantUml => ("plantuml", "PlantUML", cfg!(feature = "plantuml")),
+                InputKind::D2 => ("d2", "D2", cfg!(feature = "d2")),
                 InputKind::Json => unreachable!(),
             };
             check_source_input(

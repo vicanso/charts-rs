@@ -67,16 +67,22 @@ image-encoder = ["png", "jpeg", "webp", "avif"]
 mermaid = []
 # Pure-Rust Graphviz DOT diagram rendering (`digraph` / `graph`). Zero extra dependencies.
 dot = []
+# Pure-Rust DBML (Database Markup Language) ER diagram rendering. Zero extra dependencies.
+dbml = []
 # Pure-Rust WaveDrom timing and bitfield diagram rendering. Zero extra dependencies.
 wavedrom = []
 # Pure-Rust svgbob ASCII/Unicode diagram rendering. Zero extra dependencies.
 svgbob = []
-# Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
-sources = []
+# Pure-Rust PlantUML subset diagram rendering. Zero extra dependencies.
+plantuml = []
 # Pure-Rust C4 architecture diagram rendering (Structurizr DSL, Mermaid C4, PlantUML C4). Zero extra dependencies.
 c4 = []
+# Pure-Rust D2 diagram rendering. Zero extra dependencies.
+d2 = []
+# Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
+sources = []
 # Command-line tool: cargo install charts-rs --features cli
-cli = ["mermaid", "dot", "wavedrom", "svgbob", "sources", "c4", "image-encoder"]
+cli = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2", "sources", "image-encoder"]
 
 [[bin]]
 name = "charts-rs"

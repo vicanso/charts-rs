@@ -61,6 +61,7 @@ pub(crate) struct FcEdge {
 
 #[derive(Clone, Debug)]
 pub(crate) struct FcSubgraph {
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) parent: Option<usize>,

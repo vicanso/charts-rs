@@ -31,6 +31,8 @@ pub(crate) enum PlantUmlKind {
     Mindmap,
     Wbs,
     Gantt,
+    #[cfg(feature = "c4")]
+    C4,
 }
 
 /// A non-empty preprocessed PlantUML source line with 1-based line number.
@@ -452,6 +454,9 @@ fn check_preprocessor_directive(trimmed: &str, line_no: usize) -> Result<()> {
         "!include" | "!include_once" | "!include_many" | "!includesub"
     ) {
         if is_c4_stdlib_include(rest) {
+            #[cfg(feature = "c4")]
+            return Ok(());
+            #[cfg(not(feature = "c4"))]
             return Err(diagram_err(
                 Some(line_no),
                 "feature_disabled",
@@ -1205,6 +1210,8 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
     let mut state = BlockState::BeforeStart;
     let mut captured_base_kind: Option<PlantUmlKind> = None;
     let mut captured_start_line: usize = 1;
+    #[cfg(feature = "c4")]
+    let mut saw_c4_include = false;
     let mut body_lines: Vec<SourceLine> = Vec::new();
     let mut warnings: Vec<DiagramIssue> = Vec::new();
     let mut skinparam = SkinParamConfig::default();
@@ -1362,6 +1369,11 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
         // Security & preprocessor checks ALWAYS run outside note/title/action bodies.
         if in_title_block.is_none() && !in_note_block && !in_action_block {
             check_preprocessor_directive(t, sl.line_no)?;
+            #[cfg(feature = "c4")]
+            if matches!(state, BlockState::Inside { .. }) && is_c4_stdlib_include_line(t) {
+                saw_c4_include = true;
+                continue;
+            }
         }
 
         match state {
@@ -1565,8 +1577,22 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
     let kind = match captured_base_kind {
         Some(k) => k,
         None => {
-            check_rejected_startuml_constructs(&body_lines)?;
-            classify_startuml(&body_lines)
+            #[cfg(feature = "c4")]
+            if saw_c4_include
+                || body_lines
+                    .iter()
+                    .any(|sl| looks_like_plantuml_c4_macro(sl.text.trim()))
+            {
+                PlantUmlKind::C4
+            } else {
+                check_rejected_startuml_constructs(&body_lines)?;
+                classify_startuml(&body_lines)
+            }
+            #[cfg(not(feature = "c4"))]
+            {
+                check_rejected_startuml_constructs(&body_lines)?;
+                classify_startuml(&body_lines)
+            }
         }
     };
 
@@ -1578,4 +1604,73 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
         warnings,
         lines: body_lines,
     })
+}
+
+#[cfg(feature = "c4")]
+fn is_c4_stdlib_include_line(trimmed: &str) -> bool {
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let dir = parts.next().unwrap_or("").to_ascii_lowercase();
+    let rest = parts.next().unwrap_or("").trim();
+    matches!(
+        dir.as_str(),
+        "!include" | "!include_once" | "!include_many" | "!includesub"
+    ) && is_c4_stdlib_include(rest)
+}
+
+#[cfg(feature = "c4")]
+fn looks_like_plantuml_c4_macro(trimmed: &str) -> bool {
+    let Some((ident, _)) = trimmed.split_once('(') else {
+        return false;
+    };
+    matches!(
+        ident.trim().to_ascii_lowercase().as_str(),
+        "person"
+            | "person_ext"
+            | "system"
+            | "system_ext"
+            | "systemdb"
+            | "systemdb_ext"
+            | "systemqueue"
+            | "systemqueue_ext"
+            | "container"
+            | "container_ext"
+            | "containerdb"
+            | "containerdb_ext"
+            | "containerqueue"
+            | "containerqueue_ext"
+            | "component"
+            | "component_ext"
+            | "componentdb"
+            | "componentdb_ext"
+            | "componentqueue"
+            | "componentqueue_ext"
+            | "system_boundary"
+            | "enterprise_boundary"
+            | "container_boundary"
+            | "boundary"
+            | "deployment_node"
+            | "deployment_node_l"
+            | "deployment_node_r"
+            | "node_l"
+            | "node_r"
+            | "rel"
+            | "rel_u"
+            | "rel_d"
+            | "rel_l"
+            | "rel_r"
+            | "birel"
+            | "birel_u"
+            | "birel_d"
+            | "birel_l"
+            | "birel_r"
+            | "rel_index"
+            | "rel_back"
+            | "updateelementstyle"
+            | "updaterelstyle"
+            | "updatelayoutconfig"
+            | "show_legend"
+            | "layout_top_down"
+            | "layout_left_right"
+            | "hide_stereotype"
+    )
 }

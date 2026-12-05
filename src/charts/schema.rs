@@ -21,10 +21,16 @@
 
 #[cfg(feature = "c4")]
 use super::C4Chart;
+#[cfg(feature = "d2")]
+use super::D2Chart;
+#[cfg(feature = "dbml")]
+use super::DbmlChart;
 #[cfg(feature = "dot")]
 use super::DotChart;
 #[cfg(feature = "mermaid")]
 use super::MermaidChart;
+#[cfg(feature = "plantuml")]
+use super::PlantUmlChart;
 #[cfg(feature = "svgbob")]
 use super::SvgbobChart;
 #[cfg(feature = "wavedrom")]
@@ -861,6 +867,18 @@ pub(crate) static SVGBOB_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
 #[cfg_attr(not(feature = "c4"), allow(dead_code))]
 pub(crate) static C4_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
 
+/// Field table for `DbmlChart::from_json`.
+#[cfg_attr(not(feature = "dbml"), allow(dead_code))]
+pub(crate) static DBML_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
+/// Field table for `PlantUmlChart::from_json`.
+#[cfg_attr(not(feature = "plantuml"), allow(dead_code))]
+pub(crate) static PLANTUML_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
+/// Field table for `D2Chart::from_json`.
+#[cfg_attr(not(feature = "d2"), allow(dead_code))]
+pub(crate) static D2_FIELDS: &[Field] = &DIAGRAM_SOURCE_FIELDS;
+
 pub(crate) static THEME_RIVER_FIELDS: &[Field] = &[f("stream_opacity", Kind::Number)];
 
 pub(crate) static TREE_FIELDS: &[Field] = &[
@@ -1671,6 +1689,10 @@ const CHART_TYPES: &[&str] = &[
     "calendar",
     "candlestick",
     "chord",
+    #[cfg(feature = "d2")]
+    "d2",
+    #[cfg(feature = "dbml")]
+    "dbml",
     #[cfg(feature = "dot")]
     "dot",
     "funnel",
@@ -1688,6 +1710,8 @@ const CHART_TYPES: &[&str] = &[
     "multi",
     "parallel",
     "pie",
+    #[cfg(feature = "plantuml")]
+    "plantuml",
     "polar_bar",
     "radar",
     "sankey",
@@ -1717,6 +1741,10 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "calendar",
     "candlestick",
     "chord",
+    #[cfg(feature = "d2")]
+    "d2",
+    #[cfg(feature = "dbml")]
+    "dbml",
     #[cfg(feature = "dot")]
     "dot",
     "funnel",
@@ -1733,6 +1761,8 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "mermaid",
     "parallel",
     "pie",
+    #[cfg(feature = "plantuml")]
+    "plantuml",
     "polar_bar",
     "radar",
     "sankey",
@@ -1755,9 +1785,10 @@ const CHILD_CHART_TYPES: &[&str] = &[
 /// Returns all supported chart type names in alphabetical order.
 ///
 /// Includes the 31 core chart types plus `"multi"` composition (32 default
-/// names), plus `"mermaid"`, `"dot"`, `"wavedrom"`, `"svgbob"`, and `"c4"`
-/// when those optional features are enabled. Every returned name is accepted by
-/// [`chart_json_schema`] and [`render_chart_from_json`].
+/// names), plus `"mermaid"`, `"dot"`, `"dbml"`, `"wavedrom"`, `"svgbob"`,
+/// `"plantuml"`, `"c4"`, and `"d2"` when those optional features are enabled.
+/// Every returned name is accepted by [`chart_json_schema`] and
+/// [`render_chart_from_json`].
 pub fn list_chart_types() -> &'static [&'static str] {
     CHART_TYPES
 }
@@ -1934,6 +1965,30 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             title: "C4 architecture diagram options",
             description: "Pure-Rust C4 architecture diagram renderer supporting Structurizr DSL (`workspace`), Mermaid C4 (`C4Context`..`C4Deployment`), and PlantUML C4 from a `source` string.",
             tables: [C4_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "dbml")]
+        "dbml" => ChartSchemaMeta {
+            title: "DBML ER diagram options",
+            description: "Pure-Rust Database Markup Language (DBML) entity-relationship diagram renderer from a `source` string.",
+            tables: [DBML_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "plantuml")]
+        "plantuml" => ChartSchemaMeta {
+            title: "PlantUML subset diagram options",
+            description: "Pure-Rust PlantUML diagram renderer supporting sequence, class, modern activity, state, component, mindmap, WBS, and gantt (plus PlantUML C4 when `c4` is enabled) from a `source` string.",
+            tables: [PLANTUML_FIELDS, &[]],
+            table_count: 1,
+            required: &["source"],
+        },
+        #[cfg(feature = "d2")]
+        "d2" => ChartSchemaMeta {
+            title: "D2 diagram options",
+            description: "Pure-Rust D2 declarative diagram renderer supporting nodes, nested containers, edges, `sql_table`, and `class` shapes from a `source` string.",
+            tables: [D2_FIELDS, &[]],
             table_count: 1,
             required: &["source"],
         },
@@ -2387,7 +2442,7 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "allow_links",
             ],
         ),
-        "wavedrom" | "svgbob" | "c4" => (
+        "wavedrom" | "svgbob" | "c4" | "dbml" | "plantuml" | "d2" => (
             false,
             &[],
             &[
@@ -3015,6 +3070,41 @@ pub fn validate_chart_json(
                 push_diagram_validation_issue(&mut issues, "c4_syntax", format_path(&path), err);
                 path.pop();
             }
+            #[cfg(feature = "dbml")]
+            if child_type == "dbml"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::dbml::dbml_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                push_diagram_validation_issue(&mut issues, "dbml_syntax", format_path(&path), err);
+                path.pop();
+            }
+            #[cfg(feature = "plantuml")]
+            if child_type == "plantuml"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::plantuml::plantuml_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                push_diagram_validation_issue(
+                    &mut issues,
+                    "plantuml_syntax",
+                    format_path(&path),
+                    err,
+                );
+                path.pop();
+            }
+            #[cfg(feature = "d2")]
+            if child_type == "d2"
+                && issues.len() < MAX_VALIDATION_ISSUES
+                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && let Err(err) = super::d2::d2_validate(src)
+            {
+                path.push(PathPart::Key("source"));
+                push_diagram_validation_issue(&mut issues, "d2_syntax", format_path(&path), err);
+                path.pop();
+            }
         }
     }
 
@@ -3063,6 +3153,33 @@ pub fn validate_chart_json(
         push_diagram_validation_issue(&mut issues, "c4_syntax", "source".to_string(), err);
     }
 
+    #[cfg(feature = "dbml")]
+    if chart_type == "dbml"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::dbml::dbml_validate(src)
+    {
+        push_diagram_validation_issue(&mut issues, "dbml_syntax", "source".to_string(), err);
+    }
+
+    #[cfg(feature = "plantuml")]
+    if chart_type == "plantuml"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::plantuml::plantuml_validate(src)
+    {
+        push_diagram_validation_issue(&mut issues, "plantuml_syntax", "source".to_string(), err);
+    }
+
+    #[cfg(feature = "d2")]
+    if chart_type == "d2"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && let Err(err) = super::d2::d2_validate(src)
+    {
+        push_diagram_validation_issue(&mut issues, "d2_syntax", "source".to_string(), err);
+    }
+
     issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
 }
@@ -3070,9 +3187,12 @@ pub fn validate_chart_json(
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
+    feature = "dbml",
     feature = "wavedrom",
     feature = "svgbob",
-    feature = "c4"
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
 ))]
 fn push_diagram_validation_issue(
     issues: &mut Vec<ValidationIssue>,
@@ -3107,9 +3227,10 @@ fn push_diagram_validation_issue(
 /// an SVG string.
 ///
 /// Supports every chart type returned by [`list_chart_types`] (including
-/// `"multi"`, `"mermaid"`, `"dot"`, `"wavedrom"`, `"svgbob"`, and `"c4"` when
-/// their optional features are enabled). Returns [`Error::Params`] listing all
-/// valid chart types when `chart_type` is unknown.
+/// `"multi"`, `"mermaid"`, `"dot"`, `"dbml"`, `"wavedrom"`, `"svgbob"`,
+/// `"plantuml"`, `"c4"`, and `"d2"` when their optional features are enabled).
+/// Returns [`Error::Params`] listing all valid chart types when `chart_type` is
+/// unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
     match chart_type {
         "bar" => BarChart::from_json(json)?.svg(),
@@ -3120,6 +3241,10 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "calendar" => CalendarChart::from_json(json)?.svg(),
         "candlestick" => CandlestickChart::from_json(json)?.svg(),
         "chord" => ChordChart::from_json(json)?.svg(),
+        #[cfg(feature = "d2")]
+        "d2" => D2Chart::from_json(json)?.svg(),
+        #[cfg(feature = "dbml")]
+        "dbml" => DbmlChart::from_json(json)?.svg(),
         #[cfg(feature = "dot")]
         "dot" => DotChart::from_json(json)?.svg(),
         "funnel" => FunnelChart::from_json(json)?.svg(),
@@ -3137,6 +3262,8 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "multi" => MultiChart::from_json(json)?.svg(),
         "parallel" => ParallelChart::from_json(json)?.svg(),
         "pie" => PieChart::from_json(json)?.svg(),
+        #[cfg(feature = "plantuml")]
+        "plantuml" => PlantUmlChart::from_json(json)?.svg(),
         "polar_bar" => PolarBarChart::from_json(json)?.svg(),
         "radar" => RadarChart::from_json(json)?.svg(),
         "sankey" => SankeyChart::from_json(json)?.svg(),
@@ -3193,6 +3320,12 @@ pub struct RenderLimits {
     pub max_svgbob_source: usize,
     /// Maximum C4 diagram `source` string length in bytes (default: 64 KiB).
     pub max_c4_source: usize,
+    /// Maximum DBML `source` string length in bytes (default: 64 KiB).
+    pub max_dbml_source: usize,
+    /// Maximum PlantUML `source` string length in bytes (default: 64 KiB).
+    pub max_plantuml_source: usize,
+    /// Maximum D2 `source` string length in bytes (default: 64 KiB).
+    pub max_d2_source: usize,
     /// Maximum diagram `source` string length in bytes for
     /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) (default: 64 KiB).
     pub max_diagram_source: usize,
@@ -3209,6 +3342,9 @@ impl Default for RenderLimits {
             max_wavedrom_source: 64 * 1024,
             max_svgbob_source: 64 * 1024,
             max_c4_source: 64 * 1024,
+            max_dbml_source: 64 * 1024,
+            max_plantuml_source: 64 * 1024,
+            max_d2_source: 64 * 1024,
             max_diagram_source: 64 * 1024,
         }
     }
@@ -3301,6 +3437,13 @@ fn check_source_limit(
         ),
         "svgbob" => ("svgbob", "max_svgbob_source", limits.max_svgbob_source),
         "c4" => ("C4", "max_c4_source", limits.max_c4_source),
+        "dbml" => ("DBML", "max_dbml_source", limits.max_dbml_source),
+        "plantuml" => (
+            "PlantUML",
+            "max_plantuml_source",
+            limits.max_plantuml_source,
+        ),
+        "d2" => ("D2", "max_d2_source", limits.max_d2_source),
         _ => return,
     };
     if let Some(src) = obj.get("source").and_then(|v| v.as_str())
@@ -3662,6 +3805,12 @@ mod tests {
             chart!("svgbob", SvgbobChart, SVGBOB_FIELDS),
             #[cfg(feature = "c4")]
             chart!("c4", C4Chart, C4_FIELDS),
+            #[cfg(feature = "dbml")]
+            chart!("dbml", DbmlChart, DBML_FIELDS),
+            #[cfg(feature = "plantuml")]
+            chart!("plantuml", PlantUmlChart, PLANTUML_FIELDS),
+            #[cfg(feature = "d2")]
+            chart!("d2", D2Chart, D2_FIELDS),
         ]
     }
 
@@ -3977,6 +4126,18 @@ mod tests {
             check_reference(&reference, "svgbob", SVGBOB_FIELDS, &mut seen, &mut errors);
             #[cfg(not(feature = "c4"))]
             check_reference(&reference, "c4", C4_FIELDS, &mut seen, &mut errors);
+            #[cfg(not(feature = "dbml"))]
+            check_reference(&reference, "dbml", DBML_FIELDS, &mut seen, &mut errors);
+            #[cfg(not(feature = "plantuml"))]
+            check_reference(
+                &reference,
+                "plantuml",
+                PLANTUML_FIELDS,
+                &mut seen,
+                &mut errors,
+            );
+            #[cfg(not(feature = "d2"))]
+            check_reference(&reference, "d2", D2_FIELDS, &mut seen, &mut errors);
             check_reference(&reference, "multi", MULTI_FIELDS, &mut seen, &mut errors);
             check_reference(
                 &reference,
@@ -4053,6 +4214,9 @@ mod tests {
         charts.push("wavedrom");
         charts.push("svgbob");
         charts.push("c4");
+        charts.push("dbml");
+        charts.push("plantuml");
+        charts.push("d2");
         for chart in charts {
             let Ok(meta) = chart_schema_meta(chart) else {
                 continue;

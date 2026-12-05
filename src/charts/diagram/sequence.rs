@@ -62,6 +62,7 @@ pub(crate) enum ArrowHead {
     Filled,
     Open,
     Cross,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Async,
 }
 

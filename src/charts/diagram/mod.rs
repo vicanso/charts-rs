@@ -17,25 +17,25 @@
 //! Decoupled from individual diagram language front-ends (Mermaid, PlantUML,
 //! DBML, D2, etc.) so multiple front-ends share identical rendering pipelines.
 
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(feature = "mermaid")]
 pub(crate) mod architecture;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(feature = "mermaid")]
 pub(crate) mod block;
 #[cfg(feature = "c4")]
 pub(crate) mod c4;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod class;
 #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod draw;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "dbml"))]
 pub(crate) mod er;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod flowchart;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod mindmap;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod sequence;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod state;
 #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
 pub(crate) mod style;
@@ -55,6 +55,15 @@ use super::font::measure_text_width_family;
 use super::theme::Theme;
 
 /// Hyperlink attached to a diagram node.
+#[cfg_attr(
+    not(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    )),
+    allow(dead_code)
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClickLink {
     pub(crate) href: String,
@@ -69,6 +78,15 @@ pub(crate) struct DiagramRenderContext<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) palette: &'a style::DiagramPalette,
     pub(crate) font_family: &'a str,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
     pub(crate) allow_links: bool,
 }
 
@@ -136,6 +154,15 @@ impl<'a> DiagramRenderContext<'a> {
         );
     }
 
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn maybe_open_link(&self, canvas: &mut Canvas, link: Option<&ClickLink>) -> bool {
         maybe_open_link(canvas, self.allow_links, link)
     }
@@ -144,6 +171,15 @@ impl<'a> DiagramRenderContext<'a> {
 /// Opens an SVG `<a>` link on `canvas` if `allow_links` is true and `link` has
 /// an allowlisted URL. Returns `true` when `push_link_close` must be called
 /// after drawing the node.
+#[cfg_attr(
+    not(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn maybe_open_link(
     canvas: &mut Canvas,
     allow_links: bool,

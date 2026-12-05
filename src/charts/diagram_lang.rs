@@ -116,10 +116,12 @@ impl DiagramLanguage {
         match self {
             Self::Mermaid => cfg!(feature = "mermaid"),
             Self::Dot => cfg!(feature = "dot"),
+            Self::Dbml => cfg!(feature = "dbml"),
             Self::WaveDrom => cfg!(feature = "wavedrom"),
-            Self::Svgbob => cfg!(feature = "svgbob"),
+            Self::PlantUml => cfg!(feature = "plantuml"),
             Self::C4 => cfg!(feature = "c4"),
-            Self::Dbml | Self::PlantUml | Self::D2 => false,
+            Self::Svgbob => cfg!(feature = "svgbob"),
+            Self::D2 => cfg!(feature = "d2"),
         }
     }
 }
@@ -330,15 +332,96 @@ pub fn list_diagram_languages() -> Vec<DiagramLanguageInfo> {
         });
     }
 
+    #[cfg(feature = "dbml")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::Dbml,
+            slug: DiagramLanguage::Dbml.as_str(),
+            aliases: &[],
+            supported_diagrams: &[
+                "Table",
+                "Ref",
+                "Enum",
+                "TableGroup",
+                "Project",
+                "Note",
+                "indexes",
+            ],
+            unsupported_diagrams: &["TablePartial", "Records"],
+            markdown_fences: &["dbml"],
+            file_extensions: &[".dbml"],
+            minimal_example: "Table users {\n  id int [pk]\n}\n\nTable posts {\n  id int [pk]\n  user_id int [ref: > users.id]\n}",
+        });
+    }
+
+    #[cfg(feature = "plantuml")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::PlantUml,
+            slug: DiagramLanguage::PlantUml.as_str(),
+            aliases: &["puml", "plant_uml"],
+            supported_diagrams: &[
+                "sequence (@startuml)",
+                "class / object (@startuml)",
+                "activity modern (@startuml)",
+                "state (@startuml)",
+                "component / deployment / usecase (@startuml)",
+                "@startmindmap",
+                "@startwbs",
+                "@startgantt",
+            ],
+            unsupported_diagrams: &[
+                "legacy activity ((*) --> ...)",
+                "timing (robust / concise / clock)",
+                "salt / @startsalt",
+                "archimate / nwdiag / ditaa / regex / ebnf",
+                "@startjson / @startyaml",
+                "general preprocessor (!define / !procedure / !if / !foreach)",
+                "local file and URL !include directives",
+            ],
+            markdown_fences: &["plantuml", "puml"],
+            file_extensions: &[".puml", ".plantuml", ".iuml", ".pu"],
+            minimal_example: "@startuml\nAlice -> Bob : Hello\n@enduml",
+        });
+    }
+
+    #[cfg(feature = "d2")]
+    {
+        out.push(DiagramLanguageInfo {
+            language: DiagramLanguage::D2,
+            slug: DiagramLanguage::D2.as_str(),
+            aliases: &[],
+            supported_diagrams: &[
+                "architecture",
+                "flowchart",
+                "containers",
+                "sql_table",
+                "class",
+            ],
+            unsupported_diagrams: &[
+                "@import / ...@file external file imports",
+                "vars / ${...} variable substitutions",
+                "scenarios / layers / steps multi-board animations",
+                "external icon image fetching",
+            ],
+            markdown_fences: &["d2"],
+            file_extensions: &[".d2"],
+            minimal_example: "a -> b: hello",
+        });
+    }
+
     out
 }
 
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
+    feature = "dbml",
     feature = "wavedrom",
     feature = "svgbob",
-    feature = "c4"
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
 ))]
 macro_rules! render_backend_chart {
     ($ty:path, $language:expr, $source:expr, $options:expr) => {{
@@ -408,6 +491,33 @@ pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValid
                     issues.push(issue_from_diagram_error(map_backend_error(language, err)));
                 }
             }
+            #[cfg(feature = "dbml")]
+            DiagramLanguage::Dbml => {
+                if let Err(err) = super::dbml::dbml_validate(source) {
+                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
+                }
+            }
+            #[cfg(feature = "plantuml")]
+            DiagramLanguage::PlantUml => {
+                let p_val = super::plantuml::plantuml_validate_with_warnings(source);
+                issues.extend(p_val.issues);
+            }
+            #[cfg(feature = "d2")]
+            DiagramLanguage::D2 => {
+                if let Err(err) = super::d2::d2_validate(source) {
+                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
+                }
+            }
+            #[cfg(not(all(
+                feature = "mermaid",
+                feature = "dot",
+                feature = "dbml",
+                feature = "wavedrom",
+                feature = "svgbob",
+                feature = "plantuml",
+                feature = "c4",
+                feature = "d2"
+            )))]
             _ => unreachable!("preflight_check rejects disabled languages"),
         }
     }
@@ -492,6 +602,28 @@ pub fn render_diagram_with_limits(
         DiagramLanguage::C4 => {
             render_backend_chart!(super::c4::C4Chart, language, source, options)
         }
+        #[cfg(feature = "dbml")]
+        DiagramLanguage::Dbml => {
+            render_backend_chart!(super::dbml::DbmlChart, language, source, options)
+        }
+        #[cfg(feature = "plantuml")]
+        DiagramLanguage::PlantUml => {
+            render_backend_chart!(super::plantuml::PlantUmlChart, language, source, options)
+        }
+        #[cfg(feature = "d2")]
+        DiagramLanguage::D2 => {
+            render_backend_chart!(super::d2::D2Chart, language, source, options)
+        }
+        #[cfg(not(all(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )))]
         _ => unreachable!("check_enabled rejects disabled languages"),
     }
 }
@@ -629,9 +761,12 @@ fn empty_suggestion(language: DiagramLanguage) -> &'static str {
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
+    feature = "dbml",
     feature = "wavedrom",
     feature = "svgbob",
-    feature = "c4"
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
 ))]
 fn map_backend_error(language: DiagramLanguage, err: Error) -> Error {
     match err {
@@ -788,6 +923,65 @@ fn first_meaningful_line(expected: DiagramLanguage, source: &str) -> Option<(usi
         return None;
     }
 
+    if expected == DiagramLanguage::PlantUml {
+        let mut in_puml_comment = false;
+        for (idx, raw) in lines.iter().enumerate() {
+            let mut t = raw.trim().trim_start_matches('\u{feff}');
+            if in_puml_comment {
+                if let Some(end) = t.find("'/") {
+                    in_puml_comment = false;
+                    t = t[end + 2..].trim();
+                } else {
+                    continue;
+                }
+            }
+            while let Some(after) = t.strip_prefix("/'") {
+                if let Some(end) = after.find("'/") {
+                    t = after[end + 2..].trim();
+                } else {
+                    in_puml_comment = true;
+                    t = "";
+                    break;
+                }
+            }
+            if t.is_empty() || t.starts_with('\'') {
+                continue;
+            }
+            return Some((idx + 1, t));
+        }
+        return None;
+    }
+
+    if expected == DiagramLanguage::D2 {
+        // D2: skip `#` line comments, `""" ... """` block comments, and blank lines.
+        let mut in_triple_comment = false;
+        for (idx, raw) in lines.iter().enumerate() {
+            let mut t = raw.trim().trim_start_matches('\u{feff}');
+            if in_triple_comment {
+                if let Some(end) = t.find("\"\"\"") {
+                    in_triple_comment = false;
+                    t = t[end + 3..].trim();
+                } else {
+                    continue;
+                }
+            }
+            while let Some(after) = t.strip_prefix("\"\"\"") {
+                if let Some(end) = after.find("\"\"\"") {
+                    t = after[end + 3..].trim();
+                } else {
+                    in_triple_comment = true;
+                    t = "";
+                    break;
+                }
+            }
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            return Some((idx + 1, t));
+        }
+        return None;
+    }
+
     // DOT, WaveDrom, and other languages: skip `//`, `/* ... */` (and `#` except for JSON5 WaveDrom).
     let skip_hash = expected != DiagramLanguage::WaveDrom;
     let mut in_block_comment = false;
@@ -828,6 +1022,11 @@ fn looks_like_plantuml(line: &str) -> bool {
         "@startwbs",
         "@startjson",
         "@startyaml",
+        "@startditaa",
+        "@startregex",
+        "@startebnf",
+        "@startnwdiag",
+        "@startarchimate",
     ]
     .iter()
     .any(|prefix| {

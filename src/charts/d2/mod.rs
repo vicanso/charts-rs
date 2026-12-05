@@ -98,7 +98,7 @@ impl D2Chart {
     /// Creates a D2 chart from a JSON options document.
     pub fn from_json(data: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::DOT_FIELDS])?;
+        super::schema::validate(&value, &[super::schema::D2_FIELDS])?;
 
         let theme = get_string_from_value(&value, "theme").unwrap_or_default();
         check_theme_name(&theme)?;
@@ -136,6 +136,7 @@ impl D2Chart {
         }
         if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
             chart.base.sketch = sketch;
+            chart.base.explicit_sketch = true;
             chart.explicit_sketch = true;
         }
 
@@ -214,6 +215,7 @@ impl D2Chart {
     #[allow(dead_code)]
     pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
         self.base.sketch = sketch;
+        self.base.explicit_sketch = true;
         self.explicit_sketch = true;
     }
 

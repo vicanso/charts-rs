@@ -55,7 +55,17 @@ mod color;
 mod common;
 mod compact;
 mod component;
-#[cfg(any(feature = "mermaid", feature = "c4"))]
+#[cfg(feature = "d2")]
+mod d2;
+#[cfg(feature = "dbml")]
+mod dbml;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) mod diagram;
 mod diagram_lang;
 #[cfg(feature = "dot")]
@@ -84,6 +94,8 @@ mod parallel_chart;
 mod params;
 mod path;
 mod pie_chart;
+#[cfg(feature = "plantuml")]
+mod plantuml;
 mod polar_bar_chart;
 mod radar_chart;
 mod sankey_chart;
@@ -138,6 +150,10 @@ pub use c4::{C4Chart, c4_to_svg, c4_to_svg_with_theme, c4_validate};
 pub use calendar_chart::CalendarChart;
 pub use candlestick_chart::{CandlestickChart, CandlestickStyle};
 pub use chord_chart::{ChordChart, ChordLink, ChordNode};
+#[cfg(feature = "d2")]
+pub use d2::{D2Chart, d2_to_svg, d2_to_svg_with_theme, d2_validate};
+#[cfg(feature = "dbml")]
+pub use dbml::{DbmlChart, dbml_to_svg, dbml_to_svg_with_theme, dbml_validate};
 pub use diagram_lang::{
     DiagramIssue, DiagramLanguage, DiagramLanguageInfo, DiagramRenderOptions, DiagramSeverity,
     DiagramValidation, diagram_to_svg, diagram_to_svg_with_theme, list_diagram_languages,
@@ -175,6 +191,11 @@ pub use parallel_chart::ParallelChart;
 #[doc(hidden)]
 pub use path::{QuadraticBezier, SmoothCurve};
 pub use pie_chart::PieChart;
+#[cfg(feature = "plantuml")]
+pub use plantuml::{
+    PlantUmlChart, plantuml_to_svg, plantuml_to_svg_with_theme, plantuml_validate,
+    plantuml_validate_with_warnings,
+};
 pub use polar_bar_chart::{PolarAxis, PolarBarChart};
 pub use radar_chart::{RadarChart, RadarIndicator, RadarShape};
 pub use sankey_chart::{SankeyChart, SankeyLink, SankeyNode};
@@ -322,5 +343,35 @@ impl Chart for C4Chart {
     }
     fn from_json(json: &str) -> Result<Self> {
         C4Chart::from_json(json)
+    }
+}
+
+#[cfg(feature = "dbml")]
+impl Chart for DbmlChart {
+    fn svg(&self) -> Result<String> {
+        DbmlChart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        DbmlChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "plantuml")]
+impl Chart for PlantUmlChart {
+    fn svg(&self) -> Result<String> {
+        PlantUmlChart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        PlantUmlChart::from_json(json)
+    }
+}
+
+#[cfg(feature = "d2")]
+impl Chart for D2Chart {
+    fn svg(&self) -> Result<String> {
+        D2Chart::svg(self)
+    }
+    fn from_json(json: &str) -> Result<Self> {
+        D2Chart::from_json(json)
     }
 }

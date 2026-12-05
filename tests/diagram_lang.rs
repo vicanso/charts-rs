@@ -13,9 +13,12 @@
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
+    feature = "dbml",
     feature = "wavedrom",
     feature = "svgbob",
-    feature = "c4"
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
 ))]
 use charts_rs::{Color, SketchConfig, THEME_SHADCN, render_diagram, render_diagram_with_limits};
 use charts_rs::{
@@ -126,6 +129,20 @@ fn list_diagram_languages_matches_compiled_features() {
         langs.iter().any(|l| l.language == DiagramLanguage::C4),
         cfg!(feature = "c4")
     );
+    assert_eq!(
+        langs.iter().any(|l| l.language == DiagramLanguage::Dbml),
+        cfg!(feature = "dbml")
+    );
+    assert_eq!(
+        langs
+            .iter()
+            .any(|l| l.language == DiagramLanguage::PlantUml),
+        cfg!(feature = "plantuml")
+    );
+    assert_eq!(
+        langs.iter().any(|l| l.language == DiagramLanguage::D2),
+        cfg!(feature = "d2")
+    );
 
     let json = serde_json::to_value(&langs).unwrap();
     assert!(json.is_array());
@@ -151,19 +168,23 @@ fn list_diagram_languages_matches_compiled_features() {
 
 #[test]
 fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
-    let candidates = [
-        (DiagramLanguage::Dbml, "Table users { id int [pk] }"),
-        (
-            DiagramLanguage::PlantUml,
-            "@startuml\nAlice -> Bob\n@enduml",
+    #[cfg_attr(
+        all(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
         ),
-        (DiagramLanguage::D2, "a -> b"),
-    ];
-
-    for (lang, sample) in candidates {
+        allow(dead_code)
+    )]
+    fn assert_disabled(lang: DiagramLanguage, sample: &str) {
         let val = validate_diagram(lang, sample);
-        assert!(!val.valid);
-        assert_eq!(val.issues.len(), 1);
+        assert!(!val.valid, "{lang:?}");
+        assert_eq!(val.issues.len(), 1, "{lang:?}");
         assert_eq!(val.issues[0].severity, DiagramSeverity::Error);
         assert_eq!(val.issues[0].code, "feature_disabled");
         assert!(val.issues[0].suggestion.is_some());
@@ -189,42 +210,37 @@ fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
     }
 
     #[cfg(not(feature = "mermaid"))]
-    {
-        let err = diagram_to_svg(DiagramLanguage::Mermaid, "flowchart LR\n  A --> B").unwrap_err();
-        assert_eq!(err.code(), "feature_disabled");
-        assert!(!validate_diagram(DiagramLanguage::Mermaid, "flowchart LR\n  A --> B").valid);
-    }
+    assert_disabled(DiagramLanguage::Mermaid, "flowchart LR\n  A --> B");
 
     #[cfg(not(feature = "dot"))]
-    {
-        let err = diagram_to_svg(DiagramLanguage::Dot, "digraph G { A -> B; }").unwrap_err();
-        assert_eq!(err.code(), "feature_disabled");
-        assert!(!validate_diagram(DiagramLanguage::Dot, "digraph G { A -> B; }").valid);
-    }
+    assert_disabled(DiagramLanguage::Dot, "digraph G { A -> B; }");
+
+    #[cfg(not(feature = "dbml"))]
+    assert_disabled(DiagramLanguage::Dbml, "Table users { id int [pk] }");
 
     #[cfg(not(feature = "wavedrom"))]
-    {
-        let sample = r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#;
-        let err = diagram_to_svg(DiagramLanguage::WaveDrom, sample).unwrap_err();
-        assert_eq!(err.code(), "feature_disabled");
-        assert!(!validate_diagram(DiagramLanguage::WaveDrom, sample).valid);
-    }
+    assert_disabled(
+        DiagramLanguage::WaveDrom,
+        r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#,
+    );
 
     #[cfg(not(feature = "svgbob"))]
-    {
-        let sample = "+---+\n| A |\n+---+";
-        let err = diagram_to_svg(DiagramLanguage::Svgbob, sample).unwrap_err();
-        assert_eq!(err.code(), "feature_disabled");
-        assert!(!validate_diagram(DiagramLanguage::Svgbob, sample).valid);
-    }
+    assert_disabled(DiagramLanguage::Svgbob, "+---+\n| A |\n+---+");
+
+    #[cfg(not(feature = "plantuml"))]
+    assert_disabled(
+        DiagramLanguage::PlantUml,
+        "@startuml\nAlice -> Bob\n@enduml",
+    );
 
     #[cfg(not(feature = "c4"))]
-    {
-        let sample = "workspace { model { user = person \"User\" } }";
-        let err = diagram_to_svg(DiagramLanguage::C4, sample).unwrap_err();
-        assert_eq!(err.code(), "feature_disabled");
-        assert!(!validate_diagram(DiagramLanguage::C4, sample).valid);
-    }
+    assert_disabled(
+        DiagramLanguage::C4,
+        "workspace { model { user = person \"User\" } }",
+    );
+
+    #[cfg(not(feature = "d2"))]
+    assert_disabled(DiagramLanguage::D2, "a -> b");
 }
 
 #[test]
@@ -722,6 +738,191 @@ workspace "Shop" {
     let limit_err = render_diagram_with_limits(
         DiagramLanguage::C4,
         structurizr_c4,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(limit_err.code(), "limit_exceeded");
+}
+
+#[cfg(feature = "dbml")]
+#[test]
+fn dbml_render_validate_options_mismatch_and_limits() {
+    let dbml_src = "Table users {\n  id int [pk]\n  email varchar [unique]\n}\nTable posts {\n  id int [pk]\n  user_id int [ref: > users.id]\n}\n";
+    let v = validate_diagram(DiagramLanguage::Dbml, dbml_src);
+    assert!(v.valid, "{:?}", v.issues);
+    let svg = diagram_to_svg(DiagramLanguage::Dbml, dbml_src).unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("users") && svg.contains("posts"));
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(520.0);
+    opts.height = Some(300.0);
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#0f172a"));
+    let custom = render_diagram(DiagramLanguage::Dbml, dbml_src, &opts).unwrap();
+    assert!(custom.to_ascii_lowercase().contains("#0f172a"));
+
+    let themed = diagram_to_svg_with_theme(DiagramLanguage::Dbml, dbml_src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    for (src, detected) in [
+        ("flowchart LR\n  A --> B", "mermaid"),
+        ("digraph G {\n  A -> B;\n}", "dot"),
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml"),
+    ] {
+        let v = validate_diagram(DiagramLanguage::Dbml, src);
+        assert!(!v.valid);
+        assert_eq!(v.issues[0].code, "language_mismatch");
+        assert!(
+            v.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 16;
+    let err = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        dbml_src,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "limit_exceeded");
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn plantuml_render_validate_warnings_mismatch_and_limits() {
+    let puml_with_warning =
+        "@startuml\nskinparam sequenceArrowThickness 2\nAlice -> Bob : Hi\n@enduml";
+    let v = validate_diagram(DiagramLanguage::PlantUml, puml_with_warning);
+    assert!(
+        v.valid,
+        "non-allowlisted skinparam should stay valid with warning: {v:?}"
+    );
+    assert!(
+        v.issues
+            .iter()
+            .any(|i| i.severity == DiagramSeverity::Warning),
+        "expected Warning issue for non-allowlisted skinparam: {v:?}"
+    );
+
+    let svg = diagram_to_svg(DiagramLanguage::PlantUml, puml_with_warning).unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("Alice") && svg.contains("Bob"));
+    let themed =
+        diagram_to_svg_with_theme(DiagramLanguage::PlantUml, puml_with_warning, THEME_SHADCN)
+            .unwrap();
+    assert!(themed.starts_with("<svg") && themed != svg);
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.allow_links = true;
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(520.0);
+    opts.height = Some(300.0);
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#0f172a"));
+    let custom = render_diagram(DiagramLanguage::PlantUml, puml_with_warning, &opts).unwrap();
+    assert!(custom.to_ascii_lowercase().contains("#0f172a"));
+
+    for (src, detected) in [
+        ("flowchart LR\n  A --> B", "mermaid"),
+        ("digraph G {\n  A -> B;\n}", "dot"),
+        ("Table users {\n  id int [pk]\n}", "dbml"),
+    ] {
+        let mv = validate_diagram(DiagramLanguage::PlantUml, src);
+        assert!(!mv.valid);
+        assert_eq!(mv.issues[0].code, "language_mismatch");
+        assert!(
+            mv.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 16;
+    let err = render_diagram_with_limits(
+        DiagramLanguage::PlantUml,
+        puml_with_warning,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "limit_exceeded");
+}
+
+#[cfg(feature = "d2")]
+#[test]
+fn d2_render_validate_options_mismatch_and_limits() {
+    let d2_src = r#"
+direction: right
+api: API Gateway {
+  link: https://example.com/api
+  tooltip: Public Gateway
+}
+db: Postgres { shape: cylinder }
+api -> db: SQL
+"#;
+
+    let val = validate_diagram(DiagramLanguage::D2, d2_src);
+    assert!(val.valid, "{:?}", val.issues);
+    assert!(val.issues.is_empty());
+
+    let svg_default = diagram_to_svg(DiagramLanguage::D2, d2_src).unwrap();
+    assert!(svg_default.starts_with("<svg"));
+    assert!(!svg_default.contains("https://example.com/api"));
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.allow_links = true;
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(520.0);
+    opts.height = Some(300.0);
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#0f172a"));
+    let svg_linked = render_diagram(DiagramLanguage::D2, d2_src, &opts).unwrap();
+    assert!(svg_linked.contains("https://example.com/api"));
+    assert!(svg_linked.to_ascii_lowercase().contains("#0f172a"));
+
+    let themed = diagram_to_svg_with_theme(DiagramLanguage::D2, d2_src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    for (src, detected, line) in [
+        ("flowchart LR\n  A --> B", "mermaid", Some(1)),
+        ("digraph G {\n  A -> B;\n}", "dot", Some(1)),
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml", Some(1)),
+        ("Table users {\n  id int [pk]\n}", "dbml", Some(1)),
+    ] {
+        let v = validate_diagram(DiagramLanguage::D2, src);
+        assert!(!v.valid);
+        assert_eq!(v.issues[0].code, "language_mismatch", "src={src}");
+        assert_eq!(v.issues[0].line, line, "src={src}");
+        assert!(
+            v.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    let import_err = diagram_to_svg(DiagramLanguage::D2, "...@other.d2\na -> b").unwrap_err();
+    assert_eq!(import_err.code(), "unsafe_import");
+
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 16;
+    let limit_err = render_diagram_with_limits(
+        DiagramLanguage::D2,
+        d2_src,
         &DiagramRenderOptions::default(),
         &limits,
     )

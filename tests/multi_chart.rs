@@ -704,3 +704,88 @@ fn multi_chart_supports_c4_child() {
     assert!(programmatic.contains("Dev") && programmatic.contains("Repo"));
     assert_eq!(1, child_svgs(&programmatic).len());
 }
+
+#[cfg(feature = "dbml")]
+#[test]
+fn multi_chart_supports_dbml_child() {
+    let json = r#"{
+        "columns": 1,
+        "child_charts": [
+            {
+                "type": "dbml",
+                "source": "Table users {\n  id int [pk]\n}\nTable posts {\n  id int [pk]\n  user_id int [ref: > users.id]\n}"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("users") && svg.contains("posts"));
+    assert_eq!(1, child_svgs(&svg).len());
+
+    let mut multi = MultiChart::new();
+    multi.add(ChildChart::Dbml(
+        charts_rs::DbmlChart::new("Table items { id int [pk] }"),
+        None,
+    ));
+    let programmatic = multi.svg().unwrap();
+    assert!(programmatic.contains("items"));
+    assert_eq!(1, child_svgs(&programmatic).len());
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn multi_chart_supports_plantuml_child() {
+    let json = r#"{
+        "columns": 1,
+        "child_charts": [
+            {
+                "type": "plantuml",
+                "source": "@startuml\nAlice -> Bob : Hello\n@enduml"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("Alice") && svg.contains("Bob"));
+    assert_eq!(1, child_svgs(&svg).len());
+
+    let mut multi = MultiChart::new();
+    multi.add(ChildChart::PlantUml(
+        charts_rs::PlantUmlChart::new("@startmindmap\n* Root\n** Child\n@endmindmap"),
+        None,
+    ));
+    let programmatic = multi.svg().unwrap();
+    assert!(programmatic.contains("Root") && programmatic.contains("Child"));
+    assert_eq!(1, child_svgs(&programmatic).len());
+}
+
+#[cfg(feature = "d2")]
+#[test]
+fn multi_chart_supports_d2_child() {
+    let json = r#"{
+        "columns": 2,
+        "column_gap": 16,
+        "child_charts": [
+            {
+                "type": "d2",
+                "source": "direction: right\napi -> db: SQL"
+            },
+            {
+                "type": "d2",
+                "source": "web -> cache: GET"
+            }
+        ]
+    }"#;
+    let svg = MultiChart::from_json(json).unwrap().svg().unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("api") && svg.contains("cache"));
+    let boxes = child_svgs(&svg);
+    assert_eq!(2, boxes.len(), "{svg}");
+    assert!(boxes[1].0 > boxes[0].0 + boxes[0].2, "{boxes:?}");
+
+    let mut multi = MultiChart::new();
+    multi.add(ChildChart::D2(
+        charts_rs::D2Chart::new("client -> server: RPC"),
+        None,
+    ));
+    let programmatic = multi.svg().unwrap();
+    assert!(programmatic.contains("client") && programmatic.contains("server"));
+    assert_eq!(1, child_svgs(&programmatic).len());
+}

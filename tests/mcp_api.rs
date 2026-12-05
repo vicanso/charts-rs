@@ -25,7 +25,10 @@ fn list_chart_types_is_complete_sorted_and_unique() {
         + usize::from(cfg!(feature = "dot"))
         + usize::from(cfg!(feature = "wavedrom"))
         + usize::from(cfg!(feature = "svgbob"))
-        + usize::from(cfg!(feature = "c4"));
+        + usize::from(cfg!(feature = "c4"))
+        + usize::from(cfg!(feature = "dbml"))
+        + usize::from(cfg!(feature = "plantuml"))
+        + usize::from(cfg!(feature = "d2"));
     assert_eq!(types.len(), expected_len, "chart types: {types:?}");
 
     let unique: HashSet<&str> = types.iter().copied().collect();
@@ -42,6 +45,9 @@ fn list_chart_types_is_complete_sorted_and_unique() {
     assert_eq!(types.contains(&"wavedrom"), cfg!(feature = "wavedrom"));
     assert_eq!(types.contains(&"svgbob"), cfg!(feature = "svgbob"));
     assert_eq!(types.contains(&"c4"), cfg!(feature = "c4"));
+    assert_eq!(types.contains(&"dbml"), cfg!(feature = "dbml"));
+    assert_eq!(types.contains(&"plantuml"), cfg!(feature = "plantuml"));
+    assert_eq!(types.contains(&"d2"), cfg!(feature = "d2"));
 }
 
 #[test]
@@ -164,6 +170,27 @@ fn chart_json_schema_is_valid_draft_2020_12_for_every_chart_type() {
         assert_eq!(c4["required"], serde_json::json!(["source"]));
         assert_eq!(c4["properties"]["allow_links"]["type"], "boolean");
     }
+
+    #[cfg(feature = "dbml")]
+    {
+        let dbml = chart_json_schema("dbml").unwrap();
+        assert_eq!(dbml["required"], serde_json::json!(["source"]));
+        assert_eq!(dbml["properties"]["allow_links"]["type"], "boolean");
+    }
+
+    #[cfg(feature = "plantuml")]
+    {
+        let puml = chart_json_schema("plantuml").unwrap();
+        assert_eq!(puml["required"], serde_json::json!(["source"]));
+        assert_eq!(puml["properties"]["allow_links"]["type"], "boolean");
+    }
+
+    #[cfg(feature = "d2")]
+    {
+        let d2 = chart_json_schema("d2").unwrap();
+        assert_eq!(d2["required"], serde_json::json!(["source"]));
+        assert_eq!(d2["properties"]["allow_links"]["type"], "boolean");
+    }
 }
 
 #[test]
@@ -238,6 +265,12 @@ fn render_chart_from_json_works_for_every_chart_type() {
             "svgbob" => r#"{"source":"+---+\n| A |\n+---+"}"#.to_string(),
             #[cfg(feature = "c4")]
             "c4" => r#"{"source":"C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")"}"#.to_string(),
+            #[cfg(feature = "dbml")]
+            "dbml" => r#"{"source":"Table users { id int [pk] }"}"#.to_string(),
+            #[cfg(feature = "plantuml")]
+            "plantuml" => r#"{"source":"@startuml\nAlice -> Bob : Hi\n@enduml"}"#.to_string(),
+            #[cfg(feature = "d2")]
+            "d2" => r#"{"source":"a -> b: hello"}"#.to_string(),
             other => panic!("missing fixture for chart type `{other}`"),
         }
     };
@@ -800,6 +833,68 @@ fn validate_chart_json_checks_c4_required_and_syntax() {
     assert!(syntax[0].suggestion.is_some());
 }
 
+#[cfg(feature = "dbml")]
+#[test]
+fn validate_chart_json_checks_dbml_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("dbml", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json("dbml", &serde_json::json!({"source": "Table {\n}"})).unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "dbml_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert!(syntax[0].line.is_some());
+    assert!(syntax[0].suggestion.is_some());
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn validate_chart_json_checks_plantuml_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("plantuml", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json(
+        "plantuml",
+        &serde_json::json!({"source": "@startuml\n!include /etc/passwd\n@enduml"}),
+    )
+    .unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "plantuml_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert_eq!(syntax[0].line, Some(2));
+    assert!(syntax[0].suggestion.is_some());
+}
+
+#[cfg(feature = "d2")]
+#[test]
+fn validate_chart_json_checks_d2_required_and_syntax() {
+    use charts_rs::validate_chart_json;
+
+    let missing = validate_chart_json("d2", &serde_json::json!({})).unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "missing_required");
+    assert_eq!(missing[0].path, "source");
+
+    let syntax = validate_chart_json(
+        "d2",
+        &serde_json::json!({"source": "...@secret.d2\na -> b"}),
+    )
+    .unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert_eq!(syntax[0].code, "d2_syntax");
+    assert_eq!(syntax[0].path, "source");
+    assert_eq!(syntax[0].line, Some(1));
+    assert!(syntax[0].suggestion.is_some());
+}
+
 #[test]
 fn chart_catalog_and_render_chart_from_value() {
     use charts_rs::{chart_catalog, render_chart_from_value};
@@ -998,6 +1093,69 @@ fn render_limits_enforce_json_canvas_points_and_mermaid_bounds() {
         assert_eq!(mc_issues[0].code, "limit_exceeded");
         assert_eq!(mc_issues[0].path, "child_charts[0].source");
     }
+
+    // 9. max_dbml_source
+    #[cfg(feature = "dbml")]
+    {
+        let mut dbml_limits = RenderLimits::default();
+        dbml_limits.max_dbml_source = 12;
+        let doc = serde_json::json!({"source": "Table users {\n  id int [pk]\n}"});
+        let issues = validate_chart_json_with_limits("dbml", &doc, &dbml_limits).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "limit_exceeded");
+        assert_eq!(issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("dbml", &doc, &dbml_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "dbml", "source": "Table users {\n  id int [pk]\n}"}]
+        });
+        let m_issues = validate_chart_json_with_limits("multi", &multi_doc, &dbml_limits).unwrap();
+        assert_eq!(m_issues.len(), 1);
+        assert_eq!(m_issues[0].code, "limit_exceeded");
+        assert_eq!(m_issues[0].path, "child_charts[0].source");
+    }
+
+    // 10. max_plantuml_source
+    #[cfg(feature = "plantuml")]
+    {
+        let mut puml_limits = RenderLimits::default();
+        puml_limits.max_plantuml_source = 12;
+        let doc = serde_json::json!({"source": "@startuml\nAlice -> Bob\n@enduml"});
+        let issues = validate_chart_json_with_limits("plantuml", &doc, &puml_limits).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "limit_exceeded");
+        assert_eq!(issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("plantuml", &doc, &puml_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "plantuml", "source": "@startuml\nAlice -> Bob\n@enduml"}]
+        });
+        let m_issues = validate_chart_json_with_limits("multi", &multi_doc, &puml_limits).unwrap();
+        assert_eq!(m_issues.len(), 1);
+        assert_eq!(m_issues[0].code, "limit_exceeded");
+        assert_eq!(m_issues[0].path, "child_charts[0].source");
+    }
+
+    // 11. max_d2_source
+    #[cfg(feature = "d2")]
+    {
+        let mut d2_limits = RenderLimits::default();
+        d2_limits.max_d2_source = 12;
+        let doc = serde_json::json!({"source": "client -> server: HTTPS"});
+        let issues = validate_chart_json_with_limits("d2", &doc, &d2_limits).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "limit_exceeded");
+        assert_eq!(issues[0].path, "source");
+        assert!(render_chart_from_value_with_limits("d2", &doc, &d2_limits).is_err());
+
+        let multi_doc = serde_json::json!({
+            "child_charts": [{"type": "d2", "source": "client -> server: HTTPS"}]
+        });
+        let m_issues = validate_chart_json_with_limits("multi", &multi_doc, &d2_limits).unwrap();
+        assert_eq!(m_issues.len(), 1);
+        assert_eq!(m_issues[0].code, "limit_exceeded");
+        assert_eq!(m_issues[0].path, "child_charts[0].source");
+    }
 }
 
 #[test]
@@ -1105,6 +1263,18 @@ fn llms_txt_minimal_examples_validate_and_render() {
             if chart_type == "c4" {
                 continue;
             }
+            #[cfg(not(feature = "dbml"))]
+            if chart_type == "dbml" {
+                continue;
+            }
+            #[cfg(not(feature = "plantuml"))]
+            if chart_type == "plantuml" {
+                continue;
+            }
+            #[cfg(not(feature = "d2"))]
+            if chart_type == "d2" {
+                continue;
+            }
             let issues = validate_chart_json(chart_type, &value).unwrap();
             assert!(issues.is_empty(), "{chart_type}: {issues:?}");
             let svg = render_chart_from_value(chart_type, &value)
@@ -1113,7 +1283,7 @@ fn llms_txt_minimal_examples_validate_and_render() {
         }
     }
 
-    assert_eq!(parsed.len(), 37, "expected 37 minimal examples in llms.txt");
+    assert_eq!(parsed.len(), 40, "expected 40 minimal examples in llms.txt");
     for &t in list_chart_types() {
         assert!(parsed.contains(&t), "missing minimal example for `{t}`");
     }

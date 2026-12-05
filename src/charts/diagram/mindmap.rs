@@ -26,16 +26,22 @@ use super::text::{FormattedText, draw_multiline_text, format_and_measure};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MindShape {
     Default,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Square,
     Rounded,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Circle,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Hexagon,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Cloud,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     Bang,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct MindNode {
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) id: Option<String>,
     pub(crate) label: String,
     pub(crate) shape: MindShape,

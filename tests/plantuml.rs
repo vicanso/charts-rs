@@ -247,34 +247,37 @@ fn rejects_unsafe_includes_c4_stdlib_and_general_preprocessor() {
         }
     }
 
-    let c4_includes = [
-        "@startuml\n!include <C4/C4_Context>\nPerson(u, \"User\")\n@enduml",
-        "@startuml\n!include <C4/C4_Container>\nContainer(a, \"API\", \"Rust\")\n@enduml",
-        "@startuml\n!include <C4/C4_Component>\nComponent(c, \"Auth\", \"Mod\")\n@enduml",
-        "@startuml\n!include <C4/C4_Dynamic>\n@enduml",
-        "@startuml\n!include <C4/C4_Deployment>\n@enduml",
-    ];
-    for src in c4_includes {
-        let err = plantuml_to_svg(src).unwrap_err();
-        match err {
-            Error::Diagram {
-                language,
-                line,
-                code,
-                message,
-                suggestion,
-            } => {
-                assert_eq!(language, "plantuml");
-                assert_eq!(code, "feature_disabled");
-                assert!(line.is_some());
-                assert!(message.contains("c4"));
-                assert!(
-                    suggestion
-                        .as_deref()
-                        .is_some_and(|s| s.contains("c4") || s.contains("C4"))
-                );
+    #[cfg(not(feature = "c4"))]
+    {
+        let c4_includes = [
+            "@startuml\n!include <C4/C4_Context>\nPerson(u, \"User\")\n@enduml",
+            "@startuml\n!include <C4/C4_Container>\nContainer(a, \"API\", \"Rust\")\n@enduml",
+            "@startuml\n!include <C4/C4_Component>\nComponent(c, \"Auth\", \"Mod\")\n@enduml",
+            "@startuml\n!include <C4/C4_Dynamic>\n@enduml",
+            "@startuml\n!include <C4/C4_Deployment>\n@enduml",
+        ];
+        for src in c4_includes {
+            let err = plantuml_to_svg(src).unwrap_err();
+            match err {
+                Error::Diagram {
+                    language,
+                    line,
+                    code,
+                    message,
+                    suggestion,
+                } => {
+                    assert_eq!(language, "plantuml");
+                    assert_eq!(code, "feature_disabled");
+                    assert!(line.is_some());
+                    assert!(message.contains("c4"));
+                    assert!(
+                        suggestion
+                            .as_deref()
+                            .is_some_and(|s| s.contains("c4") || s.contains("C4"))
+                    );
+                }
+                other => panic!("expected feature_disabled Error::Diagram, got {other:?}"),
             }
-            other => panic!("expected feature_disabled Error::Diagram, got {other:?}"),
         }
     }
 
@@ -884,5 +887,60 @@ fn negative_fixtures_100_percent_structured_error_diagram() {
             }
             other => panic!("negative fixture #{idx} returned non-Diagram error: {other:?}"),
         }
+    }
+}
+
+#[cfg(feature = "c4")]
+#[test]
+fn plantuml_c4_stdlib_includes_and_macros_route_through_c4_engine() {
+    let container_src = r#"@startuml
+!include <C4/C4_Container>
+title Shop System
+Person(user, "Customer", "Places orders")
+System_Boundary(shop, "Shop") {
+  Container(web, "Web App", "TypeScript", "Frontend SPA")
+  ContainerDb(db, "Orders DB", "PostgreSQL", "Stores orders")
+}
+Rel(user, web, "Browses", "HTTPS")
+Rel(web, db, "Queries", "SQL")
+@enduml"#;
+    assert!(plantuml_validate_with_warnings(container_src).valid);
+    let svg = plantuml_to_svg(container_src).unwrap();
+    assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
+    assert!(svg.contains("Customer") && svg.contains("Orders DB"));
+
+    let deployment_src = r#"@startuml
+!include <C4/C4_Deployment>
+Deployment_Node(aws, "AWS", "us-east-1") {
+  Container(api, "Gateway", "Rust")
+}
+@enduml"#;
+    let dep_svg = plantuml_to_svg(deployment_src).unwrap();
+    assert!(dep_svg.contains("AWS") && dep_svg.contains("Gateway"));
+
+    // Macro calls without `!include` also render cleanly when `c4` is enabled.
+    let no_include = r#"@startuml
+Person(u, "Dev")
+System(s, "CI")
+Rel(u, s, "Triggers")
+@enduml"#;
+    let no_inc_svg = plantuml_to_svg(no_include).unwrap();
+    assert!(no_inc_svg.contains("Dev") && no_inc_svg.contains("CI"));
+
+    // Invalid C4 syntax under PlantUml returns structured `plantuml` Error::Diagram.
+    let bad = "@startuml\n!include <C4/C4_Context>\nRel(u, ghost, \"Uses\")\n@enduml";
+    let err = plantuml_to_svg(bad).unwrap_err();
+    match err {
+        Error::Diagram {
+            language,
+            code,
+            line,
+            ..
+        } => {
+            assert_eq!(language, "plantuml");
+            assert!(!code.is_empty());
+            assert_eq!(line, Some(3));
+        }
+        other => panic!("expected Error::Diagram, got {other:?}"),
     }
 }

@@ -1048,10 +1048,7 @@ fn parse_block_diagram(lines: &[SourceLine]) -> Result<ParsedBlockDiagram> {
                 let first_tok = scanner.parse_item()?;
                 let mut prev = diagram.resolve_edge_target(cur_scope, first_tok);
                 let mut parsed_any_edge = false;
-                loop {
-                    let Some(op) = scanner.parse_edge_op()? else {
-                        break;
-                    };
+                while let Some(op) = scanner.parse_edge_op()? {
                     parsed_any_edge = true;
                     let next_tok = scanner.parse_item()?;
                     let next = diagram.resolve_edge_target(cur_scope, next_tok);
