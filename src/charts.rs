@@ -55,6 +55,7 @@ mod compact;
 mod component;
 #[cfg(feature = "mermaid")]
 pub(crate) mod diagram;
+mod diagram_lang;
 #[cfg(feature = "dot")]
 mod dot;
 #[cfg(feature = "raster")]
@@ -127,6 +128,11 @@ pub use error::{Error, Result};
 pub use calendar_chart::CalendarChart;
 pub use candlestick_chart::{CandlestickChart, CandlestickStyle};
 pub use chord_chart::{ChordChart, ChordLink, ChordNode};
+pub use diagram_lang::{
+    DiagramIssue, DiagramLanguage, DiagramLanguageInfo, DiagramRenderOptions, DiagramSeverity,
+    DiagramValidation, diagram_to_svg, diagram_to_svg_with_theme, list_diagram_languages,
+    render_diagram, render_diagram_with_limits, validate_diagram,
+};
 #[cfg(feature = "dot")]
 pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
 pub use font::{

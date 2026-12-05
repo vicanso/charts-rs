@@ -3028,6 +3028,9 @@ pub struct RenderLimits {
     pub max_mermaid_source: usize,
     /// Maximum Graphviz DOT `source` string length in bytes (default: 64 KiB).
     pub max_dot_source: usize,
+    /// Maximum diagram `source` string length in bytes for
+    /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) (default: 64 KiB).
+    pub max_diagram_source: usize,
 }
 
 impl Default for RenderLimits {
@@ -3038,6 +3041,7 @@ impl Default for RenderLimits {
             max_data_points: 100_000,
             max_mermaid_source: 64 * 1024,
             max_dot_source: 64 * 1024,
+            max_diagram_source: 64 * 1024,
         }
     }
 }

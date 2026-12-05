@@ -1,0 +1,468 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#[cfg(any(feature = "mermaid", feature = "dot"))]
+use charts_rs::{Color, SketchConfig, THEME_SHADCN, render_diagram, render_diagram_with_limits};
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, DiagramSeverity, Error, RenderLimits, THEME_DARK,
+    diagram_to_svg, diagram_to_svg_with_theme, list_diagram_languages, validate_diagram,
+};
+
+#[test]
+fn diagram_language_roundtrip_aliases_and_serde() {
+    let all = [
+        (DiagramLanguage::Mermaid, "mermaid"),
+        (DiagramLanguage::Dot, "dot"),
+        (DiagramLanguage::Dbml, "dbml"),
+        (DiagramLanguage::WaveDrom, "wavedrom"),
+        (DiagramLanguage::PlantUml, "plantuml"),
+        (DiagramLanguage::C4, "c4"),
+        (DiagramLanguage::Svgbob, "svgbob"),
+        (DiagramLanguage::D2, "d2"),
+    ];
+
+    for (lang, slug) in all {
+        assert_eq!(lang.as_str(), slug);
+        assert_eq!(lang.to_string(), slug);
+        assert_eq!(DiagramLanguage::parse(slug), Some(lang));
+        assert_eq!(
+            DiagramLanguage::parse(&format!("  {}  ", slug.to_ascii_uppercase())),
+            Some(lang)
+        );
+        let json = serde_json::to_string(&lang).unwrap();
+        assert_eq!(json, format!("\"{slug}\""));
+        let decoded: DiagramLanguage = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, lang);
+    }
+
+    // Aliases (case-insensitive)
+    assert_eq!(
+        DiagramLanguage::parse("graphviz"),
+        Some(DiagramLanguage::Dot)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("GraphViz"),
+        Some(DiagramLanguage::Dot)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("puml"),
+        Some(DiagramLanguage::PlantUml)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("PUML"),
+        Some(DiagramLanguage::PlantUml)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("plant_uml"),
+        Some(DiagramLanguage::PlantUml)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("structurizr"),
+        Some(DiagramLanguage::C4)
+    );
+    assert_eq!(DiagramLanguage::parse("bob"), Some(DiagramLanguage::Svgbob));
+    assert_eq!(
+        DiagramLanguage::parse("wavedrom"),
+        Some(DiagramLanguage::WaveDrom)
+    );
+    assert_eq!(
+        DiagramLanguage::parse("wave_drom"),
+        Some(DiagramLanguage::WaveDrom)
+    );
+
+    // Snake-case serde aliases also deserialize cleanly
+    assert_eq!(
+        serde_json::from_str::<DiagramLanguage>("\"wave_drom\"").unwrap(),
+        DiagramLanguage::WaveDrom
+    );
+    assert_eq!(
+        serde_json::from_str::<DiagramLanguage>("\"plant_uml\"").unwrap(),
+        DiagramLanguage::PlantUml
+    );
+
+    // Unknown strings
+    assert_eq!(DiagramLanguage::parse(""), None);
+    assert_eq!(DiagramLanguage::parse("sql"), None);
+    assert_eq!(DiagramLanguage::parse("unknown"), None);
+}
+
+#[test]
+fn list_diagram_languages_matches_compiled_features() {
+    let langs = list_diagram_languages();
+    assert_eq!(
+        langs.iter().any(|l| l.language == DiagramLanguage::Mermaid),
+        cfg!(feature = "mermaid")
+    );
+    assert_eq!(
+        langs.iter().any(|l| l.language == DiagramLanguage::Dot),
+        cfg!(feature = "dot")
+    );
+
+    let json = serde_json::to_value(&langs).unwrap();
+    assert!(json.is_array());
+
+    for info in &langs {
+        assert_eq!(info.slug, info.language.as_str());
+        assert!(!info.supported_diagrams.is_empty());
+        assert!(!info.markdown_fences.is_empty());
+        assert!(!info.file_extensions.is_empty());
+        assert!(!info.minimal_example.is_empty());
+
+        let validation = validate_diagram(info.language, info.minimal_example);
+        assert!(
+            validation.valid,
+            "{}: minimal example failed validation: {:?}",
+            info.slug, validation.issues
+        );
+        let svg = diagram_to_svg(info.language, info.minimal_example).unwrap();
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.ends_with("</svg>"));
+    }
+}
+
+#[test]
+fn disabled_languages_fail_with_feature_disabled_and_suggestion() {
+    let candidates = [
+        (DiagramLanguage::Dbml, "Table users { id int [pk] }"),
+        (
+            DiagramLanguage::WaveDrom,
+            r#"{"signal": [{"name": "clk", "wave": "p.."}]}"#,
+        ),
+        (
+            DiagramLanguage::PlantUml,
+            "@startuml\nAlice -> Bob\n@enduml",
+        ),
+        (
+            DiagramLanguage::C4,
+            "workspace { model { user = person \"User\" } }",
+        ),
+        (DiagramLanguage::Svgbob, "+---+\n| A |\n+---+"),
+        (DiagramLanguage::D2, "a -> b"),
+    ];
+
+    for (lang, sample) in candidates {
+        let val = validate_diagram(lang, sample);
+        assert!(!val.valid);
+        assert_eq!(val.issues.len(), 1);
+        assert_eq!(val.issues[0].severity, DiagramSeverity::Error);
+        assert_eq!(val.issues[0].code, "feature_disabled");
+        assert!(val.issues[0].suggestion.is_some());
+
+        let err = diagram_to_svg(lang, sample).unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+        match err {
+            Error::Diagram {
+                language,
+                code,
+                suggestion,
+                ..
+            } => {
+                assert_eq!(language, lang.as_str());
+                assert_eq!(code, "feature_disabled");
+                assert!(suggestion.is_some());
+            }
+            other => panic!("expected Error::Diagram, got {other:?}"),
+        }
+
+        let theme_err = diagram_to_svg_with_theme(lang, sample, THEME_DARK).unwrap_err();
+        assert_eq!(theme_err.code(), "feature_disabled");
+    }
+
+    #[cfg(not(feature = "mermaid"))]
+    {
+        let err = diagram_to_svg(DiagramLanguage::Mermaid, "flowchart LR\n  A --> B").unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+        assert!(!validate_diagram(DiagramLanguage::Mermaid, "flowchart LR\n  A --> B").valid);
+    }
+
+    #[cfg(not(feature = "dot"))]
+    {
+        let err = diagram_to_svg(DiagramLanguage::Dot, "digraph G { A -> B; }").unwrap_err();
+        assert_eq!(err.code(), "feature_disabled");
+        assert!(!validate_diagram(DiagramLanguage::Dot, "digraph G { A -> B; }").valid);
+    }
+}
+
+#[test]
+fn diagram_render_options_defaults_disable_links() {
+    let opts = DiagramRenderOptions::default();
+    assert!(!opts.allow_links);
+    assert!(!opts.compact);
+    assert!(opts.theme.is_none());
+    assert!(opts.width.is_none());
+    assert!(opts.height.is_none());
+    assert!(opts.background_color.is_none());
+    assert!(opts.font_family.is_none());
+    assert!(opts.sketch.is_none());
+
+    assert_eq!(RenderLimits::default().max_diagram_source, 64 * 1024);
+}
+
+#[test]
+fn error_diagram_display_and_code() {
+    let err = Error::Diagram {
+        language: "plantuml",
+        line: Some(4),
+        code: "unsupported_syntax",
+        message: "salt wireframes are outside the supported subset".to_string(),
+        suggestion: Some("use sequence, class, or component syntax instead".to_string()),
+    };
+    assert_eq!(err.code(), "unsupported_syntax");
+    let rendered = err.to_string();
+    assert!(rendered.contains("plantuml"));
+    assert!(rendered.contains("line 4"));
+    assert!(rendered.contains("salt wireframes"));
+    assert!(rendered.contains("sequence, class, or component"));
+
+    let no_line = Error::Diagram {
+        language: "dbml",
+        line: None,
+        code: "syntax_error",
+        message: "empty input".to_string(),
+        suggestion: None,
+    };
+    assert_eq!(no_line.code(), "syntax_error");
+    assert_eq!(no_line.to_string(), "dbml error: empty input");
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_render_options_links_compact_sketch_theme_and_sizing() {
+    let src = r#"
+flowchart LR
+  A[Start] --> B[End]
+  click A "https://example.com/docs" "Docs"
+"#;
+
+    // Default (`allow_links: false`) strips clickable links.
+    let svg_default = diagram_to_svg(DiagramLanguage::Mermaid, src).unwrap();
+    assert!(svg_default.starts_with("<svg"));
+    assert!(!svg_default.contains("https://example.com/docs"));
+
+    // Explicit opt-in enables safe links and applies custom theme/bg/font/sketch/size/compact.
+    let mut opts = DiagramRenderOptions::default();
+    opts.allow_links = true;
+    opts.compact = true;
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.width = Some(520.0);
+    opts.height = Some(300.0);
+    opts.background_color = Some(Color::from("#111827"));
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+
+    let svg_custom = render_diagram(DiagramLanguage::Mermaid, src, &opts).unwrap();
+    assert!(svg_custom.starts_with("<svg"));
+    assert!(svg_custom.contains("https://example.com/docs"));
+    assert!(svg_custom.contains("#111827"));
+
+    let themed = diagram_to_svg_with_theme(DiagramLanguage::Mermaid, src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    let bad_theme =
+        diagram_to_svg_with_theme(DiagramLanguage::Mermaid, src, "does_not_exist").unwrap_err();
+    assert_eq!(bad_theme.code(), "params");
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_explicit_language_never_auto_switches() {
+    let mismatches = [
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml", Some(1)),
+        ("digraph G {\n  A -> B;\n}", "dot", Some(1)),
+        ("strict graph G {\n  A -- B;\n}", "dot", Some(1)),
+        ("Table users {\n  id int [pk]\n}", "dbml", Some(1)),
+        (
+            r#"{"signal": [{"name": "clk", "wave": "p."}]}"#,
+            "wavedrom",
+            Some(1),
+        ),
+        ("workspace {\n  model {\n  }\n}", "c4", Some(1)),
+        (
+            "---\ntitle: Ignored\n---\n%% leading comment\ndigraph G { A -> B; }",
+            "dot",
+            Some(5),
+        ),
+    ];
+
+    for (src, expected_detected, expected_line) in mismatches {
+        let val = validate_diagram(DiagramLanguage::Mermaid, src);
+        assert!(!val.valid, "should reject mismatch: {src}");
+        assert_eq!(val.issues[0].code, "language_mismatch", "src={src}");
+        assert_eq!(val.issues[0].line, expected_line, "src={src}");
+        let suggestion = val.issues[0].suggestion.as_deref().unwrap_or("");
+        assert!(
+            suggestion.contains(expected_detected),
+            "suggestion `{suggestion}` missing `{expected_detected}`"
+        );
+
+        let err = diagram_to_svg(DiagramLanguage::Mermaid, src).unwrap_err();
+        assert_eq!(err.code(), "language_mismatch");
+    }
+
+    // Valid Mermaid `graph LR` must NOT trigger a DOT mismatch.
+    let valid_graph_lr = "graph LR\n  A --> B";
+    assert!(validate_diagram(DiagramLanguage::Mermaid, valid_graph_lr).valid);
+    assert!(diagram_to_svg(DiagramLanguage::Mermaid, valid_graph_lr).is_ok());
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_validation_and_limits() {
+    // Unsupported Mermaid diagram type
+    let val = validate_diagram(DiagramLanguage::Mermaid, "journey\n  title Workday");
+    assert!(!val.valid);
+    assert_eq!(val.issues[0].code, "unsupported_syntax");
+    assert_eq!(val.issues[0].line, Some(1));
+    assert!(val.issues[0].suggestion.is_some());
+
+    // Typo suggestion extracted cleanly
+    let typo = validate_diagram(DiagramLanguage::Mermaid, "sequenced\n  A->>B: hi");
+    assert!(!typo.valid);
+    assert_eq!(typo.issues[0].code, "unsupported_syntax");
+    assert!(
+        typo.issues[0]
+            .suggestion
+            .as_deref()
+            .is_some_and(|s| s.contains("sequenceDiagram"))
+    );
+
+    // Empty source
+    let empty_err = diagram_to_svg(DiagramLanguage::Mermaid, "   \n ").unwrap_err();
+    assert_eq!(empty_err.code(), "syntax_error");
+
+    // Source limit enforcement
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 16;
+    let over_limit = render_diagram_with_limits(
+        DiagramLanguage::Mermaid,
+        "flowchart LR\n  A --> B --> C",
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(over_limit.code(), "limit_exceeded");
+
+    // Canvas side enforcement
+    let mut wide_opts = DiagramRenderOptions::default();
+    wide_opts.width = Some(20_000.0);
+    let side_err = render_diagram_with_limits(
+        DiagramLanguage::Mermaid,
+        "flowchart LR\n  A --> B",
+        &wide_opts,
+        &RenderLimits::default(),
+    )
+    .unwrap_err();
+    assert_eq!(side_err.code(), "limit_exceeded");
+
+    // Invalid negative width
+    let mut neg_opts = DiagramRenderOptions::default();
+    neg_opts.width = Some(-10.0);
+    let neg_err = render_diagram(
+        DiagramLanguage::Mermaid,
+        "flowchart LR\n  A --> B",
+        &neg_opts,
+    )
+    .unwrap_err();
+    assert_eq!(neg_err.code(), "invalid_option");
+}
+
+#[cfg(feature = "dot")]
+#[test]
+fn dot_render_validate_options_mismatch_and_limits() {
+    let dot_src = r#"
+digraph G {
+  A [label="Node A", URL="https://example.com/a"];
+  B [label="Node B"];
+  A -> B;
+}
+"#;
+
+    let val = validate_diagram(DiagramLanguage::Dot, dot_src);
+    assert!(val.valid, "{:?}", val.issues);
+    assert!(val.issues.is_empty());
+
+    // Default (`allow_links: false`) suppresses hyperlink emission.
+    let svg_default = diagram_to_svg(DiagramLanguage::Dot, dot_src).unwrap();
+    assert!(svg_default.starts_with("<svg"));
+    assert!(!svg_default.contains("https://example.com/a"));
+
+    // Opting into `allow_links: true` emits safe URLs.
+    let mut opts = DiagramRenderOptions::default();
+    opts.allow_links = true;
+    opts.theme = Some(THEME_DARK.to_string());
+    opts.compact = true;
+    opts.width = Some(480.0);
+    opts.height = Some(280.0);
+    opts.font_family = Some("sans-serif".to_string());
+    opts.sketch = Some(SketchConfig::default());
+    opts.background_color = Some(Color::from("#0f172a"));
+    let svg_linked = render_diagram(DiagramLanguage::Dot, dot_src, &opts).unwrap();
+    assert!(svg_linked.contains("https://example.com/a"));
+    assert!(svg_linked.to_ascii_lowercase().contains("#0f172a"));
+
+    let themed = diagram_to_svg_with_theme(DiagramLanguage::Dot, dot_src, THEME_SHADCN).unwrap();
+    assert!(themed.starts_with("<svg"));
+
+    // Undirected graph with block comment must NOT trigger Mermaid mismatch.
+    let undirected = "/* valid dot */\nstrict graph G {\n  a -- b;\n}";
+    assert!(validate_diagram(DiagramLanguage::Dot, undirected).valid);
+    assert!(diagram_to_svg(DiagramLanguage::Dot, undirected).is_ok());
+
+    // Clear mismatches never auto-switch.
+    let mismatches = [
+        ("flowchart LR\n  A --> B", "mermaid", Some(1)),
+        ("graph TD\n  A --> B", "mermaid", Some(1)),
+        ("sequenceDiagram\n  A->>B: hi", "mermaid", Some(1)),
+        (
+            "---\ntitle: M\n---\nflowchart LR\n  A --> B",
+            "mermaid",
+            Some(1),
+        ),
+        ("@startuml\nAlice -> Bob\n@enduml", "plantuml", Some(1)),
+        ("Table orders {\n  id int [pk]\n}", "dbml", Some(1)),
+    ];
+    for (src, detected, line) in mismatches {
+        let v = validate_diagram(DiagramLanguage::Dot, src);
+        assert!(!v.valid);
+        assert_eq!(v.issues[0].code, "language_mismatch", "src={src}");
+        assert_eq!(v.issues[0].line, line, "src={src}");
+        assert!(
+            v.issues[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains(detected))
+        );
+    }
+
+    // Syntax error returns Error::Diagram with code & suggestion
+    let bad_dot = diagram_to_svg(DiagramLanguage::Dot, "not_a_graph { A -> B; }").unwrap_err();
+    assert_eq!(bad_dot.code(), "syntax_error");
+    assert!(matches!(
+        bad_dot,
+        Error::Diagram {
+            language: "dot",
+            ..
+        }
+    ));
+
+    // Limits enforcement
+    let mut limits = RenderLimits::default();
+    limits.max_diagram_source = 12;
+    let limit_err = render_diagram_with_limits(
+        DiagramLanguage::Dot,
+        dot_src,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(limit_err.code(), "limit_exceeded");
+}

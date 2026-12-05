@@ -92,6 +92,20 @@ pub enum Error {
         /// What was invalid or unsupported.
         message: String,
     },
+
+    /// Invalid or unsupported diagram language or source-format input.
+    Diagram {
+        /// Diagram language or source format slug (e.g. `"plantuml"`, `"dbml"`, `"sql_ddl"`).
+        language: &'static str,
+        /// 1-based source line number where the error occurred, if known.
+        line: Option<usize>,
+        /// Machine-readable error code (e.g. `"unsupported_syntax"`, `"syntax_error"`, `"language_mismatch"`).
+        code: &'static str,
+        /// Human-readable description of what was invalid or unsupported.
+        message: String,
+        /// Actionable fix or alternative suggestion for callers and LLMs.
+        suggestion: Option<String>,
+    },
 }
 
 impl fmt::Display for Error {
@@ -121,6 +135,22 @@ impl fmt::Display for Error {
                 Some(line) => write!(f, "DOT error at line {line}: {message}"),
                 None => write!(f, "DOT error: {message}"),
             },
+            Error::Diagram {
+                language,
+                line,
+                code: _,
+                message,
+                suggestion,
+            } => {
+                match line {
+                    Some(line) => write!(f, "{language} error at line {line}: {message}")?,
+                    None => write!(f, "{language} error: {message}")?,
+                }
+                if let Some(hint) = suggestion {
+                    write!(f, " (suggestion: {hint})")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -158,6 +188,7 @@ impl Error {
             Error::Mermaid { .. } => "mermaid",
             #[cfg(feature = "dot")]
             Error::Dot { .. } => "dot",
+            Error::Diagram { code, .. } => code,
         }
     }
 }
