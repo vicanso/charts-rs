@@ -1,0 +1,3 @@
+{
+  "source": "\n@startuml\ntitle Checkout Sequence\nautonumber\nactor Customer\nbox \"Backend Services\" #EFF6FF\n  participant \"Order API\" as API\n  database \"Orders DB\" as DB\nend box\nCustomer -> API++ : POST /checkout\nAPI -> DB : INSERT order\nDB --> API : order_id\nalt Payment Approved\n  API --> Customer : 201 Created\nelse Insufficient Funds\n  API --> Customer : 402 Payment Required\nend\ndeactivate API\n@enduml\n"
+}

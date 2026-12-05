@@ -1,0 +1,3 @@
+{
+  "source": "\n@startgantt\ntitle Release Roadmap\nProject starts 2026-01-05\nsaturday are closed\nsunday are closed\n-- Discovery --\n[Requirements] lasts 4 days\n[Architecture] starts at [Requirements]'s end and lasts 3 days\n-- Delivery --\n[Implementation] starts at [Architecture]'s end and lasts 8 days\n[Release] happens at [Implementation]'s end\n@endgantt\n"
+}

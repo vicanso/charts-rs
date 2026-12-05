@@ -1,0 +1,3 @@
+{
+  "source": "\n@startuml\ntitle Commerce Domain Model\npackage Commerce {\n  interface Payable {\n    +pay(amount: Decimal) : bool {abstract}\n  }\n  abstract class BaseEntity {\n    +id: UUID\n    +{static} version() : int\n  }\n  class Order {\n    -status: OrderStatus\n    +total() : Decimal\n  }\n  enum OrderStatus {\n    PENDING\n    PAID\n  }\n  BaseEntity <|-- Order\n  Payable <|.. Order\n  Order \"1\" *-- \"1..*\" OrderStatus : tracks\n}\nnote right of Order : Aggregate Root\n@enduml\n"
+}

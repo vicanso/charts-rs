@@ -1,0 +1,3 @@
+{
+  "source": "\n@startuml\ntitle Job State Machine\n[*] --> Queued\nQueued --> Running : dispatch\nstate Running {\n  [*] --> Fetch\n  Fetch --> Compute\n  --\n  [*] --> Heartbeat\n}\nstate Check <<choice>>\nRunning --> Check : complete\nCheck --> Succeeded : exit=0\nCheck --> Failed : exit!=0\nSucceeded --> [*]\nFailed --> [*]\n@enduml\n"
+}

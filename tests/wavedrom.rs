@@ -304,19 +304,21 @@ fn wavedrom_all_ten_themes_sketch_scaling_and_raster() {
 
 #[test]
 fn wavedrom_snapshots() {
-    let axi_svg = WaveDromChart::from_json(include_str!("../asset/wavedrom/axi_handshake.json"))
-        .unwrap()
-        .svg()
-        .unwrap();
+    let axi_svg =
+        WaveDromChart::from_json(include_str!("../asset/wavedrom_chart/axi_handshake.json"))
+            .unwrap()
+            .svg()
+            .unwrap();
     assert_valid_svg(&axi_svg);
-    common::assert_snapshot!("wavedrom/axi_handshake.svg", axi_svg);
+    common::assert_snapshot!("wavedrom_chart/axi_handshake.svg", axi_svg);
 
-    let csr_svg = WaveDromChart::from_json(include_str!("../asset/wavedrom/csr_bitfield.json"))
-        .unwrap()
-        .svg()
-        .unwrap();
+    let csr_svg =
+        WaveDromChart::from_json(include_str!("../asset/wavedrom_chart/csr_bitfield.json"))
+            .unwrap()
+            .svg()
+            .unwrap();
     assert_valid_svg(&csr_svg);
-    common::assert_snapshot!("wavedrom/csr_bitfield.svg", csr_svg);
+    common::assert_snapshot!("wavedrom_chart/csr_bitfield.svg", csr_svg);
 }
 
 #[test]

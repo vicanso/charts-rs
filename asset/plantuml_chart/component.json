@@ -1,0 +1,3 @@
+{
+  "source": "\n@startuml\ntitle Platform Deployment\nactor User\ncloud \"Edge CDN\" as CDN\nnode \"App Cluster\" {\n  [Web Frontend] as Web\n  [Auth Service] as Auth\n}\ndatabase \"Postgres\" as PG\nUser --> CDN : HTTPS\nCDN --> Web\nWeb --> Auth : JWT\nAuth ..> PG : SQL\n@enduml\n"
+}

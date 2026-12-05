@@ -1,0 +1,3 @@
+{
+  "source": "\n@startmindmap\n* System Architecture\n** Frontend\n*** React SPA\n*** Mobile App\n** Backend\n*** Rust API\n*** Worker Queue\n** Storage\n*** PostgreSQL\n*** Redis Cache\n@endmindmap\n"
+}

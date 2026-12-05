@@ -1,0 +1,3 @@
+{
+  "source": "\n@startuml\ntitle CI Pipeline\n|Developer|\nstart\n:Push Commit;\n|CI Runner|\n:Run Unit Tests;\nif (Tests Pass?) then (yes)\n  fork\n    :Build Container;\n  fork again\n    :Security Scan;\n  end fork\n  :Deploy Staging;\nelse (no)\n  :Notify Author;\nendif\nstop\n@enduml\n"
+}

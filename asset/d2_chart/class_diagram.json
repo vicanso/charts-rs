@@ -1,0 +1,3 @@
+{
+  "source": "\ndirection: down\nEntity: {\n  shape: class\n  +id: UUID\n  \\#created_at: Instant\n  +getId(): UUID\n}\nUser: {\n  shape: class\n  -email: String\n  -passwordHash: String\n  +authenticate(pw: String): bool\n  +updateEmail(email: String): void\n}\nSession: {\n  shape: class\n  +token: String\n  +expiresAt: Instant\n  +isValid(): bool\n}\nUser -> Entity: extends {\n  target-arrowhead.shape: triangle\n}\nUser -> Session: issues {\n  source-arrowhead: 1\n  target-arrowhead: \"*\"\n}\n"
+}

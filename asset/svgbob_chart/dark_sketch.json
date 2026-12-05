@@ -1,0 +1,9 @@
+{
+  "theme": "dark",
+  "background_color": "#0f172a",
+  "sketch": {
+    "roughness": 1.2,
+    "seed": 7
+  },
+  "source": ".---------.     +---------+\n| Client  |====>| Server  |\n'---------'     +---------+"
+}

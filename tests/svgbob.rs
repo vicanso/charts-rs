@@ -2,9 +2,9 @@
 mod common;
 
 use charts_rs::{
-    Chart, Color, Error, SketchConfig, SvgbobChart, THEME_ANT, THEME_CHALK, THEME_DARK,
-    THEME_GRAFANA, THEME_LIGHT, THEME_SHADCN, THEME_SHINE, THEME_VINTAGE, THEME_WALDEN,
-    THEME_WESTEROS, svgbob_to_svg, svgbob_to_svg_with_theme, svgbob_validate,
+    Chart, Error, SketchConfig, SvgbobChart, THEME_ANT, THEME_CHALK, THEME_DARK, THEME_GRAFANA,
+    THEME_LIGHT, THEME_SHADCN, THEME_SHINE, THEME_VINTAGE, THEME_WALDEN, THEME_WESTEROS,
+    svgbob_to_svg, svgbob_to_svg_with_theme, svgbob_validate,
 };
 
 fn assert_valid_svg(svg: &str) {
@@ -244,66 +244,34 @@ fn bridges_crossings_diagonals_arrows_and_markers() {
 
 #[test]
 fn snapshot_fixtures() {
-    let arch = r#"
-+-------------+       HTTP/2        +--------------+
-| my-client   |-------------------->| api-gateway  |
-| (v1.0)      |                     |   (auth)     |
-+-------------+                     +--------------+
-       |                                   |
-       |           |                       v
-       '-----------)----------------> .----------.
-                   |                  | database |
-                   v                  '----------'
-             +-----------+
-             | telemetry |
-             +-----------+"#;
-    let arch_svg = svgbob_to_svg(arch).unwrap();
+    let arch_svg = SvgbobChart::from_json(include_str!("../asset/svgbob_chart/architecture.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&arch_svg);
-    common::assert_snapshot!("svgbob/architecture.svg", arch_svg);
+    common::assert_snapshot!("svgbob_chart/architecture.svg", arch_svg);
 
-    let unicode = r#"
-╭──────────────╮      ╔══════════════╗
-│ Ingress Edge │─────►║ Core Router  ║
-╰──────────────╯      ╠══════════════╣
-       ┆              ║ Worker Pool  ║
-       ▼              ╚══════════════╝
-   ○───●───►  [Done]"#;
-    let unicode_svg = svgbob_to_svg(unicode).unwrap();
+    let unicode_svg =
+        SvgbobChart::from_json(include_str!("../asset/svgbob_chart/unicode_pipeline.json"))
+            .unwrap()
+            .svg()
+            .unwrap();
     assert_valid_svg(&unicode_svg);
-    common::assert_snapshot!("svgbob/unicode_pipeline.svg", unicode_svg);
+    common::assert_snapshot!("svgbob_chart/unicode_pipeline.svg", unicode_svg);
 
-    let cjk = r#"
-       /\
-      /  \
-     /判断\
-     \    /
-      \  /
-       \/
-       |
-       v
-+--------------+
-| 数据库服务   |
-+--------------+"#;
-    let cjk_svg = svgbob_to_svg(cjk).unwrap();
+    let cjk_svg = SvgbobChart::from_json(include_str!("../asset/svgbob_chart/cjk_flowchart.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&cjk_svg);
-    common::assert_snapshot!("svgbob/cjk_flowchart.svg", cjk_svg);
+    common::assert_snapshot!("svgbob_chart/cjk_flowchart.svg", cjk_svg);
 
-    let mut dark_sketch = SvgbobChart::new_with_theme(
-        "\
-.---------.     +---------+
-| Client  |====>| Server  |
-'---------'     +---------+",
-        THEME_DARK,
-    );
-    dark_sketch.base.background_color = Color::from((15, 23, 42));
-    dark_sketch.sketch = Some(SketchConfig {
-        roughness: 1.2,
-        seed: 7,
-        ..Default::default()
-    });
-    let ds_svg = dark_sketch.svg().unwrap();
+    let ds_svg = SvgbobChart::from_json(include_str!("../asset/svgbob_chart/dark_sketch.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&ds_svg);
-    common::assert_snapshot!("svgbob/dark_sketch.svg", ds_svg);
+    common::assert_snapshot!("svgbob_chart/dark_sketch.svg", ds_svg);
 }
 
 #[cfg(feature = "image-encoder")]

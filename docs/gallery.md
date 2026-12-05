@@ -4,7 +4,7 @@ Every chart type of `charts-rs`, with its variants. The JSON these pictures
 are made of is under [`asset/`](../asset) and in [`tests/image.rs`](../tests/image.rs);
 every option is described in the [JSON reference](./json.md).
 
-[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [DBML](#dbml) · [WaveDrom](#wavedrom) · [PlantUML](#plantuml) · [C4](#c4) · [svgbob](#svgbob) · [D2](#d2) · [Themes](#themes)
+[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [DBML](#dbml) · [WaveDrom](#wavedrom) · [PlantUML](#plantuml) · [C4](#c4) · [svgbob](#svgbob) · [D2](#d2) · [Source formats](#source-formats) · [Themes](#themes)
 
 ## Bar
 
@@ -406,6 +406,18 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/d2-sql-schema.png" width="80%" alt="D2 SQL table schema with crow-foot relations">
+</p>
+
+## Source formats
+
+<p align="center">
+  <img src="../asset/image/sources-sql-ddl.png" width="38%" alt="SQL DDL transpiled to Mermaid ER diagram">
+  <img src="../asset/image/sources-openapi.png" width="50%" alt="OpenAPI 3.0 schema transpiled to Mermaid class diagram">
+</p>
+
+<p align="center">
+  <img src="../asset/image/sources-protobuf.png" width="47%" alt="Protobuf v3 schema transpiled to Mermaid class diagram">
+  <img src="../asset/image/sources-cargo-metadata.png" width="49%" alt="Cargo metadata workspace transpiled to Graphviz DOT dependency graph">
 </p>
 
 ## Themes

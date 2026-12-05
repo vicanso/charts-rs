@@ -280,26 +280,26 @@ fn nested_deployment_boundaries_and_legend_geometry() {
 
 #[test]
 fn c4_snapshots() {
-    let banking = C4Chart::from_json(include_str!("../asset/c4/structurizr_banking.json"))
+    let banking = C4Chart::from_json(include_str!("../asset/c4_chart/structurizr_banking.json"))
         .unwrap()
         .svg()
         .unwrap();
     assert_valid_svg(&banking);
-    common::assert_snapshot!("c4/structurizr_banking.svg", banking);
+    common::assert_snapshot!("c4_chart/structurizr_banking.svg", banking);
 
-    let mermaid = C4Chart::from_json(include_str!("../asset/c4/mermaid_containers.json"))
+    let mermaid = C4Chart::from_json(include_str!("../asset/c4_chart/mermaid_containers.json"))
         .unwrap()
         .svg()
         .unwrap();
     assert_valid_svg(&mermaid);
-    common::assert_snapshot!("c4/mermaid_containers.svg", mermaid);
+    common::assert_snapshot!("c4_chart/mermaid_containers.svg", mermaid);
 
-    let deployment = C4Chart::from_json(include_str!("../asset/c4/plantuml_deployment.json"))
+    let deployment = C4Chart::from_json(include_str!("../asset/c4_chart/plantuml_deployment.json"))
         .unwrap()
         .svg()
         .unwrap();
     assert_valid_svg(&deployment);
-    common::assert_snapshot!("c4/plantuml_deployment.svg", deployment);
+    common::assert_snapshot!("c4_chart/plantuml_deployment.svg", deployment);
 }
 
 #[test]

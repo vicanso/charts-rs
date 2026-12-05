@@ -88,7 +88,13 @@ def _find_json_rel(asset_dir: Path, svg_rel: str) -> str | None:
 
 
 _CATEGORY_LABELS = {
+    "c4_chart": "C4",
+    "d2_chart": "D2",
+    "dbml_chart": "DBML",
     "dot_chart": "Graphviz DOT",
+    "plantuml_chart": "PlantUML",
+    "svgbob_chart": "svgbob",
+    "wavedrom_chart": "WaveDrom",
 }
 
 

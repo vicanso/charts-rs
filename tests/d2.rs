@@ -18,10 +18,10 @@ fn assert_valid_svg(svg: &str) {
 }
 
 fn assert_d2_snapshot(filename: &str, actual: &str) {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/asset/d2");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/asset/d2_chart");
     let path = format!("{dir}/{filename}");
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
-        std::fs::create_dir_all(dir).expect("create asset/d2");
+        std::fs::create_dir_all(dir).expect("create asset/d2_chart");
         std::fs::write(&path, actual).expect("write snapshot");
     } else {
         let expected = std::fs::read_to_string(&path)
@@ -216,109 +216,24 @@ external -> empty_zone: future
 
 #[test]
 fn sql_table_class_markdown_and_snapshots() {
-    let arch_src = r##"
-"""
-Architecture Banner & Core Flow
-"""
-direction: right
-classes: {
-  service: {
-    shape: rectangle
-    style.border-radius: 6
-    style.shadow: true
-  }
-  store: {
-    shape: cylinder
-  }
-}
-
-client: Web Client { shape: person }
-edge: Edge Network {
-  cdn: CDN
-  waf: WAF { shape: hexagon }
-  cdn -> waf: TLS
-}
-backend: Backend Cluster {
-  api: API Server { class: service }
-  worker: Queue Worker { class: service }
-  mq: Job Queue { shape: queue }
-  api -> mq: enqueue { style.stroke-dash: 4 }
-  mq -> worker: consume
-}
-db: Postgres { class: store; style.3d: true }
-
-client -> edge.cdn: HTTPS
-edge.waf -> backend.api: Proxy
-backend.api -> db: Read/Write
-backend.worker -> db: Persist
-"##;
-    let arch_svg = d2_to_svg(arch_src).unwrap();
+    let arch_svg = D2Chart::from_json(include_str!("../asset/d2_chart/architecture.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&arch_svg);
     assert_d2_snapshot("architecture.svg", &arch_svg);
 
-    let sql_src = r##"
-direction: right
-users: Users {
-  shape: sql_table
-  id: bigint { constraint: primary_key }
-  org_id: bigint { constraint: foreign_key }
-  email: varchar(255) { constraint: [unique; not_null] }
-  created_at: timestamp
-}
-orgs: Organizations {
-  shape: sql_table
-  id: bigint { constraint: primary_key }
-  slug: varchar(64) { constraint: unique }
-}
-orders: Orders {
-  shape: sql_table
-  id: bigint { constraint: primary_key }
-  user_id: bigint { constraint: foreign_key }
-  total_cents: int
-}
-users.org_id -> orgs.id: belongs to {
-  source-arrowhead: "*" { shape: cf-many }
-  target-arrowhead: "1" { shape: cf-one-required }
-}
-orders.user_id -> users.id: placed by {
-  source-arrowhead: "*" { shape: cf-many }
-  target-arrowhead: "1" { shape: cf-one }
-}
-"##;
-    let sql_svg = d2_to_svg(sql_src).unwrap();
+    let sql_svg = D2Chart::from_json(include_str!("../asset/d2_chart/sql_schema.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&sql_svg);
     assert_d2_snapshot("sql_schema.svg", &sql_svg);
 
-    let class_src = r##"
-direction: down
-Entity: {
-  shape: class
-  +id: UUID
-  \#created_at: Instant
-  +getId(): UUID
-}
-User: {
-  shape: class
-  -email: String
-  -passwordHash: String
-  +authenticate(pw: String): bool
-  +updateEmail(email: String): void
-}
-Session: {
-  shape: class
-  +token: String
-  +expiresAt: Instant
-  +isValid(): bool
-}
-User -> Entity: extends {
-  target-arrowhead.shape: triangle
-}
-User -> Session: issues {
-  source-arrowhead: 1
-  target-arrowhead: "*"
-}
-"##;
-    let class_svg = d2_to_svg(class_src).unwrap();
+    let class_svg = D2Chart::from_json(include_str!("../asset/d2_chart/class_diagram.json"))
+        .unwrap()
+        .svg()
+        .unwrap();
     assert_valid_svg(&class_svg);
     assert!(class_svg.contains("# created_at: Instant"));
     assert_d2_snapshot("class_diagram.svg", &class_svg);

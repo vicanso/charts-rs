@@ -416,152 +416,39 @@ fn rejects_out_of_subset_diagram_types_with_actionable_suggestions() {
 
 #[test]
 fn snapshot_core_diagrams() {
-    let seq = r#"
-@startuml
-title Checkout Sequence
-autonumber
-actor Customer
-box "Backend Services" #EFF6FF
-  participant "Order API" as API
-  database "Orders DB" as DB
-end box
-Customer -> API++ : POST /checkout
-API -> DB : INSERT order
-DB --> API : order_id
-alt Payment Approved
-  API --> Customer : 201 Created
-else Insufficient Funds
-  API --> Customer : 402 Payment Required
-end
-deactivate API
-@enduml
-"#;
-    common::assert_snapshot!("plantuml/sequence.svg", plantuml_to_svg(seq).unwrap());
-
-    let class_src = r#"
-@startuml
-title Commerce Domain Model
-package Commerce {
-  interface Payable {
-    +pay(amount: Decimal) : bool {abstract}
-  }
-  abstract class BaseEntity {
-    +id: UUID
-    +{static} version() : int
-  }
-  class Order {
-    -status: OrderStatus
-    +total() : Decimal
-  }
-  enum OrderStatus {
-    PENDING
-    PAID
-  }
-  BaseEntity <|-- Order
-  Payable <|.. Order
-  Order "1" *-- "1..*" OrderStatus : tracks
-}
-note right of Order : Aggregate Root
-@enduml
-"#;
-    common::assert_snapshot!("plantuml/class.svg", plantuml_to_svg(class_src).unwrap());
-
-    let act_src = r#"
-@startuml
-title CI Pipeline
-|Developer|
-start
-:Push Commit;
-|CI Runner|
-:Run Unit Tests;
-if (Tests Pass?) then (yes)
-  fork
-    :Build Container;
-  fork again
-    :Security Scan;
-  end fork
-  :Deploy Staging;
-else (no)
-  :Notify Author;
-endif
-stop
-@enduml
-"#;
-    common::assert_snapshot!("plantuml/activity.svg", plantuml_to_svg(act_src).unwrap());
-
-    let state_src = r#"
-@startuml
-title Job State Machine
-[*] --> Queued
-Queued --> Running : dispatch
-state Running {
-  [*] --> Fetch
-  Fetch --> Compute
-  --
-  [*] --> Heartbeat
-}
-state Check <<choice>>
-Running --> Check : complete
-Check --> Succeeded : exit=0
-Check --> Failed : exit!=0
-Succeeded --> [*]
-Failed --> [*]
-@enduml
-"#;
-    common::assert_snapshot!("plantuml/state.svg", plantuml_to_svg(state_src).unwrap());
-
-    let comp_src = r#"
-@startuml
-title Platform Deployment
-actor User
-cloud "Edge CDN" as CDN
-node "App Cluster" {
-  [Web Frontend] as Web
-  [Auth Service] as Auth
-}
-database "Postgres" as PG
-User --> CDN : HTTPS
-CDN --> Web
-Web --> Auth : JWT
-Auth ..> PG : SQL
-@enduml
-"#;
-    common::assert_snapshot!("plantuml/component.svg", plantuml_to_svg(comp_src).unwrap());
-
-    let mindmap_src = r#"
-@startmindmap
-* System Architecture
-** Frontend
-*** React SPA
-*** Mobile App
-** Backend
-*** Rust API
-*** Worker Queue
-** Storage
-*** PostgreSQL
-*** Redis Cache
-@endmindmap
-"#;
+    let render = |json: &str| {
+        let svg = PlantUmlChart::from_json(json).unwrap().svg().unwrap();
+        assert_valid_svg(&svg);
+        svg
+    };
     common::assert_snapshot!(
-        "plantuml/mindmap.svg",
-        plantuml_to_svg(mindmap_src).unwrap()
+        "plantuml_chart/sequence.svg",
+        render(include_str!("../asset/plantuml_chart/sequence.json"))
     );
-
-    let gantt_src = r#"
-@startgantt
-title Release Roadmap
-Project starts 2026-01-05
-saturday are closed
-sunday are closed
--- Discovery --
-[Requirements] lasts 4 days
-[Architecture] starts at [Requirements]'s end and lasts 3 days
--- Delivery --
-[Implementation] starts at [Architecture]'s end and lasts 8 days
-[Release] happens at [Implementation]'s end
-@endgantt
-"#;
-    common::assert_snapshot!("plantuml/gantt.svg", plantuml_to_svg(gantt_src).unwrap());
+    common::assert_snapshot!(
+        "plantuml_chart/class.svg",
+        render(include_str!("../asset/plantuml_chart/class.json"))
+    );
+    common::assert_snapshot!(
+        "plantuml_chart/activity.svg",
+        render(include_str!("../asset/plantuml_chart/activity.json"))
+    );
+    common::assert_snapshot!(
+        "plantuml_chart/state.svg",
+        render(include_str!("../asset/plantuml_chart/state.json"))
+    );
+    common::assert_snapshot!(
+        "plantuml_chart/component.svg",
+        render(include_str!("../asset/plantuml_chart/component.json"))
+    );
+    common::assert_snapshot!(
+        "plantuml_chart/mindmap.svg",
+        render(include_str!("../asset/plantuml_chart/mindmap.json"))
+    );
+    common::assert_snapshot!(
+        "plantuml_chart/gantt.svg",
+        render(include_str!("../asset/plantuml_chart/gantt.json"))
+    );
 }
 
 #[test]

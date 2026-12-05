@@ -62,22 +62,22 @@ Table posts {
 
 #[test]
 fn dbml_snapshots_and_deterministic_svg() {
-    let ecommerce = DbmlChart::from_json(include_str!("../asset/dbml/ecommerce.json"))
+    let ecommerce = DbmlChart::from_json(include_str!("../asset/dbml_chart/ecommerce.json"))
         .unwrap()
         .svg()
         .unwrap();
     assert_valid_svg(&ecommerce);
-    common::assert_snapshot!("dbml/ecommerce.svg", ecommerce);
+    common::assert_snapshot!("dbml_chart/ecommerce.svg", ecommerce);
 
-    let saas = DbmlChart::from_json(include_str!("../asset/dbml/saas_rbac.json"))
+    let saas = DbmlChart::from_json(include_str!("../asset/dbml_chart/saas_rbac.json"))
         .unwrap()
         .svg()
         .unwrap();
     assert_valid_svg(&saas);
-    common::assert_snapshot!("dbml/saas_rbac.svg", saas);
+    common::assert_snapshot!("dbml_chart/saas_rbac.svg", saas);
 
     // Determinism check: repeated renders produce identical SVG bytes.
-    let again = DbmlChart::from_json(include_str!("../asset/dbml/ecommerce.json"))
+    let again = DbmlChart::from_json(include_str!("../asset/dbml_chart/ecommerce.json"))
         .unwrap()
         .svg()
         .unwrap();
@@ -1322,7 +1322,7 @@ Ref: child.(tenant_id, parent_id) > parent.(tenant_id, id) [delete: cascade]
 #[cfg(feature = "image-encoder")]
 #[test]
 fn dbml_raster_png_export_smoke() {
-    let svg = DbmlChart::from_json(include_str!("../asset/dbml/ecommerce.json"))
+    let svg = DbmlChart::from_json(include_str!("../asset/dbml_chart/ecommerce.json"))
         .unwrap()
         .svg()
         .unwrap();

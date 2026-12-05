@@ -1,0 +1,3 @@
+{
+  "source": "\n\"\"\"\nArchitecture Banner & Core Flow\n\"\"\"\ndirection: right\nclasses: {\n  service: {\n    shape: rectangle\n    style.border-radius: 6\n    style.shadow: true\n  }\n  store: {\n    shape: cylinder\n  }\n}\n\nclient: Web Client { shape: person }\nedge: Edge Network {\n  cdn: CDN\n  waf: WAF { shape: hexagon }\n  cdn -> waf: TLS\n}\nbackend: Backend Cluster {\n  api: API Server { class: service }\n  worker: Queue Worker { class: service }\n  mq: Job Queue { shape: queue }\n  api -> mq: enqueue { style.stroke-dash: 4 }\n  mq -> worker: consume\n}\ndb: Postgres { class: store; style.3d: true }\n\nclient -> edge.cdn: HTTPS\nedge.waf -> backend.api: Proxy\nbackend.api -> db: Read/Write\nbackend.worker -> db: Persist\n"
+}
