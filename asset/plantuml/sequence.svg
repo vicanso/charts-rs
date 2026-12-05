@@ -1,0 +1,85 @@
+<svg width="543" height="615" viewBox="0 0 543 615" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="543" height="615" fill="#FFFFFF"/>
+<text font-size="18" x="189" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Checkout Sequence
+</text>
+<rect x="243.5" y="59" width="252.5" height="533" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1" fill="#EFF6FF"/>
+<text font-size="12" x="253.5" y="72" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+Backend Services
+</text>
+<line stroke-width="1" x1="102" y1="158" x2="102" y2="513" stroke="#999999" stroke-dasharray="5,4"/>
+<line stroke-width="1" x1="298" y1="158" x2="298" y2="513" stroke="#999999" stroke-dasharray="5,4"/>
+<line stroke-width="1" x1="440" y1="158" x2="440" y2="513" stroke="#999999" stroke-dasharray="5,4"/>
+<rect x="293" y="209" width="10" height="294" rx="2" ry="2" stroke="#8C9ACA" stroke-width="1" fill="#E0E5F5"/>
+<rect x="72" y="321" width="256" height="170" stroke="#DEDEDE" stroke-width="1.4" fill="none"/>
+<polygon points="72,321 118,321 118,334 111,341 72,341" stroke="#DEDEDE" fill="#F5F7FB"/>
+<text font-size="12" x="93" y="331" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+alt
+</text>
+<rect x="124" y="322.5" width="122" height="18.5" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="12" x="128" y="331" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+[Payment Approved]
+</text>
+<line stroke-width="1.2" x1="72" y1="402" x2="328" y2="402" stroke="#DEDEDE" stroke-dasharray="5,4"/>
+<rect x="80" y="404" width="119" height="20" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="12" x="84" y="414" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+[Insufficient Funds]
+</text>
+<line stroke-width="1.2" x1="102" y1="209" x2="298" y2="209" stroke="#999999"/>
+<polygon points="298,209 289,204.5 289,213.5" fill="#999999"/>
+<text font-size="12.5" x="200" y="195.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+1. POST /checkout
+</text>
+<line stroke-width="1.2" x1="298" y1="256" x2="440" y2="256" stroke="#999999"/>
+<polygon points="440,256 431,251.5 431,260.5" fill="#999999"/>
+<text font-size="12.5" x="369" y="242.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+2. INSERT order
+</text>
+<line stroke-width="1.2" x1="440" y1="303" x2="298" y2="303" stroke="#999999" stroke-dasharray="5,4"/>
+<polygon points="298,303 307,298.5 307,307.5" fill="#999999"/>
+<text font-size="12.5" x="369" y="289.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+3. order_id
+</text>
+<line stroke-width="1.2" x1="298" y1="384" x2="102" y2="384" stroke="#999999" stroke-dasharray="5,4"/>
+<polygon points="102,384 111,379.5 111,388.5" fill="#999999"/>
+<text font-size="12.5" x="200" y="370.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+4. 201 Created
+</text>
+<line stroke-width="1.2" x1="298" y1="463" x2="102" y2="463" stroke="#999999" stroke-dasharray="5,4"/>
+<polygon points="102,463 111,458.5 111,467.5" fill="#999999"/>
+<text font-size="12.5" x="200" y="449.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+5. 402 Payment Required
+</text>
+<circle cx="102" cy="96" r="9" stroke-width="1.2" stroke="#8C9ACA" fill="#F1F4FA"/>
+<line stroke-width="1.2" x1="102" y1="105" x2="102" y2="120" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="90" y1="110" x2="114" y2="110" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="102" y1="120" x2="92" y2="132" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="102" y1="120" x2="112" y2="132" stroke="#8C9ACA"/>
+<text font-size="13.5" x="102" y="142.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Customer
+</text>
+<circle cx="102" cy="524" r="9" stroke-width="1.2" stroke="#8C9ACA" fill="#F1F4FA"/>
+<line stroke-width="1.2" x1="102" y1="533" x2="102" y2="548" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="90" y1="538" x2="114" y2="538" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="102" y1="548" x2="92" y2="560" stroke="#8C9ACA"/>
+<line stroke-width="1.2" x1="102" y1="548" x2="112" y2="560" stroke="#8C9ACA"/>
+<text font-size="13.5" x="102" y="570.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Customer
+</text>
+<rect x="251.5" y="85" width="93" height="38" rx="6" ry="6" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="298" y="104" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Order API
+</text>
+<rect x="251.5" y="513" width="93" height="38" rx="6" ry="6" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="298" y="532" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Order API
+</text>
+<rect x="392" y="85" width="96" height="38" rx="6" ry="6" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="440" y="104" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Orders DB
+</text>
+<rect x="392" y="513" width="96" height="38" rx="6" ry="6" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="440" y="532" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Orders DB
+</text>
+</svg>

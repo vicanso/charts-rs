@@ -1,0 +1,55 @@
+<svg width="228" height="659" viewBox="0 0 228 659" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="228" height="659" fill="#FFFFFF"/>
+<text font-size="18" x="24.5" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Platform Deployment
+</text>
+<rect x="29" y="269" width="170" height="209" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="12" x="39" y="287.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+App Cluster
+</text>
+<path d="M109 63 L109 139" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="114,174 110.3,166.2 117.7,166.2" fill="#999999"/>
+<path d="M109 178 L109 273" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="114,308 110.3,300.2 117.7,300.2" fill="#999999"/>
+<path d="M109 312 L109 388" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="114,423 110.3,415.2 117.7,415.2" fill="#999999"/>
+<path d="M109 427 L109 544" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-dasharray="5,4" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="114,579 110.3,571.2 117.7,571.2" fill="#999999"/>
+<rect x="87" y="125" width="54" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="114" y="136" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+HTTPS
+</text>
+<rect x="94.5" y="374" width="39" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="114" y="385" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+JWT
+</text>
+<rect x="95" y="509.5" width="38" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="114" y="520.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+SQL
+</text>
+<rect x="81.5" y="59" width="65" height="39" rx="19.5" ry="19.5" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="14" x="114" y="78.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+User
+</text>
+<rect x="64.5" y="174" width="99" height="39" rx="19.5" ry="19.5" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="14" x="114" y="193.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Edge CDN
+</text>
+<rect x="50" y="308" width="128" height="39" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<line stroke-width="1" x1="58" y1="308" x2="58" y2="347" stroke="#8C9ACA"/>
+<line stroke-width="1" x1="170" y1="308" x2="170" y2="347" stroke="#8C9ACA"/>
+<text font-size="14" x="114" y="327.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Web Frontend
+</text>
+<rect x="53.5" y="423" width="121" height="39" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<line stroke-width="1" x1="61.5" y1="423" x2="61.5" y2="462" stroke="#8C9ACA"/>
+<line stroke-width="1" x1="166.5" y1="423" x2="166.5" y2="462" stroke="#8C9ACA"/>
+<text font-size="14" x="114" y="442.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Auth Service
+</text>
+<path d="M65 551.1 A 44 7.1 0 0 1 153 551.1 L 153 587.9 A 44 7.1 0 0 1 65 587.9 Z" transform="translate(5,35)" fill="#F1F4FA" stroke-width="1" stroke="#8C9ACA"/>
+<path d="M 65 551.1 A 44 7.1 0 0 0 153 551.1" transform="translate(5,35)" fill="none" stroke-width="1" stroke="#8C9ACA"/>
+<text font-size="14" x="114" y="606.6" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Postgres
+</text>
+</svg>

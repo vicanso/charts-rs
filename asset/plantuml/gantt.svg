@@ -1,0 +1,65 @@
+<svg width="680" height="274" viewBox="0 0 680 274" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="680" height="274" fill="#FFFFFF"/>
+<text font-size="18" x="264" y="5" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#464646">
+Release Roadmap
+</text>
+<g>
+<rect x="249" y="45" width="25" height="10" rx="2" ry="2" stroke="#5470C6" fill="#5470C6"/>
+<text font-size="14" x="277" y="54" font-family="Roboto" fill="#464646">
+Discovery
+</text>
+</g>
+<g>
+<rect x="347" y="45" width="25" height="10" rx="2" ry="2" stroke="#91CC75" fill="#91CC75"/>
+<text font-size="14" x="375" y="54" font-family="Roboto" fill="#464646">
+Delivery
+</text>
+</g>
+<rect x="257.4" y="62" width="50.2" height="177" fill="#E0E6F2" fill-opacity="0.22"/>
+<rect x="433.2" y="62" width="50.2" height="177" fill="#E0E6F2" fill-opacity="0.22"/>
+<rect x="609" y="62" width="50.2" height="177" fill="#E0E6F2" fill-opacity="0.22"/>
+<line stroke-width="1" x1="131.8" y1="62" x2="131.8" y2="239" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="307.6" y1="62" x2="307.6" y2="239" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="483.4" y1="62" x2="483.4" y2="239" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="659.2" y1="62" x2="659.2" y2="239" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="116" y1="106.2" x2="675" y2="106.2" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="116" y1="150.5" x2="675" y2="150.5" stroke="#E0E6F2"/>
+<line stroke-width="1" x1="116" y1="194.8" x2="675" y2="194.8" stroke="#E0E6F2"/>
+<g>
+<g stroke="#6E7079" stroke-width="1">
+<line x1="116" y1="239" x2="675" y2="239"/>
+<line x1="131.8" y1="239" x2="131.8" y2="244"/>
+<line x1="307.6" y1="239" x2="307.6" y2="244"/>
+<line x1="483.4" y1="239" x2="483.4" y2="244"/>
+<line x1="659.2" y1="239" x2="659.2" y2="244"/>
+</g>
+<text font-size="14" x="116" y="258" font-family="Roboto" fill="#6E7079">
+01-05
+</text>
+<text font-size="14" x="289.6" y="258" font-family="Roboto" fill="#6E7079">
+01-12
+</text>
+<text font-size="14" x="465.9" y="258" font-family="Roboto" fill="#6E7079">
+01-19
+</text>
+<text font-size="14" x="639" y="258" font-family="Roboto" fill="#6E7079">
+01-26
+</text>
+</g>
+<text font-size="14" x="108" y="84.1" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#6E7079">
+Requirements
+</text>
+<text font-size="14" x="108" y="128.4" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#6E7079">
+Architecture
+</text>
+<text font-size="14" x="108" y="172.6" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#6E7079">
+Implementation
+</text>
+<text font-size="14" x="108" y="216.9" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#6E7079">
+Release
+</text>
+<rect x="131.8" y="70.8" width="100.4" height="26.6" rx="3" ry="3" fill="#5470C6" data-name="Requirements" data-row="Requirements" data-category="Discovery" data-start="2026-01-05" data-end="2026-01-09"/>
+<rect x="232.3" y="115.1" width="125.6" height="26.6" rx="3" ry="3" fill="#5470C6" data-name="Architecture" data-row="Architecture" data-category="Discovery" data-start="2026-01-09" data-end="2026-01-14"/>
+<rect x="357.8" y="159.4" width="251.1" height="26.6" rx="3" ry="3" fill="#91CC75" data-name="Implementation" data-row="Implementation" data-category="Delivery" data-start="2026-01-14" data-end="2026-01-24"/>
+<polygon points="659.2,204.9 671.1,216.9 659.2,228.8 647.2,216.9" fill="#91CC75" data-name="Release" data-row="Release" data-category="Delivery" data-start="2026-01-26"/>
+</svg>

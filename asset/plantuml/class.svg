@@ -1,0 +1,100 @@
+<svg width="486.8" height="687" viewBox="0 0 486.8 687" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="486.8" height="687" fill="#FFFFFF"/>
+<text font-size="18" x="134.9" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Commerce Domain Model
+</text>
+<rect x="29" y="59" width="428.8" height="599" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="13" x="39" y="78" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+Commerce
+</text>
+<line stroke-width="1.2" x1="325.8" y1="343.5" x2="307.8" y2="343.5" stroke="#CBA34E" stroke-dasharray="4,3"/>
+<path d="M324.5 175 L324.5 212 Q324.5 218,318.5 218 L251.2 218 Q245.2 218,245.2 224 L245.2 261" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M324.5 175 L331 188 L318 188 Z" transform="translate(5,35)" fill="#FFFFFF" stroke-width="1.6" stroke="#999999" stroke-linejoin="round"/>
+<path d="M217.2 160 L217.2 261" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-dasharray="5,4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M217.2 160 L223.8 173 L210.8 173 Z" transform="translate(5,35)" fill="#FFFFFF" stroke-width="1.6" stroke="#999999" stroke-linejoin="round"/>
+<path d="M231.2 356 L231.2 506" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M231.2 356 L236.8 363.5 L231.2 371 L225.8 363.5 Z" transform="translate(5,35)" fill="#999999" stroke-width="1.2" stroke="#999999" stroke-linejoin="round"/>
+<rect x="243.2" y="405.5" width="12" height="19" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="11" x="249.2" y="415" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+1
+</text>
+<rect x="210.2" y="507.5" width="26" height="19" rx="3" ry="3" fill="#FFFFFF"/>
+<text font-size="11" x="223.2" y="517" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+1..*
+</text>
+<rect x="211.2" y="455" width="50" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="236.2" y="466" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+tracks
+</text>
+<rect x="47" y="114" width="192" height="81" rx="4" ry="4" fill="#F1F4FA"/>
+<rect x="47" y="114" width="192" height="51" rx="4" ry="4" fill="#E3E7F3"/>
+<rect x="47" y="161" width="192" height="4" fill="#E3E7F3"/>
+<text font-size="11.5" x="143" y="129" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4B5573">
+&lt;&lt;interface&gt;&gt;
+</text>
+<text font-size="13.5" x="143" y="148.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Payable
+</text>
+<line stroke-width="1" x1="47" y1="165" x2="239" y2="165" stroke="#8C9ACA"/>
+<text font-size="12" x="61" y="180" font-style="italic" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++pay(amount: Decimal) : bool
+</text>
+<rect x="47" y="114" width="192" height="81" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="none"/>
+<rect x="273" y="99" width="113" height="111" rx="4" ry="4" fill="#F1F4FA"/>
+<rect x="273" y="99" width="113" height="51" rx="4" ry="4" fill="#E3E7F3"/>
+<rect x="273" y="146" width="113" height="4" fill="#E3E7F3"/>
+<text font-size="11.5" x="329.5" y="114" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4B5573">
+&lt;&lt;abstract&gt;&gt;
+</text>
+<text font-size="13.5" x="329.5" y="133.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+BaseEntity
+</text>
+<line stroke-width="1" x1="273" y1="150" x2="386" y2="150" stroke="#8C9ACA"/>
+<text font-size="12" x="287" y="165" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++id: UUID
+</text>
+<line stroke-width="1" x1="273" y1="180" x2="386" y2="180" stroke="#8C9ACA"/>
+<text font-size="12" x="287" y="195" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++ version() : int
+</text>
+<line stroke-width="1" x1="287" y1="200.8" x2="366.1" y2="200.8" stroke="#464646"/>
+<rect x="273" y="99" width="113" height="111" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="none"/>
+<rect x="164.8" y="296" width="143" height="95" rx="4" ry="4" fill="#F1F4FA"/>
+<rect x="164.8" y="296" width="143" height="35" rx="4" ry="4" fill="#E3E7F3"/>
+<rect x="164.8" y="327" width="143" height="4" fill="#E3E7F3"/>
+<text font-size="13.5" x="236.2" y="313.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Order
+</text>
+<line stroke-width="1" x1="164.8" y1="331" x2="307.8" y2="331" stroke="#8C9ACA"/>
+<text font-size="12" x="178.8" y="346" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+-status: OrderStatus
+</text>
+<line stroke-width="1" x1="164.8" y1="361" x2="307.8" y2="361" stroke="#8C9ACA"/>
+<text font-size="12" x="178.8" y="376" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
++total() : Decimal
+</text>
+<rect x="164.8" y="296" width="143" height="95" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="none"/>
+<rect x="174.2" y="541" width="124" height="101" rx="4" ry="4" fill="#F1F4FA"/>
+<rect x="174.2" y="541" width="124" height="51" rx="4" ry="4" fill="#E3E7F3"/>
+<rect x="174.2" y="588" width="124" height="4" fill="#E3E7F3"/>
+<text font-size="11.5" x="236.2" y="556" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4B5573">
+&lt;&lt;enumeration&gt;&gt;
+</text>
+<text font-size="13.5" x="236.2" y="575.5" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+OrderStatus
+</text>
+<line stroke-width="1" x1="174.2" y1="592" x2="298.2" y2="592" stroke="#8C9ACA"/>
+<text font-size="12" x="188.2" y="607" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+PENDING
+</text>
+<text font-size="12" x="188.2" y="627" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+PAID
+</text>
+<rect x="174.2" y="541" width="124" height="101" rx="4" ry="4" stroke="#8C9ACA" stroke-width="1" fill="none"/>
+<path d="M320.8 291.5 L424.8 291.5 L434.8 301.5 L434.8 325.5 L320.8 325.5 Z" transform="translate(5,35)" fill="#FEF8DE" stroke-width="1" stroke="#CBA34E" stroke-linejoin="round"/>
+<line stroke-width="1" x1="429.8" y1="326.5" x2="429.8" y2="336.5" stroke="#CBA34E"/>
+<line stroke-width="1" x1="429.8" y1="336.5" x2="439.8" y2="336.5" stroke="#CBA34E"/>
+<text font-size="12" x="382.8" y="343.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Aggregate Root
+</text>
+</svg>

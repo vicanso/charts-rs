@@ -1,0 +1,52 @@
+<svg width="773" height="240" viewBox="0 0 773 240" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="773" height="240" fill="#FFFFFF"/>
+<path d="M441.6,115 C481.5,115 474.2,65 514.1,65" transform="translate(5,5)" fill="none" stroke-width="2.6" stroke="#5470C6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M583.8,65 C612,65 606.9,42 635.2,42" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#536EC0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M583.8,65 C612.3,65 607.1,88 635.6,88" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#536EC0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M441.6,115 C481.4,115 474.2,165 514,165" transform="translate(5,5)" fill="none" stroke-width="2.6" stroke="#91CC75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M582,165 C609.8,165 604.7,142 632.5,142" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#8DC573" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M582,165 C610.9,165 605.7,188 634.5,188" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#8DC573" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M306.4,115 C266.7,115 273.9,115 234.3,115" transform="translate(5,5)" fill="none" stroke-width="2.6" stroke="#FAC858" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M170.4,115 C142.2,115 147.4,92 119.2,92" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#F1C257" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M170.4,115 C142.1,115 147.3,138 119.1,138" transform="translate(5,5)" fill="none" stroke-width="2" stroke="#F1C257" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="290" y="97.5" width="178" height="45" rx="18" ry="18" stroke="#5168AC" stroke-width="1.5" fill="#5470C6"/>
+<text font-size="15" x="379" y="120" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#F8FAFC">
+System Architecture
+</text>
+<rect x="514" y="51.5" width="85" height="37" rx="16.6" ry="16.6" stroke="#7F94D4" stroke-width="1.5" fill="#DDE2F4"/>
+<text font-size="13.5" x="556.5" y="70" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Frontend
+</text>
+<rect x="635" y="31" width="86" height="32" rx="14.4" ry="14.4" stroke="#7F94D4" stroke-width="1" fill="#EEF1F9"/>
+<text font-size="12.5" x="678" y="47" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+React SPA
+</text>
+<rect x="635" y="77" width="94" height="32" rx="14.4" ry="14.4" stroke="#7F94D4" stroke-width="1" fill="#EEF1F9"/>
+<text font-size="12.5" x="682" y="93" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Mobile App
+</text>
+<rect x="514" y="151.5" width="83" height="37" rx="16.6" ry="16.6" stroke="#ADD998" stroke-width="1.5" fill="#E9F5E3"/>
+<text font-size="13.5" x="555.5" y="170" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Backend
+</text>
+<rect x="633" y="131" width="75" height="32" rx="14.4" ry="14.4" stroke="#ADD998" stroke-width="1" fill="#F4FAF1"/>
+<text font-size="12.5" x="670.5" y="147" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Rust API
+</text>
+<rect x="633" y="177" width="109" height="32" rx="14.4" ry="14.4" stroke="#ADD998" stroke-width="1" fill="#F4FAF1"/>
+<text font-size="12.5" x="687.5" y="193" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Worker Queue
+</text>
+<rect x="166" y="101.5" width="78" height="37" rx="16.6" ry="16.6" stroke="#FBD682" stroke-width="1.5" fill="#FEF4DE"/>
+<text font-size="13.5" x="205" y="120" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Storage
+</text>
+<rect x="34" y="81" width="96" height="32" rx="14.4" ry="14.4" stroke="#FBD682" stroke-width="1" fill="#FFFAEE"/>
+<text font-size="12.5" x="82" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+PostgreSQL
+</text>
+<rect x="31" y="127" width="99" height="32" rx="14.4" ry="14.4" stroke="#FBD682" stroke-width="1" fill="#FFFAEE"/>
+<text font-size="12.5" x="80.5" y="143" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#1E293B">
+Redis Cache
+</text>
+</svg>

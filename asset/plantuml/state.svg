@@ -1,0 +1,78 @@
+<svg width="398" height="976" viewBox="0 0 398 976" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="398" height="976" fill="#FFFFFF"/>
+<text font-size="18" x="121.5" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+Job State Machine
+</text>
+<rect x="29" y="234" width="307" height="327" rx="8" ry="8" stroke="#DEDEDE" stroke-width="1" fill="#FBFBFB"/>
+<text font-size="12" x="39" y="250.5" font-weight="bold" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#909090">
+Running
+</text>
+<line stroke-width="1" x1="29" y1="267" x2="336" y2="267" stroke="#DEDEDE"/>
+<line stroke-width="1.2" x1="179" y1="269" x2="179" y2="559" stroke="#DEDEDE" stroke-dasharray="5,4"/>
+<path d="M175.8 42 L175.8 97" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="180.8,132 177.1,124.2 184.4,124.2" fill="#999999"/>
+<path d="M175.8 134 L175.8 186.5 Q175.8 192.5,169.8 192.5 L105.8 192.5 Q102.5 192.5,102.5 195.8 L102.5 199" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="107.5,234 103.8,226.2 111.2,226.2" fill="#999999"/>
+<path d="M102.5 270 L102.5 366" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="107.5,401 103.8,393.2 111.2,393.2" fill="#999999"/>
+<path d="M102.5 403 L102.5 457" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="107.5,492 103.8,484.2 111.2,484.2" fill="#999999"/>
+<path d="M249 393.5 L249 457" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="254,492 250.3,484.2 257.7,484.2" fill="#999999"/>
+<path d="M102.5 526 L102.5 546.5 Q102.5 552.5,108.5 552.5 L169.8 552.5 Q175.8 552.5,175.8 558.5 L175.8 611" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="180.8,646 177.1,638.2 184.4,638.2" fill="#999999"/>
+<path d="M161.8 625 L122.8 625 Q116.8 625,116.8 631 L116.8 756" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="121.8,791 118.1,783.2 125.4,783.2" fill="#999999"/>
+<path d="M189.8 625 L228.8 625 Q234.8 625,234.8 631 L234.8 756" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="239.8,791 236.1,783.2 243.4,783.2" fill="#999999"/>
+<path d="M116.8 793 L116.8 818.7 Q116.8 824.7,122.8 824.7 L169.8 824.7 Q175.8 824.7,175.8 830.7 L175.8 888" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="180.8,923 177.1,915.2 184.4,915.2" fill="#999999"/>
+<path d="M234.8 793 L234.8 850.3 Q234.8 856.3,228.8 856.3 L181.8 856.3 Q175.8 856.3,175.8 862.3 L175.8 888" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="180.8,923 177.1,915.2 184.4,915.2" fill="#999999"/>
+<rect x="139.1" y="216.5" width="62" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="170.1" y="227.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+dispatch
+</text>
+<rect x="127.1" y="576.5" width="66" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="160.1" y="587.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+complete
+</text>
+<rect x="97.8" y="692" width="48" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="121.8" y="703" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+exit=0
+</text>
+<rect x="213.8" y="692" width="52" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="239.8" y="703" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+exit!=0
+</text>
+<polygon points="180.8,646 194.8,660 180.8,674 166.8,660" stroke="#8C9ACA" fill="#F1F4FA"/>
+<circle cx="180.8" cy="68" r="9" stroke-width="1" stroke="#464646" fill="#464646"/>
+<rect x="142.2" y="132" width="77" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="180.8" y="150.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Queued
+</text>
+<circle cx="107.5" cy="296" r="9" stroke-width="1" stroke="#464646" fill="#464646"/>
+<rect x="73.5" y="401" width="68" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="107.5" y="419.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Fetch
+</text>
+<rect x="65" y="492" width="85" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="107.5" y="510.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Compute
+</text>
+<circle cx="254" cy="419.5" r="9" stroke-width="1" stroke="#464646" fill="#464646"/>
+<rect x="208" y="492" width="92" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="254" y="510.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Heartbeat
+</text>
+<rect x="71.8" y="791" width="100" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="121.8" y="809.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Succeeded
+</text>
+<rect x="205.8" y="791" width="68" height="37" rx="9" ry="9" stroke="#8C9ACA" stroke-width="1" fill="#F1F4FA"/>
+<text font-size="13.5" x="239.8" y="809.5" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+Failed
+</text>
+<circle cx="180.8" cy="935" r="12" stroke-width="1.8" stroke="#464646" fill="#FFFFFF"/>
+<circle cx="180.8" cy="935" r="7" fill="#464646"/>
+</svg>
