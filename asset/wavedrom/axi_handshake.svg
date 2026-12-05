@@ -1,0 +1,165 @@
+<svg width="451" height="482" viewBox="0 0 451 482" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="451" height="482" fill="#FFFFFF"/>
+<text font-size="18" x="111" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
+AXI4-Lite Write Transaction
+</text>
+<text font-size="14" x="129.5" y="45" dominant-baseline="central" font-family="Roboto" fill="#464646">
+WaveDrom Timing Waveform
+</text>
+<text font-size="13.5" x="268" y="76" font-weight="bold" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+AXI4-Lite Write Cycles
+</text>
+<text font-size="10.5" x="108" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+0
+</text>
+<text font-size="10.5" x="148" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+1
+</text>
+<text font-size="10.5" x="188" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+2
+</text>
+<text font-size="10.5" x="228" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+3
+</text>
+<text font-size="10.5" x="268" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+4
+</text>
+<text font-size="10.5" x="308" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+5
+</text>
+<text font-size="10.5" x="348" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+6
+</text>
+<text font-size="10.5" x="388" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+7
+</text>
+<text font-size="10.5" x="428" y="97" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+8
+</text>
+<text font-size="10.5" x="128" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+1
+</text>
+<text font-size="10.5" x="168" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+2
+</text>
+<text font-size="10.5" x="208" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+3
+</text>
+<text font-size="10.5" x="248" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+4
+</text>
+<text font-size="10.5" x="288" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+5
+</text>
+<text font-size="10.5" x="328" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+6
+</text>
+<text font-size="10.5" x="368" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+7
+</text>
+<text font-size="10.5" x="408" y="455" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#949494">
+8
+</text>
+<line stroke-width="0.8" x1="108" y1="109" x2="108" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="148" y1="109" x2="148" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="188" y1="109" x2="188" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="228" y1="109" x2="228" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="268" y1="109" x2="268" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="308" y1="109" x2="308" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="348" y1="109" x2="348" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="388" y1="109" x2="388" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<line stroke-width="0.8" x1="428" y1="109" x2="428" y2="445" stroke="#E1E1E1" stroke-dasharray="2,3"/>
+<path d="M 21 145 L 16 145 L 16 239 L 21 239" fill="none" stroke-width="1.2" stroke="#AAAAAA" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="11" x="10" y="192" font-weight="bold" transform="rotate(-90 10 192)" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4F6199">
+Write Address
+</text>
+<path d="M 21 247 L 16 247 L 16 341 L 21 341" fill="none" stroke-width="1.2" stroke="#AAAAAA" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="11" x="10" y="294" font-weight="bold" transform="rotate(-90 10 294)" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4F6199">
+Write Data
+</text>
+<path d="M 21 349 L 16 349 L 16 443 L 21 443" fill="none" stroke-width="1.2" stroke="#AAAAAA" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="11" x="10" y="396" font-weight="bold" transform="rotate(-90 10 396)" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#4F6199">
+Response
+</text>
+<text font-size="12.5" x="98" y="124" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+ACLK
+</text>
+<path d="M 108 132.5 L 108 115.5 L 128 115.5 L 128 132.5 L 148 132.5 M 148 132.5 L 148 115.5 L 168 115.5 L 168 132.5 L 188 132.5 M 188 132.5 L 188 115.5 L 208 115.5 L 208 132.5 L 228 132.5 M 228 132.5 L 228 115.5 L 248 115.5 L 248 132.5 L 268 132.5 M 268 132.5 L 268 115.5 L 288 115.5 L 288 132.5 L 308 132.5 M 308 132.5 L 308 115.5 L 328 115.5 L 328 132.5 L 348 132.5 M 348 132.5 L 348 115.5 L 368 115.5 L 368 132.5 L 388 132.5 M 388 132.5 L 388 115.5 L 408 115.5 L 408 132.5 L 428 132.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="158" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+AWVALID
+</text>
+<path d="M 108 166.5 L 148 166.5 M 148 166.5 L 150.8 149.5 L 268 149.5 M 268 149.5 L 270.8 166.5 L 428 166.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="192" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+AWREADY
+</text>
+<path d="M 108 200.5 L 188 200.5 M 188 200.5 L 190.8 183.5 L 268 183.5 M 268 183.5 L 270.8 200.5 L 428 200.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="226" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+AWADDR
+</text>
+<polygon points="108,217.5 142.4,217.5 148,226 142.4,234.5 108,234.5" fill="#F0F0F0"/>
+<path d="M 108 223.5 L 113 218.5 M 108 228.5 L 118 218.5 M 108 233.5 L 123 218.5 M 113 233.5 L 128 218.5 M 118 233.5 L 133 218.5 M 123 233.5 L 138 218.5 M 128 233.5 L 143 218.5 M 133 233.5 L 144.6 221.9 M 138 233.5 L 144.6 226.9 M 143 233.5 L 144.6 231.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<polygon points="148,226 153.6,217.5 262.4,217.5 268,226 262.4,234.5 153.6,234.5" fill="#DCF1D6"/>
+<polygon points="268,226 273.6,217.5 428,217.5 428,234.5 273.6,234.5" fill="#F0F0F0"/>
+<path d="M 271.4 223.5 L 276.4 218.5 M 271.4 228.5 L 281.4 218.5 M 271.4 233.5 L 286.4 218.5 M 276.4 233.5 L 291.4 218.5 M 281.4 233.5 L 296.4 218.5 M 286.4 233.5 L 301.4 218.5 M 291.4 233.5 L 306.4 218.5 M 296.4 233.5 L 311.4 218.5 M 301.4 233.5 L 316.4 218.5 M 306.4 233.5 L 321.4 218.5 M 311.4 233.5 L 326.4 218.5 M 316.4 233.5 L 331.4 218.5 M 321.4 233.5 L 336.4 218.5 M 326.4 233.5 L 341.4 218.5 M 331.4 233.5 L 346.4 218.5 M 336.4 233.5 L 351.4 218.5 M 341.4 233.5 L 356.4 218.5 M 346.4 233.5 L 361.4 218.5 M 351.4 233.5 L 366.4 218.5 M 356.4 233.5 L 371.4 218.5 M 361.4 233.5 L 376.4 218.5 M 366.4 233.5 L 381.4 218.5 M 371.4 233.5 L 386.4 218.5 M 376.4 233.5 L 391.4 218.5 M 381.4 233.5 L 396.4 218.5 M 386.4 233.5 L 401.4 218.5 M 391.4 233.5 L 406.4 218.5 M 396.4 233.5 L 411.4 218.5 M 401.4 233.5 L 416.4 218.5 M 406.4 233.5 L 421.4 218.5 M 411.4 233.5 L 426.4 218.5 M 416.4 233.5 L 428 221.9 M 421.4 233.5 L 428 226.9 M 426.4 233.5 L 428 231.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<path d="M 108 217.5 L 142.4 217.5 M 108 234.5 L 142.4 234.5 M 108 217.5 L 108 234.5 M 142.4 217.5 L 148 226 M 142.4 234.5 L 148 226 M 153.6 217.5 L 262.4 217.5 M 153.6 234.5 L 262.4 234.5 M 148 226 L 153.6 217.5 M 148 226 L 153.6 234.5 M 262.4 217.5 L 268 226 M 262.4 234.5 L 268 226 M 273.6 217.5 L 428 217.5 M 273.6 234.5 L 428 234.5 M 268 226 L 273.6 217.5 M 268 226 L 273.6 234.5 M 428 217.5 L 428 234.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="11.5" x="208" y="226" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+0x4000
+</text>
+<text font-size="12.5" x="98" y="260" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+WVALID
+</text>
+<path d="M 108 268.5 L 148 268.5 M 148 268.5 L 150.8 251.5 L 308 251.5 M 308 251.5 L 310.8 268.5 L 428 268.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="294" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+WREADY
+</text>
+<path d="M 108 302.5 L 228 302.5 M 228 302.5 L 230.8 285.5 L 308 285.5 M 308 285.5 L 310.8 302.5 L 428 302.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="328" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+WDATA
+</text>
+<polygon points="108,319.5 142.4,319.5 148,328 142.4,336.5 108,336.5" fill="#F0F0F0"/>
+<path d="M 108 325.5 L 113 320.5 M 108 330.5 L 118 320.5 M 108 335.5 L 123 320.5 M 113 335.5 L 128 320.5 M 118 335.5 L 133 320.5 M 123 335.5 L 138 320.5 M 128 335.5 L 143 320.5 M 133 335.5 L 144.6 323.9 M 138 335.5 L 144.6 328.9 M 143 335.5 L 144.6 333.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<polygon points="148,328 153.6,319.5 302.4,319.5 308,328 302.4,336.5 153.6,336.5" fill="#DFE6F0"/>
+<polygon points="308,328 313.6,319.5 428,319.5 428,336.5 313.6,336.5" fill="#F0F0F0"/>
+<path d="M 311.4 325.5 L 316.4 320.5 M 311.4 330.5 L 321.4 320.5 M 311.4 335.5 L 326.4 320.5 M 316.4 335.5 L 331.4 320.5 M 321.4 335.5 L 336.4 320.5 M 326.4 335.5 L 341.4 320.5 M 331.4 335.5 L 346.4 320.5 M 336.4 335.5 L 351.4 320.5 M 341.4 335.5 L 356.4 320.5 M 346.4 335.5 L 361.4 320.5 M 351.4 335.5 L 366.4 320.5 M 356.4 335.5 L 371.4 320.5 M 361.4 335.5 L 376.4 320.5 M 366.4 335.5 L 381.4 320.5 M 371.4 335.5 L 386.4 320.5 M 376.4 335.5 L 391.4 320.5 M 381.4 335.5 L 396.4 320.5 M 386.4 335.5 L 401.4 320.5 M 391.4 335.5 L 406.4 320.5 M 396.4 335.5 L 411.4 320.5 M 401.4 335.5 L 416.4 320.5 M 406.4 335.5 L 421.4 320.5 M 411.4 335.5 L 426.4 320.5 M 416.4 335.5 L 428 323.9 M 421.4 335.5 L 428 328.9 M 426.4 335.5 L 428 333.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<path d="M 108 319.5 L 142.4 319.5 M 108 336.5 L 142.4 336.5 M 108 319.5 L 108 336.5 M 142.4 319.5 L 148 328 M 142.4 336.5 L 148 328 M 153.6 319.5 L 302.4 319.5 M 153.6 336.5 L 302.4 336.5 M 148 328 L 153.6 319.5 M 148 328 L 153.6 336.5 M 302.4 319.5 L 308 328 M 302.4 336.5 L 308 328 M 313.6 319.5 L 428 319.5 M 313.6 336.5 L 428 336.5 M 308 328 L 313.6 319.5 M 308 328 L 313.6 336.5 M 428 319.5 L 428 336.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="11.5" x="228" y="328" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+0xDEAD
+</text>
+<text font-size="12.5" x="98" y="362" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+BVALID
+</text>
+<path d="M 108 370.5 L 308 370.5 M 308 370.5 L 310.8 353.5 L 348 353.5 M 348 353.5 L 350.8 370.5 L 428 370.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="396" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+BREADY
+</text>
+<path d="M 108 387.5 L 428 387.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="12.5" x="98" y="430" dominant-baseline="central" text-anchor="end" font-family="Roboto" fill="#4F6199">
+BRESP
+</text>
+<polygon points="108,421.5 302.4,421.5 308,430 302.4,438.5 108,438.5" fill="#F0F0F0"/>
+<path d="M 108 427.5 L 113 422.5 M 108 432.5 L 118 422.5 M 108 437.5 L 123 422.5 M 113 437.5 L 128 422.5 M 118 437.5 L 133 422.5 M 123 437.5 L 138 422.5 M 128 437.5 L 143 422.5 M 133 437.5 L 148 422.5 M 138 437.5 L 153 422.5 M 143 437.5 L 158 422.5 M 148 437.5 L 163 422.5 M 153 437.5 L 168 422.5 M 158 437.5 L 173 422.5 M 163 437.5 L 178 422.5 M 168 437.5 L 183 422.5 M 173 437.5 L 188 422.5 M 178 437.5 L 193 422.5 M 183 437.5 L 198 422.5 M 188 437.5 L 203 422.5 M 193 437.5 L 208 422.5 M 198 437.5 L 213 422.5 M 203 437.5 L 218 422.5 M 208 437.5 L 223 422.5 M 213 437.5 L 228 422.5 M 218 437.5 L 233 422.5 M 223 437.5 L 238 422.5 M 228 437.5 L 243 422.5 M 233 437.5 L 248 422.5 M 238 437.5 L 253 422.5 M 243 437.5 L 258 422.5 M 248 437.5 L 263 422.5 M 253 437.5 L 268 422.5 M 258 437.5 L 273 422.5 M 263 437.5 L 278 422.5 M 268 437.5 L 283 422.5 M 273 437.5 L 288 422.5 M 278 437.5 L 293 422.5 M 283 437.5 L 298 422.5 M 288 437.5 L 303 422.5 M 293 437.5 L 304.6 425.9 M 298 437.5 L 304.6 430.9 M 303 437.5 L 304.6 435.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<polygon points="308,430 313.6,421.5 342.4,421.5 348,430 342.4,438.5 313.6,438.5" fill="#F3F1D2"/>
+<polygon points="348,430 353.6,421.5 428,421.5 428,438.5 353.6,438.5" fill="#F0F0F0"/>
+<path d="M 351.4 427.5 L 356.4 422.5 M 351.4 432.5 L 361.4 422.5 M 351.4 437.5 L 366.4 422.5 M 356.4 437.5 L 371.4 422.5 M 361.4 437.5 L 376.4 422.5 M 366.4 437.5 L 381.4 422.5 M 371.4 437.5 L 386.4 422.5 M 376.4 437.5 L 391.4 422.5 M 381.4 437.5 L 396.4 422.5 M 386.4 437.5 L 401.4 422.5 M 391.4 437.5 L 406.4 422.5 M 396.4 437.5 L 411.4 422.5 M 401.4 437.5 L 416.4 422.5 M 406.4 437.5 L 421.4 422.5 M 411.4 437.5 L 426.4 422.5 M 416.4 437.5 L 428 425.9 M 421.4 437.5 L 428 430.9 M 426.4 437.5 L 428 435.9" fill="none" stroke-width="0.9" stroke="#C4C4C4"/>
+<path d="M 108 421.5 L 302.4 421.5 M 108 438.5 L 302.4 438.5 M 108 421.5 L 108 438.5 M 302.4 421.5 L 308 430 M 302.4 438.5 L 308 430 M 313.6 421.5 L 342.4 421.5 M 313.6 438.5 L 342.4 438.5 M 308 430 L 313.6 421.5 M 308 430 L 313.6 438.5 M 342.4 421.5 L 348 430 M 342.4 438.5 L 348 430 M 353.6 421.5 L 428 421.5 M 353.6 438.5 L 428 438.5 M 348 430 L 353.6 421.5 M 348 430 L 353.6 438.5 M 428 421.5 L 428 438.5" fill="none" stroke-width="1.5" stroke="#383A3F" stroke-linecap="round" stroke-linejoin="round"/>
+<text font-size="8.5" x="328" y="430" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+OKAY
+</text>
+<path d="M 148 158 C 168 158, 168 192, 188 192" fill="none" stroke-width="1.4" stroke="#464646" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="188,192 181,195.2 181,188.8" fill="#464646"/>
+<rect x="137" y="167.5" width="62" height="15" rx="3" ry="3" stroke="#E1E1E1" stroke-width="0.6" fill="#FFFFFF"/>
+<text font-size="10.5" x="168" y="175" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+handshake
+</text>
+<path d="M 148 260 L 228 294" fill="none" stroke-width="1.4" stroke="#464646" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="228,294 220.3,294.2 222.8,288.3" fill="#464646"/>
+<rect x="173.5" y="269.5" width="29" height="15" rx="3" ry="3" stroke="#E1E1E1" stroke-width="0.6" fill="#FFFFFF"/>
+<text font-size="10.5" x="188" y="277" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+wait
+</text>
+<path d="M 228 294 L 308 294 L 308 362" fill="none" stroke-width="1.4" stroke="#464646" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="253" y="286.5" width="30" height="15" rx="3" ry="3" stroke="#E1E1E1" stroke-width="0.6" fill="#FFFFFF"/>
+<text font-size="10.5" x="268" y="294" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+resp
+</text>
+</svg>

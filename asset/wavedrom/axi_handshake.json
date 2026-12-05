@@ -1,0 +1,5 @@
+{
+  "title_text": "AXI4-Lite Write Transaction",
+  "sub_title_text": "WaveDrom Timing Waveform",
+  "source": "{\n  signal: [\n    { name: 'ACLK', wave: 'p.......', node: '.a..b.c.' },\n    ['Write Address', {\n      name: 'AWVALID', wave: '01..0...', node: '.d..e...' },\n      { name: 'AWREADY', wave: '0.1.0...', node: '..f.....' },\n      { name: 'AWADDR',  wave: 'x3..x...', data: ['0x4000'] },\n    ],\n    ['Write Data', {\n      name: 'WVALID',  wave: '01...0..', node: '.g...h..' },\n      { name: 'WREADY',  wave: '0..1.0..', node: '...i....' },\n      { name: 'WDATA',   wave: 'x4...x..', data: ['0xDEAD'] },\n    ],\n    ['Response', {\n      name: 'BVALID',  wave: '0....10.', node: '.....j..' },\n      { name: 'BREADY',  wave: '1.......' },\n      { name: 'BRESP',   wave: 'x....2x.', data: ['OKAY'] },\n    ],\n  ],\n  edge: [\n    'd~>f handshake',\n    'g->i wait',\n    'i-|j resp'\n  ],\n  head: { text: 'AXI4-Lite Write Cycles', tick: 0 },\n  foot: { tock: 1, every: 1 },\n  config: { hscale: 1 }\n}"
+}

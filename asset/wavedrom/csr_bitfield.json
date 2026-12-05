@@ -1,0 +1,5 @@
+{
+  "title_text": "UART Control & Status Register",
+  "sub_title_text": "32-bit Register Bitfield",
+  "source": "{\n  reg: [\n    { bits: 1, name: 'EN', attr: 'RW', type: 2 },\n    { bits: 1, name: 'TXE', attr: 'RW', type: 3 },\n    { bits: 1, name: 'RXE', attr: 'RW', type: 3 },\n    { bits: 2, name: 'STOP', attr: ['1b', '2b'], type: 4 },\n    { bits: 3, name: 'PARITY', attr: 'none/odd/even', type: 5 },\n    { bits: 8, name: 0, attr: 'reserved' },\n    { bits: 16, name: 'BAUD_DIV', attr: 'Clock divisor', type: 7 }\n  ],\n  config: {\n    bits: 32,\n    lanes: 2,\n    hspace: 720,\n    vspace: 82,\n    fontsize: 13,\n    label: { left: ['[31:16]', '[15:0]'] }\n  }\n}"
+}
