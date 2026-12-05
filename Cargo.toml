@@ -17,12 +17,14 @@ exclude = [
     ".github/*",
     "scripts/*",
     "AGENTS.md",
+    "CONTEXT.md",
     "Makefile",
     "cliff.toml",
     # Pages of pictures, which are in `asset` and not in the package.
     "theme.md",
     "docs/gallery.md",
     # Implementation plans, roadmap, and Mermaid contributor docs.
+    "docs/adr/*",
     "docs/mcp-plan.md",
     "docs/mermaid-beautify-plan.md",
     "docs/mermaid-design.md",

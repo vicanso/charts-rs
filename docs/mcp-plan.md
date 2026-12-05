@@ -2,7 +2,7 @@
 
 > 给后续实现者（人或模型）的自包含任务说明。目标：把 charts-rs 部署为 HTTP 服务，通过 MCP 让 AI 以 JSON 调用渲染图表。本文件只覆盖**库本身**需要补的能力和文档；MCP 服务端放在独立 crate / 仓库，参考设计见文末。
 >
-> **状态：T0–T6 已全部完成**。实现记录：`multi.child_charts` 在 Essential 档若内联全部 29 个子图 schema 会达到约 26KB（远超 Full 档的 5.4KB），因此保留开放对象 + 明确提示先按子图 `type` 获取对应 schema。
+> **状态：T0–T6 已全部完成**。实现记录：`multi.child_charts` 在 Essential 档若内联全部 29 个子图 schema 会达到约 26KB（远超 Full 档的 5.4KB），因此保留开放对象 + 明确提示先按子图 `type` 获取对应 schema。后续面向 MCP 的图语言与源格式扩展排期见 [roadmap.md](./roadmap.md)（R-20–R-29）。
 
 ## 0. 背景与现状
 
@@ -220,13 +220,18 @@ pub fn render_chart_from_json_with_limits(chart_type: &str, json: &str, limits: 
 | `get_chart_schema` | `chart_type`, `level?: "essential"\|"full"`（默认 essential） | `chart_json_schema_with` |
 | `validate_chart` | `chart_type`, `options: object` | `validate_chart_json` |
 | `render_chart` | `chart_type`, `options: object`, `format?: "svg"\|"png"`（默认 png） | `render_chart_from_value` + `RenderLimits` + `svg_to_png` |
-| `validate_mermaid` | `source` | `mermaid_validate` |
-| `render_mermaid` | `source`, `theme?`, `allow_links?`（默认 false） | `MermaidChart::new_with_theme` |
+| `list_diagram_languages` | — | `list_diagram_languages()`（返回每种图语言的支持图种、不支持项与最小示例） |
+| `validate_diagram` | `language`, `source` | 统一校验，返回行号、`suggestion` 与 warning |
+| `render_diagram` | `language`, `source`, `theme?`, `format?: "svg"\|"png"`（默认 png）, `allow_links?`（默认 false） | 统一渲染（`RenderLimits` + 主题 + `svg_to_png`） |
+| `convert_source` | `source_format`, `input`, `render?` | 源格式转译，返回 `{language, source}`；`render=true` 时附图片 |
 
-**Resources**：`charts://themes`（`list_themes`）、`charts://fonts`（`list_fonts`）、`charts://maps`（`list_geo_json`）、`charts://mermaid/capabilities`（`mermaid_capabilities`）、`charts://examples/{type}`（`chart_example`）。
+> 工具组织原则：按**概念**而非按语言拆工具，避免工具数随图语言增加而膨胀；不再保留 `render_mermaid` / `validate_mermaid`（MCP 服务端尚未发布，无兼容负担）。`language` 必须显式指定，不做自动嗅探；若内容明显与声明语言不符，在报错的 `suggestion` 中提示。
+
+**Resources**：`charts://themes`（`list_themes`）、`charts://fonts`（`list_fonts`）、`charts://maps`（`list_geo_json`）、`charts://diagram-languages`（`list_diagram_languages`）、`charts://examples/{type}`（`chart_example`）。
 
 **部署要点**：
 - 启动时预加载 CJK 字体和地图；
 - 所有渲染走 `RenderLimits`；
-- 不可信输入的 mermaid 一律 `allow_links = false`；
+- 不可信输入的所有图语言一律 `allow_links = false`；
+- PlantUML `!include` 只解析内置 stdlib 名称，永不读取本地文件或发起网络请求；
 - 渲染是同步 CPU 任务，在 async 服务里放进 `spawn_blocking` 并设置超时。

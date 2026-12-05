@@ -1,8 +1,8 @@
 # charts-rs 演进路线图
 
 > - 核对基线：`v2.4.1`
-> - 文档日期：2026-11-29
-> - 定位说明：本文是 `charts-rs` 的总体演进路线图，汇总并校准了基于 `v2.4.1` 的能力盘点与多方交互确认后的版本排期。Mermaid 引擎的架构设计、已知问题及各增强项技术细节统一维护在 [mermaid-issues.md](./mermaid-issues.md)（本文仅记录优先级与版本归属，避免两处重复维护）。
+> - 文档日期：2026-11-29（2026-12-05 补充 R-20–R-29：面向 MCP 的图语言 / 源格式扩展）
+> - 定位说明：本文是 `charts-rs` 的总体演进路线图，汇总并校准了基于 `v2.4.1` 的能力盘点与多方交互确认后的版本排期。Mermaid 引擎的架构设计、已知问题及各增强项技术细节统一维护在 [mermaid-issues.md](./mermaid-issues.md)（本文仅记录优先级与版本归属，避免两处重复维护）。相关领域术语见 [CONTEXT.md](../CONTEXT.md)。
 
 ## 目录
 
@@ -12,6 +12,9 @@
   - [v2.5：补齐报表与 AI 高频短板、落地 CLI 工具链](#v25补齐报表与-ai-高频短板落地-cli-工具链)
   - [v2.6：深化架构图、统计地理表达与视觉风格](#v26深化架构图统计地理表达与视觉风格)
   - [v2.7：内部布局层下沉与 Graphviz DOT 接入](#v27内部布局层下沉与-graphviz-dot-接入)
+  - [v2.8：图引擎层下沉与图语言统一入口](#v28图引擎层下沉与图语言统一入口)
+  - [v2.9：PlantUML 子集](#v29plantuml-子集)
+  - [v2.10：C4、svgbob、D2 与源格式扩展](#v210c4svgbobd2-与源格式扩展)
 - [四、完成定义（Definition of Done）](#四完成定义definition-of-done)
 - [五、待定池（Backlog）](#五待定池backlog)
 - [六、非目标（Non-Goals）](#六非目标non-goals)
@@ -81,6 +84,16 @@
 | [R-17](#r-17-mermaid-themevariables-自定义主题变量) | v2.6 | Mermaid | `themeVariables` 自定义主题变量（对应 [E-02](./mermaid-issues.md#e-02-themevariables-自定义主题变量)） | M | — | 已完成 |
 | [R-18](#r-18-内部布局层下沉与质量提升) | v2.7 | 内部重构 | 内部布局层下沉（抽离 Sugiyama 与力导向，解除 `mermaid` feature 绑定，顺带推进 [E-14](./mermaid-issues.md#e-14-布局质量提升)） | L–XL | — | 已完成 |
 | [R-19](#r-19-graphviz-dot-子集渲染器) | v2.7 | 新 DSL | Graphviz DOT 子集渲染器（`dot` feature） | L | R-18 | 已完成 |
+| [R-20](#r-20-图引擎层下沉与-mermaid-解耦) | v2.8 | 内部重构 | 图引擎层下沉（Mermaid 降为前端，见 [ADR-0001](./adr/0001-diagram-engine-layer.md)） | L | R-18 | 待开始 |
+| [R-21](#r-21-统一图语言-api-与能力自省) | v2.8 | API | 统一图语言 API：`DiagramLanguage`（`#[non_exhaustive]`）、统一 validate/render、`list_diagram_languages` 能力自省 | M | R-20 | 待开始 |
+| [R-22](#r-22-dbml-图语言前端) | v2.8 | 图语言 | DBML → `er` 引擎 | S | R-21 | 待开始 |
+| [R-23](#r-23-wavedrom-波形与寄存器位域) | v2.8 | 图语言 | WaveDrom（波形 + 寄存器位域，独立渲染） | M | R-21 | 待开始 |
+| [R-24](#r-24-源格式-p0-转译器) | v2.8 | 源格式 | 源格式 P0：SQL DDL → `erDiagram`、Markdown 标题大纲 → `mindmap`、任意 JSON → `mindmap`/树 | M | R-21 | 待开始 |
+| [R-25](#r-25-plantuml-子集前端) | v2.9 | 图语言 | PlantUML 子集 | L–XL | R-20, R-21 | 待开始 |
+| [R-26](#r-26-c4-图引擎与多入口适配) | v2.10 | 图引擎 | C4 引擎（Mermaid `C4Context` 系列、PlantUML C4 stdlib、Structurizr DSL 三入口） | L | R-25 | 待开始 |
+| [R-27](#r-27-svgbob-ascii-图转-svg) | v2.10 | 图语言 | svgbob（ASCII 图 → SVG，独立渲染） | M | R-21 | 待开始 |
+| [R-28](#r-28-d2-子集前端) | v2.10 | 图语言 | D2 子集 → `sugiyama` + 嵌套容器 | L | R-20 | 待开始 |
+| [R-29](#r-29-源格式-p1-转译器) | v2.10 | 源格式 | 源格式 P1：OpenAPI(JSON)/JSON Schema、GraphQL SDL、Protobuf → `classDiagram`；`cargo metadata` JSON、`go mod graph`、`package-lock.json` → DOT `digraph` | M | R-24 | 待开始 |
 
 ---
 
@@ -193,6 +206,83 @@
 
 ---
 
+### v2.8：图引擎层下沉与图语言统一入口
+
+> **面向 MCP 扩展的总原则**：
+> 1. 主攻软件工程与架构文档场景，并覆盖硬件时序领域的 WaveDrom；
+> 2. 新图语言默认采用「前端降级」复用共享图引擎，仅在现有图引擎无法覆盖的图种（WaveDrom、svgbob）上采用独立渲染；
+> 3. 源格式（Source Format）用于让 LLM 把手上的结构化产物原样转交，须具备明确语义且可无损确定性转译，其输出永远是某种图语言的**文本**（MCP 返回中间文本以便 LLM 继续迭代修改），不直接输出 SVG；
+> 4. 所有图语言与转译接口均要求显式指定 `language` / `source_format`，不做自动嗅探；若内容明显与声明语言不符（例如声明 `mermaid` 但源码以 `@startuml` 开头），在校验报错的 `suggestion` 中给出提示。
+
+#### R-20 图引擎层下沉与 Mermaid 解耦
+- **场景**：让 PlantUML、DBML、D2 等新图语言零重复地复用时序、类、ER、流程、状态等现有引擎，且不强迫只使用单一图语言的调用方引入 Mermaid 前端（见 [ADR-0001](./adr/0001-diagram-engine-layer.md)）。
+- **设计要点**：参照 R-18 抽离 `layout/` 的模式，将 `src/charts/mermaid/` 下各图种模块（`sequence`、`class`、`er`、`flowchart`、`state`、`mindmap`、`block`、`architecture` 等）内部的私有 `Parsed*` 结构提升为 crate 内共享中间表示（IR），`render()` 改为消费 IR 并将渲染下沉到中立内部模块（暂名 `charts::diagram::*`）；Mermaid 降为与其它语言平级的图语言前端；每种图语言各自占一个零依赖 feature（`plantuml`、`dbml`、`wavedrom`、`c4`、`svgbob`、`d2`），源格式统一放在 `sources` feature，`cli` 打开全部；现有 Mermaid 快照测试作为回归保护，不改动公共 API。
+- **可复用代码**：复用 [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)、[layout/force.rs](../src/charts/layout/force.rs)、[mermaid/draw.rs](../src/charts/mermaid/draw.rs)、[mermaid/style.rs](../src/charts/mermaid/style.rs) 与 [mermaid/text.rs](../src/charts/mermaid/text.rs)。
+
+#### R-21 统一图语言 API 与能力自省
+- **场景**：为库调用方、CLI、Markdown 渲染器与 MCP 服务端提供一致的图语言发现、校验与渲染入口，避免工具数按语言线性膨胀。
+- **设计要点**：新增 `DiagramLanguage` 枚举（标注 `#[non_exhaustive]`），提供统一的 `validate` / `render` 接口以及 `list_diagram_languages` 能力自省（返回每种图语言支持的图种、明确不支持项与最小示例）；显式传入 `language` 且不做自动嗅探，明显错配时在报错 `suggestion` 中提示；扩展 [markdown.rs](../src/charts/markdown.rs) 的 `render_markdown` 以识别 ````plantuml````、````dbml````、````wavedrom````、````svgbob````、````d2```` 围栏代码块；扩展 CLI（[src/bin/charts-rs.rs](../src/bin/charts-rs.rs)）按扩展名识别 `.puml`、`.dbml`、`.d2`、`.bob`（WaveDrom 的 `.json` 文件需显式传 `--language`）。
+- **可复用代码**：复用 [mermaid/mod.rs](../src/charts/mermaid/mod.rs) `mermaid_capabilities()` / `mermaid_validate()` 模式、[dot/mod.rs](../src/charts/dot/mod.rs) 与 [markdown.rs](../src/charts/markdown.rs)。
+
+#### R-22 DBML 图语言前端
+- **场景**：LLM 在数据库设计与表结构评审中高频产出 DBML（dbdiagram.io 语法），通过复用 `er` 引擎低成本补齐除 Mermaid `erDiagram` 外的另一大 ER 入口。
+- **设计要点**：实现 DBML 子集前端（`dbml` feature），解析 `Table`、列类型与约束（`pk`、`not null`、`unique`）、`Ref` 关系基数及 `TableGroup`，直接产出 R-20 下沉后的 `er` 引擎 IR。
+- **可复用代码**：直接复用 R-20 下沉后的 `er` 图引擎与主题调色板。
+
+#### R-23 WaveDrom 波形与寄存器位域
+- **场景**：芯片、FPGA、嵌入式协议与驱动文档中时序波形图和寄存器位域（bitfield）展示；JSON 输入天然契合 LLM 稳定生成，补齐纯 Rust 硬件波形渲染空白。
+- **设计要点**：新增 `wavedrom` feature，采用独立渲染器，覆盖时序波形（`signal` / `wave` / `data` / `node` / `edge` 周期采样与时钟沿箭头）与寄存器位域（`reg` 位宽字段分布与高低位标注）；复用现有主题配色与 `font.rs` 测量，保证确定性 SVG 输出。
+- **可复用代码**：复用 [component.rs](../src/charts/component.rs) 基础图元、[font.rs](../src/charts/font.rs) 与 [theme.rs](../src/charts/theme.rs)。
+
+#### R-24 源格式 P0 转译器
+- **场景**：让 LLM 把手上现成的 DDL、文档大纲或 JSON 结构原样交由工具转为图语言文本，避免模型手动改写 DSL 消耗大量 token 或在改写过程中产生幻觉。
+- **设计要点**：新增 `sources` feature 下的确定性转译器，提供 `convert_source` 核心能力，输出 `{language, source}`：
+  - SQL DDL（仅 PG / MySQL / SQLite 公共子集：`CREATE TABLE`、列、主外键与 `REFERENCES`）→ Mermaid `erDiagram`；
+  - Markdown 标题大纲（`#` 层级与列表项）→ Mermaid `mindmap`；
+  - 任意 JSON 文档 → Mermaid `mindmap` 或树图。
+- **可复用代码**：复用 `serde_json` 与 R-21 统一图语言渲染入口。
+
+---
+
+### v2.9：PlantUML 子集
+
+#### R-25 PlantUML 子集前端
+- **场景**：PlantUML 是除 Mermaid 外 LLM 训练语料最丰富的文本图语言，也是大量企业存量技术文档的标准；提供纯 Rust、无 Java / Graphviz 外部依赖的稳定渲染能力。
+- **设计要点**：新增 `plantuml` feature，按「前端降级」方式映射到 R-20 共享图引擎，严格执行子集边界：
+  - **纳入支持**：时序图 → `sequence`；类图 / 对象图 → `class`；活动图**仅支持新语法**（`:action;`、`if/else/endif`、`fork`、泳道）→ `flowchart`；状态图 → `state`；组件图 / 部署图 / 用例图 → `flowchart` 或 `architecture`；`@startmindmap` / `@startwbs` → `mindmap`；`@startgantt` → 现有 gantt 适配器；
+  - **明确不做**：旧版活动图语法、timing 图（由 R-23 WaveDrom 覆盖）、`salt` 线框图、`archimate`、`nwdiag`、`regex`/`ebnf`、JSON/YAML 可视化；
+  - **预处理器与 `!include`**：不实现通用预处理器（`!define` / `!procedure` 等）；`!include` 仅识别内置 stdlib 名称（如 `<C4/C4_Container>`，路由至 R-26），**永不读本地文件、永不发网络请求**；
+  - **`skinparam` 白名单例外**：仅支持一小批白名单键（如背景色、`handwritten` 映射到 R-16 Sketch 模式），其余 `skinparam` 键一律忽略并在 `validate` 结果中返回 warning 而非报错（这是「子集外语法一律报错」规则的唯一例外）。
+- **可复用代码**：全面复用 R-20 下沉的 `sequence`、`class`、`flowchart`、`state`、`mindmap`、`architecture` 引擎，以及现有 [adapters/gantt.rs](../src/charts/mermaid/adapters/gantt.rs) 和 [sketch.rs](../src/charts/sketch.rs)。
+
+---
+
+### v2.10：C4、svgbob、D2 与源格式扩展
+
+#### R-26 C4 图引擎与多入口适配
+- **场景**：软件系统上下文、容器与组件分层架构图（覆盖原待定池中的 Mermaid C4 需求与企业架构文档）。
+- **设计要点**：新增 `c4` feature 与专用 `c4` 图引擎（支持 `Person`、`System`、`Container`、`Component`、`Boundary` 与关系标注，复用 `sugiyama` 与正交边路由），由同一套引擎同时承接三个语言入口：Mermaid `C4Context` 系列、PlantUML C4 stdlib 宏、Structurizr DSL 子集。
+- **可复用代码**：复用 [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs)、[mermaid/draw.rs](../src/charts/mermaid/draw.rs) 与 [theme.rs](../src/charts/theme.rs)。
+
+#### R-27 svgbob ASCII 图转 SVG
+- **场景**：LLM 对话与代码注释中常见手绘风格 ASCII 框图/连线图，通过纯 Rust svgbob 渲染将其固化为清晰可发布的 SVG。
+- **设计要点**：新增 `svgbob` feature，采用独立栅格几何识别与矢量路径渲染器，识别框线、箭头、交叉桥接、圆角矩形与文本标签；全主题配色映射并保证确定性 SVG 输出。
+- **可复用代码**：复用 [component.rs](../src/charts/component.rs) 图元、[font.rs](../src/charts/font.rs) 与 [theme.rs](../src/charts/theme.rs)。
+
+#### R-28 D2 子集前端
+- **场景**：随着 R-15（`architecture-beta`）与 R-19（DOT）完成，补齐现代云原生/后端文档偏好的嵌套容器声明式图语言 D2。
+- **设计要点**：新增 `d2` feature，解析 D2 常用子集（嵌套容器、`shape`、双向/带标签连线、基础样式属性），映射到 `layout/sugiyama` 与 `block`/`architecture` 嵌套容器原语。
+- **可复用代码**：复用 [layout/sugiyama.rs](../src/charts/layout/sugiyama.rs) 与 R-20 下沉后的 `block` / `architecture` 引擎原语。
+
+#### R-29 源格式 P1 转译器
+- **场景**：覆盖接口模型文档与工程依赖拓扑分析的高频输入源。
+- **设计要点**：在 `sources` feature 下补充 P1 确定性转译器：
+  - OpenAPI（仅 JSON 格式）/ JSON Schema、GraphQL SDL、Protobuf（手写轻量解析）→ Mermaid `classDiagram`；
+  - `cargo metadata` JSON、`go mod graph`、`package-lock.json` → Graphviz DOT `digraph`。
+- **可复用代码**：复用 `serde_json` 与 R-21 统一图语言入口。
+
+---
+
 ## 四、完成定义（Definition of Done）
 
 所有新增图表类型或新增配置选项，在合并前须满足以下清单：
@@ -209,6 +299,11 @@
 - 更新 `mermaid_capabilities()`（[mermaid/mod.rs:588](../src/charts/mermaid/mod.rs#L588)）能力自省返回值；
 - 在 [tests/mermaid.rs](../tests/mermaid.rs) 补充解析与渲染快照用例。
 
+**图语言 / 源格式附加要求（R-20 起）**：
+- **严格子集与明确报错**：声明支持的子集内语法须全部接受；子集外语法一律报错，错误须携带行号、错误码和 `suggestion`（如明确指出不支持的语法与替代方案），绝不静默丢弃；唯一例外是 PlantUML 的非白名单 `skinparam`（忽略并在校验结果中返回 warning）；
+- **LLM 语料回归集**：每种图语言收集约 50 份真实 LLM 输出（覆盖多个主流模型与典型提示词）作为 `tests/` fixtures，要求子集内样本渲染成功率 ≥ 95%、子集外样本 100% 给出可读报错；
+- **现有能力与风格对齐**：沿用确定性快照、全部 10 套内置主题适配、`list_diagram_languages` 能力自省、`render_markdown` 围栏代码块识别、CLI 扩展名识别及 [docs/gallery.md](./gallery.md) 示例；不追求与上游官方渲染视觉一致，只要求语义正确，视觉风格统一为 charts-rs 风格。
+
 ---
 
 ## 五、待定池（Backlog）
@@ -220,8 +315,7 @@
 | 岭线图（Ridgeline） | 属于中低频统计分布展示，可先通过 `BoxPlotChart` `violin` 变体（R-10）覆盖主力需求。 | 统计分布多组对比出现高频 issue，或 `violin` 上线后收到明确的堆叠密度对比诉求。 |
 | 冰柱图 / 火焰图（Icicle / Flame Graph） | Rust 生态已有 `inferno` 等成熟专用剖析工具，独立维护收益有限。 | 出现需要在同一 SVG/JSON 报表管道（如 `MultiChart` 日报）中直接消费 `folded-stack` 数据的明确需求。 |
 | 韦恩图（Venn，2/3 集合） | 业务频次相对集中于少数分群重叠分析，且严格按面积比例计算多集合圆交集复杂度较高。 | 出现较多集合交集可视化需求，且用户接受近似几何或明确提出 2/3 集合用例。 |
-| Mermaid `journey` / C4（`C4Context` 等）/ `requirementDiagram` | 使用频次与投入产出比低于 `v2.5`/`v2.6` 已排期 Mermaid 图表（参见 [E-09](./mermaid-issues.md#e-09-新增图表类型)）。 | 对应关键字出现高频用户/LLM 解析报错反馈，或有外部 PR 贡献。 |
-| D2 语法子集 | D2 语法规范体量大、布局特性仍在快速演进，过早跟进维护包袱重。 | D2 规范趋于稳定，且在 `architecture-beta`（R-15）与 DOT 子集（R-19）落地后仍存在大量纯 Rust 嵌套容器架构图缺口。 |
+| Mermaid `journey` / `requirementDiagram` | 使用频次与投入产出比低于已排期图种（参见 [E-09](./mermaid-issues.md#e-09-新增图表类型)；C4 已排入 R-26）。 | 对应关键字出现高频用户/LLM 解析报错反馈，或有外部 PR 贡献。 |
 | ASCII / Unicode 终端文本输出 | 当前核心用户面向浏览器、文档与光栅截图导出，CLI/TUI 纯文本渲染并非刚需。 | CLI 工具（R-08）上线后出现终端预览、日志嵌入或 Agent 纯文本输出场景需求。 |
 | 手绘风格 hachure 斜线填充（R-16 后置项） | 首版优先保描边扰动与跨图一致性，hachure 填充显著增加 SVG 路径体积与算法复杂度。 | R-16 首版落地后，用户反馈大面积纯色柱体/区块与手绘边框风格割裂。 |
 
@@ -234,3 +328,8 @@
 1. **3D 图表（如 ECharts GL 类三维柱状/曲面图）**：静态输出与 AI 报告场景下 3D 遮挡严重、信息密度低且渲染/维护成本极高。
 2. **浏览器端重交互与动态下钻**：如动态悬浮 tooltip 回调、实时地图下钻、复杂缩放拖拽交互等，应交由前端图表库处理。
 3. **ZenUML（`zenuml`）**：语法体系与其余 Mermaid 图表完全不同（参见 [E-09](./mermaid-issues.md#e-09-新增图表类型)），建议保持不支持。
+4. **数据分析类图语言（Vega-Lite）**：与现有 JSON 图表类型（Chart Type）高度重叠，不另引入冗余规范。
+5. **业务流程 BPMN 2.0 XML**：XML 过于冗长、LLM 直接编写极易出错，交由流程/泳道图语言覆盖。
+6. **科学 / 教育类专用记法（SMILES、ABC 记谱、FEN、TikZ）**：受众过窄且各自需要独立领域渲染引擎。
+7. **nomnoml、Pikchr、ditaa**：LLM 训练语料少，且 ditaa 场景已被 svgbob（R-27）覆盖。
+8. **YAML 类源格式与源码 AST / 调用图**：K8s、Terraform、YAML 版 OpenAPI 等需引入额外 YAML 依赖且图标/映射语义不明确；源码 AST / 调用图需要各编程语言解析器，均超出 `charts-rs` 定位。
