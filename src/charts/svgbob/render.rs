@@ -799,8 +799,9 @@ fn write_quad(out: &mut String, p0: (f32, f32), ctrl: (f32, f32), p1: (f32, f32)
 }
 
 fn draw_arrow(canvas: &mut Canvas, arrow: &ArrowElem, ox: f32, oy: f32, palette: &SvgbobPalette) {
-    let x0 = ox + arrow.c as f32 * CELL_W;
-    let x1 = x0 + CELL_W;
+    let cx = ox + arrow.gx * CELL_W;
+    let x0 = cx - CELL_W * 0.5;
+    let x1 = cx + CELL_W * 0.5;
     let y0 = oy + arrow.r as f32 * CELL_H;
     let ym = y0 + CELL_H * 0.5;
     let y1 = y0 + CELL_H;

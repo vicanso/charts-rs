@@ -80,7 +80,6 @@ pub(crate) struct ArcElem {
 #[derive(Clone, Debug)]
 pub(crate) struct ArrowElem {
     pub(crate) r: usize,
-    pub(crate) c: usize,
     pub(crate) gx: f32,
     pub(crate) dir: ArrowDir,
     pub(crate) style: ArrowStyle,
@@ -132,13 +131,13 @@ pub(crate) fn extract_scene(grid: &DiagramGrid) -> Scene {
     let boxes = detect_boxes(grid);
     let (polygons, pointed_diamonds) = detect_closed_polygons(grid);
     let mut lines = Vec::new();
-    extract_horizontal_lines(grid, &mut lines);
+    extract_horizontal_lines(grid, &boxes, &mut lines);
     let vert_stems = extract_vertical_lines(grid, &mut lines);
     extract_diagonal_lines(grid, &mut lines);
     let arcs = extract_arcs(grid);
-    let arrows = extract_arrows(grid, &vert_stems);
+    let arrows = extract_arrows(grid, &boxes, &vert_stems);
     let markers = extract_markers(grid);
-    let mut texts = extract_texts(grid);
+    let mut texts = extract_texts(grid, &boxes);
     center_pointed_diamond_texts(&mut texts, &pointed_diamonds);
 
     Scene {
@@ -464,7 +463,52 @@ fn vert_pattern_at(role: CellRole) -> Option<StrokePattern> {
     }
 }
 
-fn extract_horizontal_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
+fn is_box_vertical_wall(
+    grid: &DiagramGrid,
+    boxes: &[BoxShape],
+    r: usize,
+    c: usize,
+    is_left_wall: bool,
+) -> bool {
+    let matches_role = matches!(
+        grid.role_at(r as isize, c as isize),
+        CellRole::Box(a) if a.n.is_some() && a.s.is_some()
+    );
+    if !matches_role {
+        return false;
+    }
+    boxes
+        .iter()
+        .any(|b| b.r0 < r && r < b.r1 && if is_left_wall { b.c0 == c } else { b.c1 == c })
+}
+
+fn right_arrow_snaps_to_wall(grid: &DiagramGrid, boxes: &[BoxShape], r: usize, c: usize) -> bool {
+    if c == 0 || c + 2 >= grid.cols {
+        return false;
+    }
+    let ri = r as isize;
+    let ci = c as isize;
+    let prev = grid.role_at(ri, ci - 1);
+    horiz_pattern_at(prev).is_some()
+        && prev.has_east()
+        && grid.role_at(ri, ci + 1) == CellRole::Empty
+        && is_box_vertical_wall(grid, boxes, r, c + 2, true)
+}
+
+fn left_arrow_snaps_to_wall(grid: &DiagramGrid, boxes: &[BoxShape], r: usize, c: usize) -> bool {
+    if c < 2 || c + 1 >= grid.cols {
+        return false;
+    }
+    let ri = r as isize;
+    let ci = c as isize;
+    let next = grid.role_at(ri, ci + 1);
+    horiz_pattern_at(next).is_some()
+        && next.has_west()
+        && grid.role_at(ri, ci - 1) == CellRole::Empty
+        && is_box_vertical_wall(grid, boxes, r, c - 2, false)
+}
+
+fn extract_horizontal_lines(grid: &DiagramGrid, boxes: &[BoxShape], out: &mut Vec<LineSegment>) {
     let rows = grid.rows;
     let cols = grid.cols;
 
@@ -553,6 +597,11 @@ fn extract_horizontal_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
                     | CellRole::Bridge
                     | CellRole::DiagSlash
                     | CellRole::DiagBackslash => c0 as f32,
+                    CellRole::Arrow(ArrowDir::Left, _)
+                        if c0 >= 1 && left_arrow_snaps_to_wall(grid, boxes, r, c0 - 1) =>
+                    {
+                        c0 as f32 - 1.5
+                    }
                     CellRole::Arrow(_, _) | CellRole::Marker(_) => c0 as f32 - 0.5,
                     CellRole::Box(a) if a.e.is_some() || a.n.is_some() || a.s.is_some() => {
                         c0 as f32 - 0.5
@@ -582,6 +631,11 @@ fn extract_horizontal_lines(grid: &DiagramGrid, out: &mut Vec<LineSegment>) {
                     | CellRole::Bridge
                     | CellRole::DiagSlash
                     | CellRole::DiagBackslash => c1 as f32,
+                    CellRole::Arrow(ArrowDir::Right, _)
+                        if right_arrow_snaps_to_wall(grid, boxes, r, c1) =>
+                    {
+                        c1 as f32 + 1.5
+                    }
                     CellRole::Arrow(_, _) | CellRole::Marker(_) => c1 as f32 + 0.5,
                     CellRole::Box(a) if a.w.is_some() || a.n.is_some() || a.s.is_some() => {
                         c1 as f32 + 0.5
@@ -1141,46 +1195,66 @@ fn extract_arcs(grid: &DiagramGrid) -> Vec<ArcElem> {
     arcs
 }
 
-fn extract_arrows(grid: &DiagramGrid, vert_stems: &[VerticalStem]) -> Vec<ArrowElem> {
+fn extract_arrows(
+    grid: &DiagramGrid,
+    boxes: &[BoxShape],
+    vert_stems: &[VerticalStem],
+) -> Vec<ArrowElem> {
     let mut arrows = Vec::new();
     for r in 0..grid.rows {
         for c in 0..grid.cols {
             let ri = r as isize;
             let ci = c as isize;
             if let CellRole::Arrow(dir, style) = grid.role_at(ri, ci) {
-                let (touches_wall, touches_bottom_line, double_shaft) = match dir {
+                let (touches_wall, touches_bottom_line, double_shaft, horiz_snap_gx) = match dir {
                     ArrowDir::Right => {
-                        let wall = matches!(
-                            grid.role_at(ri, ci + 1),
-                            CellRole::Box(a) if a.n.is_some() || a.s.is_some()
-                        );
+                        let adj_wall =
+                            matches!(
+                                grid.role_at(ri, ci + 1),
+                                CellRole::Box(a) if a.n.is_some() || a.s.is_some()
+                            ) || matches!(grid.role_at(ri, ci + 1), CellRole::RoundCorner(_));
+                        let snap = !adj_wall && right_arrow_snaps_to_wall(grid, boxes, r, c);
                         let dbl = grid.role_at(ri, ci - 1) == CellRole::DoubleHoriz;
-                        (wall, false, dbl)
+                        (
+                            adj_wall || snap,
+                            false,
+                            dbl,
+                            snap.then(|| (c + 1) as f32 + 0.5),
+                        )
                     }
                     ArrowDir::Left => {
-                        let wall = matches!(
-                            grid.role_at(ri, ci - 1),
-                            CellRole::Box(a) if a.n.is_some() || a.s.is_some()
-                        );
+                        let adj_wall =
+                            matches!(
+                                grid.role_at(ri, ci - 1),
+                                CellRole::Box(a) if a.n.is_some() || a.s.is_some()
+                            ) || matches!(grid.role_at(ri, ci - 1), CellRole::RoundCorner(_));
+                        let snap = !adj_wall && left_arrow_snaps_to_wall(grid, boxes, r, c);
                         let dbl = grid.role_at(ri, ci + 1) == CellRole::DoubleHoriz;
-                        (wall, false, dbl)
+                        (
+                            adj_wall || snap,
+                            false,
+                            dbl,
+                            snap.then(|| (c - 1) as f32 + 0.5),
+                        )
                     }
                     ArrowDir::Up => {
                         let above = grid.role_at(ri - 1, ci);
-                        let wall = matches!(
-                            above,
-                            CellRole::Box(a) if a.w.is_some() || a.e.is_some()
-                        ) || above == CellRole::DoubleHoriz;
+                        let wall =
+                            matches!(
+                                above,
+                                CellRole::Box(a) if a.w.is_some() || a.e.is_some()
+                            ) || matches!(above, CellRole::RoundCorner(_) | CellRole::DoubleHoriz);
                         let bot = above == CellRole::BottomLine;
-                        (wall, bot, false)
+                        (wall, bot, false, None)
                     }
                     ArrowDir::Down => {
                         let below = grid.role_at(ri + 1, ci);
-                        let wall = matches!(
-                            below,
-                            CellRole::Box(a) if a.w.is_some() || a.e.is_some()
-                        ) || below == CellRole::DoubleHoriz;
-                        (wall, false, false)
+                        let wall =
+                            matches!(
+                                below,
+                                CellRole::Box(a) if a.w.is_some() || a.e.is_some()
+                            ) || matches!(below, CellRole::RoundCorner(_) | CellRole::DoubleHoriz);
+                        (wall, false, false, None)
                     }
                 };
                 let gx = match dir {
@@ -1218,11 +1292,10 @@ fn extract_arrows(grid: &DiagramGrid, vert_stems: &[VerticalStem]) -> Vec<ArrowE
                             aligned.unwrap_or(c as f32 + 0.5)
                         }
                     }
-                    ArrowDir::Left | ArrowDir::Right => c as f32 + 0.5,
+                    ArrowDir::Left | ArrowDir::Right => horiz_snap_gx.unwrap_or(c as f32 + 0.5),
                 };
                 arrows.push(ArrowElem {
                     r,
-                    c,
                     gx,
                     dir,
                     style,
@@ -1271,10 +1344,20 @@ fn is_vertical_border(role: CellRole) -> bool {
         )
 }
 
-fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
+struct TextCandidate {
+    elem: TextElem,
+    innermost_box: Option<usize>,
+    sole_in_box: bool,
+    col_start: usize,
+    pad_r: usize,
+    start_x: f32,
+    start_rem: f32,
+}
+
+fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Vec<TextElem> {
     let rows = grid.rows;
     let cols = grid.cols;
-    let mut result = Vec::new();
+    let mut candidates: Vec<TextCandidate> = Vec::new();
 
     for r in 0..rows {
         let ri = r as isize;
@@ -1343,6 +1426,19 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
             let sole_in_compartment = !shares_compartment_left && !shares_compartment_right;
 
             let link_url = extract_safe_link_token(&span.text);
+            let innermost_box = boxes
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, b)| {
+                    b.r0 < r && r < b.r1 && b.c0 < span.col_start && span.col_end <= b.c1
+                })
+                .map(|(bi, _)| bi);
+
+            let mut sole_in_box = false;
+            let mut pad_r_val = 0usize;
+            let mut start_x_val = span.col_start as f32;
+            let mut start_rem_val = 0.8_f32;
 
             let (gx, anchor, max_width_cells) = match (left_wall, right_wall) {
                 (Some(lw), Some(rw)) if sole_in_compartment => {
@@ -1359,6 +1455,15 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
                     let avail = (max_x - min_x).max(0.8);
                     let pad_l = span.col_start.saturating_sub(lw + 1);
                     let pad_r = rw.saturating_sub(span.col_end);
+                    let start_x = (span.col_start as f32).max(min_x);
+                    let rem = (max_x - start_x).max(0.8);
+                    if let Some(bi) = innermost_box {
+                        sole_in_box = lw == boxes[bi].c0 && rw == boxes[bi].c1;
+                    }
+                    pad_r_val = pad_r;
+                    start_x_val = start_x;
+                    start_rem_val = rem;
+
                     let both_vert = is_vertical_border(lw_role) && is_vertical_border(rw_role);
                     let is_inline_arrow_label = !both_vert
                         && pad_l <= 2
@@ -1372,8 +1477,6 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
                     } else if pad_l >= 3 && pad_r <= 1 {
                         (max_x, TextAnchor::End, Some(avail))
                     } else {
-                        let start_x = (span.col_start as f32).max(min_x);
-                        let rem = (max_x - start_x).max(0.8);
                         (start_x, TextAnchor::Start, Some(rem))
                     }
                 }
@@ -1421,20 +1524,53 @@ fn extract_texts(grid: &DiagramGrid) -> Vec<TextElem> {
                 }
             };
 
-            result.push(TextElem {
-                row: r,
-                gx,
-                gy: r as f32 + 0.5,
-                anchor,
-                max_width_cells,
-                text: span.text.clone(),
-                wide_char_count: span.wide_char_count,
-                link_url,
+            candidates.push(TextCandidate {
+                elem: TextElem {
+                    row: r,
+                    gx,
+                    gy: r as f32 + 0.5,
+                    anchor,
+                    max_width_cells,
+                    text: span.text.clone(),
+                    wide_char_count: span.wide_char_count,
+                    link_url,
+                },
+                innermost_box,
+                sole_in_box,
+                col_start: span.col_start,
+                pad_r: pad_r_val,
+                start_x: start_x_val,
+                start_rem: start_rem_val,
             });
         }
     }
 
-    result
+    // Keep multi-line left-padded boxes consistent: when every line inside an
+    // innermost BoxShape is single-span starting at `b.c0 + 2` (`pad_l == 1`)
+    // and at least one line has `pad_r >= 4`, anchor all lines at `Start`.
+    for (bi, b) in boxes.iter().enumerate() {
+        let in_box: Vec<usize> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(ti, tc)| (tc.innermost_box == Some(bi)).then_some(ti))
+            .collect();
+        let should_force_start = in_box.len() >= 2
+            && in_box.iter().all(|&ti| {
+                let tc = &candidates[ti];
+                tc.sole_in_box && tc.col_start == b.c0 + 2
+            })
+            && in_box.iter().any(|&ti| candidates[ti].pad_r >= 4);
+        if should_force_start {
+            for ti in in_box {
+                let tc = &mut candidates[ti];
+                tc.elem.gx = tc.start_x;
+                tc.elem.anchor = TextAnchor::Start;
+                tc.elem.max_width_cells = Some(tc.start_rem);
+            }
+        }
+    }
+
+    candidates.into_iter().map(|c| c.elem).collect()
 }
 
 fn center_pointed_diamond_texts(texts: &mut [TextElem], diamonds: &[PointedDiamond]) {

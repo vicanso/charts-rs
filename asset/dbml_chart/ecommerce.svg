@@ -24,17 +24,17 @@ PostgreSQL transactional model with composite keys &amp; enums
 <line stroke-width="1.5" x1="266.5" y1="543" x2="259" y2="555" stroke="#999999"/>
 <line stroke-width="1.5" x1="266.5" y1="543" x2="274" y2="555" stroke="#999999"/>
 <circle cx="266.5" cy="537" r="4.2" stroke-width="1.5" stroke="#999999" fill="#FFFFFF"/>
-<rect x="393" y="244" width="77" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="390.5" y="244" width="82" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="431.5" y="255" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-user_id → id
+user_id -&gt; id
 </text>
-<rect x="210.5" y="494" width="168" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="208" y="494" width="173" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="294.5" y="505" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-fk_item_order: order_id → id
+fk_item_order: order_id -&gt; id
 </text>
-<rect x="127" y="468" width="194" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="124.5" y="468" width="199" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="224" y="479" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-fk_item_product: product_id → id
+fk_item_product: product_id -&gt; id
 </text>
 <rect x="239" y="79" width="385" height="126" rx="5" ry="5" fill="#E7EEFD"/>
 <rect x="239" y="79" width="385" height="30" rx="5" ry="5" fill="#C8D8FA"/>

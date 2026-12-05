@@ -1293,3 +1293,232 @@ fn diamond_apex_vertical_stem_arrow_and_text_alignment() {
         "box corner wall must not shift off the rect:\n{cw_svg}"
     );
 }
+
+fn parse_text_anchor(svg: &str, label: &str) -> String {
+    for chunk in svg.split("<text ").skip(1) {
+        let body = chunk.split("</text>").next().unwrap();
+        if body.contains(label) {
+            return chunk
+                .split("text-anchor=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string();
+        }
+    }
+    panic!("missing text `{label}` in SVG:\n{svg}");
+}
+
+#[test]
+fn single_space_wall_snap_and_guards() {
+    // Both right-pointing (`---> | box |`) and left-pointing (`| box | <---`) arrows
+    // separated by one space from a vertical BoxShape wall snap flush to that wall,
+    // and the horizontal shaft extends by +1 cell to meet the arrowhead with no gap.
+    let right_snap_src = r#"
++---+       +-----+
+| A | ----> | box |
++---+       +-----+"#
+        .trim_start_matches('\n');
+    let right_direct_src = r#"
++---+       +-----+
+| A | ----->| box |
++---+       +-----+"#
+        .trim_start_matches('\n');
+    let right_snap_svg = svgbob_to_svg(right_snap_src).unwrap();
+    let right_direct_svg = svgbob_to_svg(right_direct_src).unwrap();
+    assert_valid_svg(&right_snap_svg);
+    assert_eq!(
+        right_snap_svg, right_direct_svg,
+        "single-space right arrow should snap identically to direct wall touch"
+    );
+
+    let right_tip = parse_polygon_points(&right_snap_svg)[0][0];
+    let right_box_left_wall_x = parse_straight_paths(&right_snap_svg)
+        .into_iter()
+        .filter(|&(x1, y1, x2, y2)| (x1 - x2).abs() < 0.01 && (y2 - y1).abs() > 20.0 && x1 > 100.0)
+        .map(|(x1, _, _, _)| x1)
+        .fold(f32::MAX, f32::min);
+    assert!(
+        (right_box_left_wall_x - right_tip.0 - 1.0).abs() < 0.01,
+        "right arrow tip ({}) should touch box left wall ({})",
+        right_tip.0,
+        right_box_left_wall_x
+    );
+    let right_shaft = parse_straight_paths(&right_snap_svg)
+        .into_iter()
+        .find(|&(x1, y1, x2, y2)| {
+            (y1 - y2).abs() < 0.01 && (y1 - right_tip.1).abs() < 0.01 && x2 > x1
+        })
+        .expect("missing right shaft");
+    assert!(
+        right_shaft.2 >= parse_polygon_points(&right_snap_svg)[0][1].0,
+        "extended shaft end ({}) must reach inside arrowhead base",
+        right_shaft.2
+    );
+
+    // Symmetric left-pointing single-space wall snap (`| box | <---`).
+    let left_snap_src = r#"
++-----+       +---+
+| box | <---- | B |
++-----+       +---+"#
+        .trim_start_matches('\n');
+    let left_direct_src = r#"
++-----+       +---+
+| box |<----- | B |
++-----+       +---+"#
+        .trim_start_matches('\n');
+    let left_snap_svg = svgbob_to_svg(left_snap_src).unwrap();
+    let left_direct_svg = svgbob_to_svg(left_direct_src).unwrap();
+    assert_valid_svg(&left_snap_svg);
+    assert_eq!(
+        left_snap_svg, left_direct_svg,
+        "single-space left arrow should snap identically to direct wall touch"
+    );
+
+    // Guard 1: arrow pointing at text token (`-> [Done]`) must NOT extend or snap.
+    let done_src = "---►  [Done]";
+    let done_svg = svgbob_to_svg(done_src).unwrap();
+    assert_valid_svg(&done_svg);
+    let done_arrow = &parse_polygon_points(&done_svg)[0];
+    let (done_text_x, _) = parse_text_coords(&done_svg, "[Done]");
+    assert!(
+        done_arrow[0].0 < done_text_x - 5.0,
+        "arrow before `[Done]` must not extend into text (tip={}, text_x={})",
+        done_arrow[0].0,
+        done_text_x
+    );
+
+    // Guard 2: `->` inside a box before its own RIGHT wall (`| fn foo() -> |`)
+    // must NOT treat `b.c1` as a target left wall.
+    let inside_box_src = r#"
++---------------+
+| fn foo() ->   |
++---------------+
++-------------+
+| fn bar() -> |
++-------------+"#
+        .trim_start_matches('\n');
+    let inside_svg = svgbob_to_svg(inside_box_src).unwrap();
+    assert_valid_svg(&inside_svg);
+    // In `| fn bar() -> |`, the arrow tip must NOT reach the right box wall at x=155.5.
+    for poly in parse_polygon_points(&inside_svg) {
+        assert!(
+            poly[0].0 < 150.0,
+            "arrow inside box must not snap to enclosing right wall: {poly:?}"
+        );
+    }
+}
+
+#[test]
+fn round_corner_arrow_touch() {
+    // Horizontal and vertical arrows directly touching RoundCorner cells (`.---.`, `'---'`, `╭───╮`)
+    // must set `touches_wall = true` and reach the box corner boundary.
+    let horiz_src = r#"
+     .---.
+---->| A |
+     '---'
+     .---.
+---->'---'"#
+        .trim_start_matches('\n');
+    let horiz_svg = svgbob_to_svg(horiz_src).unwrap();
+    assert_valid_svg(&horiz_svg);
+    let polys = parse_polygon_points(&horiz_svg);
+    assert_eq!(polys.len(), 2, "expected 2 horizontal arrows:\n{horiz_svg}");
+    assert!(
+        (polys[0][0].0 - polys[1][0].0).abs() < 0.01,
+        "arrow touching `'---'` round corner ({}) should reach same x as `|` wall ({})",
+        polys[1][0].0,
+        polys[0][0].0
+    );
+
+    let top_touch_src = r#"
+.---.
+| A |<----
+'---'"#
+        .trim_start_matches('\n');
+    let top_touch_src_direct = r#"
+     .---.<----
+     | A |
+     '---'"#
+        .trim_start_matches('\n');
+    let svg_wall = svgbob_to_svg(top_touch_src).unwrap();
+    let svg_corner = svgbob_to_svg(top_touch_src_direct).unwrap();
+    assert_valid_svg(&svg_corner);
+    let wall_tip_x = parse_polygon_points(&svg_wall)[0][0].0;
+    let corner_tip_x = parse_polygon_points(&svg_corner)[0][0].0;
+    assert!(
+        (wall_tip_x - corner_tip_x).abs() < 0.01,
+        "left arrow touching `.---.` corner ({corner_tip_x}) should align with wall touch ({wall_tip_x})"
+    );
+
+    // Direct vertical touch onto `╭` / `.` round corner:
+    let vert_corner_src = r#"
+|
+v
+╭───╮
+│ B │
+╰───╯"#
+        .trim_start_matches('\n');
+    let vert_svg = svgbob_to_svg(vert_corner_src).unwrap();
+    assert_valid_svg(&vert_svg);
+    let v_tip = parse_polygon_points(&vert_svg)[0][0];
+    let top_border_y = parse_straight_paths(&vert_svg)
+        .into_iter()
+        .filter(|&(_, y1, _, y2)| (y1 - y2).abs() < 0.01)
+        .map(|(_, y1, _, _)| y1)
+        .fold(f32::MAX, f32::min);
+    assert!(
+        (top_border_y - v_tip.1 - 1.0).abs() < 0.01,
+        "vertical arrow touching `╭` round corner (tip={}) should reach top border ({})",
+        v_tip.1,
+        top_border_y
+    );
+}
+
+#[test]
+fn multiline_box_text_alignment_consistency() {
+    // Left-padded multi-line box where one line is wide (`pad_r=3`) and another is narrow (`pad_r=6`)
+    // must consistently anchor ALL lines at `start` with identical `x`.
+    let left_padded = r#"
++-------------+
+| my-client   |
+| (v1.0)      |
++-------------+"#
+        .trim_start_matches('\n');
+    let lp_svg = svgbob_to_svg(left_padded).unwrap();
+    assert_valid_svg(&lp_svg);
+    let (x1, _) = parse_text_coords(&lp_svg, "my-client");
+    let (x2, _) = parse_text_coords(&lp_svg, "(v1.0)");
+    assert_eq!(parse_text_anchor(&lp_svg, "my-client"), "start");
+    assert_eq!(parse_text_anchor(&lp_svg, "(v1.0)"), "start");
+    assert!(
+        (x1 - x2).abs() < 0.01,
+        "lines in left-padded box must share exact start x ({x1} vs {x2})"
+    );
+
+    // Centered multi-line box (pad_l > 1) must stay `middle`.
+    let centered = r#"
++---------------+
+|  api-gateway  |
+|    (auth)     |
++---------------+"#
+        .trim_start_matches('\n');
+    let c_svg = svgbob_to_svg(centered).unwrap();
+    assert_valid_svg(&c_svg);
+    assert_eq!(parse_text_anchor(&c_svg, "api-gateway"), "middle");
+    assert_eq!(parse_text_anchor(&c_svg, "(auth)"), "middle");
+
+    // Snug box with pad_l == 1 on all lines and pad_r <= 3 on all lines must stay `middle`.
+    let snug = r#"
++------------+
+| API Server |
+| (v1.0-rc1) |
++------------+"#
+        .trim_start_matches('\n');
+    let s_svg = svgbob_to_svg(snug).unwrap();
+    assert_valid_svg(&s_svg);
+    assert_eq!(parse_text_anchor(&s_svg, "API Server"), "middle");
+    assert_eq!(parse_text_anchor(&s_svg, "(v1.0-rc1)"), "middle");
+}

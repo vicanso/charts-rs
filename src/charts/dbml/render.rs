@@ -306,7 +306,7 @@ fn build_relation(
                 EdgeMarker::ErOnlyOne
             },
             EdgeMarker::ErZeroOrMore,
-            format!("{} → {}", format_cols(to_cols), format_cols(from_cols)),
+            format!("{} -> {}", format_cols(to_cols), format_cols(from_cols)),
         ),
         DbmlRefOp::ManyToOne => (
             to,
@@ -317,7 +317,7 @@ fn build_relation(
                 EdgeMarker::ErOnlyOne
             },
             EdgeMarker::ErZeroOrMore,
-            format!("{} → {}", format_cols(from_cols), format_cols(to_cols)),
+            format!("{} -> {}", format_cols(from_cols), format_cols(to_cols)),
         ),
         DbmlRefOp::OneToOne => (
             from,
@@ -339,7 +339,7 @@ fn build_relation(
             to,
             EdgeMarker::ErZeroOrMore,
             EdgeMarker::ErZeroOrMore,
-            format!("{} ↔ {}", format_cols(from_cols), format_cols(to_cols)),
+            format!("{} <-> {}", format_cols(from_cols), format_cols(to_cols)),
         ),
     };
 

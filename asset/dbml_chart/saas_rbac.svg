@@ -3,7 +3,7 @@
 <text font-size="18" x="426.1" y="20" font-weight="bold" dominant-baseline="central" font-family="Roboto" fill="#464646">
 saas_rbac
 </text>
-<path d="M253 263 L317 263 Q323 263,323 269 L323 309 Q323 315,317 315 L253 315" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M253 263 L319.5 263 Q325.5 263,325.5 269 L325.5 309 Q325.5 315,319.5 315 L253 315" transform="translate(5,35)" fill="none" stroke-width="1.2" stroke="#999999" stroke-linecap="round" stroke-linejoin="round"/>
 <line stroke-width="1.6" x1="264" y1="304.5" x2="264" y2="291.5" stroke="#999999"/>
 <circle cx="272.5" cy="298" r="4.2" stroke-width="1.5" stroke="#999999" fill="#FFFFFF"/>
 <line stroke-width="1.5" x1="270" y1="350" x2="258" y2="342.5" stroke="#999999"/>
@@ -33,25 +33,25 @@ saas_rbac
 <line stroke-width="1.5" x1="315.8" y1="475" x2="308.2" y2="487" stroke="#999999"/>
 <line stroke-width="1.5" x1="315.8" y1="475" x2="323.2" y2="487" stroke="#999999"/>
 <circle cx="315.8" cy="469" r="4.2" stroke-width="1.5" stroke="#999999" fill="#FFFFFF"/>
-<rect x="277" y="313" width="102" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
-<text font-size="12" x="328" y="324" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-manager_id → id
+<rect x="277" y="313" width="107" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<text font-size="12" x="330.5" y="324" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+manager_id -&gt; id
 </text>
-<rect x="350.4" y="200" width="87" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="347.9" y="200" width="92" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="393.9" y="211" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-tenant_id → id
+tenant_id -&gt; id
 </text>
-<rect x="172.1" y="200" width="87" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="169.6" y="200" width="92" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="215.6" y="211" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-tenant_id → id
+tenant_id -&gt; id
 </text>
-<rect x="109.1" y="426" width="213" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="106.6" y="426" width="218" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="215.6" y="437" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-(tenant_id, user_id) → (tenant_id, id)
+(tenant_id, user_id) -&gt; (tenant_id, id)
 </text>
-<rect x="289.4" y="426" width="209" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
+<rect x="286.9" y="426" width="214" height="22" rx="9" ry="9" stroke="#E9E9E9" stroke-width="1" fill="#FFFFFF"/>
 <text font-size="12" x="393.9" y="437" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
-(tenant_id, role_id) → (tenant_id, id)
+(tenant_id, role_id) -&gt; (tenant_id, id)
 </text>
 <rect x="169.2" y="59" width="265" height="102" rx="5" ry="5" fill="#ECEBFC"/>
 <rect x="169.2" y="59" width="265" height="30" rx="5" ry="5" fill="#D3D1F8"/>
