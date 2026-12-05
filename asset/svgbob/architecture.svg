@@ -1,0 +1,61 @@
+<svg width="518" height="266" viewBox="0 0 518 266" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="518" height="266" fill="#FFFFFF"/>
+<rect x="353.5" y="34" width="135" height="54" fill="#F8F9FD"/>
+<rect x="29.5" y="34" width="126" height="54" fill="#F8F9FD"/>
+<rect x="146.5" y="196" width="108" height="36" fill="#F8F9FD"/>
+<rect x="371.5" y="142" width="99" height="36" rx="4.5" ry="9" fill="#F8F9FD"/>
+<path d="M 29.5 34 L 155.5 34" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 353.5 34 L 488.5 34" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 155.5 52 L 344.5 52" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 29.5 88 L 155.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 353.5 88 L 488.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 97 142 L 196 142" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 205 142 L 353.5 142" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 376 142 L 466 142" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 376 178 L 466 178" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 146.5 196 L 254.5 196" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 146.5 232 L 254.5 232" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 29.5 34 L 29.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 92.5 88 L 92.5 133" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 146.5 196 L 146.5 232" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 155.5 34 L 155.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 200.5 115 L 200.5 178" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 254.5 196 L 254.5 232" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 353.5 34 L 353.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 371.5 151 L 371.5 169" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 416.5 88 L 416.5 124" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 470.5 151 L 470.5 169" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 488.5 34 L 488.5 88" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 97 142 Q 92.5 142 92.5 133" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 196 142 A 4.5,7.6 0 0,1 205 142" fill="none" stroke-width="3.9" stroke="#FFFFFF" stroke-linecap="round"/>
+<path d="M 196 142 A 4.5,7.6 0 0,1 205 142" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 376 142 Q 371.5 142 371.5 151" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 466 142 Q 470.5 142 470.5 151" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 376 178 Q 371.5 178 371.5 169" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 466 178 Q 470.5 178 470.5 169" fill="none" stroke-width="1.5" stroke="#535B69" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="352.5,52 341.1,48 341.1,56" stroke="#535B69" fill="#535B69"/>
+<polygon points="416.5,141 412.5,122.6 420.5,122.6" stroke="#535B69" fill="#535B69"/>
+<polygon points="357.5,142 349,138 349,146" stroke="#535B69" fill="#535B69"/>
+<polygon points="200.5,195 196.5,176.6 204.5,176.6" stroke="#535B69" fill="#535B69"/>
+<text font-size="13" x="254.5" y="34" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+HTTP/2
+</text>
+<text font-size="13" x="92.5" y="52" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+my-client
+</text>
+<text font-size="13" x="421" y="52" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+api-gateway
+</text>
+<text font-size="13" x="43" y="70" dominant-baseline="central" text-anchor="start" font-family="Roboto" fill="#464646">
+(v1.0)
+</text>
+<text font-size="13" x="421" y="70" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+(auth)
+</text>
+<text font-size="13" x="421" y="160" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+database
+</text>
+<text font-size="13" x="200.5" y="214" dominant-baseline="central" text-anchor="middle" font-family="Roboto" fill="#464646">
+telemetry
+</text>
+</svg>
