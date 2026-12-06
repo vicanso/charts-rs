@@ -74,6 +74,11 @@ pub struct GaugeChart {
     /// Value label formatter.  `{c}` is replaced with the current value (default: "{c}").
     pub value_formatter: String,
 
+    /// Decimal places of the values written on the gauge (the value in the
+    /// center, the list of values, and the min / max labels), zeros kept:
+    /// `Some(2)` writes `94.30`. `None`: at most one, without a trailing zero.
+    pub value_precision: Option<usize>,
+
     /// The values where one segment of the scale ends and the next begins.
     /// With thresholds the arc shows the segments, each in a color of its
     /// own, instead of the progress, and a pointer takes the color of the
@@ -186,6 +191,9 @@ impl GaugeChart {
         if let Some(v) = get_string_from_value(&value, "value_formatter") {
             c.value_formatter = v;
         }
+        if let Some(v) = get_usize_from_value(&value, "value_precision") {
+            c.value_precision = Some(v);
+        }
         if let Some(v) = get_f32_slice_from_value(&value, "thresholds") {
             c.thresholds = v;
         }
@@ -219,19 +227,27 @@ impl GaugeChart {
             self.colors[index % self.colors.len()]
         }
     }
-    /// The value of a series as it is written: by the formatter, without
-    /// decimals when it has none.
+    /// A number as the gauge writes it: at `value_precision` places, zeros
+    /// kept; without one, whole as an integer, else with one decimal.
+    fn number(&self, value: f32) -> String {
+        if self.value_precision.is_some() {
+            return format_float_with_precision(value, self.value_precision);
+        }
+        if value == value.round() {
+            format!("{}", value as i64)
+        } else {
+            format!("{:.1}", value)
+        }
+    }
+    /// The value of a series as it is written: by the formatter, at the
+    /// gauge's precision.
     fn value_text(&self, value: f32) -> String {
         let formatter = if self.value_formatter.is_empty() {
             "{c}"
         } else {
             &self.value_formatter
         };
-        if value == value.round() {
-            formatter.replace("{c}", &format!("{}", value as i64))
-        } else {
-            formatter.replace("{c}", &format!("{:.1}", value))
-        }
+        formatter.replace("{c}", &self.number(value))
     }
     /// The series that have a value, with their position and that value.
     fn values(&self) -> Vec<(usize, &Series, f32)> {
@@ -449,13 +465,7 @@ impl GaugeChart {
             let min_pt = get_pie_point(cx, cy, label_r, start);
             let max_pt = get_pie_point(cx, cy, label_r, end);
 
-            let fmt = |v: f32| -> String {
-                if v == v.round() {
-                    format!("{}", v as i64)
-                } else {
-                    format!("{:.1}", v)
-                }
-            };
+            let fmt = |v: f32| -> String { self.number(v) };
 
             body.text(Text {
                 text: fmt(self.min),
@@ -554,16 +564,7 @@ impl GaugeChart {
 
         // ── Value label ───────────────────────────────────────────────────────
         let value_font_size = (r * 0.25).clamp(14.0, 36.0);
-        let formatter = if self.value_formatter.is_empty() {
-            "{c}".to_string()
-        } else {
-            self.value_formatter.clone()
-        };
-        let value_text = if raw_value == raw_value.round() {
-            formatter.replace("{c}", &format!("{}", raw_value as i64))
-        } else {
-            formatter.replace("{c}", &format!("{:.1}", raw_value))
-        };
+        let value_text = self.value_text(raw_value);
 
         // Place the detail label at ~40% radius below center
         let detail_y = cy + r * 0.55;
