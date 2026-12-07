@@ -822,6 +822,7 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 | `show_axis_label` | boolean | `true` | Writes the minimum and maximum at the ends of the arc. |
 | `split_number` | integer 0–1000 | `5` | Number of intervals between the major ticks. |
 | `value_formatter` | string | `"{c}"` | Format of the value shown in the center: `{c}` is the value. |
+| `value_precision` | integer 0–20 |  | Decimal places of the series values written on the gauge (the value in the center, or the list of values), zeros kept: `2` writes `94.30`. By default at most one, without a trailing zero. |
 | `thresholds` | number[] |  | The values where one segment of the scale ends and the next begins. With thresholds the arc shows the segments, each in a color of its own, instead of the progress, and a pointer takes the color of the segment it points at. |
 | `colors` | color[] |  | The colors of the segments, from the lowest to the highest. Default: the colors of the series. |
 | `multi_ring` | boolean | `false` | Draws every series as a ring of progress of its own, one inside the other, with the values listed in the middle, instead of as pointers on one dial. |

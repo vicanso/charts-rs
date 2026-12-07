@@ -444,6 +444,10 @@ pub(crate) static GAUGE_FIELDS: &[Field] = &[
     f("show_axis_label", Kind::Bool),
     f("split_number", Kind::Count),
     f("value_formatter", Kind::String),
+    f(
+        "value_precision",
+        Kind::IntRange(0, MAX_AXIS_PRECISION as u64),
+    ),
     f("thresholds", Kind::NumberArray),
     f("colors", Kind::ColorArray),
     f("multi_ring", Kind::Bool),
