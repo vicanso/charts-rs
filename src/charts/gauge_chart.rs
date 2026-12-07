@@ -29,6 +29,13 @@ fn arc_points(cx: f32, cy: f32, r: f32, start: f32, end_deg: f32, n: usize) -> V
         .collect()
 }
 
+/// Formats a gauge number with at most one decimal (trailing `.0` dropped)
+/// and normalizes `-0` to `0`.
+fn format_gauge_float(value: f32) -> String {
+    let s = format_float(value);
+    if s == "-0" { "0".to_string() } else { s }
+}
+
 /// A gauge (dial) chart displaying values on a circular scale.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GaugeChart {
@@ -74,9 +81,9 @@ pub struct GaugeChart {
     /// Value label formatter.  `{c}` is replaced with the current value (default: "{c}").
     pub value_formatter: String,
 
-    /// Decimal places of the values written on the gauge (the value in the
-    /// center, the list of values, and the min / max labels), zeros kept:
-    /// `Some(2)` writes `94.30`. `None`: at most one, without a trailing zero.
+    /// Decimal places of the series values written on the gauge (the value in
+    /// the center, or the list of values), zeros kept: `Some(2)` writes
+    /// `94.30`. `None`: at most one, without a trailing zero.
     pub value_precision: Option<usize>,
 
     /// The values where one segment of the scale ends and the next begins.
@@ -227,27 +234,21 @@ impl GaugeChart {
             self.colors[index % self.colors.len()]
         }
     }
-    /// A number as the gauge writes it: at `value_precision` places, zeros
-    /// kept; without one, whole as an integer, else with one decimal.
-    fn number(&self, value: f32) -> String {
-        if self.value_precision.is_some() {
-            return format_float_with_precision(value, self.value_precision);
-        }
-        if value == value.round() {
-            format!("{}", value as i64)
-        } else {
-            format!("{:.1}", value)
-        }
-    }
-    /// The value of a series as it is written: by the formatter, at the
-    /// gauge's precision.
+    /// The value of a series as it is written: by the formatter, at
+    /// `value_precision` places (zeros kept), or with at most one decimal and
+    /// no trailing zero when `None`.
     fn value_text(&self, value: f32) -> String {
         let formatter = if self.value_formatter.is_empty() {
             "{c}"
         } else {
             &self.value_formatter
         };
-        formatter.replace("{c}", &self.number(value))
+        let num = if self.value_precision.is_some() {
+            format_float_with_precision(value, self.value_precision)
+        } else {
+            format_gauge_float(value)
+        };
+        formatter.replace("{c}", &num)
     }
     /// The series that have a value, with their position and that value.
     fn values(&self) -> Vec<(usize, &Series, f32)> {
@@ -465,7 +466,7 @@ impl GaugeChart {
             let min_pt = get_pie_point(cx, cy, label_r, start);
             let max_pt = get_pie_point(cx, cy, label_r, end);
 
-            let fmt = |v: f32| -> String { self.number(v) };
+            let fmt = format_gauge_float;
 
             body.text(Text {
                 text: fmt(self.min),
