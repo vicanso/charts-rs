@@ -1295,16 +1295,12 @@ fn diamond_apex_vertical_stem_arrow_and_text_alignment() {
 }
 
 fn parse_text_anchor(svg: &str, label: &str) -> String {
-    for chunk in svg.split("<text ").skip(1) {
-        let body = chunk.split("</text>").next().unwrap();
+    for (pos, _) in svg.match_indices("<text") {
+        let tail = &svg[pos..];
+        let body = tail.split("</text>").next().unwrap();
         if body.contains(label) {
-            return chunk
-                .split("text-anchor=\"")
-                .nth(1)
-                .unwrap()
-                .split('"')
-                .next()
-                .unwrap()
+            return common::inherited_attr(svg, pos, "text-anchor")
+                .unwrap_or("start")
                 .to_string();
         }
     }

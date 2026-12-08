@@ -7,7 +7,7 @@
 use charts_rs::GaugeChart;
 
 fn has(svg: &str, text: &str) -> bool {
-    svg.contains(&format!(">\n{text}\n</text>"))
+    svg.contains(&format!(">{text}</text>"))
 }
 
 fn gauge(extra: &str, data: &str) -> String {

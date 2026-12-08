@@ -4,15 +4,7 @@ mod common;
 use charts_rs::{ChordChart, ChordLink, ChordNode, Error, MultiChart, compact_svg};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
-}
-
-fn point(text: &str) -> (f32, f32) {
-    let (x, y) = text.split_once(',').unwrap();
-    (x.parse().unwrap(), y.parse().unwrap())
+    common::attr_str(tag, name).unwrap()
 }
 
 /// A path of arcs, read back from its data: the point it starts at, the
@@ -22,29 +14,29 @@ struct Outline {
     points: Vec<(f32, f32)>,
     radii: Vec<f32>,
     curves: usize,
+    quads: Vec<(f32, f32)>,
 }
 
 fn outline(tag: &str) -> Outline {
-    let tokens: Vec<&str> = attr(tag, "d").split(' ').collect();
     let mut outline = Outline {
-        points: vec![point(&tokens[0][1..])],
+        points: vec![],
         radii: vec![],
         curves: 0,
+        quads: vec![],
     };
-    let mut i = 1;
-    while i < tokens.len() {
-        if let Some(radius) = tokens[i].strip_prefix('A') {
-            // A{r} {r} 0 {large} {sweep} {x},{y}
-            outline.radii.push(radius.parse().unwrap());
-            outline.points.push(point(tokens[i + 5]));
-            i += 6;
-        } else if tokens[i].starts_with('Q') {
-            // Q{cx},{cy} {x},{y}
-            outline.curves += 1;
-            outline.points.push(point(tokens[i + 1]));
-            i += 2;
-        } else {
-            i += 1;
+    for step in common::parse_path_steps(attr(tag, "d")) {
+        match step {
+            common::PathStep::MoveTo(x, y) => outline.points.push((x, y)),
+            common::PathStep::ArcTo { rx, x, y, .. } => {
+                outline.radii.push(rx);
+                outline.points.push((x, y));
+            }
+            common::PathStep::QuadTo(qx, qy, x, y) => {
+                outline.curves += 1;
+                outline.quads.push((qx, qy));
+                outline.points.push((x, y));
+            }
+            common::PathStep::LineTo(_, _) | common::PathStep::Close(_, _) => {}
         }
     }
     outline
@@ -73,10 +65,7 @@ fn angle(point: (f32, f32)) -> f32 {
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
@@ -173,7 +162,7 @@ fn ribbons_join_the_ends_of_their_link() {
     );
     // In the color of the source node, and half transparent.
     assert_eq!("#5470C6", attr(ribbons[1], "fill"));
-    assert_eq!("0.5", attr(ribbons[1], "fill-opacity"));
+    assert_eq!(".5", attr(ribbons[1], "fill-opacity"));
     assert_eq!("#91CC75", attr(ribbons[2], "fill"));
 
     // (source start, source end, target start, target end) of every ribbon:
@@ -196,7 +185,10 @@ fn ribbons_join_the_ends_of_their_link() {
         }
         // Just inside the ring of the nodes.
         assert!(close(outline.radii[0], node.radii[1] - 2.0, 0.1));
-        assert!(attr(ribbon, "d").contains(" Q200,200 "));
+        assert!(
+            outline.quads.iter().all(|&q| q == (200.0, 200.0)),
+            "{outline:?}"
+        );
     }
 
     // The ribbons lie under the ring.
@@ -223,7 +215,7 @@ fn nodes_can_be_given() {
     assert_eq!(vec!["C", "A", "B"], names);
     // A color of its own, or the color of its place in the list.
     let fills: Vec<&str> = nodes.iter().map(|n| attr(n, "fill")).collect();
-    assert_eq!(vec!["#FF0000", "#91CC75", "#EE6666"], fills);
+    assert_eq!(vec!["#F00", "#91CC75", "#E66"], fills);
     assert_eq!(vec!["C", "A", "B"], texts(&svg));
     assert!(close(angle(outline(nodes[0]).points[1]), 150.0, 0.2));
 }
@@ -285,7 +277,7 @@ fn link_from_a_node_to_itself() {
     assert!(!svg.contains("NaN"));
     let ring = self::nodes(&svg);
     assert_eq!(1, ring.len());
-    assert_eq!(2, attr(ring[0], "d").matches('Z').count());
+    assert_eq!(2, attr(ring[0], "d").matches('z').count());
 }
 
 #[test]
@@ -358,10 +350,10 @@ fn ribbons_can_be_gradients() {
     assert!(attr(ribbons[0], "fill").starts_with("url(#grad_5470C6CC_91CC75CC_"));
     assert!(attr(ribbons[1], "fill").starts_with("url(#grad_5470C6CC_FAC858CC_"));
     assert_eq!(2, svg.matches("<linearGradient ").count());
-    assert_eq!(4, svg.matches(r#"stop-opacity="0.80""#).count());
+    assert_eq!(4, svg.matches(r#"stop-opacity=".8""#).count());
     // From a node to itself there is nothing to fade to.
     assert_eq!("#5470C6", attr(ribbons[2], "fill"));
-    assert_eq!("0.8", attr(ribbons[2], "fill-opacity"));
+    assert_eq!(".8", attr(ribbons[2], "fill-opacity"));
 
     // The opacity is kept between 0 and 1.
     chart.link_gradient = false;
@@ -370,7 +362,7 @@ fn ribbons_can_be_gradients() {
     assert!(!self::ribbons(&svg)[0].contains("fill-opacity"));
     chart.link_opacity = f32::NAN;
     let svg = chart.svg().unwrap();
-    assert_eq!("0.5", attr(self::ribbons(&svg)[0], "fill-opacity"));
+    assert_eq!(".5", attr(self::ribbons(&svg)[0], "fill-opacity"));
 }
 
 #[test]

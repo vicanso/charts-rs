@@ -3,10 +3,10 @@ mod common;
 use charts_rs::{Error, HistogramChart, MultiChart, Series};
 
 fn attr(tag: &str, name: &str) -> f32 {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    tag[start..end].parse().unwrap()
+    if (name == "x" || name == "y") && common::attr_str(tag, name).is_none() {
+        return 0.0;
+    }
+    common::attr_str(tag, name).unwrap().parse().unwrap()
 }
 
 /// `(x, y, width, height)` of every `<rect>` after the background.
@@ -14,11 +14,12 @@ fn rects(svg: &str) -> Vec<(f32, f32, f32, f32)> {
     svg.split("<rect")
         .skip(2)
         .map(|t| {
+            let tag = &t[..t.find('>').unwrap()];
             (
-                attr(t, "x"),
-                attr(t, "y"),
-                attr(t, "width"),
-                attr(t, "height"),
+                attr(tag, "x"),
+                attr(tag, "y"),
+                attr(tag, "width"),
+                attr(tag, "height"),
             )
         })
         .collect()
@@ -28,16 +29,13 @@ fn rects(svg: &str) -> Vec<(f32, f32, f32, f32)> {
 fn bar_values(svg: &str) -> Vec<f32> {
     svg.split("<rect")
         .skip(2)
-        .map(|t| attr(t, "data-value"))
+        .map(|t| attr(&t[..t.find('>').unwrap()], "data-value"))
         .collect()
 }
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn err(result: Result<impl Sized, Error>) -> String {
@@ -149,7 +147,12 @@ fn several_samples_overlap_or_stack() {
     assert_eq!(4, bars.len());
     let bottom = |b: &(f32, f32, f32, f32)| b.1 + b.3;
     assert!((bottom(&bars[0]) - bottom(&bars[2])).abs() < 0.2);
-    assert_eq!(4, svg.matches("fill-opacity=\"0.59\"").count(), "{svg}");
+    let bar_opacities: Vec<Option<&str>> = svg
+        .match_indices("<rect")
+        .skip(1)
+        .map(|(pos, _)| common::inherited_attr(&svg, pos, "fill-opacity"))
+        .collect();
+    assert_eq!(vec![Some(".59"); 4], bar_opacities, "{svg}");
     // A single sample is opaque.
     let single = HistogramChart::new(vec![("A", vec![1.0, 2.0]).into()]);
     assert!(!single.svg().unwrap().contains("fill-opacity"));

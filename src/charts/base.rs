@@ -1664,6 +1664,9 @@ impl ChartBase {
         let mut c = Canvas::new_width_xy(self.width, self.height, self.x, self.y);
         c.compact = self.compact;
         c.sketch = self.sketch.clone();
+        if !self.font_family.is_empty() {
+            c.default_font_family = Some(std::rc::Rc::from(self.font_family.as_str()));
+        }
         c.set_texts(overlay_texts(
             &self.texts,
             &self.font_family,
@@ -4198,6 +4201,9 @@ pub(crate) fn create_scaled_diagram_canvas(
     canvas.compact = base.compact;
     canvas.sketch = base.sketch.clone();
     canvas.view_box = view_box;
+    if !base.font_family.is_empty() {
+        canvas.default_font_family = Some(std::rc::Rc::from(base.font_family.as_str()));
+    }
     let texts: &[TextConfig] = &base.texts;
     if !texts.is_empty() {
         canvas.set_texts(overlay_texts(

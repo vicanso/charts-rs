@@ -506,7 +506,7 @@ fn multi_chart_grid_dark_theme_fills_background() {
             }}"#
         );
         let svg = MultiChart::from_json(&json).unwrap().svg().unwrap();
-        let prefix: String = svg.lines().take(3).collect::<Vec<_>>().join("\n");
+        let prefix = &svg[..svg.find("/>").unwrap() + 2];
         assert!(
             prefix.contains(&format!("fill=\"{expected_bg}\"")),
             "expected outer theme background {expected_bg} for {theme}: {prefix}"
@@ -527,8 +527,8 @@ fn multi_chart_grid_dark_theme_fills_background() {
     .unwrap()
     .svg()
     .unwrap();
-    let prefix: String = explicit.lines().take(3).collect::<Vec<_>>().join("\n");
-    assert!(prefix.contains("fill=\"#112233\""), "{prefix}");
+    let prefix = &explicit[..explicit.find("/>").unwrap() + 2];
+    assert!(prefix.contains("fill=\"#123\""), "{prefix}");
 }
 
 #[cfg(feature = "dot")]

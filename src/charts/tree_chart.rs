@@ -965,7 +965,7 @@ mod tests {
         let content_right = chart.width - chart.margin.right;
         let font_size = chart.series.label.font.size.max(10.0);
         for name in ["Backend", "Frontend", "Accounting", "COO"] {
-            let needle = format!(">\n{name}\n</text>");
+            let needle = format!(">{name}</text>");
             let pos = svg
                 .find(&needle)
                 .unwrap_or_else(|| panic!("missing {name}"));

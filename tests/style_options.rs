@@ -1,5 +1,6 @@
 //! The style options that used to be fixed values: each of them shows in
 //! the SVG, and none of them when it is left out.
+mod common;
 
 use charts_rs::{
     BarChart, GanttChart, HorizontalBarChart, LineChart, MarkArea, MarkLine, MarkLineCategory,
@@ -59,10 +60,15 @@ fn grid_lines_are_dashed() {
         ),
     ] {
         assert!(!plain.contains("stroke-dasharray"), "{name}");
-        // The dashes are on the group of the grid.
+        // The dashes are on the grid element.
         let groups = tags(&with, "stroke-dasharray=\"4,2\"");
         assert_eq!(groups_expected, groups.len(), "{name}: {groups:?}");
-        assert!(groups.iter().all(|g| g.starts_with("g ")), "{name}");
+        assert!(
+            groups
+                .iter()
+                .all(|g| g.starts_with("path ") || g.starts_with("g ")),
+            "{name}"
+        );
         assert_eq!(
             plain,
             with.replace(" stroke-dasharray=\"4,2\"", ""),
@@ -114,7 +120,17 @@ fn grid_lines_are_dashed() {
         ("polar bar", polar(""), polar(dashed)),
     ] {
         assert!(!plain.contains("stroke-dasharray"), "{name}");
-        assert!(tags(&with, "stroke-dasharray=\"4,2\"").len() >= 4, "{name}");
+        let dashed_count: usize = ["<circle", "<line", "<polygon", "<path"]
+            .into_iter()
+            .map(|pat| {
+                with.match_indices(pat)
+                    .filter(|&(pos, _)| {
+                        common::inherited_attr(&with, pos, "stroke-dasharray") == Some("4,2")
+                    })
+                    .count()
+            })
+            .sum();
+        assert!(dashed_count >= 4, "{name}: {dashed_count}");
         assert_eq!(
             plain,
             with.replace(" stroke-dasharray=\"4,2\"", ""),
@@ -133,16 +149,23 @@ fn axis_lines_have_a_width() {
         )
     };
     let width_of = |svg: &str, color: &str| -> String {
-        let group = tags(svg, &format!("stroke=\"{color}\""))
+        ["<path", "<g"]
             .into_iter()
-            .find(|tag| tag.starts_with("g ") && tag.contains("stroke-width"))
-            .unwrap_or_else(|| panic!("no axis of {color}"));
-        let start = group.find("stroke-width=\"").unwrap() + 14;
-        group[start..start + group[start..].find('"').unwrap()].to_string()
+            .flat_map(|pat| svg.match_indices(pat))
+            .find_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let head = &tail[..tail.find('>').unwrap()];
+                (common::attr_str(head, "stroke") == Some(color)).then(|| {
+                    common::attr_str(head, "stroke-width")
+                        .unwrap_or("1")
+                        .to_string()
+                })
+            })
+            .unwrap_or_else(|| panic!("no axis of {color}"))
     };
     let plain = BarChart::from_json(&axes("", "")).unwrap().svg().unwrap();
-    assert_eq!("1", width_of(&plain, "#111111"));
-    assert_eq!("1", width_of(&plain, "#222222"));
+    assert_eq!("1", width_of(&plain, "#111"));
+    assert_eq!("1", width_of(&plain, "#222"));
 
     let wide = BarChart::from_json(&axes(
         r#", "x_axis_stroke_width": 2.5"#,
@@ -152,8 +175,8 @@ fn axis_lines_have_a_width() {
     assert_eq!(Some(2.5), wide.x_axis.stroke_width);
     assert_eq!(Some(3.0), wide.y_axis_configs[0].stroke_width);
     let svg = wide.svg().unwrap();
-    assert_eq!("2.5", width_of(&svg, "#111111"));
-    assert_eq!("3", width_of(&svg, "#222222"));
+    assert_eq!("2.5", width_of(&svg, "#111"));
+    assert_eq!("3", width_of(&svg, "#222"));
 
     // A line chart on a continuous axis, and a horizontal bar chart, whose
     // categories are on the left and whose values are at the bottom.
@@ -164,7 +187,7 @@ fn axis_lines_have_a_width() {
     .unwrap()
     .svg()
     .unwrap();
-    assert_eq!("4", width_of(&continuous, "#111111"));
+    assert_eq!("4", width_of(&continuous, "#111"));
     let horizontal = HorizontalBarChart::from_json(&axes(
         r#", "x_axis_stroke_width": 2"#,
         r#", "axis_stroke_width": 5"#,
@@ -172,8 +195,8 @@ fn axis_lines_have_a_width() {
     .unwrap()
     .svg()
     .unwrap();
-    assert_eq!("2", width_of(&horizontal, "#111111"));
-    assert_eq!("5", width_of(&horizontal, "#222222"));
+    assert_eq!("2", width_of(&horizontal, "#111"));
+    assert_eq!("5", width_of(&horizontal, "#222"));
 }
 
 #[test]
@@ -184,11 +207,11 @@ fn areas_are_as_opaque_as_told() {
             .svg()
             .unwrap()
     };
-    assert!(line("").contains("fill-opacity=\"0.39\""));
+    assert!(line("").contains("fill-opacity=\".39\""));
     let half = line(r#", "series_fill_opacity": 0.5"#);
-    assert!(half.contains("fill-opacity=\"0.5\"") && !half.contains("fill-opacity=\"0.39\""));
+    assert!(half.contains("fill-opacity=\".5\"") && !half.contains("fill-opacity=\".39\""));
     // Out of range is the nearest end of it.
-    assert!(!line(r#", "series_fill_opacity": 7"#).contains("fill-opacity=\"0.39\""));
+    assert!(!line(r#", "series_fill_opacity": 7"#).contains("fill-opacity=\".39\""));
     assert_eq!(
         line(r#", "series_fill_opacity": 0"#),
         line(r#", "series_fill_opacity": -3"#)
@@ -204,40 +227,61 @@ fn areas_are_as_opaque_as_told() {
         .svg()
         .unwrap()
     };
-    assert!(radar("").contains("fill-opacity=\"0.2\""));
+    assert!(radar("").contains("fill-opacity=\".2\""));
     let radar = radar(r#", "series_fill_opacity": 0.6"#);
-    assert!(radar.contains("fill-opacity=\"0.6\"") && !radar.contains("fill-opacity=\"0.2\""));
+    assert!(radar.contains("fill-opacity=\".6\"") && !radar.contains("fill-opacity=\".2\""));
 }
 
 #[test]
 fn tooltips_have_a_font_of_their_own() {
     let font = r##", "tooltip_font_size": 21, "tooltip_font_color": "#abcdef",
         "tooltip_font_weight": "bold""##;
-    let tips = |svg: &str| -> Vec<String> {
-        tags(svg, "class=\"ct-tip\"")
-            .into_iter()
-            .map(|tag| tag.split('>').next().unwrap().to_string())
+    fn tip_positions(svg: &str) -> Vec<(usize, &str)> {
+        svg.match_indices("<text")
+            .filter_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let head = &tail[..tail.find('>').unwrap()];
+                head.contains("class=\"ct-tip\"").then_some((pos, head))
+            })
             .collect()
-    };
+    }
     for (name, plain, with) in [(
         "bar",
         BarChart::from_json(&json(r#", "tooltip_show": true"#)),
         BarChart::from_json(&json(&format!(r#", "tooltip_show": true{font}"#))),
     )] {
-        let (plain, with) = (plain.unwrap().svg().unwrap(), with.unwrap().svg().unwrap());
-        let (plain, with) = (tips(&plain), tips(&with));
-        assert!(!plain.is_empty() && plain.len() == with.len(), "{name}");
-        for tip in plain.iter() {
-            assert!(
-                tip.contains("font-size=\"14\"") && !tip.contains("font-weight"),
+        let (plain_svg, with_svg) = (plain.unwrap().svg().unwrap(), with.unwrap().svg().unwrap());
+        let (plain_tips, with_tips) = (tip_positions(&plain_svg), tip_positions(&with_svg));
+        assert!(
+            !plain_tips.is_empty() && plain_tips.len() == with_tips.len(),
+            "{name}"
+        );
+        for &(pos, tip) in plain_tips.iter() {
+            assert_eq!(
+                Some("14"),
+                common::inherited_attr(&plain_svg, pos, "font-size"),
+                "{tip}"
+            );
+            assert_eq!(
+                None,
+                common::inherited_attr(&plain_svg, pos, "font-weight"),
                 "{tip}"
             );
         }
-        for tip in with.iter() {
-            assert!(
-                tip.contains("font-size=\"21\"")
-                    && tip.contains("fill=\"#ABCDEF\"")
-                    && tip.contains("font-weight=\"bold\""),
+        for &(pos, tip) in with_tips.iter() {
+            assert_eq!(
+                Some("21"),
+                common::inherited_attr(&with_svg, pos, "font-size"),
+                "{name}: {tip}"
+            );
+            assert_eq!(
+                Some("#ABCDEF"),
+                common::inherited_attr(&with_svg, pos, "fill"),
+                "{name}: {tip}"
+            );
+            assert_eq!(
+                Some("bold"),
+                common::inherited_attr(&with_svg, pos, "font-weight"),
                 "{name}: {tip}"
             );
         }
@@ -266,11 +310,17 @@ fn tooltips_have_a_font_of_their_own() {
         .unwrap(),
     ];
     for svg in svgs.iter() {
-        let tips = tips(svg);
+        let tips = tip_positions(svg);
         assert!(!tips.is_empty());
-        for tip in tips {
-            assert!(
-                tip.contains("font-size=\"21\"") && tip.contains("font-weight=\"bold\""),
+        for &(pos, tip) in &tips {
+            assert_eq!(
+                Some("21"),
+                common::inherited_attr(svg, pos, "font-size"),
+                "{tip}"
+            );
+            assert_eq!(
+                Some("bold"),
+                common::inherited_attr(svg, pos, "font-weight"),
                 "{tip}"
             );
         }
@@ -278,7 +328,7 @@ fn tooltips_have_a_font_of_their_own() {
     // Without one of their own they are written as the labels are, in the
     // font of the chart: those of a scatter chart as those of the others,
     // and in the color of the theme, which is a light one on a dark theme.
-    for (theme, color) in [("light", "#464646"), ("dark", "#EEEEEE")] {
+    for (theme, color) in [("light", "#464646"), ("dark", "#EEE")] {
         let options = format!(r#", "tooltip_show": true, "theme": "{theme}""#);
         let scatter = ScatterChart::from_json(&json(&options))
             .unwrap()
@@ -288,26 +338,18 @@ fn tooltips_have_a_font_of_their_own() {
             .unwrap()
             .svg()
             .unwrap();
-        let font = |tip: &str| -> Vec<String> {
-            ["font-family", "font-size", "fill", "font-weight"]
-                .iter()
-                .filter_map(|name| {
-                    let start = tip.find(&format!(" {name}=\""))?;
-                    let end = start + name.len() + 3;
-                    Some(tip[start..end + tip[end..].find('"')?].to_string())
-                })
-                .collect()
-        };
-        let expected = vec![
-            " font-family=\"Roboto".to_string(),
-            " font-size=\"14".to_string(),
-            format!(" fill=\"{color}"),
-        ];
+        let expected = vec![Some("Roboto"), Some("14"), Some(color), None];
         for svg in [&scatter, &line] {
-            let tips = tips(svg);
+            let tips = tip_positions(svg);
             assert!(!tips.is_empty(), "{theme}");
-            for tip in tips {
-                assert_eq!(expected, font(&tip), "{theme}: {tip}");
+            for &(pos, tip) in &tips {
+                let got = [
+                    common::inherited_attr(svg, pos, "font-family"),
+                    common::inherited_attr(svg, pos, "font-size"),
+                    common::inherited_attr(svg, pos, "fill"),
+                    common::inherited_attr(svg, pos, "font-weight"),
+                ];
+                assert_eq!(expected.as_slice(), &got, "{theme}: {tip}");
             }
         }
     }
@@ -319,9 +361,15 @@ fn tooltips_have_a_font_of_their_own() {
     .unwrap()
     .svg()
     .unwrap();
-    for tip in tips(&scatter) {
-        assert!(
-            tip.contains("font-size=\"11\"") && tip.contains("fill=\"#123456\""),
+    for &(pos, tip) in &tip_positions(&scatter) {
+        assert_eq!(
+            Some("11"),
+            common::inherited_attr(&scatter, pos, "font-size"),
+            "{tip}"
+        );
+        assert_eq!(
+            Some("#123456"),
+            common::inherited_attr(&scatter, pos, "fill"),
             "{tip}"
         );
     }
@@ -330,9 +378,15 @@ fn tooltips_have_a_font_of_their_own() {
     let mut chart = BarChart::from_json(&json(r#", "tooltip_show": true"#)).unwrap();
     chart.tooltip.font.size = 9.0;
     let svg = chart.svg().unwrap();
-    for tip in tips(&svg) {
-        assert!(
-            tip.contains("font-size=\"9\"") && tip.contains("fill=\"#464646\""),
+    for &(pos, tip) in &tip_positions(&svg) {
+        assert_eq!(
+            Some("9"),
+            common::inherited_attr(&svg, pos, "font-size"),
+            "{tip}"
+        );
+        assert_eq!(
+            Some("#464646"),
+            common::inherited_attr(&svg, pos, "fill"),
             "{tip}"
         );
     }
@@ -382,27 +436,52 @@ fn mark_lines_and_areas_have_their_style() {
         ),
     ] {
         // As it always was: dashes of 4 and 2, in the color of the series.
-        let line = tags(&plain, "stroke-dasharray=\"4,2\"");
+        let line: Vec<usize> = ["<line", "<polyline", "<path"]
+            .into_iter()
+            .flat_map(|pat| plain.match_indices(pat))
+            .filter_map(|(pos, _)| {
+                (common::inherited_attr(&plain, pos, "stroke-dasharray") == Some("4,2"))
+                    .then_some(pos)
+            })
+            .collect();
         assert_eq!(1, line.len(), "{name}");
-        assert!(
-            line[0].contains("stroke-width=\"1\"") && line[0].contains("#5470C6"),
+        assert_eq!(
+            None,
+            common::inherited_attr(&plain, line[0], "stroke-width"),
             "{name}"
         );
-        assert_eq!(1, tags(&plain, "fill-opacity=\"0.16\"").len(), "{name}");
+        assert_eq!(
+            Some("#5470C6"),
+            common::inherited_attr(&plain, line[0], "stroke"),
+            "{name}"
+        );
+        assert_eq!(1, tags(&plain, "fill-opacity=\".16\"").len(), "{name}");
 
-        let line = tags(&with, "stroke-dasharray=\"1,1\"");
+        let line: Vec<usize> = ["<line", "<polyline", "<path"]
+            .into_iter()
+            .flat_map(|pat| with.match_indices(pat))
+            .filter_map(|(pos, _)| {
+                (common::inherited_attr(&with, pos, "stroke-dasharray") == Some("1,1"))
+                    .then_some(pos)
+            })
+            .collect();
         assert_eq!(1, line.len(), "{name}");
-        assert!(
-            line[0].contains("stroke-width=\"3\"") && line[0].contains("stroke=\"#FF0000\""),
-            "{name}: {}",
-            line[0]
+        assert_eq!(
+            Some("3"),
+            common::inherited_attr(&with, line[0], "stroke-width"),
+            "{name}"
+        );
+        assert_eq!(
+            Some("#F00"),
+            common::inherited_attr(&with, line[0], "stroke"),
+            "{name}"
         );
         // The dot of the line is of its color, and its arrow where it has one.
-        assert!(tags(&with, "#FF0000").len() >= 2, "{name}");
-        let band = tags(&with, "fill=\"#00FF00\"");
+        assert!(tags(&with, "#F00").len() >= 2, "{name}");
+        let band = tags(&with, "fill=\"#0F0\"");
         assert_eq!(1, band.len(), "{name}");
         assert!(
-            band[0].contains("fill-opacity=\"0.5\""),
+            band[0].contains("fill-opacity=\".5\""),
             "{name}: {}",
             band[0]
         );
@@ -448,6 +527,11 @@ fn error_bars_have_a_width() {
     };
     let wide = r#", "stroke_width": 4"#;
     // A line down the middle and a cap at both ends, for each of two values.
+    let lines_with_width = |svg: &str, width: &str| -> usize {
+        svg.match_indices("<line")
+            .filter(|&(pos, _)| common::inherited_attr(svg, pos, "stroke-width") == Some(width))
+            .count()
+    };
     for (name, plain, with) in [
         (
             "bar",
@@ -460,8 +544,9 @@ fn error_bars_have_a_width() {
             LineChart::from_json(&errors(wide)).unwrap().svg().unwrap(),
         ),
     ] {
-        assert_eq!(6, tags(&plain, "stroke-width=\"1.5\"").len(), "{name}");
-        assert_eq!(0, tags(&with, "stroke-width=\"1.5\"").len(), "{name}");
+        assert_eq!(6, lines_with_width(&plain, "1.5"), "{name}");
+        assert_eq!(0, lines_with_width(&with, "1.5"), "{name}");
+        assert_eq!(6, lines_with_width(&with, "4"), "{name}");
         assert_eq!(
             plain,
             with.replace("stroke-width=\"4\"", "stroke-width=\"1.5\""),
@@ -477,8 +562,8 @@ fn error_bars_have_a_width() {
         .svg()
         .unwrap()
     };
-    assert_eq!(6, tags(&scatter(""), "stroke-width=\"1.5\"").len());
-    assert_eq!(6, tags(&scatter(wide), "stroke-width=\"4\"").len());
+    assert_eq!(6, lines_with_width(&scatter(""), "1.5"));
+    assert_eq!(6, lines_with_width(&scatter(wide), "4"));
 
     // In Rust the width is on the bounds.
     let mut series: Series = ("s", vec![2.0, 3.0]).into();
@@ -498,11 +583,13 @@ fn ring_radii(svg: &str, ring: &str) -> Vec<f32> {
     let mut radii: Vec<f32> = tags(svg, &format!("data-ring=\"{ring}\""))
         .into_iter()
         .flat_map(|tag| {
-            let start = tag.find(" d=\"").unwrap() + 4;
-            tag[start..start + tag[start..].find('"').unwrap()]
-                .split(' ')
-                .filter_map(|token| token.strip_prefix('A')?.parse().ok())
-                .filter(|radius: &f32| *radius > 0.0)
+            let d = common::attr_str(tag, "d").unwrap();
+            common::parse_path_steps(d)
+                .into_iter()
+                .filter_map(|step| match step {
+                    common::PathStep::ArcTo { rx, .. } if rx > 0.0 => Some(rx),
+                    _ => None,
+                })
                 .collect::<Vec<f32>>()
         })
         .collect();
@@ -660,11 +747,14 @@ fn the_zero_line_of_a_waterfall_is_as_wide_as_its_axis() {
         .unwrap()
     };
     let widths = |svg: &str| -> Vec<String> {
-        tags(svg, "stroke=\"#123456\"")
+        ["<path", "<line"]
             .into_iter()
-            .map(|tag| {
-                let start = tag.find("stroke-width=\"").unwrap() + 14;
-                tag[start..start + tag[start..].find('"').unwrap()].to_string()
+            .flat_map(|pat| svg.match_indices(pat))
+            .filter(|&(pos, _)| common::inherited_attr(svg, pos, "stroke") == Some("#123456"))
+            .map(|(pos, _)| {
+                common::inherited_attr(svg, pos, "stroke-width")
+                    .unwrap_or("1")
+                    .to_string()
             })
             .collect()
     };
@@ -688,16 +778,15 @@ fn a_mark_area_keeps_the_alpha_of_its_color() {
         .unwrap()
     };
     let opacity = |svg: &str| -> String {
-        let band = tags(svg, "fill=\"#FF0000\"")[0];
-        let start = band.find("fill-opacity=\"").unwrap() + 14;
-        band[start..start + band[start..].find('"').unwrap()].to_string()
+        let band = tags(svg, "fill=\"#F00\"")[0];
+        common::attr_str(band, "fill-opacity").unwrap().to_string()
     };
     // A plain color is as faint as the band always was.
-    assert_eq!("0.16", opacity(&area(r##", "color": "#ff0000""##)));
+    assert_eq!(".16", opacity(&area(r##", "color": "#ff0000""##)));
     // One with an alpha keeps it, unless an opacity is given.
-    assert_eq!("0.5", opacity(&area(r##", "color": "#ff000080""##)));
+    assert_eq!(".5", opacity(&area(r##", "color": "#ff000080""##)));
     assert_eq!(
-        "0.25",
+        ".25",
         opacity(&area(r##", "color": "#ff000080", "opacity": 0.25"##))
     );
 }

@@ -6,23 +6,25 @@ use charts_rs::{
 };
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
-/// Every band of the svg, as its opening tag.
-fn bands(svg: &str) -> Vec<&str> {
-    svg.split('<')
-        .filter(|t| t.contains(r#"class="ct-band""#))
+/// Every band of the svg: `(tag_start, open_tag)`.
+fn bands(svg: &str) -> Vec<(usize, &str)> {
+    svg.match_indices("<polygon")
+        .chain(svg.match_indices("<path"))
+        .filter_map(|(pos, _)| {
+            let end = pos + svg[pos..].find('>')?;
+            let tag = &svg[pos..end];
+            tag.contains(r#"class="ct-band""#).then_some((pos, tag))
+        })
         .collect()
 }
 
 /// The corners of a straight band: the upper bounds from left to right, then
 /// the lower bounds back from right to left.
 fn corners(tag: &str) -> Vec<(f32, f32)> {
-    assert!(tag.starts_with("polygon"), "not a polygon: {tag}");
+    assert!(tag.starts_with("<polygon"), "not a polygon: {tag}");
     attr(tag, "points")
         .split(' ')
         .map(|p| {
@@ -32,27 +34,15 @@ fn corners(tag: &str) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// The points of every straight line of the svg.
+/// The points of every straight line series path of the svg.
 fn line_points(svg: &str) -> Vec<Vec<(f32, f32)>> {
-    svg.split("<path d=\"M ")
-        .skip(1)
-        .map(|t| {
-            t[..t.find('"').unwrap()]
-                .split(" L ")
-                .map(|p| {
-                    let (x, y) = p.split_once(' ').unwrap();
-                    (x.parse().unwrap(), y.parse().unwrap())
-                })
-                .collect()
-        })
-        .collect()
+    common::single_path_points(svg)
 }
 
 /// The numbers printed on the y axis.
 fn axis_numbers(svg: &str) -> Vec<f32> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('<'))
+    common::text_contents(svg)
+        .into_iter()
         .filter_map(|l| l.parse().ok())
         .collect()
 }
@@ -109,11 +99,11 @@ fn band_wraps_the_line() {
     let bands = bands(&svg);
     assert_eq!(1, bands.len());
     // The band takes the color of its series, mostly transparent.
-    assert_eq!("#5470C6", attr(bands[0], "fill"));
-    assert_eq!("0.24", attr(bands[0], "fill-opacity"));
-    assert_eq!("A", attr(bands[0], "data-series"));
+    assert_eq!("#5470C6", attr(bands[0].1, "fill"));
+    assert_eq!(".24", attr(bands[0].1, "fill-opacity"));
+    assert_eq!("A", attr(bands[0].1, "data-series"));
 
-    let corners = corners(bands[0]);
+    let corners = corners(bands[0].1);
     let lines = line_points(&svg);
     assert_eq!(1, lines.len());
     let line = &lines[0];
@@ -152,10 +142,19 @@ fn bands_lie_under_every_line() {
     assert_eq!(2, bands(&svg).len());
     assert_eq!(2, line_points(&svg).len());
     let last_band = svg.rfind("ct-band").unwrap();
-    let first_line = svg.find("<path d=\"M ").unwrap();
+    let first_line = svg.rfind(r#"fill="none""#).unwrap().min(
+        svg.match_indices("<path ")
+            .find_map(|(i, _)| {
+                let d = common::attr_str(&svg[i..i + svg[i..].find('>')?], "d")?;
+                (!d.get(1..).is_some_and(|r| r.contains(['M', 'm']))
+                    && !svg[i..i + svg[i..].find('>')?].contains("ct-band"))
+                .then_some(i)
+            })
+            .unwrap(),
+    );
     assert!(last_band < first_line, "a band is drawn over a line");
     // Each band in the color of its own series.
-    let fills: Vec<&str> = bands(&svg).iter().map(|b| attr(b, "fill")).collect();
+    let fills: Vec<&str> = bands(&svg).iter().map(|b| attr(b.1, "fill")).collect();
     assert_eq!(vec!["#5470C6", "#91CC75"], fills);
 }
 
@@ -174,9 +173,17 @@ fn smooth_line_gets_a_smooth_band() {
     let svg = smooth.svg().unwrap();
     let smooth_bands = bands(&svg);
     assert_eq!(1, smooth_bands.len());
-    assert!(smooth_bands[0].starts_with("path"), "{}", smooth_bands[0]);
-    assert!(attr(smooth_bands[0], "d").contains(" C"), "no curve");
-    assert_eq!("0.24", attr(smooth_bands[0], "fill-opacity"));
+    assert!(
+        smooth_bands[0].1.starts_with("<path"),
+        "{}",
+        smooth_bands[0].1
+    );
+    assert!(
+        attr(smooth_bands[0].1, "d").contains(['c', 'C']),
+        "no curve: {}",
+        attr(smooth_bands[0].1, "d")
+    );
+    assert_eq!(".24", attr(smooth_bands[0].1, "fill-opacity"));
 
     // The series' own setting wins over the chart's.
     let mut straight = series();
@@ -184,7 +191,7 @@ fn smooth_line_gets_a_smooth_band() {
     let mut chart = chart(vec![straight]);
     chart.series.smooth = true;
     let svg = chart.svg().unwrap();
-    assert!(bands(&svg)[0].starts_with("polygon"));
+    assert!(bands(&svg)[0].1.starts_with("<polygon"));
 }
 
 #[test]
@@ -208,7 +215,7 @@ fn y_axis_makes_room_for_the_band() {
 
     // So no corner of the band leaves the plot.
     let line = &line_points(&svg)[0];
-    let corners = corners(bands(&svg)[0]);
+    let corners = corners(bands(&svg)[0].1);
     let (top, bottom) = corners
         .iter()
         .fold((f32::MAX, f32::MIN), |(t, b), p| (t.min(p.1), b.max(p.1)));
@@ -231,9 +238,9 @@ fn band_without_a_line() {
     assert!(!svg.contains("No data"));
     assert_eq!(1, bands(&svg).len());
     assert!(line_points(&svg).is_empty());
-    assert_eq!(6, corners(bands(&svg)[0]).len());
+    assert_eq!(6, corners(bands(&svg)[0].1).len());
     // The legend still names it.
-    assert!(svg.contains("\nRange\n"));
+    assert!(svg.contains(">Range<"));
 
     // Each point of the band can be hovered, and tells its bounds.
     let strips: Vec<&str> = svg
@@ -249,7 +256,7 @@ fn band_without_a_line() {
     assert!(svg.contains("<title>Range: 2 – 11</title>"));
     assert!(svg.contains("<title>Range: 1 – 9</title>"));
     // The strip spans the band at its point.
-    let corners = corners(bands(&svg)[0]);
+    let corners = corners(bands(&svg)[0].1);
     let (y, height): (f32, f32) = (
         attr(strips[0], "y").parse().unwrap(),
         attr(strips[0], "height").parse().unwrap(),
@@ -299,8 +306,8 @@ fn missing_bound_splits_the_band() {
     .unwrap();
     let bands_of = bands(&svg);
     assert_eq!(2, bands_of.len());
-    assert_eq!(4, corners(bands_of[0]).len());
-    assert_eq!(6, corners(bands_of[1]).len());
+    assert_eq!(4, corners(bands_of[0].1).len());
+    assert_eq!(6, corners(bands_of[1].1).len());
     // The line itself is not broken by a hole in its band.
     assert_eq!(6, line_points(&svg)[0].len());
 
@@ -315,7 +322,7 @@ fn missing_bound_splits_the_band() {
     .unwrap();
     let bands_of = bands(&svg);
     assert_eq!(1, bands_of.len());
-    assert_eq!(4, corners(bands_of[0]).len());
+    assert_eq!(4, corners(bands_of[0].1).len());
 
     // Bounds of different lengths: the band ends with the shorter one.
     let svg = chart(vec![banded(
@@ -326,7 +333,7 @@ fn missing_bound_splits_the_band() {
     )])
     .svg()
     .unwrap();
-    assert_eq!(6, corners(bands(&svg)[0]).len());
+    assert_eq!(6, corners(bands(&svg)[0].1).len());
 }
 
 #[test]
@@ -355,7 +362,7 @@ fn band_follows_start_index_and_the_axis_layout() {
         chart.x_axis.boundary_gap = Some(gap);
         let svg = chart.svg().unwrap();
         let line = &line_points(&svg)[0];
-        let corners = corners(bands(&svg)[0]);
+        let corners = corners(bands(&svg)[0].1);
         assert_eq!(4, corners.len());
         assert_eq!(line[0].0, corners[0].0, "boundary gap {gap}");
         assert_eq!(line[1].0, corners[1].0, "boundary gap {gap}");
@@ -369,7 +376,7 @@ fn band_follows_start_index_and_the_axis_layout() {
         categories(3),
     );
     chart.x_axis.boundary_gap = Some(true);
-    assert_eq!(6, corners(bands(&chart.svg().unwrap())[0]).len());
+    assert_eq!(6, corners(bands(&chart.svg().unwrap())[0].1).len());
 }
 
 #[test]
@@ -387,7 +394,7 @@ fn band_on_a_continuous_axis() {
     chart.x_axis.values = vec![0.0, 1.0, 5.0, 10.0];
     let svg = chart.svg().unwrap();
     let line = &line_points(&svg)[0];
-    let band = corners(bands(&svg)[0]);
+    let band = corners(bands(&svg)[0].1);
     let xs: Vec<f32> = line.iter().map(|p| p.0).collect();
     assert_eq!(xs, band[..4].iter().map(|p| p.0).collect::<Vec<_>>());
     assert!(xs[2] - xs[1] > 3.0 * (xs[1] - xs[0]), "{xs:?}");
@@ -397,7 +404,7 @@ fn band_on_a_continuous_axis() {
     own.x_values = Some(vec![2.0, 8.0]);
     chart.series_list.push(own);
     let svg = chart.svg().unwrap();
-    let band = corners(bands(&svg)[1]);
+    let band = corners(bands(&svg)[1].1);
     assert_eq!(4, band.len());
     let line = &line_points(&svg)[1];
     assert_eq!((line[0].0, line[1].0), (band[0].0, band[1].0));
@@ -409,7 +416,7 @@ fn band_on_a_continuous_axis() {
         "series_list": [{"name": "Range", "data": [], "band": {"lower": [1, 2, 3], "upper": [4, 6, 5]}}]
     }"#;
     let svg = LineChart::from_json(json).unwrap().svg().unwrap();
-    let band = corners(bands(&svg)[0]);
+    let band = corners(bands(&svg)[0].1);
     assert_eq!(6, band.len());
     let (a, b, c) = (band[0].0, band[1].0, band[2].0);
     assert!(((c - b) - 2.0 * (b - a)).abs() < 0.5, "{band:?}");
@@ -429,10 +436,10 @@ fn band_in_a_bar_chart() {
         categories(3),
     );
     let svg = chart.svg().unwrap();
-    let band = corners(bands(&svg)[0]);
+    let band = corners(bands(&svg)[0].1);
     let line = &line_points(&svg)[0];
     // The line series of a bar chart is the second color.
-    assert_eq!("#91CC75", attr(bands(&svg)[0], "fill"));
+    assert_eq!("#91CC75", attr(bands(&svg)[0].1, "fill"));
     for (i, point) in line.iter().enumerate() {
         assert_eq!(point.0, band[i].0);
     }

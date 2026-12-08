@@ -4,10 +4,7 @@ mod common;
 use charts_rs::{BarChart, Error, LineChart, ScatterChart, Series, SeriesBand};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
 fn number(tag: &str, name: &str) -> f32 {
@@ -17,25 +14,27 @@ fn number(tag: &str, name: &str) -> f32 {
 /// The lines of the error bars as `(x1, y1, x2, y2)`: three for each bar,
 /// its stem and its two caps. They are the only lines 1.5 wide.
 fn error_lines(svg: &str) -> Vec<(f32, f32, f32, f32)> {
-    svg.split("<line")
-        .skip(1)
-        .filter(|t| t.contains(r#"stroke-width="1.5""#))
-        .map(|t| {
-            (
+    svg.match_indices("<line")
+        .filter_map(|(pos, _)| {
+            if common::inherited_attr(svg, pos, "stroke-width") != Some("1.5") {
+                return None;
+            }
+            let end = pos + svg[pos..].find('>')?;
+            let t = &svg[pos..end];
+            Some((
                 number(t, "x1"),
                 number(t, "y1"),
                 number(t, "x2"),
                 number(t, "y2"),
-            )
+            ))
         })
         .collect()
 }
 
 /// The numbers written in the svg.
 fn numbers(svg: &str) -> Vec<f32> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('<'))
+    common::text_contents(svg)
+        .into_iter()
         .filter_map(|l| l.parse().ok())
         .collect()
 }
@@ -165,8 +164,8 @@ fn error_bars_on_lines_and_points() {
         .collect();
     assert_eq!((points[0].0, points[2].0), (lines[0].0, lines[3].0));
     assert!(lines[0].1.min(lines[0].3) < points[0].1 && points[0].1 < lines[0].1.max(lines[0].3));
-    assert_eq!(6, svg.matches(r##"stroke-width="1.5" x1="##).count());
-    assert!(svg.contains(r##"stroke="#5470C6"/>"##));
+    assert_eq!(6, lines.len());
+    assert!(svg.contains(r##"stroke="#5470C6""##));
     assert!(svg.contains("<title>A: 20 (15 – 25)</title>"));
     assert!(svg.contains("<title>A: 10</title>"));
 

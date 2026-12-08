@@ -600,9 +600,18 @@ mod tests {
         chart.inner_radius = 20.0;
         chart.level_thickness = vec![2.0, 1.0, 1.0];
         let svg = chart.svg().unwrap();
-        assert!(svg.contains("A100 100"), "inner ring should end at r=100");
-        assert!(svg.contains("A140 140"), "middle ring should end at r=140");
-        assert!(svg.contains("A180 180"), "outer ring should end at r=180");
+        assert!(
+            svg.contains("A100 100") || svg.contains("a100 100"),
+            "inner ring should end at r=100"
+        );
+        assert!(
+            svg.contains("A140 140") || svg.contains("a140 140"),
+            "middle ring should end at r=140"
+        );
+        assert!(
+            svg.contains("A180 180") || svg.contains("a180 180"),
+            "outer ring should end at r=180"
+        );
     }
 
     #[test]

@@ -605,9 +605,11 @@ mod tests {
 
         let svg = chart.svg().unwrap();
         let grid_circles = |svg: &str| {
-            svg.lines()
-                .filter(|line| line.starts_with("<circle") && line.contains("stroke=\"#E0E6F2\""))
-                .count()
+            svg.split("<g stroke=\"#E0E6F2\"")
+                .nth(1)
+                .and_then(|rest| rest.split("</g>").next())
+                .map(|g| g.matches("<circle ").count())
+                .unwrap_or(0)
         };
         assert_eq!(5, grid_circles(&svg), "{svg}");
         let mut polygon = chart.clone();
@@ -616,19 +618,92 @@ mod tests {
 
         // Five axes, so each series polygon has five vertices. Sales starts
         // at 1000 rather than 0, and the outline series is not filled.
-        let vertices = |path: &str| path.split(" L ").count();
+        let vertices = |path: &str| {
+            let d_start = path.find("d=\"").unwrap() + 3;
+            let d = &path[d_start..d_start + path[d_start..].find('"').unwrap()];
+            // Count coordinate tokens across M/L/l/H/h/V/v before z.
+            let b = d.as_bytes();
+            let mut i = 0;
+            let mut cmd = b'M';
+            let mut count = 0usize;
+            let next_num = |i: &mut usize| -> bool {
+                while *i < b.len() && (b[*i] == b' ' || b[*i] == b',') {
+                    *i += 1;
+                }
+                if *i >= b.len() || b[*i].is_ascii_alphabetic() {
+                    return false;
+                }
+                if b[*i] == b'-' || b[*i] == b'+' {
+                    *i += 1;
+                }
+                let mut saw_dot = false;
+                while *i < b.len() {
+                    if b[*i].is_ascii_digit() {
+                        *i += 1;
+                    } else if b[*i] == b'.' && !saw_dot {
+                        saw_dot = true;
+                        *i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                true
+            };
+            while i < b.len() {
+                while i < b.len() && (b[i] == b' ' || b[i] == b',') {
+                    i += 1;
+                }
+                if i >= b.len() {
+                    break;
+                }
+                if b[i].is_ascii_alphabetic() {
+                    cmd = b[i];
+                    i += 1;
+                    if cmd == b'z' || cmd == b'Z' {
+                        break;
+                    }
+                    continue;
+                }
+                match cmd {
+                    b'M' | b'm' | b'L' | b'l' => {
+                        if next_num(&mut i) && next_num(&mut i) {
+                            count += 1;
+                        }
+                    }
+                    b'H' | b'h' | b'V' | b'v' => {
+                        if next_num(&mut i) {
+                            count += 1;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            count
+        };
+        let groups: Vec<&str> = svg.split("<g stroke-width=\"2\"").skip(1).collect();
+        assert_eq!(2, groups.len(), "{svg}");
         let paths: Vec<&str> = svg.split("<path ").skip(1).collect();
         assert_eq!(2, paths.len(), "{svg}");
         assert_eq!(5, vertices(paths[0]), "{}", paths[0]);
         assert!(paths[0].contains("fill-opacity"), "{}", paths[0]);
         assert_eq!(5, vertices(paths[1]), "{}", paths[1]);
-        assert!(paths[1].contains("fill=\"none\""), "{}", paths[1]);
+        assert!(
+            groups[1]
+                .split('>')
+                .next()
+                .unwrap()
+                .contains("fill=\"none\""),
+            "{}",
+            groups[1]
+        );
         assert!(!paths[1].contains("fill-opacity"), "{}", paths[1]);
         // Sales is the top spoke. 4200 on a scale from 1000 to 6500 is not
         // the same place as 4200 on a scale from 0.
         let spoke = svg
-            .lines()
-            .find(|line| line.starts_with("<line") && line.contains("stroke=\"#E0E6F2\""))
+            .split("<line ")
+            .skip(1)
+            .map(|tag| &tag[..tag.find('>').unwrap()])
+            .find(|line| line.contains("stroke=\"#E0E6F2\""))
             .unwrap();
         let attr = |name: &str| {
             let key = format!("{name}=\"");
@@ -637,9 +712,15 @@ mod tests {
             spoke[start..end].parse::<f32>().unwrap()
         };
         let (y1, y2) = (attr("y1"), attr("y2"));
-        let vertex_y = paths[0]
+        let d0_start = paths[0].find("d=\"").unwrap() + 3;
+        let d0 = &paths[0][d0_start..d0_start + paths[0][d0_start..].find('"').unwrap()];
+        let after_m = d0.strip_prefix('M').unwrap();
+        let coords_end = after_m
+            .find(|c: char| c.is_ascii_alphabetic())
+            .unwrap_or(after_m.len());
+        let vertex_y = after_m[..coords_end]
             .split_whitespace()
-            .nth(2)
+            .nth(1)
             .unwrap()
             .parse::<f32>()
             .unwrap();
@@ -652,10 +733,7 @@ mod tests {
         for value in [
             "4200", "3000", "20000", "35000", "50000", "5000", "14000", "28000", "26000", "42000",
         ] {
-            assert!(
-                svg.contains(&format!("\n{value}\n")),
-                "missing label {value}"
-            );
+            assert!(svg.contains(&format!(">{value}<")), "missing label {value}");
         }
 
         let mut unfilled = chart.clone();

@@ -228,13 +228,6 @@ fn box_plot_violin_extreme_outlier_tapers_and_zero_variance_trigger() {
 
 #[test]
 fn box_plot_violin_negative_floor_oscillation_covers_outliers() {
-    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
-        let key = format!(" {name}=\"");
-        let start = tag.find(&key)? + key.len();
-        let end = start + tag[start..].find('"')?;
-        tag[start..end].parse().ok()
-    }
-
     let svg = BoxPlotChart::from_json(
         r#"{
             "width": 520,
@@ -253,15 +246,9 @@ fn box_plot_violin_negative_floor_oscillation_covers_outliers() {
     .svg()
     .unwrap();
 
-    let h_lines: Vec<f32> = svg
-        .split("<line")
-        .skip(1)
-        .filter_map(|part| {
-            let tag = &part[..part.find('>').unwrap()];
-            let x1 = parse_attr(tag, "x1")?;
-            let y1 = parse_attr(tag, "y1")?;
-            let x2 = parse_attr(tag, "x2")?;
-            let y2 = parse_attr(tag, "y2")?;
+    let h_lines: Vec<f32> = common::lines(&svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
             if (y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0 {
                 Some(y1)
             } else {

@@ -69,18 +69,27 @@ fn sankey_from_top_to_bottom() {
 
     // The names stand under the nodes of the upper half, and over the
     // others, centered on them.
-    let label = |name: &str| {
-        down.split("<text")
-            .find(|t| t.contains(&format!("\n{name}\n")))
+    let label = |name: &str| -> (usize, String) {
+        let needle = format!(">{name}<");
+        down.match_indices("<text")
+            .find_map(|(pos, _)| {
+                let tail = &down[pos..];
+                let tag = &tail[..tail.find("</text>").unwrap() + 7];
+                tag.contains(&needle).then(|| (pos, tag.to_string()))
+            })
             .unwrap()
-            .to_string()
     };
     let a = v.iter().find(|n| n.0 == "a").unwrap();
     let d = v.iter().find(|n| n.0 == "d").unwrap();
-    assert!(label("a").contains(r#"text-anchor="middle""#));
-    assert!((number(&label("a"), "x") - (a.1 + a.3 / 2.0)).abs() < 0.2);
-    assert!(number(&label("a"), "y") > a.2 + a.4);
-    assert!(number(&label("d"), "y") < d.2);
+    let (a_pos, a_tag) = label("a");
+    let (_, d_tag) = label("d");
+    assert_eq!(
+        Some("middle"),
+        common::inherited_attr(&down, a_pos, "text-anchor")
+    );
+    assert!((number(&a_tag, "x") - (a.1 + a.3 / 2.0)).abs() < 0.2);
+    assert!(number(&a_tag, "y") > a.2 + a.4);
+    assert!(number(&d_tag, "y") < d.2);
 
     // The flows grow downwards too.
     let animated = SankeyChart::from_json(&json(r#", "orient": "vertical", "animation": {}"#))

@@ -335,7 +335,10 @@ mod tests {
         .unwrap();
         let svg = chart.svg().unwrap();
         assert!(svg.contains("$2000") && svg.contains("$0"), "{svg}");
-        assert!(svg.contains("\n2.1\n") && svg.contains("\n1.4\n"), "{svg}");
+        assert!(
+            svg.contains(">2.1</text>") && svg.contains(">1.4</text>"),
+            "{svg}"
+        );
         assert!(!svg.contains("$2.1") && !svg.contains("$1.4"), "{svg}");
     }
 

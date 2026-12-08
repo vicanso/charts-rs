@@ -462,16 +462,16 @@ mod tests {
         .unwrap();
         let svg = chart.svg().unwrap();
         assert!(
-            svg.contains("fill=\"#1E1E1E\">\nWideLight: 100000"),
+            svg.contains("fill=\"#1E1E1E\">WideLight: 100000"),
             "light slice inside text should be dark: {svg}"
         );
         assert!(
-            svg.contains("fill=\"#FFFFFF\">\nWideDark: 90000"),
+            svg.contains("fill=\"#FFF\">WideDark: 90000"),
             "dark slice inside text should be white: {svg}"
         );
         // Grafana label color is #D8D9DA; narrow overflowing label stays in theme color.
         assert!(
-            svg.contains("fill=\"#D8D9DA\">\nTinyOverflowingStageName: 1000"),
+            svg.contains("fill=\"#D8D9DA\">TinyOverflowingStageName: 1000"),
             "overflowing narrow slice should keep theme label color: {svg}"
         );
     }

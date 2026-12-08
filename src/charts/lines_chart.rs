@@ -434,10 +434,15 @@ mod tests {
             .split("<polyline ")
             .skip(1)
             .map(|tag| {
+                let attrs = &tag[..tag.find('>').unwrap()];
                 let key = "stroke-width=\"";
-                let start = tag.find(key).unwrap() + key.len();
-                let end = start + tag[start..].find('"').unwrap();
-                tag[start..end].parse().unwrap()
+                if let Some(pos) = attrs.find(key) {
+                    let start = pos + key.len();
+                    let end = start + attrs[start..].find('"').unwrap();
+                    attrs[start..end].parse().unwrap()
+                } else {
+                    1.0
+                }
             })
             .collect();
         assert_eq!(vec![1.0, 6.0], widths, "{svg}");

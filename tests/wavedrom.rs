@@ -184,11 +184,11 @@ fn wavedrom_bitfield_features_and_orientations() {
 
     // Explicit geometry checks for hflip / vflip bit and lane placement.
     let text_pos = |doc: &str, needle: &str| -> (f32, f32) {
-        let pat = format!("\n{needle}\n</text>");
+        let pat = format!(">{needle}</text>");
         let idx = doc
             .find(&pat)
             .unwrap_or_else(|| panic!("missing `{needle}`"));
-        let tag_start = doc[..idx].rfind("<text ").unwrap();
+        let tag_start = doc[..idx].rfind("<text").unwrap();
         let tag = &doc[tag_start..idx];
         (
             parse_attr_f32(tag, "x").unwrap(),

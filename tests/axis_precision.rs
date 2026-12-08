@@ -4,7 +4,7 @@
 use charts_rs::{LineChart, ParallelChart};
 
 fn has(svg: &str, text: &str) -> bool {
-    svg.contains(&format!(">\n{text}\n</text>"))
+    svg.contains(&format!(">{text}</text>"))
 }
 
 const RATE: &str = r#""x_axis_data": ["Mon", "Tue", "Wed"],

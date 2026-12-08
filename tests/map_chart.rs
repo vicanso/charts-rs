@@ -4,10 +4,7 @@ mod common;
 use charts_rs::{Error, MapChart, MapPoint, MapProjection, MapRegion, MultiChart, compact_svg};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
 /// The regions of the svg: the paths that carry a name.
@@ -20,28 +17,26 @@ fn regions(svg: &str) -> Vec<&str> {
 
 /// The outlines of a region, each a list of corners.
 fn rings(tag: &str) -> Vec<Vec<(f32, f32)>> {
-    attr(tag, "d")
-        .split(" Z")
-        .filter(|ring| !ring.trim().is_empty())
-        .map(|ring| {
-            ring.trim()
-                .trim_start_matches("M ")
-                .split(" L ")
-                .map(|p| {
-                    let (x, y) = p.split_once(' ').unwrap();
-                    (x.parse().unwrap(), y.parse().unwrap())
-                })
-                .collect()
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for step in common::parse_path_steps(attr(tag, "d")) {
+        match step {
+            common::PathStep::MoveTo(x, y) | common::PathStep::LineTo(x, y) => cur.push((x, y)),
+            common::PathStep::Close(_, _) if !cur.is_empty() => {
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => {}
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn err(result: Result<impl Sized, Error>) -> String {
@@ -129,16 +124,16 @@ fn regions_take_the_color_of_their_value() {
     chart.min_color = "#ffffff".into();
     chart.max_color = "#000000".into();
     // From the smallest value to the largest.
-    assert_eq!(vec!["#FFFFFF", "#000000"], fills(&chart));
+    assert_eq!(vec!["#FFF", "#000"], fills(&chart));
     // On a scale of one's own.
     chart.min = -100.0;
     chart.max = 100.0;
-    assert_eq!(vec!["#808080", "#000000"], fills(&chart));
+    assert_eq!(vec!["#808080", "#000"], fills(&chart));
     // Several colors, and classes: as in a heatmap.
     chart.colors = vec!["#ff0000".into(), "#00ff00".into(), "#0000ff".into()];
-    assert_eq!(vec!["#00FF00", "#0000FF"], fills(&chart));
+    assert_eq!(vec!["#0F0", "#00F"], fills(&chart));
     chart.thresholds = vec![50.0, 200.0];
-    assert_eq!(vec!["#FF0000", "#00FF00"], fills(&chart));
+    assert_eq!(vec!["#F00", "#0F0"], fills(&chart));
 
     // A region without a value, or with one that is no number, is drawn in
     // the color for it.
@@ -188,7 +183,7 @@ fn holes_islands_and_borders() {
     );
     assert_eq!("evenodd", attr(regions_of[0], "fill-rule"));
     assert_eq!(
-        ("#FF0000", "2"),
+        ("#F00", "2"),
         (
             attr(regions_of[0], "stroke"),
             attr(regions_of[0], "stroke-width")
@@ -257,12 +252,12 @@ fn names_tooltips_and_the_scale() {
     // light on the dark one.
     let label = |name: &str| {
         svg.split("<text")
-            .find(|t| t.contains(&format!("\n{name}\n")) && !t.contains("ct-tip"))
+            .find(|t| t.contains(&format!(">{name}<")) && !t.contains("ct-tip"))
             .unwrap()
     };
     assert_eq!("152.5", attr(label("west"), "x"));
-    assert_eq!("#000000", attr(label("west"), "fill"));
-    assert_eq!("#FFFFFF", attr(label("east"), "fill"));
+    assert_eq!("#000", attr(label("west"), "fill"));
+    assert_eq!("#FFF", attr(label("east"), "fill"));
 
     // The scale beside the map: a bar from the smallest to the largest
     // value, and the map moves over for it.
@@ -335,7 +330,7 @@ fn map_from_json() {
     assert_eq!(MapProjection::Equirectangular, chart.projection);
     let svg = chart.svg().unwrap();
     let fills: Vec<&str> = regions(&svg).iter().map(|r| attr(r, "fill")).collect();
-    assert_eq!(vec!["#FFFFFF", "#000000", "#123456"], fills);
+    assert_eq!(vec!["#FFF", "#000", "#123456"], fills);
     assert_eq!(
         ("#654321", "2"),
         (
@@ -421,13 +416,13 @@ fn map_bubble_snapshot() {
 
 #[test]
 fn geo_scatter_and_bubbles() {
-    fn circles(svg: &str) -> Vec<&str> {
-        svg.split("<circle")
-            .skip(1)
-            .filter(|tag| {
-                tag.split('>')
-                    .next()
-                    .is_some_and(|attrs| attrs.contains("stroke-width=\"1.5\""))
+    fn circles(svg: &str) -> Vec<(usize, &str)> {
+        svg.match_indices("<circle")
+            .filter_map(|(pos, _)| {
+                let end = pos + svg[pos..].find('>')?;
+                let tag = &svg[pos..end];
+                (common::inherited_attr(svg, pos, "stroke-width") == Some("1.5"))
+                    .then_some((pos, tag))
             })
             .collect()
     }
@@ -468,13 +463,22 @@ fn geo_scatter_and_bubbles() {
     assert_eq!(3, drawn.len(), "{svg}");
     let drawn_radii: Vec<f32> = drawn
         .iter()
-        .map(|c| attr(c, "r").parse::<f32>().unwrap())
+        .map(|(_, c)| attr(c, "r").parse::<f32>().unwrap())
         .collect();
     // Drawn largest-first: Peak (16), Mid (4 + 12 * sqrt(0.25) = 10), Low (4).
     assert_eq!(vec![16.0, 10.0, 4.0], drawn_radii);
-    assert_eq!("#FF0000", attr(drawn[0], "fill"));
-    assert_eq!("#404040", attr(drawn[1], "fill"));
-    assert_eq!("#000000", attr(drawn[2], "fill"));
+    assert_eq!(
+        "#F00",
+        common::inherited_attr(&svg, drawn[0].0, "fill").unwrap()
+    );
+    assert_eq!(
+        "#404040",
+        common::inherited_attr(&svg, drawn[1].0, "fill").unwrap()
+    );
+    assert_eq!(
+        "#000",
+        common::inherited_attr(&svg, drawn[2].0, "fill").unwrap()
+    );
     assert!(svg.contains("<title>Peak: 100</title>"), "{svg}");
     assert!(svg.contains("ct-tip"), "{svg}");
     assert!(svg.contains("Hub: Peak=100"), "{svg}");
@@ -489,8 +493,14 @@ fn geo_scatter_and_bubbles() {
     let svg = chart.svg().unwrap();
     let drawn = circles(&svg);
     // Peak and Low share category "Hub"; Mid is category "Edge".
-    assert_eq!(attr(drawn[0], "fill"), attr(drawn[2], "fill"));
-    assert_ne!(attr(drawn[0], "fill"), attr(drawn[1], "fill"));
+    assert_eq!(
+        common::inherited_attr(&svg, drawn[0].0, "fill"),
+        common::inherited_attr(&svg, drawn[2].0, "fill")
+    );
+    assert_ne!(
+        common::inherited_attr(&svg, drawn[0].0, "fill"),
+        common::inherited_attr(&svg, drawn[1].0, "fill")
+    );
 
     // 3. Points-only map (no regions) projects directly without empty placeholder.
     let mut pts_only = MapChart::new(vec![], vec![]);
@@ -578,14 +588,22 @@ fn map_chart_unvalued_point_label_and_dark_region_contrast() {
 
     // Default (no formatter): unvalued point renders its name, not "0".
     let no_fmt_svg = c.svg().unwrap();
-    assert!(no_fmt_svg.contains("\nAlderHub\n"), "{no_fmt_svg}");
+    assert!(no_fmt_svg.contains(">AlderHub<"), "{no_fmt_svg}");
     assert!(!no_fmt_svg.contains("AlderHub: 0"), "{no_fmt_svg}");
     // Light theme over dark choropleth polygon switches label fill to crisp white.
-    let alder_tag = no_fmt_svg
-        .split("<text")
-        .find(|t| t.contains("\nAlderHub\n") && !t.contains("ct-tip"))
+    let (alder_pos, alder_tag) = no_fmt_svg
+        .match_indices("<text")
+        .find_map(|(pos, _)| {
+            let tail = &no_fmt_svg[pos..];
+            let tag = &tail[..tail.find("</text>").unwrap() + 7];
+            (tag.contains(">AlderHub<") && !tag.contains("ct-tip")).then_some((pos, tag))
+        })
         .unwrap();
-    assert_eq!("#FFFFFF", attr(alder_tag, "fill"), "{alder_tag}");
+    assert_eq!(
+        Some("#FFF"),
+        common::inherited_attr(&no_fmt_svg, alder_pos, "fill"),
+        "{alder_tag}"
+    );
 
     // Formatter with `{c}` strips `{c}` and dangling separators when `value` is None.
     for (fmt, expected_unvalued, expected_valued) in [
@@ -596,11 +614,11 @@ fn map_chart_unvalued_point_label_and_dark_region_contrast() {
         c.point_label_formatter = Some(fmt.to_string());
         let svg = c.svg().unwrap();
         assert!(
-            svg.contains(&format!("\n{expected_unvalued}\n")),
+            svg.contains(&format!(">{expected_unvalued}<")),
             "fmt={fmt}: {svg}"
         );
         assert!(
-            svg.contains(&format!("\n{expected_valued}\n")),
+            svg.contains(&format!(">{expected_valued}<")),
             "fmt={fmt}: {svg}"
         );
         assert!(!svg.contains("AlderHub: 0") && !svg.contains("()"), "{svg}");
@@ -621,9 +639,16 @@ fn map_chart_unvalued_point_label_and_dark_region_contrast() {
         ]}
     }"##;
     let override_svg = MapChart::from_json(dark_json).unwrap().svg().unwrap();
-    let label_tag = override_svg
-        .split("<text")
-        .find(|t| t.contains("\nAlderHub\n") && !t.contains("ct-tip"))
+    let (label_pos, _) = override_svg
+        .match_indices("<text")
+        .find_map(|(pos, _)| {
+            let tail = &override_svg[pos..];
+            let tag = &tail[..tail.find("</text>").unwrap() + 7];
+            (tag.contains(">AlderHub<") && !tag.contains("ct-tip")).then_some((pos, tag))
+        })
         .unwrap();
-    assert_eq!("#FF0000", attr(label_tag, "fill"));
+    assert_eq!(
+        Some("#F00"),
+        common::inherited_attr(&override_svg, label_pos, "fill")
+    );
 }

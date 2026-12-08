@@ -10,11 +10,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use super::color::Color;
 use super::component::{
-    Arrow, Axis, Bubble, Circle, Component, Grid, LEGEND_WIDTH, Legend, Line, Pie, Polygon,
-    Polyline, RawPath, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill,
-    StraightLine, StraightLineFill, Text, write_link_open_svg, write_svg_close,
-    write_svg_open_with_view_box,
+    ATTR_ALIGNMENT_BASELINE, ATTR_DOMINANT_BASELINE, ATTR_FILL, ATTR_FILL_OPACITY,
+    ATTR_FONT_FAMILY, ATTR_FONT_SIZE, ATTR_FONT_STYLE, ATTR_FONT_WEIGHT, ATTR_STROKE,
+    ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_TEXT_ANCHOR, Arrow, Axis, Bubble, Circle,
+    Component, Grid, LEGEND_WIDTH, Legend, LegendCategory, Line, Pie, Polygon, Polyline, RawPath,
+    Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
+    StraightLineFill, TAG_GROUP, TagWriter, Text, is_unit_stroke_width, write_fill_svg_defs,
+    write_link_open_svg, write_svg_close, write_svg_open_with_view_box_and_font,
 };
 
 use super::common::TextConfig;
@@ -49,6 +53,8 @@ pub struct Canvas {
     pub(crate) sketch: Option<super::common::SketchConfig>,
     /// Logical `viewBox` dimensions when viewport `width`/`height` are scaled.
     pub(crate) view_box: Option<(f32, f32)>,
+    /// Chart-wide default font family, hoisted onto `<svg>` when matched.
+    pub(crate) default_font_family: Option<Rc<str>>,
     // The texts written over the components when the canvas is turned into
     // SVG: placed then, as a table is only as high as its rows by then.
     texts: Rc<Vec<OverlayText>>,
@@ -123,6 +129,7 @@ impl Canvas {
             compact: false,
             sketch: None,
             view_box: None,
+            default_font_family: None,
             texts: Rc::new(vec![]),
         }
     }
@@ -153,6 +160,7 @@ impl Canvas {
             compact: self.compact,
             sketch: self.sketch.clone(),
             view_box: self.view_box,
+            default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
         }
     }
@@ -173,6 +181,7 @@ impl Canvas {
             compact: self.compact,
             sketch: self.sketch.clone(),
             view_box: self.view_box,
+            default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
         }
     }
@@ -551,46 +560,41 @@ impl Canvas {
     /// component, and the closing tag, without a final copy of the body.
     fn svg_with_prefix(&self, prefix: &str) -> Result<String> {
         let components = self.components.borrow();
-        let mut out = String::with_capacity(components.len() * 128 + prefix.len() + 160);
-        write_svg_open_with_view_box(
+        let mut out = String::with_capacity(estimate_svg_capacity(&components, prefix.len()));
+        let root_font = self.resolve_root_font(&components);
+        write_svg_open_with_view_box_and_font(
             &mut out,
             self.width,
             self.height,
             self.x,
             self.y,
             self.view_box,
+            root_font,
         );
         out.push_str(prefix);
         let (vb_w, vb_h) = self.view_box.unwrap_or((self.width, self.height));
         let mut grad_seen = HashSet::new();
-        for (i, c) in components.iter().enumerate() {
-            if i > 0 || !prefix.is_empty() {
-                out.push('\n');
-            }
-            match &self.sketch {
-                Some(cfg) => super::sketch::write_component_sketch(
+        if let Some(cfg) = &self.sketch {
+            for (i, c) in components.iter().enumerate() {
+                super::sketch::write_component_sketch(
                     c,
                     &mut out,
                     &mut grad_seen,
                     cfg,
                     i,
                     (vb_w, vb_h),
-                )?,
-                None => write_component(c, &mut out, &mut grad_seen)?,
+                )?;
             }
+        } else {
+            write_components_grouped(&components, &mut out, &mut grad_seen, root_font)?;
         }
         // The texts over the chart come last, on top of everything else.
-        let mut written = !components.is_empty() || !prefix.is_empty();
         for text in self.texts.iter() {
             if let Some(text) = text.text(vb_w, vb_h) {
-                if written {
-                    out.push('\n');
-                }
                 match &self.sketch {
                     Some(cfg) => super::sketch::write_overlay_text_sketch(&mut out, &text, cfg),
-                    None => text.write_svg(&mut out),
+                    None => text.write_svg_with_font(&mut out, root_font),
                 }
-                written = true;
             }
         }
         write_svg_close(&mut out);
@@ -603,12 +607,542 @@ impl Canvas {
     pub fn svg_with_style(&self, style: &str) -> Result<String> {
         self.svg_with_prefix(&format!("<style>{style}</style>"))
     }
+
+    fn resolve_root_font<'a>(&'a self, components: &'a [Component]) -> Option<&'a str> {
+        if self.sketch.is_some() {
+            return None;
+        }
+        if let Some(df) = self.default_font_family.as_deref() {
+            let has_untargeted = components.iter().any(|c| match c {
+                Component::Text(t) => text_has_content(t) && t.font_family.is_none(),
+                _ => false,
+            });
+            if has_untargeted {
+                return None;
+            }
+            let used = components.iter().any(|c| match c {
+                Component::Text(t) => text_has_content(t) && t.font_family.as_deref() == Some(df),
+                Component::Axis(a) => {
+                    a.font_size > 0.0 && !a.data.is_empty() && a.font_family == df
+                }
+                Component::Legend(l) => !l.text.is_empty() && l.font_family == df,
+                _ => false,
+            }) || self
+                .texts
+                .iter()
+                .any(|t| !t.config.text.is_empty() && t.font_family == df);
+            return used.then_some(df);
+        }
+        // Standalone Canvas::new: hoist if >=2 text-bearing items share one non-empty font.
+        let mut shared: Option<&str> = None;
+        let mut count = 0usize;
+        for c in components.iter() {
+            let ff = match c {
+                Component::Text(t) if text_has_content(t) => t.font_family.as_deref(),
+                Component::Axis(a) if a.font_size > 0.0 && !a.data.is_empty() => {
+                    Some(a.font_family.as_str())
+                }
+                Component::Legend(l) if !l.text.is_empty() => Some(l.font_family.as_str()),
+                _ => continue,
+            };
+            let ff = ff.filter(|s| !s.is_empty())?;
+            match shared {
+                None => shared = Some(ff),
+                Some(prev) if prev == ff => {}
+                Some(_) => return None,
+            }
+            count += 1;
+        }
+        for t in self.texts.iter() {
+            if t.config.text.is_empty() {
+                continue;
+            }
+            if t.font_family.is_empty() {
+                return None;
+            }
+            let ff = t.font_family.as_str();
+            match shared {
+                None => shared = Some(ff),
+                Some(prev) if prev == ff => {}
+                Some(_) => return None,
+            }
+            count += 1;
+        }
+        if count >= 2 { shared } else { None }
+    }
+}
+
+fn estimate_svg_capacity(components: &[Component], prefix_len: usize) -> usize {
+    let mut cap = prefix_len + 160;
+    for c in components {
+        cap += match c {
+            Component::SmoothLine(s) | Component::MonotoneSmoothLine(s) => {
+                s.points.len() * (if s.symbol.is_some() { 52 } else { 22 }) + 80
+            }
+            Component::SmoothLineFill(s) | Component::MonotoneSmoothLineFill(s) => {
+                s.points.len() * 20 + 64
+            }
+            Component::SmoothBand(b) | Component::MonotoneSmoothBand(b) => {
+                (b.top.len() + b.bottom.len()) * 20 + 64
+            }
+            Component::StraightLine(s) => {
+                s.points.len() * (if s.symbol.is_some() { 40 } else { 12 }) + 80
+            }
+            Component::StraightLineFill(s) => s.points.len() * 12 + 64,
+            Component::Polyline(p) => p.points.len() * 10 + 48,
+            Component::Polygon(p) => p.points.len() * 10 + 64,
+            Component::Shape(s) => s.rings.iter().map(|r| r.len() * 10).sum::<usize>() + 64,
+            Component::RawPath(r) => r.d.len() + 64,
+            _ => 80,
+        };
+    }
+    cap
+}
+
+#[inline]
+fn text_has_content(t: &Text) -> bool {
+    !t.spans.is_empty() || !t.text.is_empty()
+}
+
+#[inline]
+fn is_tooltip_class(class: Option<&String>) -> bool {
+    class.is_some_and(|c| c.contains("ct-trigger") || c.contains("ct-tip"))
+}
+
+#[inline]
+fn eff_dash(dash: Option<&String>) -> Option<&str> {
+    dash.map(String::as_str).filter(|s| !s.is_empty())
+}
+
+#[inline]
+fn eff_normal(s: Option<&String>) -> Option<&str> {
+    s.map(String::as_str)
+        .filter(|v| !v.is_empty() && *v != "normal")
+}
+
+#[inline]
+fn eff_font<'a>(s: Option<&'a String>, root_font: Option<&str>) -> Option<&'a str> {
+    s.map(String::as_str)
+        .filter(|v| !v.is_empty() && Some(*v) != root_font)
+}
+
+#[derive(PartialEq)]
+struct TextGroupStyle<'a> {
+    font_size: Option<f32>,
+    font_color: Option<Color>,
+    font_weight: Option<&'a str>,
+    font_style: Option<&'a str>,
+    font_family: Option<&'a str>,
+    dominant_baseline: Option<&'a str>,
+    text_anchor: Option<&'a str>,
+    alignment_baseline: Option<&'a str>,
+}
+
+impl<'a> TextGroupStyle<'a> {
+    fn from_text(t: &'a Text, root_font: Option<&str>) -> Self {
+        Self {
+            font_size: t.font_size,
+            font_color: t.font_color,
+            font_weight: eff_normal(t.font_weight.as_ref()),
+            font_style: eff_normal(t.font_style.as_ref()),
+            font_family: eff_font(t.font_family.as_ref(), root_font),
+            dominant_baseline: t
+                .dominant_baseline
+                .as_deref()
+                .filter(|v| !v.is_empty() && *v != "auto"),
+            text_anchor: t
+                .text_anchor
+                .as_deref()
+                .filter(|v| !v.is_empty() && *v != "start"),
+            alignment_baseline: t.alignment_baseline.as_deref().filter(|v| !v.is_empty()),
+        }
+    }
+
+    fn has_any(&self) -> bool {
+        self.font_size.is_some()
+            || self.font_color.is_some()
+            || self.font_weight.is_some()
+            || self.font_style.is_some()
+            || self.font_family.is_some()
+            || self.dominant_baseline.is_some()
+            || self.text_anchor.is_some()
+            || self.alignment_baseline.is_some()
+    }
+
+    fn open_group(&self, out: &mut String) {
+        let mut w = TagWriter::open(out, TAG_GROUP);
+        w.opt_float(ATTR_FONT_SIZE, self.font_size);
+        if let Some(v) = self.font_weight {
+            w.text(ATTR_FONT_WEIGHT, v);
+        }
+        if let Some(v) = self.font_style {
+            w.text(ATTR_FONT_STYLE, v);
+        }
+        if let Some(v) = self.dominant_baseline {
+            w.text(ATTR_DOMINANT_BASELINE, v);
+        }
+        if let Some(v) = self.text_anchor {
+            w.text(ATTR_TEXT_ANCHOR, v);
+        }
+        if let Some(v) = self.alignment_baseline {
+            w.text(ATTR_ALIGNMENT_BASELINE, v);
+        }
+        if let Some(v) = self.font_family {
+            w.text(ATTR_FONT_FAMILY, v);
+        }
+        w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
+        w.open_group();
+    }
+}
+
+fn same_rect_paint(a: &Rect, b: &Rect) -> bool {
+    a.fill == b.fill
+        && a.color == b.color
+        && a.stroke_width == b.stroke_width
+        && eff_dash(a.stroke_dash_array.as_ref()) == eff_dash(b.stroke_dash_array.as_ref())
+}
+
+fn same_circle_paint(a: &Circle, b: &Circle) -> bool {
+    a.stroke_color == b.stroke_color
+        && a.stroke_color
+            .map(|_| a.stroke_width)
+            .filter(|w| !is_unit_stroke_width(*w))
+            == b.stroke_color
+                .map(|_| b.stroke_width)
+                .filter(|w| !is_unit_stroke_width(*w))
+        && eff_dash(a.stroke_dash_array.as_ref()) == eff_dash(b.stroke_dash_array.as_ref())
+        && a.fill == b.fill
+}
+
+fn same_line_paint(a: &Line, b: &Line) -> bool {
+    a.color == b.color
+        && (!is_unit_stroke_width(a.stroke_width)).then_some(a.stroke_width)
+            == (!is_unit_stroke_width(b.stroke_width)).then_some(b.stroke_width)
+        && eff_dash(a.stroke_dash_array.as_ref()) == eff_dash(b.stroke_dash_array.as_ref())
+}
+
+fn same_legend_text_style(a: &Legend, b: &Legend, root_font: Option<&str>) -> bool {
+    a.font_size == b.font_size
+        && a.font_color == b.font_color
+        && eff_normal(a.font_weight.as_ref()) == eff_normal(b.font_weight.as_ref())
+        && (!a.font_family.is_empty() && Some(a.font_family.as_str()) != root_font)
+            .then_some(a.font_family.as_str())
+            == (!b.font_family.is_empty() && Some(b.font_family.as_str()) != root_font)
+                .then_some(b.font_family.as_str())
+}
+
+fn legend_marker_sets_fill(l: &Legend) -> bool {
+    l.stroke_color.is_some()
+        || matches!(l.category, LegendCategory::Circle | LegendCategory::Normal)
+}
+
+fn is_trigger_with_fill(c: &Component) -> bool {
+    match c {
+        Component::Rect(r) => {
+            r.class
+                .as_deref()
+                .is_some_and(|cl| cl.contains("ct-trigger"))
+                && r.fill.is_some()
+        }
+        Component::Circle(c) => {
+            c.class
+                .as_deref()
+                .is_some_and(|cl| cl.contains("ct-trigger"))
+                && c.fill.is_some()
+        }
+        _ => false,
+    }
+}
+
+fn is_tip_text(c: &Component) -> Option<&Text> {
+    if let Component::Text(t) = c
+        && text_has_content(t)
+        && t.class.as_deref().is_some_and(|cl| cl.contains("ct-tip"))
+        && t.font_color.is_none_or(|col| col.is_nontransparent())
+    {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+fn write_components_grouped(
+    components: &[Component],
+    out: &mut String,
+    grad_seen: &mut HashSet<String>,
+    root_font: Option<&str>,
+) -> Result<()> {
+    let mut i = 0;
+    let len = components.len();
+    while i < len {
+        // 1. Consecutive (trigger, ct-tip) pairs sharing tip text style.
+        if i + 1 < len
+            && is_trigger_with_fill(&components[i])
+            && let Some(first_tip) = is_tip_text(&components[i + 1])
+        {
+            let first_style = TextGroupStyle::from_text(first_tip, root_font);
+            if first_style.has_any() {
+                let mut j = i + 2;
+                while j + 1 < len
+                    && is_trigger_with_fill(&components[j])
+                    && let Some(tip) = is_tip_text(&components[j + 1])
+                    && TextGroupStyle::from_text(tip, root_font) == first_style
+                {
+                    j += 2;
+                }
+                if j - i >= 4 {
+                    first_style.open_group(out);
+                    let mut k = i;
+                    while k < j {
+                        write_component_with_font(&components[k], out, grad_seen, root_font)?;
+                        if let Component::Text(tip) = &components[k + 1] {
+                            tip.write_svg_in_group(out);
+                        }
+                        k += 2;
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+        }
+
+        match &components[i] {
+            // 2. Consecutive Rects with identical paint.
+            Component::Rect(first)
+                if !is_tooltip_class(first.class.as_ref())
+                    && (first.fill.is_some() || first.color.is_some()) =>
+            {
+                let mut j = i + 1;
+                while j < len
+                    && let Component::Rect(next) = &components[j]
+                    && !is_tooltip_class(next.class.as_ref())
+                    && same_rect_paint(first, next)
+                {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    if let Some(fill) = &first.fill {
+                        write_fill_svg_defs(out, fill, Some(grad_seen));
+                    }
+                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color)
+                        .opt_stroke_width(first.stroke_width, false)
+                        .opt_text(
+                            ATTR_STROKE_DASH_ARRAY,
+                            first.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
+                        );
+                    if let Some(fill) = &first.fill {
+                        w.fill(fill, true);
+                    }
+                    w.open_group();
+                    for c in &components[i..j] {
+                        if let Component::Rect(r) = c {
+                            r.write_svg_in_group(out);
+                        }
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+            // 3. Consecutive Texts with identical inheritable style.
+            Component::Text(first)
+                if text_has_content(first) && !is_tooltip_class(first.class.as_ref()) =>
+            {
+                let first_style = TextGroupStyle::from_text(first, root_font);
+                if first_style.has_any() {
+                    let mut j = i + 1;
+                    while j < len
+                        && let Component::Text(next) = &components[j]
+                        && text_has_content(next)
+                        && !is_tooltip_class(next.class.as_ref())
+                        && TextGroupStyle::from_text(next, root_font) == first_style
+                    {
+                        j += 1;
+                    }
+                    if j - i >= 2 {
+                        first_style.open_group(out);
+                        for c in &components[i..j] {
+                            if let Component::Text(t) = c {
+                                t.write_svg_in_group(out);
+                            }
+                        }
+                        out.push_str("</g>");
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            // 4. Consecutive Circles with identical paint.
+            Component::Circle(first) if !is_tooltip_class(first.class.as_ref()) => {
+                let mut j = i + 1;
+                while j < len
+                    && let Component::Circle(next) = &components[j]
+                    && !is_tooltip_class(next.class.as_ref())
+                    && same_circle_paint(first, next)
+                {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    if first.stroke_color.is_some() {
+                        w.stroke_width(first.stroke_width, false);
+                    }
+                    w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.stroke_color)
+                        .opt_text(
+                            ATTR_STROKE_DASH_ARRAY,
+                            first.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
+                        );
+                    match first.fill {
+                        Some(color) => {
+                            let mut op_buf = [0u8; 4];
+                            w.raw(
+                                ATTR_FILL_OPACITY,
+                                Color::alpha_opacity_str(color.a, &mut op_buf),
+                            );
+                            let (hex, hex_len) = color.hex_compact_bytes();
+                            w.raw(
+                                ATTR_FILL,
+                                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+                            );
+                        }
+                        None => {
+                            w.raw(ATTR_FILL, "none");
+                        }
+                    }
+                    w.open_group();
+                    for c in &components[i..j] {
+                        if let Component::Circle(circle) = c {
+                            circle.write_svg_in_group(out);
+                        }
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+            // 5. Consecutive Lines with identical paint.
+            Component::Line(first) if first.stroke_width > 0.0 && first.color.is_some() => {
+                let mut j = i + 1;
+                while j < len
+                    && let Component::Line(next) = &components[j]
+                    && next.stroke_width > 0.0
+                    && same_line_paint(first, next)
+                {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    w.stroke_width(first.stroke_width, false)
+                        .color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color)
+                        .opt_text(ATTR_STROKE_DASH_ARRAY, first.stroke_dash_array.as_ref());
+                    w.open_group();
+                    for c in &components[i..j] {
+                        if let Component::Line(line) = c {
+                            line.write_bare(out);
+                        }
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+            // 6. Consecutive Polygons with identical paint.
+            Component::Polygon(first)
+                if !is_tooltip_class(first.class.as_ref())
+                    && !first.points.is_empty()
+                    && (first.color.is_some()
+                        || first.fill.is_some()
+                        || first.gradient.is_some()) =>
+            {
+                let mut j = i + 1;
+                while j < len
+                    && let Component::Polygon(next) = &components[j]
+                    && !is_tooltip_class(next.class.as_ref())
+                    && !next.points.is_empty()
+                    && first.color == next.color
+                    && first.fill == next.fill
+                    && first.gradient == next.gradient
+                {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    if let Some(ref fill) = first.gradient {
+                        write_fill_svg_defs(out, fill, Some(grad_seen));
+                    }
+                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color);
+                    if let Some(ref fill) = first.gradient {
+                        w.fill(fill, false);
+                    } else {
+                        w.color(ATTR_FILL, ATTR_FILL_OPACITY, first.fill);
+                    }
+                    w.open_group();
+                    for c in &components[i..j] {
+                        if let Component::Polygon(p) = c {
+                            p.write_svg_in_group(out);
+                        }
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+            // 7. Consecutive Legends with uniform text style and self-filled markers.
+            Component::Legend(first)
+                if !first.text.is_empty() && legend_marker_sets_fill(first) =>
+            {
+                let mut j = i + 1;
+                while j < len
+                    && let Component::Legend(next) = &components[j]
+                    && !next.text.is_empty()
+                    && legend_marker_sets_fill(next)
+                    && same_legend_text_style(first, next, root_font)
+                {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    w.float(ATTR_FONT_SIZE, first.font_size);
+                    if let Some(weight) = eff_normal(first.font_weight.as_ref()) {
+                        w.text(ATTR_FONT_WEIGHT, weight);
+                    }
+                    if !first.font_family.is_empty()
+                        && Some(first.font_family.as_str()) != root_font
+                    {
+                        w.text(ATTR_FONT_FAMILY, &first.font_family);
+                    }
+                    w.color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
+                    w.open_group();
+                    for c in &components[i..j] {
+                        if let Component::Legend(leg) = c {
+                            leg.write_svg_with_font(out, root_font, true);
+                        }
+                    }
+                    out.push_str("</g>");
+                    i = j;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+
+        write_component_with_font(&components[i], out, grad_seen, root_font)?;
+        i += 1;
+    }
+    Ok(())
 }
 
 /// Renders a single component into the shared output buffer. Shared by `svg`
 /// and `svg_with_style` so the per-variant dispatch lives in exactly one place;
 /// every component streams directly into `out`.
-fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<String>) -> Result<()> {
+fn write_component_with_font(
+    c: &Component,
+    out: &mut String,
+    grad_seen: &mut HashSet<String>,
+    default_font: Option<&str>,
+) -> Result<()> {
     match c {
         Component::Line(c) => c.write_svg(out),
         Component::Rect(c) => c.write_svg(out, Some(grad_seen)),
@@ -617,7 +1151,7 @@ fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<Stri
         Component::Polyline(c) => c.write_svg(out),
         Component::Circle(c) => c.write_svg(out),
         Component::Polygon(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Text(c) => c.write_svg(out),
+        Component::Text(c) => c.write_svg_with_font(out, default_font),
         Component::SmoothLine(c) => c.write_svg(out),
         Component::MonotoneSmoothLine(c) => c.write_svg_monotone(out),
         Component::StraightLine(c) => c.write_svg(out),
@@ -627,8 +1161,8 @@ fn write_component(c: &Component, out: &mut String, grad_seen: &mut HashSet<Stri
         Component::MonotoneSmoothBand(c) => c.write_svg_monotone(out),
         Component::StraightLineFill(c) => c.write_svg(out, Some(grad_seen)),
         Component::Grid(c) => c.write_svg(out),
-        Component::Axis(c) => c.write_svg(out)?,
-        Component::Legend(c) => c.write_svg(out),
+        Component::Axis(c) => c.write_svg_with_font(out, default_font)?,
+        Component::Legend(c) => c.write_svg_with_font(out, default_font, false),
         Component::Pie(c) => c.write_svg(out, Some(grad_seen)),
         Component::Sector(c) => c.write_svg(out, Some(grad_seen)),
         Component::Ribbon(c) => c.write_svg(out, Some(grad_seen)),
@@ -678,9 +1212,7 @@ mod tests {
         });
         assert_eq!("(5,5,50,20)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<line stroke-width="1" x1="5" y1="5" x2="50" y2="20" stroke="#000000"/>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><line x1="5" y1="5" x2="50" y2="20" stroke="#000"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -700,9 +1232,7 @@ mod tests {
         });
         assert_eq!("(10,10,110,40)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<rect x="10" y="10" width="100" height="30" rx="3" ry="5" stroke="#000000" fill="#00FF00"/>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="100" height="30" rx="3" ry="5" stroke="#000" fill="#0F0"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -716,9 +1246,7 @@ mod tests {
         });
         assert_eq!("(1,5,70,60)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<polyline fill="none" stroke-width="1" points="1,5 30,60 50,10 70,40" stroke="#000000"/>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><polyline fill="none" points="1,5 30,60 50,10 70,40" stroke="#000"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -736,11 +1264,7 @@ mod tests {
         });
         assert_eq!("(0,0,79,30)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<text font-size="14" x="0" y="0" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#000000">
-Hello World!
-</text>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><text font-size="14" x="0" y="0" dy="15" font-weight="bold" dominant-baseline="middle" font-family="Roboto" fill="#000">Hello World!</text></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -762,18 +1286,7 @@ Hello World!
         });
         assert_eq!("(10,10,90,80)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<path d="M10,10 C15 20, 24.5 40.3, 30 50 C34.5 57.8, 46.4 82.7, 50 80 C56.4 75.2, 63.1 26.9, 70 20 C73.1 16.9, 85 35, 90 40" stroke-width="1" fill="none" stroke="#000000"/>
-<g stroke-width="1" stroke="#000000" fill="#00FF00">
-<circle cx="10" cy="10" r="3"/>
-<circle cx="30" cy="50" r="3"/>
-<circle cx="50" cy="80" r="3"/>
-<circle cx="70" cy="20" r="3"/>
-<circle cx="90" cy="40" r="3"/>
-</g>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><g stroke="#000"><path d="M10 10c5 10 14.5 30.3 20 40 4.5 7.8 16.4 32.7 20 30 6.4-4.8 13.1-53.1 20-60 3.1-3.1 15 15 20 20" fill="none"/><g fill="#0F0"><circle cx="10" cy="10" r="3"/><circle cx="30" cy="50" r="3"/><circle cx="50" cy="80" r="3"/><circle cx="70" cy="20" r="3"/><circle cx="90" cy="40" r="3"/></g></g></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -795,18 +1308,7 @@ Hello World!
         });
         assert_eq!("(10,10,90,80)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<path d="M 10 10 L 30 50 L 50 80 L 70 20 L 90 40" stroke-width="1" fill="none" stroke="#000000"/>
-<g stroke-width="1" stroke="#000000" fill="#00FF00">
-<circle cx="10" cy="10" r="3"/>
-<circle cx="30" cy="50" r="3"/>
-<circle cx="50" cy="80" r="3"/>
-<circle cx="70" cy="20" r="3"/>
-<circle cx="90" cy="40" r="3"/>
-</g>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><g stroke="#000"><path d="M10 10l20 40 20 30 20-60 20 20" fill="none"/><g fill="#0F0"><circle cx="10" cy="10" r="3"/><circle cx="30" cy="50" r="3"/><circle cx="50" cy="80" r="3"/><circle cx="70" cy="20" r="3"/><circle cx="90" cy="40" r="3"/></g></g></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -827,9 +1329,7 @@ Hello World!
         });
         assert_eq!("(10,10,90,150)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<path d="M10,10 C15 20, 24.5 40.3, 30 50 C34.5 57.8, 46.4 82.7, 50 80 C56.4 75.2, 63.1 26.9, 70 20 C73.1 16.9, 85 35, 90 40M 90 40 L 90 150 L 10 150 L 10 10" fill="#000000"/>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M10 10c5 10 14.5 30.3 20 40 4.5 7.8 16.4 32.7 20 30 6.4-4.8 13.1-53.1 20-60 3.1-3.1 15 15 20 20v110H10z" fill="#000"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -850,9 +1350,7 @@ Hello World!
         });
         assert_eq!("(10,10,90,150)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<path d="M 10 10 L 30 50 L 50 80 L 70 20 L 90 40 L 90 150 L 10 150 L 10 10" fill="#000000"/>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M10 10l20 40 20 30 20-60 20 20v110H10z" fill="#000"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -874,11 +1372,7 @@ Hello World!
         });
         assert_eq!("(10,10,390,290)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g stroke="#000000" stroke-width="1">
-<line x1="86" y1="10" x2="86" y2="290"/><line x1="162" y1="10" x2="162" y2="290"/><line x1="238" y1="10" x2="238" y2="290"/><line x1="314" y1="10" x2="314" y2="290"/><line x1="390" y1="10" x2="390" y2="290"/><line x1="10" y1="10" x2="390" y2="10"/><line x1="10" y1="56.7" x2="390" y2="56.7"/><line x1="10" y1="103.3" x2="390" y2="103.3"/><line x1="10" y1="150" x2="390" y2="150"/><line x1="10" y1="196.7" x2="390" y2="196.7"/><line x1="10" y1="243.3" x2="390" y2="243.3"/>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M86 10v280M162 10v280M238 10v280M314 10v280M390 10v280M10 10h380M10 56.7h380M10 103.3h380M10 150h380M10 196.7h380M10 243.3h380" stroke="#000"/></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -903,42 +1397,7 @@ Hello World!
         });
         assert_eq!("(5,5,395,5)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<g stroke="#000000" stroke-width="1">
-<line x1="5" y1="5" x2="395" y2="5"/>
-<line x1="5" y1="5" x2="5" y2="10"/>
-<line x1="60.7" y1="5" x2="60.7" y2="10"/>
-<line x1="116.4" y1="5" x2="116.4" y2="10"/>
-<line x1="172.1" y1="5" x2="172.1" y2="10"/>
-<line x1="227.9" y1="5" x2="227.9" y2="10"/>
-<line x1="283.6" y1="5" x2="283.6" y2="10"/>
-<line x1="339.3" y1="5" x2="339.3" y2="10"/>
-<line x1="395" y1="5" x2="395" y2="10"/>
-</g>
-<text font-size="14" x="18.9" y="24" font-family="Roboto">
-Mon
-</text>
-<text font-size="14" x="76.6" y="24" font-family="Roboto">
-Tue
-</text>
-<text font-size="14" x="130.3" y="24" font-family="Roboto">
-Wed
-</text>
-<text font-size="14" x="188" y="24" font-family="Roboto">
-Thu
-</text>
-<text font-size="14" x="247.7" y="24" font-family="Roboto">
-Fri
-</text>
-<text font-size="14" x="300.4" y="24" font-family="Roboto">
-Sat
-</text>
-<text font-size="14" x="355.1" y="24" font-family="Roboto">
-Sun
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M5 5h390M5 5v5M60.7 5v5m55.7-5v5m55.7-5v5m55.8-5v5m55.7-5v5m55.7-5v5M395 5v5" stroke="#000"/><g font-size="14" font-family="Roboto"><text x="18.9" y="24">Mon</text><text x="76.6" y="24">Tue</text><text x="130.3" y="24">Wed</text><text x="188" y="24">Thu</text><text x="247.7" y="24">Fri</text><text x="300.4" y="24">Sat</text><text x="355.1" y="24">Sun</text></g></svg>"###,
             c.svg().unwrap()
         );
 
@@ -962,35 +1421,7 @@ Sun
         });
         assert_eq!("(5,5,395,5)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<g stroke="#000000" stroke-width="1">
-<line x1="5" y1="5" x2="395" y2="5"/>
-<line x1="5" y1="5" x2="5" y2="10"/>
-<line x1="135" y1="5" x2="135" y2="10"/>
-<line x1="265" y1="5" x2="265" y2="10"/>
-<line x1="395" y1="5" x2="395" y2="10"/>
-</g>
-<text font-size="14" x="23.5" y="24" font-family="Roboto">
-Mon
-</text>
-<text font-size="14" x="90.5" y="24" font-family="Roboto">
-Tue
-</text>
-<text font-size="14" x="153.5" y="24" font-family="Roboto">
-Wed
-</text>
-<text font-size="14" x="220.5" y="24" font-family="Roboto">
-Thu
-</text>
-<text font-size="14" x="289.5" y="24" font-family="Roboto">
-Fri
-</text>
-<text font-size="14" x="351.5" y="24" font-family="Roboto">
-Sat
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M5 5h390M5 5v5M135 5v5M265 5v5M395 5v5" stroke="#000"/><g font-size="14" font-family="Roboto"><text x="23.5" y="24">Mon</text><text x="90.5" y="24">Tue</text><text x="153.5" y="24">Wed</text><text x="220.5" y="24">Thu</text><text x="289.5" y="24">Fri</text><text x="351.5" y="24">Sat</text></g></svg>"###,
             c.svg().unwrap()
         );
 
@@ -1015,38 +1446,7 @@ Sat
         });
         assert_eq!("(5,5,395,5)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<g stroke="#000000" stroke-width="1">
-<line x1="5" y1="5" x2="395" y2="5"/>
-<line x1="5" y1="5" x2="5" y2="10"/>
-<line x1="116.4" y1="5" x2="116.4" y2="10"/>
-<line x1="227.9" y1="5" x2="227.9" y2="10"/>
-<line x1="339.3" y1="5" x2="339.3" y2="10"/>
-</g>
-<text font-size="14" x="18.9" y="24" font-family="Roboto">
-Mon
-</text>
-<text font-size="14" x="76.6" y="24" font-family="Roboto">
-Tue
-</text>
-<text font-size="14" x="130.3" y="24" font-family="Roboto">
-Wed
-</text>
-<text font-size="14" x="188" y="24" font-family="Roboto">
-Thu
-</text>
-<text font-size="14" x="247.7" y="24" font-family="Roboto">
-Fri
-</text>
-<text font-size="14" x="300.4" y="24" font-family="Roboto">
-Sat
-</text>
-<text font-size="14" x="355.1" y="24" font-family="Roboto">
-Sun
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M5 5h390M5 5v5M116.4 5v5M227.9 5v5M339.3 5v5" stroke="#000"/><g font-size="14" font-family="Roboto"><text x="18.9" y="24">Mon</text><text x="76.6" y="24">Tue</text><text x="130.3" y="24">Wed</text><text x="188" y="24">Thu</text><text x="247.7" y="24">Fri</text><text x="300.4" y="24">Sat</text><text x="355.1" y="24">Sun</text></g></svg>"###,
             c.svg().unwrap()
         );
 
@@ -1071,42 +1471,7 @@ Sun
         });
         assert_eq!("(20,5,380,5)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<g stroke="#000000" stroke-width="1">
-<line x1="20" y1="5" x2="380" y2="5"/>
-<line x1="20" y1="5" x2="20" y2="10"/>
-<line x1="71.4" y1="5" x2="71.4" y2="10"/>
-<line x1="122.9" y1="5" x2="122.9" y2="10"/>
-<line x1="174.3" y1="5" x2="174.3" y2="10"/>
-<line x1="225.7" y1="5" x2="225.7" y2="10"/>
-<line x1="277.1" y1="5" x2="277.1" y2="10"/>
-<line x1="328.6" y1="5" x2="328.6" y2="10"/>
-<line x1="380" y1="5" x2="380" y2="10"/>
-</g>
-<text font-size="14" x="6" y="24" font-family="Roboto">
-Mon
-</text>
-<text font-size="14" x="68" y="24" font-family="Roboto">
-Tue
-</text>
-<text font-size="14" x="126" y="24" font-family="Roboto">
-Wed
-</text>
-<text font-size="14" x="188" y="24" font-family="Roboto">
-Thu
-</text>
-<text font-size="14" x="252" y="24" font-family="Roboto">
-Fri
-</text>
-<text font-size="14" x="309" y="24" font-family="Roboto">
-Sat
-</text>
-<text font-size="14" x="368" y="24" font-family="Roboto">
-Sun
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><path d="M20 5h360M20 5v5M71.4 5v5m51.5-5v5m51.4-5v5m51.4-5v5m51.4-5v5m51.5-5v5M380 5v5" stroke="#000"/><g font-size="14" font-family="Roboto"><text x="6" y="24">Mon</text><text x="68" y="24">Tue</text><text x="126" y="24">Wed</text><text x="188" y="24">Thu</text><text x="252" y="24">Fri</text><text x="309" y="24">Sat</text><text x="368" y="24">Sun</text></g></svg>"###,
             c.svg().unwrap()
         );
     }
@@ -1128,15 +1493,7 @@ Sun
         });
         assert_eq!("(10,10,71,24)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<line stroke-width="2" x1="10" y1="20" x2="35" y2="20" stroke="#000000"/>
-<circle cx="22.5" cy="20" r="5.5" stroke-width="2" stroke="#000000" fill="#000000"/>
-<text font-size="14" x="38" y="24" font-family="Roboto" fill="#000000">
-Email
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><g stroke="#000" stroke-width="2"><line x1="10" y1="20" x2="35" y2="20"/><circle cx="22.5" cy="20" r="5.5" fill="#000"/></g><text font-size="14" x="38" y="24" font-family="Roboto" fill="#000">Email</text></svg>"###,
             c.svg().unwrap()
         );
 
@@ -1155,14 +1512,7 @@ Email
         });
         assert_eq!("(10,10,71,24)", b.to_string());
         assert_eq!(
-            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
-<g>
-<rect x="10" y="15" width="25" height="10" stroke="#000000" fill="#000000"/>
-<text font-size="14" x="38" y="24" font-family="Roboto" fill="#000000">
-Email
-</text>
-</g>
-</svg>"###,
+            r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="15" width="25" height="10" stroke="#000" fill="#000"/><text font-size="14" x="38" y="24" font-family="Roboto" fill="#000">Email</text></svg>"###,
             c.svg().unwrap()
         );
     }

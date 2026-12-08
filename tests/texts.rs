@@ -11,20 +11,23 @@ use charts_rs::{
     WaterfallChart, WordCloudChart, add_theme, get_theme, measure_text_width_family,
 };
 
-/// The `<text>` tag the given text is written in, without its content.
-fn tag_of<'a>(svg: &'a str, text: &str) -> &'a str {
-    let ending = format!(">\n{text}\n</text>");
+/// The byte start and `<text>` opening tag the given text is written in.
+fn tag_pos_of<'a>(svg: &'a str, text: &str) -> (usize, &'a str) {
+    let ending = format!(">{text}</text>");
     let end = svg
         .find(&ending)
         .unwrap_or_else(|| panic!("{text:?} is not in {svg}"));
     let start = svg[..end].rfind("<text").unwrap();
-    &svg[start..end]
+    (start, &svg[start..end])
+}
+
+/// The `<text>` tag the given text is written in, without its content.
+fn tag_of<'a>(svg: &'a str, text: &str) -> &'a str {
+    tag_pos_of(svg, text).1
 }
 
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key)? + key.len();
-    Some(&tag[start..start + tag[start..].find('"')?])
+    common::attr_str(tag, name)
 }
 
 fn number(tag: &str, name: &str) -> f32 {
@@ -73,11 +76,19 @@ fn a_text_is_placed_by_its_distances_from_the_edges() {
     ] {
         let comma = if place.is_empty() { "" } else { ", " };
         let svg = bar(&format!(r#"[{{"text": "placed"{comma}{place}}}]"#));
-        let tag = tag_of(&svg, "placed");
+        let (pos, tag) = tag_pos_of(&svg, "placed");
         assert_eq!(x, number(tag, "x"), "{place}");
         assert_eq!(y, number(tag, "y"), "{place}");
-        assert_eq!(Some(anchor), attr(tag, "text-anchor"), "{place}");
-        assert_eq!(Some("central"), attr(tag, "dominant-baseline"), "{place}");
+        assert_eq!(
+            anchor,
+            common::inherited_attr(&svg, pos, "text-anchor").unwrap_or("start"),
+            "{place}"
+        );
+        assert_eq!(
+            Some("central"),
+            common::inherited_attr(&svg, pos, "dominant-baseline"),
+            "{place}"
+        );
         assert_eq!(None, attr(tag, "transform"), "{place}");
     }
     // A larger text is placed by its own height.
@@ -92,22 +103,31 @@ fn a_text_is_placed_by_its_distances_from_the_edges() {
 fn a_text_has_its_font_and_its_turn() {
     // Left to itself: 12 pixels, in the color of the sub-title, upright.
     let svg = bar(r#"[{"text": "plain", "right": 10, "bottom": 6}]"#);
-    let tag = tag_of(&svg, "plain");
+    let (pos, tag) = tag_pos_of(&svg, "plain");
     assert_eq!(12.0, number(tag, "font-size"));
-    assert_eq!(Some("#464646"), attr(tag, "fill"));
-    assert_eq!(Some("Roboto"), attr(tag, "font-family"));
-    assert_eq!(None, attr(tag, "font-weight"));
-    assert_eq!(None, attr(tag, "fill-opacity"));
+    assert_eq!(Some("#464646"), common::inherited_attr(&svg, pos, "fill"));
+    assert_eq!(
+        Some("Roboto"),
+        common::inherited_attr(&svg, pos, "font-family")
+    );
+    assert_eq!(None, common::inherited_attr(&svg, pos, "font-weight"));
+    assert_eq!(None, common::inherited_attr(&svg, pos, "fill-opacity"));
 
     // A watermark: large, faint, bold and turned about its middle.
     let svg = bar(
         r##"[{"text": "DRAFT", "font_size": 56, "font_color": "#00000020", "font_weight": "bold", "rotate": -25}]"##,
     );
-    let tag = tag_of(&svg, "DRAFT");
+    let (pos, tag) = tag_pos_of(&svg, "DRAFT");
     assert_eq!(56.0, number(tag, "font-size"));
-    assert_eq!(Some("#000000"), attr(tag, "fill"));
-    assert_eq!(Some("0.13"), attr(tag, "fill-opacity"));
-    assert_eq!(Some("bold"), attr(tag, "font-weight"));
+    assert_eq!(Some("#000"), common::inherited_attr(&svg, pos, "fill"));
+    assert_eq!(
+        Some(".13"),
+        common::inherited_attr(&svg, pos, "fill-opacity")
+    );
+    assert_eq!(
+        Some("bold"),
+        common::inherited_attr(&svg, pos, "font-weight")
+    );
     assert_eq!(Some("rotate(-25 300 200)"), attr(tag, "transform"));
     // In a corner it turns about that end of it.
     let svg = bar(r#"[{"text": "turned", "right": 10, "bottom": 6, "rotate": 90}]"#);
@@ -123,9 +143,12 @@ fn a_text_has_its_font_and_its_turn() {
     .unwrap()
     .svg()
     .unwrap();
-    let tag = tag_of(&dark, "light");
-    assert_eq!(Some("#EEEEEE"), attr(tag, "fill"));
-    assert_eq!(Some("Arial"), attr(tag, "font-family"));
+    let (pos, _) = tag_pos_of(&dark, "light");
+    assert_eq!(Some("#EEE"), common::inherited_attr(&dark, pos, "fill"));
+    assert_eq!(
+        Some("Arial"),
+        common::inherited_attr(&dark, pos, "font-family")
+    );
 }
 
 #[test]
@@ -141,16 +164,18 @@ fn texts_are_written_last_and_as_text() {
     // Over everything else, in the order they are given.
     let svg = bar(r#"[{"text": "first", "left": 10}, {"text": "second", "right": 10}]"#);
     let (first, second) = (
-        svg.find(">\nfirst\n").unwrap(),
-        svg.find(">\nsecond\n").unwrap(),
+        svg.find(">first</text>").unwrap(),
+        svg.find(">second</text>").unwrap(),
     );
     assert!(first < second);
-    let before = &svg[..svg[..first].rfind("<text").unwrap()];
-    assert_eq!(
-        plain.trim_end_matches("</svg>").trim_end(),
-        before.trim_end()
+    let prefix = plain.strip_suffix("</svg>").unwrap();
+    assert!(svg.starts_with(prefix), "{svg}");
+    let tail = &svg[prefix.len()..];
+    assert!(
+        tail.starts_with("<text") || tail.starts_with("<g"),
+        "{tail}"
     );
-    assert!(svg.trim_end().ends_with("</text>\n</svg>"));
+    assert!(svg.ends_with("</svg>"));
 
     // What is written is text, not markup.
     let svg = bar(r#"[{"text": "<b>a & b</b> \"q\""}]"#);
@@ -362,8 +387,12 @@ fn every_chart_writes_its_texts() {
     assert!(svgs.len() > 40, "{}", svgs.len());
 
     for (name, svg) in svgs.iter() {
-        let tag = tag_of(svg, "© ACME");
-        assert_eq!(Some("end"), attr(tag, "text-anchor"), "{name}");
+        let (pos, tag) = tag_pos_of(svg, "© ACME");
+        assert_eq!(
+            Some("end"),
+            common::inherited_attr(svg, pos, "text-anchor"),
+            "{name}"
+        );
         // In the corner of the picture, however large that is.
         let size = |key: &str| -> f32 {
             let head = &svg[..svg.find('>').unwrap()];
@@ -373,8 +402,8 @@ fn every_chart_writes_its_texts() {
         assert_eq!(size("height") - 12.0, number(tag, "y"), "{name}");
         // The last thing in it.
         assert!(
-            svg.trim_end().ends_with("© ACME\n</text>\n</svg>"),
-            "{name}"
+            svg.ends_with(">© ACME</text></svg>") || svg.ends_with(">© ACME</text></g></svg>"),
+            "{name}: {svg}"
         );
     }
     // A table is as high as its rows: the text is at the bottom of those.
@@ -401,10 +430,10 @@ fn a_multi_chart_has_texts_over_all_of_it() {
     assert_eq!(2, multi.texts.len());
     let svg = multi.svg().unwrap();
     // Two charts of 600 by 400, one below the other.
-    let all = tag_of(&svg, "over all");
+    let (all_pos, all) = tag_pos_of(&svg, "over all");
     assert_eq!((590.0, 788.0), (number(all, "x"), number(all, "y")));
     // In the color of the sub-title of the theme, as in a chart.
-    assert_eq!(Some("#EEEEEE"), attr(all, "fill"));
+    assert_eq!(Some("#EEE"), common::inherited_attr(&svg, all_pos, "fill"));
     assert_eq!(
         Some("rotate(-30 300 400)"),
         attr(tag_of(&svg, "MARK"), "transform")
@@ -413,8 +442,16 @@ fn a_multi_chart_has_texts_over_all_of_it() {
     let one = tag_of(&svg, "over one");
     assert_eq!((10.0, 14.0), (number(one, "x"), number(one, "y")));
     assert!(svg.find("over one").unwrap() < svg.rfind("<svg").unwrap());
-    assert!(svg.rfind("</svg>\n<text").is_some());
-    assert!(svg.trim_end().ends_with("MARK\n</text>\n</svg>"));
+    let inner_end = svg[..svg.len() - "</svg>".len()].rfind("</svg>").unwrap();
+    let after_children = &svg[inner_end + "</svg>".len()..];
+    assert!(
+        after_children.contains("over all") && after_children.contains("MARK"),
+        "{after_children}"
+    );
+    assert!(
+        svg.ends_with(">MARK</text></svg>") || svg.ends_with(">MARK</text></g></svg>"),
+        "{svg}"
+    );
 
     // In Rust.
     let mut multi = MultiChart::new();
@@ -531,7 +568,8 @@ fn texts_in_rust_and_in_a_theme() {
             .unwrap(),
     ];
     for svg in themed.iter() {
-        assert_eq!(Some("end"), attr(tag_of(svg, "© Theme"), "text-anchor"));
+        let (pos, _) = tag_pos_of(svg, "© Theme");
+        assert_eq!(Some("end"), common::inherited_attr(svg, pos, "text-anchor"));
     }
     // Those of the options stand in for them; none at all, too.
     let own = LineChart::from_json(&format!(
@@ -540,7 +578,7 @@ fn texts_in_rust_and_in_a_theme() {
     .unwrap()
     .svg()
     .unwrap();
-    assert!(own.contains(">\nown\n") && !own.contains("© Theme"));
+    assert!(own.contains(">own</text>") && !own.contains("© Theme"));
     let none = LineChart::from_json(&format!(
         r#"{{{DATA}, "theme": "texts-test", "texts": []}}"#
     ))
@@ -835,10 +873,19 @@ fn a_table_makes_room_around_its_rows() {
     for text in ["Prices", "Name", "Price", "A", "1"] {
         assert_eq!(at(&over, text), at(&below, text), "{text}");
     }
-    assert!(below.contains(&format!(
-        "\">\n<rect x=\"0\" y=\"0\" width=\"600\" height=\"{}\" fill=\"#FFFFFF\"/>\n<rect",
-        high + 18.0
-    )));
+    let bg_pos = below.find("<rect").unwrap();
+    let bg_head = &below[bg_pos..below[bg_pos..].find("/>").unwrap() + bg_pos];
+    assert_eq!(Some("600"), attr(bg_head, "width"), "{below}");
+    assert_eq!(
+        Some((high + 18.0).to_string()).as_deref(),
+        attr(bg_head, "height"),
+        "{below}"
+    );
+    assert_eq!(
+        Some("#FFF"),
+        common::inherited_attr(&below, bg_pos, "fill"),
+        "{below}"
+    );
 
     // Above, the title and the rows are that much further down.
     let above = table(r#"{"text": "note", "top": 6, "reserve": true}"#);

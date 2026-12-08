@@ -258,12 +258,14 @@ mod tests {
         .unwrap();
         let svg = chart.svg().unwrap();
         let fills: Vec<&str> = svg
-            .lines()
-            .filter(|l| l.starts_with("<path ") && l.contains("data-series=\""))
-            .map(|l| {
-                let start = l.find("fill=\"").unwrap() + 6;
-                let end = start + l[start..].find('"').unwrap();
-                &l[start..end]
+            .split("<path ")
+            .skip(1)
+            .filter_map(|chunk| chunk.split('>').next())
+            .filter(|attrs| attrs.contains("data-series=\""))
+            .map(|attrs| {
+                let start = attrs.find("fill=\"").unwrap() + 6;
+                let end = start + attrs[start..].find('"').unwrap();
+                &attrs[start..end]
             })
             .collect();
         assert_eq!(fills.len(), 12, "{svg}");

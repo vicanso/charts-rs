@@ -4,14 +4,19 @@ mod common;
 use charts_rs::{AxisType, Error, GanttChart, GanttTask, MultiChart, compact_svg};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap_or_else(|| panic!("missing attr `{name}` in `{tag}`"))
 }
 
 fn number(tag: &str, name: &str) -> f32 {
-    attr(tag, name).parse().unwrap()
+    common::attr_str(tag, name)
+        .map(|s| s.parse().unwrap())
+        .unwrap_or_else(|| {
+            if name == "x" || name == "y" {
+                0.0
+            } else {
+                panic!("missing {name} in {tag}");
+            }
+        })
 }
 
 /// The bars of the tasks: the rects that carry a name.
@@ -32,10 +37,7 @@ fn milestones(svg: &str) -> Vec<&str> {
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn err(result: Result<impl Sized, Error>) -> String {
@@ -144,17 +146,27 @@ fn tasks_share_a_row() {
     for name in ["Workshop", "Review"] {
         assert!(texts.contains(&name), "{name} in {texts:?}");
     }
-    let label = svg
-        .split("<text")
-        .find(|t| t.contains("\nWorkshop\n"))
-        .unwrap();
-    assert_eq!("middle", attr(label, "text-anchor"));
+    let label_tag = |name: &str| -> (usize, &str) {
+        let needle = format!(">{name}<");
+        svg.match_indices("<text")
+            .find_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let tag = &tail[..tail.find("</text>").unwrap() + 7];
+                tag.contains(&needle).then_some((pos, tag))
+            })
+            .unwrap()
+    };
+    let (w_pos, _) = label_tag("Workshop");
+    assert_eq!(
+        "middle",
+        common::inherited_attr(&svg, w_pos, "text-anchor").unwrap_or("start")
+    );
     // A name that does not fit its bar stands beside it.
-    let label = svg
-        .split("<text")
-        .find(|t| t.contains("\nStandup\n"))
-        .unwrap();
-    assert_eq!("start", attr(label, "text-anchor"));
+    let (s_pos, label) = label_tag("Standup");
+    assert_eq!(
+        "start",
+        common::inherited_attr(&svg, s_pos, "text-anchor").unwrap_or("start")
+    );
     assert!(number(label, "x") > number(bars[0], "x") + number(bars[0], "width"));
 
     // Without labels only the rows are named.
@@ -218,25 +230,40 @@ fn milestones_and_progress() {
     assert!((x - (left + width * 0.8)).abs() < 0.1);
 
     // What is done in the full color, under the lighter bar of the whole.
-    let bars = bars(&svg);
-    assert_eq!(3, bars.len());
-    assert_eq!("0.25", attr(bars[0], "data-progress"));
-    assert_eq!("0.43", attr(bars[0], "fill-opacity"));
-    let full = number(bars[0], "width");
-    let rects: Vec<&str> = svg.split("<rect").skip(2).collect();
-    let part = rects
+    let bar_items: Vec<(usize, &str)> = svg
+        .match_indices("<rect")
+        .filter_map(|(pos, _)| {
+            let tail = &svg[pos..];
+            let head = &tail[..tail.find('>').unwrap()];
+            head.contains("data-name=").then_some((pos, head))
+        })
+        .collect();
+    assert_eq!(3, bar_items.len());
+    assert_eq!("0.25", attr(bar_items[0].1, "data-progress"));
+    assert_eq!(
+        Some(".43"),
+        common::inherited_attr(&svg, bar_items[0].0, "fill-opacity")
+    );
+    let full = number(bar_items[0].1, "width");
+    let non_task_rects: Vec<(usize, &str)> = svg
+        .match_indices("<rect")
+        .skip(1)
+        .filter_map(|(pos, _)| {
+            let tail = &svg[pos..];
+            let head = &tail[..tail.find('>').unwrap()];
+            (!head.contains("data-name=")).then_some((pos, head))
+        })
+        .collect();
+    let &(part_pos, part) = non_task_rects
         .iter()
-        .find(|r| !r.contains("data-name=") && number(r, "y") == number(bars[0], "y"))
+        .find(|(_, r)| number(r, "y") == number(bar_items[0].1, "y"))
         .unwrap();
     assert!((number(part, "width") - full / 4.0).abs() < 0.1);
-    assert!(!part.contains("fill-opacity"));
+    assert_eq!(None, common::inherited_attr(&svg, part_pos, "fill-opacity"));
     // Nothing done: no part in the full color. More than all is all.
-    assert_eq!("0", attr(bars[1], "data-progress"));
-    assert_eq!("1", attr(bars[2], "data-progress"));
-    assert_eq!(
-        2,
-        rects.iter().filter(|r| !r.contains("data-name=")).count()
-    );
+    assert_eq!("0", attr(bar_items[1].1, "data-progress"));
+    assert_eq!("1", attr(bar_items[2].1, "data-progress"));
+    assert_eq!(2, non_task_rects.len());
 }
 
 #[test]
@@ -256,7 +283,15 @@ fn categories_color_the_tasks() {
     ])
     .svg()
     .unwrap();
-    let fills: Vec<&str> = bars(&svg).iter().map(|b| attr(b, "fill")).collect();
+    let fills: Vec<&str> = svg
+        .match_indices("<rect")
+        .filter_map(|(pos, _)| {
+            let tail = &svg[pos..];
+            let head = &tail[..tail.find('>').unwrap()];
+            head.contains("data-name=")
+                .then(|| common::inherited_attr(&svg, pos, "fill").unwrap())
+        })
+        .collect();
     // A color for each category, one of its own, and the next for the rest.
     assert_eq!(
         vec!["#5470C6", "#91CC75", "#5470C6", "#123456", "#FAC858"],
@@ -274,7 +309,14 @@ fn categories_color_the_tasks() {
     let svg = chart(vec![task("a", 1.0, 5.0), task("b", 2.0, 6.0)])
         .svg()
         .unwrap();
-    assert!(bars(&svg).iter().all(|b| attr(b, "fill") == "#5470C6"));
+    assert!(
+        svg.match_indices("<rect")
+            .filter(|&(pos, _)| {
+                let tail = &svg[pos..];
+                tail[..tail.find('>').unwrap()].contains("data-name=")
+            })
+            .all(|(pos, _)| common::inherited_attr(&svg, pos, "fill") == Some("#5470C6"))
+    );
     let mut hidden = chart(vec![categorized("a", Some("Plan"))]);
     hidden.legend.show = Some(false);
     assert!(!self::texts(&hidden.svg().unwrap()).contains(&"Plan"));

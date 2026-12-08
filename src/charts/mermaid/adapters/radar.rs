@@ -520,6 +520,6 @@ radar-beta
             MermaidChart::from_json(include_str!("../../../../asset/mermaid_chart/radar.json"))
                 .unwrap();
         let svg = chart.svg().unwrap();
-        assert!(svg.contains(r#"fill-opacity="0.1""#), "{svg}");
+        assert!(svg.contains(r#"fill-opacity=".1""#), "{svg}");
     }
 }

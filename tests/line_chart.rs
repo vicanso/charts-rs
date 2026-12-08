@@ -270,8 +270,13 @@ fn line_chart_end_label_modes_and_avoidance() {
 #[test]
 fn line_chart_end_label_both_visible_y_axis_no_boundary_gap() {
     fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-        let key = format!(" {name}=\"");
-        let start = tag.find(&key).unwrap() + key.len();
+        let key = format!("{name}=\"");
+        let start = if tag.starts_with(&key) {
+            key.len()
+        } else {
+            let spaced = format!(" {key}");
+            tag.find(&spaced).unwrap() + spaced.len()
+        };
         let end = start + tag[start..].find('"').unwrap();
         &tag[start..end]
     }
@@ -296,18 +301,7 @@ fn line_chart_end_label_both_visible_y_axis_no_boundary_gap() {
     .unwrap();
 
     // First segment of Rising runs from x0 to x1; start label "Rising 15" must be offset clear of the rising line.
-    let rising_path = svg
-        .split("<path d=\"M ")
-        .nth(1)
-        .and_then(|s| s.split('"').next())
-        .unwrap();
-    let coords: Vec<(f32, f32)> = rising_path
-        .split(" L ")
-        .map(|p| {
-            let (x, y) = p.split_once(' ').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-        })
-        .collect();
+    let coords = common::single_path_points(&svg).into_iter().next().unwrap();
     let (x0, y0) = coords[0];
     let (x1, y1) = coords[1];
 
@@ -451,15 +445,9 @@ fn line_chart_end_label_clears_x_axis_and_diverging_strokes() {
     .unwrap();
 
     // Bottom horizontal x-axis line.
-    let x_axis_y = svg
-        .split("<line ")
-        .skip(1)
-        .filter_map(|t| {
-            let tag = t.split("/>").next()?;
-            let x1 = attr(tag, "x1");
-            let y1 = attr(tag, "y1");
-            let x2 = attr(tag, "x2");
-            let y2 = attr(tag, "y2");
+    let x_axis_y = common::lines(&svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
             ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 100.0).then_some(y1)
         })
         .fold(f32::MIN, f32::max);
@@ -476,21 +464,13 @@ fn line_chart_end_label_clears_x_axis_and_diverging_strokes() {
         "LateStart: -30 baseline y={late_y} touches x-axis y={x_axis_y}\n{svg}"
     );
     assert!(
-        svg.contains(r##"stroke="#EE6666""##),
+        svg.contains(r##"stroke="#E66""##),
         "expected LateStart leader line\n{svg}"
     );
 
-    // Collect every line segment from rendered <path d="M ... L ..."> series paths.
+    // Collect every line segment from rendered series paths.
     let mut segments = Vec::new();
-    for path in svg.split("<path d=\"M ").skip(1) {
-        let d = path.split('"').next().unwrap();
-        let pts: Vec<(f32, f32)> = d
-            .split(" L ")
-            .map(|pair| {
-                let (x, y) = pair.split_once(' ').unwrap();
-                (x.parse().unwrap(), y.parse().unwrap())
-            })
-            .collect();
+    for pts in common::single_path_points(&svg) {
         for win in pts.windows(2) {
             segments.push((win[0], win[1]));
         }
@@ -551,15 +531,7 @@ fn line_chart_end_label_clears_x_axis_and_diverging_strokes() {
     .svg()
     .unwrap();
     let mut tight_segs = Vec::new();
-    for path in tight_top_svg.split("<path d=\"M ").skip(1) {
-        let d = path.split('"').next().unwrap();
-        let pts: Vec<(f32, f32)> = d
-            .split(" L ")
-            .map(|pair| {
-                let (x, y) = pair.split_once(' ').unwrap();
-                (x.parse().unwrap(), y.parse().unwrap())
-            })
-            .collect();
+    for pts in common::single_path_points(&tight_top_svg) {
         for win in pts.windows(2) {
             tight_segs.push((win[0], win[1]));
         }

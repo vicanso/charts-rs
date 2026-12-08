@@ -4,10 +4,7 @@ mod common;
 use charts_rs::{Error, MultiChart, PolarAxis, PolarBarChart, Series, compact_svg};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
 fn number(tag: &str, name: &str) -> f32 {
@@ -33,42 +30,45 @@ struct Shape {
     outlines: usize,
 }
 
-fn point(text: &str) -> (f32, f32) {
-    let (x, y) = text.split_once(',').unwrap();
-    (x.parse().unwrap(), y.parse().unwrap())
-}
-
 fn shape(tag: &str) -> Shape {
     let d = attr(tag, "d");
-    let tokens: Vec<&str> = d.split(' ').collect();
+    let steps = common::parse_path_steps(d);
+    let start = match steps[0] {
+        common::PathStep::MoveTo(x, y) => (x, y),
+        _ => (0.0, 0.0),
+    };
     let mut shape = Shape {
-        start: point(&tokens[0][1..]),
+        start,
         end: (0.0, 0.0),
         outer: 0.0,
         inner: 0.0,
         large: false,
         arcs: 0,
         radii: vec![],
-        outlines: d.matches('Z').count(),
+        outlines: 0,
     };
-    let mut i = 1;
-    while i < tokens.len() {
-        if let Some(radius) = tokens[i].strip_prefix('A') {
-            let radius: f32 = radius.parse().unwrap();
-            // A{r} {r} 0 {large} {sweep} {x},{y}
-            let (large, sweep) = (tokens[i + 3] == "1", tokens[i + 4] == "1");
-            if shape.arcs == 0 {
-                shape.outer = radius;
-                shape.large = large;
-                shape.end = point(tokens[i + 5]);
-            } else if !sweep {
-                shape.inner = radius;
+    for step in steps {
+        match step {
+            common::PathStep::ArcTo {
+                rx,
+                large,
+                sweep,
+                x,
+                y,
+                ..
+            } => {
+                if shape.arcs == 0 {
+                    shape.outer = rx;
+                    shape.large = large;
+                    shape.end = (x, y);
+                } else if !sweep {
+                    shape.inner = rx;
+                }
+                shape.arcs += 1;
+                shape.radii.push(rx);
             }
-            shape.arcs += 1;
-            shape.radii.push(radius);
-            i += 6;
-        } else {
-            i += 1;
+            common::PathStep::Close(_, _) => shape.outlines += 1,
+            _ => {}
         }
     }
     shape
@@ -97,10 +97,7 @@ fn angle(center: (f32, f32), point: (f32, f32)) -> f32 {
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
@@ -291,10 +288,7 @@ fn bars_run_around_the_circle() {
         assert!(texts.contains(&label), "{label} in {texts:?}");
     }
     // The category labels end left of the start ray.
-    let label = svg
-        .split("<text")
-        .find(|t| t.contains("\nmiddle\n"))
-        .unwrap();
+    let label = svg.split("<text").find(|t| t.contains(">middle<")).unwrap();
     assert_eq!("end", attr(label, "text-anchor"));
     assert!(number(label, "x") < cx);
 }
@@ -426,7 +420,7 @@ fn tooltips_labels_and_colors() {
     assert_eq!("20", attr(bars[1], "data-value"));
     // A bar may have a color of its own.
     assert_eq!("#5470C6", attr(bars[0], "fill"));
-    assert_eq!("#FF0000", attr(bars[1], "fill"));
+    assert_eq!("#F00", attr(bars[1], "fill"));
     assert!(svg.contains("<title>Visits: 20 k</title>"));
     assert!(svg.contains(".ct-trigger:hover+.ct-tip"));
     // The hover label follows its bar; the data label is drawn once more.

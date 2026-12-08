@@ -7,28 +7,39 @@ use charts_rs::{
     measure_text_width_family,
 };
 
-fn attr(tag: &str, name: &str) -> f32 {
+fn opt_attr(tag: &str, name: &str) -> Option<f32> {
     let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    tag[start..end].parse().unwrap()
+    let start = tag.find(&key)? + key.len();
+    let end = start + tag[start..].find('"')?;
+    tag[start..end].parse().ok()
+}
+
+fn attr(tag: &str, name: &str) -> f32 {
+    opt_attr(tag, name).unwrap()
 }
 
 /// Where the text with this content starts and where it ends.
 fn label(svg: &str, text: &str) -> (f32, f32) {
-    let ending = format!(">\n{text}\n</text>");
+    let ending = format!(">{text}</text>");
     let end = svg
         .find(&ending)
         .unwrap_or_else(|| panic!("{text:?} is not in {svg}"));
-    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
-    let width = measure_text_width_family("Roboto", attr(tag, "font-size"), text)
+    let tag_start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[tag_start..end];
+    // `font-size` may sit directly on `<text>` or be hoisted onto its enclosing `<g>`.
+    let font_size = opt_attr(tag, "font-size").unwrap_or_else(|| {
+        let g_start = svg[..tag_start].rfind("<g ").unwrap();
+        let g_end = g_start + svg[g_start..].find('>').unwrap();
+        attr(&svg[g_start..g_end], "font-size")
+    });
+    let width = measure_text_width_family("Roboto", font_size, text)
         .unwrap()
         .width();
     (attr(tag, "x"), attr(tag, "x") + width)
 }
 
 fn has(svg: &str, text: &str) -> bool {
-    svg.contains(&format!(">\n{text}\n</text>"))
+    svg.contains(&format!(">{text}</text>"))
 }
 
 const POPULATION: &str = r#""x_axis_data": ["Brazil", "Indonesia", "USA", "India", "China"],
@@ -232,14 +243,14 @@ fn the_charts_of_a_multi_chart_keep_their_labels_on_themselves() {
             // Whatever the last label of the axis is at this width.
             alone
                 .rsplit("</text>")
-                .filter_map(|part| part.rsplit('\n').nth(1))
+                .filter_map(|part| part.rsplit('>').next())
                 .find(|text| text.ends_with('G'))
         })
         .unwrap();
     let (_, end) = label(&alone, text);
     assert!((end - 300.0).abs() < 0.1, "{text}: {end}");
     // Both children are written as the chart on its own is.
-    assert_eq!(2, svg.matches(&format!(">\n{text}\n</text>")).count());
+    assert_eq!(2, svg.matches(&format!(">{text}</text>")).count());
     let inner = &alone[alone.find("<rect").unwrap()..alone.rfind("</svg>").unwrap()];
     assert_eq!(2, svg.matches(inner).count());
 }

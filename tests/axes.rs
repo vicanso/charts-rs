@@ -38,11 +38,16 @@ fn rects(svg: &str) -> Vec<(f32, f32, f32, f32)> {
         .collect()
 }
 
-/// The text nodes of the svg, one per line of content.
+/// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
+    svg.split("<text")
+        .skip(1)
+        .filter_map(|part| {
+            let start = part.find('>')? + 1;
+            let end = start + part[start..].find("</text>")?;
+            let text = part[start..end].trim();
+            (!text.is_empty()).then_some(text)
+        })
         .collect()
 }
 

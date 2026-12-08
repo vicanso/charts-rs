@@ -1,5 +1,6 @@
 //! The markers on the points of a line: on its smallest and its largest
 //! value, and on any point that is asked for by its index.
+mod common;
 
 use charts_rs::{
     BarChart, LineChart, MarkPoint, MarkPointCategory, Series, measure_text_width_family,
@@ -39,58 +40,131 @@ struct Marker {
     tag: String,
 }
 
+type BubbleGeom = (f32, (f32, f32), (f32, f32), (f32, f32));
+
 fn markers(svg: &str) -> Vec<Marker> {
-    let pair = |text: &str| -> (f32, f32) {
-        let (x, y) = text.trim().split_once(',').unwrap();
-        (x.parse().unwrap(), y.parse().unwrap())
+    let parse_bubble = |d: &str| -> Option<BubbleGeom> {
+        let b = d.as_bytes();
+        let mut i = 0;
+        let mut cmd = b'M';
+        let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
+        let round_t = |v: f32| (v * 10.0).round() / 10.0;
+        let next_num = |i: &mut usize| -> Option<f32> {
+            while *i < b.len() && (b[*i] == b' ' || b[*i] == b',') {
+                *i += 1;
+            }
+            if *i >= b.len() || b[*i].is_ascii_alphabetic() {
+                return None;
+            }
+            let start = *i;
+            if b[*i] == b'-' || b[*i] == b'+' {
+                *i += 1;
+            }
+            let mut saw_dot = false;
+            while *i < b.len() {
+                if b[*i].is_ascii_digit() {
+                    *i += 1;
+                } else if b[*i] == b'.' && !saw_dot {
+                    saw_dot = true;
+                    *i += 1;
+                } else {
+                    break;
+                }
+            }
+            d[start..*i].parse().ok()
+        };
+        let mut arcs: Vec<(f32, (f32, f32))> = Vec::new();
+        let mut tip = None;
+        while i < b.len() {
+            while i < b.len() && (b[i] == b' ' || b[i] == b',') {
+                i += 1;
+            }
+            if i >= b.len() {
+                break;
+            }
+            if b[i].is_ascii_alphabetic() {
+                cmd = b[i];
+                i += 1;
+                if cmd == b'z' || cmd == b'Z' {
+                    break;
+                }
+                continue;
+            }
+            match cmd {
+                b'M' => {
+                    cx = round_t(next_num(&mut i)?);
+                    cy = round_t(next_num(&mut i)?);
+                    cmd = b'L';
+                }
+                b'A' | b'a' => {
+                    let rx = next_num(&mut i)?;
+                    let _ry = next_num(&mut i)?;
+                    let _rot = next_num(&mut i)?;
+                    let _large = next_num(&mut i)?;
+                    let _sweep = next_num(&mut i)?;
+                    let (nx, ny) = if cmd == b'A' {
+                        (round_t(next_num(&mut i)?), round_t(next_num(&mut i)?))
+                    } else {
+                        (
+                            round_t(cx + next_num(&mut i)?),
+                            round_t(cy + next_num(&mut i)?),
+                        )
+                    };
+                    cx = nx;
+                    cy = ny;
+                    arcs.push((rx, (cx, cy)));
+                }
+                b'L' | b'l' => {
+                    let (nx, ny) = if cmd == b'L' {
+                        (round_t(next_num(&mut i)?), round_t(next_num(&mut i)?))
+                    } else {
+                        (
+                            round_t(cx + next_num(&mut i)?),
+                            round_t(cy + next_num(&mut i)?),
+                        )
+                    };
+                    cx = nx;
+                    cy = ny;
+                    tip = Some((cx, cy));
+                }
+                _ => return None,
+            }
+        }
+        (arcs.len() == 3)
+            .then(|| Some((arcs[0].0, arcs[0].1, arcs[1].1, tip?)))
+            .flatten()
     };
-    svg.split("<path d=\"M ")
+    svg.split("<path ")
         .skip(1)
-        .filter(|path| path.matches(" 0,0,1 ").count() == 3 && path.contains(" L "))
-        .map(|path| {
-            let d = &path[..path.find('"').unwrap()];
-            // Three arcs: to the left of the circle, to its right, and down
-            // to where the tip begins.
-            let arcs: Vec<&str> = d.split(" A ").collect();
-            let r = pair(arcs[1].split(' ').next().unwrap()).0;
-            let left = pair(arcs[1].rsplit(' ').next().unwrap());
-            let right = pair(arcs[2].rsplit(' ').next().unwrap());
-            let tip = pair(d[d.find(" L ").unwrap() + 3..].trim_end_matches(" Z"));
-            let text = &path[path.find("<text").unwrap()..];
-            let tag = text[..text.find('>').unwrap()].to_string();
-            let text = text[text.find('>').unwrap() + 1..text.find("</text>").unwrap()].trim();
-            Marker {
+        .filter_map(|path| {
+            let ds = path.find("d=\"")? + 3;
+            let d = &path[ds..ds + path[ds..].find('"')?];
+            let (r, left, right, tip) = parse_bubble(d)?;
+            let after_path = &path[path.find('>')? + 1..];
+            let text_start = after_path.find("<text")?;
+            let text = &after_path[text_start..];
+            let head_end = text.find('>')?;
+            let tag = text[..head_end].to_string();
+            let body = text[head_end + 1..text.find("</text>")?].trim();
+            Some(Marker {
                 x: (left.0 + right.0) / 2.0,
                 y: left.1,
                 r,
                 tip,
-                text: text.to_string(),
+                text: body.to_string(),
                 tag,
-            }
+            })
         })
         .collect()
 }
 
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key)? + key.len();
-    Some(&tag[start..start + tag[start..].find('"')?])
+    common::attr_str(tag, name)
 }
 
 /// Where the points of the line are.
 fn points(svg: &str) -> Vec<(f32, f32)> {
-    let path = svg
-        .split("<path d=\"M ")
-        .skip(1)
-        .find(|path| path[..path.find('>').unwrap()].contains("fill=\"none\""))
-        .unwrap();
-    path[..path.find('"').unwrap()]
-        .split(" L ")
-        .map(|point| {
-            let (x, y) = point.trim().split_once(' ').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-        })
-        .collect()
+    common::single_path_points(svg).into_iter().next().unwrap()
 }
 
 #[test]
@@ -217,18 +291,27 @@ fn a_marker_is_as_large_as_its_value_and_read_on_its_color() {
     assert_eq!(15.0, radius("10"));
 
     // White on a dark marker, dark on a light one.
+    let compact_hex = |hex: &str| -> String {
+        let u = hex.to_ascii_uppercase();
+        let b = u.as_bytes();
+        if b.len() == 7 && b[1] == b[2] && b[3] == b[4] && b[5] == b[6] {
+            format!("#{}{}{}", b[1] as char, b[3] as char, b[5] as char)
+        } else {
+            u
+        }
+    };
     let color = |series_color: &str| -> String {
         let svg = line(
             r#"{"category": "max"}"#,
             &format!(r#", "series_colors": ["{series_color}"]"#),
         );
         let marker = &markers(&svg)[0];
-        assert!(svg.contains(&format!("Z\" fill=\"{}\"", series_color.to_uppercase())));
+        assert!(svg.contains(&format!("z\" fill=\"{}\"", compact_hex(series_color))));
         attr(&marker.tag, "fill").unwrap().to_string()
     };
-    assert_eq!("#FFFFFF", color("#3b78d8"));
-    assert_eq!("#FFFFFF", color("#5470c6"));
-    assert_eq!("#FFFFFF", color("#000000"));
+    assert_eq!("#FFF", color("#3b78d8"));
+    assert_eq!("#FFF", color("#5470c6"));
+    assert_eq!("#FFF", color("#000000"));
     assert_eq!("#464646", color("#fac858"));
     assert_eq!("#464646", color("#91cc75"));
 
@@ -246,11 +329,10 @@ fn a_marker_is_as_large_as_its_value_and_read_on_its_color() {
 
 /// The y of the highest line of the grid: where the plot starts.
 fn plot_top(svg: &str) -> f32 {
-    svg.split("<line")
-        .skip(1)
-        .filter_map(|tag| {
-            let (y1, y2) = (attr(tag, "y1")?, attr(tag, "y2")?);
-            (y1 == y2).then(|| y1.parse::<f32>().unwrap())
+    common::lines(svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
+            ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0).then_some(y1)
         })
         .fold(f32::MAX, f32::min)
 }

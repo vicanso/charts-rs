@@ -194,8 +194,23 @@ fn horizontal_bar_chart_dumbbell_json() {
     let connector_count = svg
         .split("<line")
         .skip(1)
-        .filter(|t| t.contains(r#"stroke-width="3""#))
-        .count();
+        .filter(|t| {
+            let tag = &t[..t.find('>').unwrap()];
+            tag.contains(r#"stroke-width="3""#)
+        })
+        .count()
+        + svg
+            .split("<g ")
+            .skip(1)
+            .filter_map(|g| {
+                let head = &g[..g.find('>').unwrap()];
+                head.contains(r#"stroke-width="3""#).then(|| {
+                    g[head.len()..g.find("</g>").unwrap()]
+                        .matches("<line")
+                        .count()
+                })
+            })
+            .sum::<usize>();
     assert_eq!(5, connector_count, "expected 5 dumbbell connectors");
     common::assert_snapshot!("horizontal_bar_chart/dumbbell_json.svg", svg);
 }
@@ -335,21 +350,9 @@ fn horizontal_bar_chart_lollipop_negative_floor_oscillation_covers_max() {
         chart.y_axis_configs[0].inverse = inverse;
         let svg = chart.svg().unwrap();
 
-        let grid_lines: Vec<(f32, f32, f32, f32)> = svg
-            .split("<line")
-            .skip(1)
-            .filter_map(|part| {
-                let tag = &part[..part.find('>').unwrap()];
-                let x1 = parse_attr(tag, "x1")?;
-                let y1 = parse_attr(tag, "y1")?;
-                let x2 = parse_attr(tag, "x2")?;
-                let y2 = parse_attr(tag, "y2")?;
-                if (x1 - x2).abs() < 0.1 && (y2 - y1).abs() > 50.0 {
-                    Some((x1, y1, x2, y2))
-                } else {
-                    None
-                }
-            })
+        let grid_lines: Vec<(f32, f32, f32, f32)> = common::lines(&svg)
+            .into_iter()
+            .filter(|&(x1, y1, x2, y2)| (x1 - x2).abs() < 0.1 && (y2 - y1).abs() > 50.0)
             .collect();
         let plot_left = grid_lines.iter().map(|l| l.0).fold(f32::MAX, f32::min);
         let plot_right = grid_lines.iter().map(|l| l.0).fold(f32::MIN, f32::max);

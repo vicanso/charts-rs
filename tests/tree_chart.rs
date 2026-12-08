@@ -75,12 +75,18 @@ fn tree_grows_to_every_side() {
     }
     // The names change sides too: a leaf is named on the far side.
     let anchor = |svg: &str, name: &str| -> String {
-        let label = svg
-            .split("<text")
-            .find(|t| t.contains(&format!("\n{name}\n")))
+        let needle = format!(">{name}</text>");
+        let pos = svg
+            .match_indices("<text")
+            .find_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let tag = &tail[..tail.find("</text>").unwrap() + 7];
+                tag.ends_with(&needle).then_some(pos)
+            })
             .unwrap();
-        let start = label.find("text-anchor=\"").unwrap() + 13;
-        label[start..start + label[start..].find('"').unwrap()].to_string()
+        common::inherited_attr(svg, pos, "text-anchor")
+            .unwrap_or("start")
+            .to_string()
     };
     assert_eq!(
         ("start", "end"),
@@ -191,17 +197,13 @@ fn name_position(svg: &str, name: &str) -> (f32, f32) {
         .split("<text")
         .skip(1)
         .find(|t| {
-            t.contains("transform=\"rotate(")
-                && t.split('\n').nth(1).is_some_and(|text| is_name(text, name))
+            let head_end = t.find('>').unwrap();
+            let close = t.find("</text>").unwrap();
+            let body = t[head_end + 1..close].trim();
+            t[..head_end].contains("transform=\"rotate(") && is_name(body, name)
         })
         .unwrap();
-    let attr = |name: &str| -> f32 {
-        let key = format!(" {name}=\"");
-        let start = tag.find(&key).unwrap() + key.len();
-        tag[start..start + tag[start..].find('"').unwrap()]
-            .parse()
-            .unwrap()
-    };
+    let attr = |name: &str| -> f32 { common::attr_str(tag, name).unwrap().parse().unwrap() };
     (attr("x"), attr("y"))
 }
 
@@ -310,37 +312,40 @@ struct WrittenName {
 
 /// The names along the spokes, and the one above the node in the middle.
 fn written_names(svg: &str, font_size: f32) -> Vec<WrittenName> {
-    let attr = |tag: &str, name: &str| -> Option<String> {
-        let key = format!(" {name}=\"");
-        let start = tag.find(&key)? + key.len();
-        Some(tag[start..start + tag[start..].find('"')?].to_string())
-    };
-    svg.split("<text")
-        .skip(1)
-        .filter(|tag| !tag.contains("class=\"ct-tip\"") && !tag.contains("font-weight=\"bold\""))
-        .map(|tag| {
-            let text = tag.split('\n').nth(1).unwrap().to_string();
-            let number = |name: &str| -> f32 { attr(tag, name).unwrap().parse().unwrap() };
+    svg.match_indices("<text")
+        .filter_map(|(pos, _)| {
+            let tail = &svg[pos..];
+            let head_end = tail.find('>').unwrap();
+            let close = tail.find("</text>").unwrap();
+            let head = &tail[..head_end];
+            if head.contains("class=\"ct-tip\"")
+                || common::inherited_attr(svg, pos, "font-weight") == Some("bold")
+            {
+                return None;
+            }
+            let text = tail[head_end + 1..close].trim().to_string();
+            let number =
+                |name: &str| -> f32 { common::attr_str(head, name).unwrap().parse().unwrap() };
             let (x, y) = (number("x"), number("y"));
             let width = measure_text_width_family("Roboto", font_size, &text)
                 .unwrap()
                 .width();
             // The way the text runs, and where it is from there.
-            let turn = attr(tag, "transform").map_or(0.0, |transform| {
+            let turn = common::attr_str(head, "transform").map_or(0.0, |transform| {
                 let turn = transform.trim_start_matches("rotate(");
                 turn[..turn.find(' ').unwrap()].parse::<f32>().unwrap()
             });
             let (sin, cos) = turn.to_radians().sin_cos();
-            let (before, after) = match attr(tag, "text-anchor").as_deref() {
+            let (before, after) = match common::inherited_attr(svg, pos, "text-anchor") {
                 Some("end") => (width, 0.0),
                 Some("middle") => (width / 2.0, width / 2.0),
                 _ => (0.0, width),
             };
-            WrittenName {
+            Some(WrittenName {
                 text,
                 from: (x - cos * before, y - sin * before),
                 to: (x + cos * after, y + sin * after),
-            }
+            })
         })
         .collect()
 }
@@ -464,7 +469,12 @@ fn tree_names_around_the_root_are_cut_to_fit() {
                 "{case}: {name}"
             );
             assert!(
-                svg.contains(&format!("class=\"ct-tip\">\n{name}\n")),
+                svg.split("<text").skip(1).any(|t| {
+                    let head_end = t.find('>').unwrap();
+                    let close = t.find("</text>").unwrap();
+                    t[..head_end].contains("class=\"ct-tip\"")
+                        && t[head_end + 1..close].trim() == *name
+                }),
                 "{case}: {name}"
             );
         }

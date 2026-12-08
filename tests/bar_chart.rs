@@ -282,8 +282,23 @@ fn bar_chart_dumbbell_json() {
     let connector_count = svg
         .split("<line")
         .skip(1)
-        .filter(|t| t.contains(r#"stroke-width="3""#))
-        .count();
+        .filter(|t| {
+            let tag = &t[..t.find('>').unwrap()];
+            tag.contains(r#"stroke-width="3""#)
+        })
+        .count()
+        + svg
+            .split("<g ")
+            .skip(1)
+            .filter_map(|g| {
+                let head = &g[..g.find('>').unwrap()];
+                head.contains(r#"stroke-width="3""#).then(|| {
+                    g[head.len()..g.find("</g>").unwrap()]
+                        .matches("<line")
+                        .count()
+                })
+            })
+            .sum::<usize>();
     assert_eq!(5, connector_count, "expected 5 dumbbell connectors");
     common::assert_snapshot!("bar_chart/dumbbell_json.svg", svg);
 }
@@ -396,7 +411,7 @@ fn bar_chart_dumbbell_lower_label_at_axis_min_avoids_x_axis() {
         .find(|p| {
             let h = p.find('>').unwrap();
             let c = p.find("</text>").unwrap();
-            p[h + 1..c].trim() == "0" && !p[..h].contains(r##"fill="#6E7079""##)
+            p[h + 1..c].trim() == "0" && p[..h].contains(" dx=\"")
         })
         .expect("missing lower dumbbell value label 0");
     let label_tag = &label[..label.find('>').unwrap()];
@@ -414,15 +429,9 @@ fn bar_chart_dumbbell_lower_label_at_axis_min_avoids_x_axis() {
         .expect("missing Alpha category label");
     let alpha_y = parse_attr(&alpha[..alpha.find('>').unwrap()], "y").unwrap();
 
-    let x_axis_y = svg
-        .split("<line")
-        .skip(1)
-        .filter_map(|part| {
-            let tag = &part[..part.find('>').unwrap()];
-            let x1 = parse_attr(tag, "x1")?;
-            let y1 = parse_attr(tag, "y1")?;
-            let x2 = parse_attr(tag, "x2")?;
-            let y2 = parse_attr(tag, "y2")?;
+    let x_axis_y = common::lines(&svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
             ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0).then_some(y1)
         })
         .fold(f32::MIN, f32::max);
@@ -468,15 +477,9 @@ fn bar_chart_dumbbell_negative_axis_min_side_label_clears_x_axis() {
     .svg()
     .unwrap();
 
-    let x_axis_y = svg
-        .split("<line")
-        .skip(1)
-        .filter_map(|part| {
-            let tag = &part[..part.find('>').unwrap()];
-            let x1 = parse_attr(tag, "x1")?;
-            let y1 = parse_attr(tag, "y1")?;
-            let x2 = parse_attr(tag, "x2")?;
-            let y2 = parse_attr(tag, "y2")?;
+    let x_axis_y = common::lines(&svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
             ((y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 100.0).then_some(y1)
         })
         .fold(f32::MIN, f32::max);
@@ -487,7 +490,7 @@ fn bar_chart_dumbbell_negative_axis_min_side_label_clears_x_axis() {
         .find(|p| {
             let h = p.find('>').unwrap();
             let c = p.find("</text>").unwrap();
-            p[h + 1..c].trim() == "-100" && !p[..h].contains(r##"fill="#6E7079""##)
+            p[h + 1..c].trim() == "-100" && p[..h].contains(" dx=\"")
         })
         .expect("missing lower dumbbell -100 value label");
     let label_tag = &label[..label.find('>').unwrap()];
@@ -520,15 +523,9 @@ fn bar_chart_negative_floor_oscillation_covers_max() {
     .svg()
     .unwrap();
 
-    let h_lines: Vec<f32> = svg
-        .split("<line")
-        .skip(1)
-        .filter_map(|part| {
-            let tag = &part[..part.find('>').unwrap()];
-            let x1 = parse_attr(tag, "x1")?;
-            let y1 = parse_attr(tag, "y1")?;
-            let x2 = parse_attr(tag, "x2")?;
-            let y2 = parse_attr(tag, "y2")?;
+    let h_lines: Vec<f32> = common::lines(&svg)
+        .into_iter()
+        .filter_map(|(x1, y1, x2, y2)| {
             if (y1 - y2).abs() < 0.1 && (x2 - x1).abs() > 50.0 {
                 Some(y1)
             } else {

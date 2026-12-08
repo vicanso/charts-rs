@@ -84,8 +84,23 @@ fn stat_chart_delta_colors_and_nil() {
         StatItem::from(("Missing", NIL_VALUE)),
     ]);
     let svg = chart.svg().unwrap();
-    assert!(svg.contains(&chart.up_color.hex()));
-    assert!(svg.contains(&chart.down_color.hex()));
+    let has_color = |c: charts_rs::Color| {
+        let full = c.hex();
+        if svg.contains(&full) {
+            return true;
+        }
+        let b = full.as_bytes();
+        b.len() == 7
+            && b[1] == b[2]
+            && b[3] == b[4]
+            && b[5] == b[6]
+            && svg.contains(&format!(
+                "#{}{}{}",
+                b[1] as char, b[3] as char, b[5] as char
+            ))
+    };
+    assert!(has_color(chart.up_color));
+    assert!(has_color(chart.down_color));
     assert!(texts(&svg).iter().any(|t| t == "-"));
 }
 

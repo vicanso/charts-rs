@@ -2155,10 +2155,92 @@ mod tests {
             let d_end = d_start + attrs[d_start..].find('"').unwrap();
             let d = &attrs[d_start..d_end];
             let mut pts = Vec::new();
-            for token in d.split(['M', 'L']).map(str::trim).filter(|s| !s.is_empty()) {
-                let mut nums = token.split_whitespace().map(|n| n.parse::<f32>().unwrap());
-                if let (Some(x), Some(y)) = (nums.next(), nums.next()) {
-                    pts.push(crate::Point { x, y });
+            let bytes = d.as_bytes();
+            let mut idx = 0;
+            let mut cmd = b'M';
+            let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
+            let next_num = |i: &mut usize| -> Option<f32> {
+                while *i < bytes.len() && (bytes[*i] == b' ' || bytes[*i] == b',') {
+                    *i += 1;
+                }
+                if *i >= bytes.len() || bytes[*i].is_ascii_alphabetic() {
+                    return None;
+                }
+                let start = *i;
+                if bytes[*i] == b'-' || bytes[*i] == b'+' {
+                    *i += 1;
+                }
+                let mut saw_dot = false;
+                while *i < bytes.len() {
+                    if bytes[*i].is_ascii_digit() {
+                        *i += 1;
+                    } else if bytes[*i] == b'.' && !saw_dot {
+                        saw_dot = true;
+                        *i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                d[start..*i].parse::<f32>().ok()
+            };
+            while idx < bytes.len() {
+                while idx < bytes.len() && (bytes[idx] == b' ' || bytes[idx] == b',') {
+                    idx += 1;
+                }
+                if idx >= bytes.len() {
+                    break;
+                }
+                if bytes[idx].is_ascii_alphabetic() {
+                    cmd = bytes[idx];
+                    idx += 1;
+                    continue;
+                }
+                match cmd {
+                    b'M' | b'L' => {
+                        if let (Some(x), Some(y)) = (next_num(&mut idx), next_num(&mut idx)) {
+                            cx = x;
+                            cy = y;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                        if cmd == b'M' {
+                            cmd = b'L';
+                        }
+                    }
+                    b'm' | b'l' => {
+                        if let (Some(dx), Some(dy)) = (next_num(&mut idx), next_num(&mut idx)) {
+                            cx += dx;
+                            cy += dy;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                        if cmd == b'm' {
+                            cmd = b'l';
+                        }
+                    }
+                    b'H' => {
+                        if let Some(x) = next_num(&mut idx) {
+                            cx = x;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                    }
+                    b'h' => {
+                        if let Some(dx) = next_num(&mut idx) {
+                            cx += dx;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                    }
+                    b'V' => {
+                        if let Some(y) = next_num(&mut idx) {
+                            cy = y;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                    }
+                    b'v' => {
+                        if let Some(dy) = next_num(&mut idx) {
+                            cy += dy;
+                            pts.push(crate::Point { x: cx, y: cy });
+                        }
+                    }
+                    _ => break,
                 }
             }
             if pts.len() > 1 {

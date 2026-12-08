@@ -114,12 +114,15 @@ fn slice_points(svg: &str) -> Vec<(f32, f32)> {
         .skip(1)
         .filter(|t| t.contains("data-series="))
         .flat_map(|t| {
-            let start = t.find(" d=\"").unwrap() + 4;
-            let d = &t[start..start + t[start..].find('"').unwrap()];
-            d.split(' ')
-                .filter_map(|token| {
-                    let (x, y) = token.trim_start_matches(['M', 'L']).split_once(',')?;
-                    Some((x.parse().ok()?, y.parse().ok()?))
+            let d = common::attr_str(t, "d").unwrap();
+            common::parse_path_steps(d)
+                .into_iter()
+                .filter_map(|step| match step {
+                    common::PathStep::MoveTo(x, y)
+                    | common::PathStep::LineTo(x, y)
+                    | common::PathStep::ArcTo { x, y, .. } => Some((x, y)),
+                    common::PathStep::QuadTo(_, _, x, y) => Some((x, y)),
+                    common::PathStep::Close(_, _) => None,
                 })
                 .collect::<Vec<(f32, f32)>>()
         })
@@ -180,7 +183,7 @@ fn pie_end_angle() {
     let text_x = |name: &str| -> f32 {
         let tag = svg
             .split("<text")
-            .find(|t| t.contains(&format!("\n{name}: ")))
+            .find(|t| t.contains(&format!(">{name}: ")))
             .unwrap();
         let start = tag.find(" x=\"").unwrap() + 4;
         tag[start..start + tag[start..].find('"').unwrap()]
@@ -243,18 +246,18 @@ fn slices(svg: &str) -> Vec<&str> {
 }
 
 fn slice_attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).unwrap() + key.len();
-    &tag[start..start + tag[start..].find('"').unwrap()]
+    common::attr_str(tag, name).unwrap()
 }
 
 /// The radii of the arcs of a slice: its inner edge, and its outer one. The
 /// corners are arcs as well, of no radius when they are not rounded.
 fn slice_radii(tag: &str) -> Vec<f32> {
-    let mut radii: Vec<f32> = slice_attr(tag, "d")
-        .split(' ')
-        .filter_map(|token| token.strip_prefix('A')?.parse().ok())
-        .filter(|radius| *radius > 0.0)
+    let mut radii: Vec<f32> = common::parse_path_steps(slice_attr(tag, "d"))
+        .into_iter()
+        .filter_map(|s| match s {
+            common::PathStep::ArcTo { rx, .. } if rx > 0.0 => Some(rx),
+            _ => None,
+        })
         .collect();
     radii.sort_by(f32::total_cmp);
     radii.dedup();
@@ -311,11 +314,7 @@ fn pie_rings() {
 
     // The slices of the inner ring are named on them, by their name; the
     // outer ring keeps its labels and their lines.
-    let texts: Vec<&str> = nested
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect();
+    let texts = common::text_contents(&nested);
     assert!(texts.contains(&"in a"), "{texts:?}");
     assert!(texts.contains(&"out c: 50%"), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with("in a:")), "{texts:?}");
@@ -327,7 +326,7 @@ fn pie_rings() {
     .unwrap()
     .svg()
     .unwrap();
-    assert!(formatted.lines().any(|l| l.trim() == "30"));
+    assert!(common::text_contents(&formatted).contains(&"30"));
     assert!(texts.contains(&"in b"), "{texts:?}");
     // A name wider than its slice is left out rather than written across it.
     let thin = PieChart::from_json(
@@ -340,7 +339,7 @@ fn pie_rings() {
     .unwrap()
     .svg()
     .unwrap();
-    let lines: Vec<&str> = thin.lines().map(str::trim).collect();
+    let lines = common::text_contents(&thin);
     assert!(lines.contains(&"wide") && !lines.contains(&"thin"));
     assert_eq!(3, slices(&thin).len());
 

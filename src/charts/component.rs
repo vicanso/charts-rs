@@ -13,7 +13,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
-use std::fmt::Write as _;
 use std::vec;
 
 use super::color::*;
@@ -123,6 +122,100 @@ fn fill_grad_id_buf<'a>(start: &Color, end: &Color, angle: f32, buf: &'a mut [u8
     std::str::from_utf8(&buf[..pos]).unwrap_or("")
 }
 
+#[inline]
+pub(crate) fn is_zero_coord(v: f32) -> bool {
+    !v.is_finite() || ((v as f64) * 10.0).round_ties_even() == 0.0
+}
+
+#[inline]
+pub(crate) fn is_unit_stroke_width(v: f32) -> bool {
+    v.is_finite() && ((v as f64) * 10.0).round_ties_even() == 10.0
+}
+
+#[inline]
+fn same_tenth(a: f32, b: f32) -> bool {
+    a.is_finite()
+        && b.is_finite()
+        && ((a as f64) * 10.0).round_ties_even() == ((b as f64) * 10.0).round_ties_even()
+}
+
+/// Formats `value` in `[0, 1]` with up to 2 decimal places, dropping trailing
+/// zeros and the leading `'0'` on `0.x`.
+fn write_compact_2dec(out: &mut String, value: f32) {
+    if !value.is_finite() {
+        out.push('0');
+        return;
+    }
+    let scaled = ((value as f64) * 100.0).round_ties_even() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    if scaled == 100 {
+        out.push('1');
+        return;
+    }
+    if scaled > 0 && scaled < 100 {
+        let d1 = (scaled / 10) as u8;
+        let d2 = (scaled % 10) as u8;
+        out.push('.');
+        out.push((b'0' + d1) as char);
+        if d2 != 0 {
+            out.push((b'0' + d2) as char);
+        }
+        return;
+    }
+    let mut s = format!("{value:.2}");
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    out.push_str(&s);
+}
+
+#[inline]
+fn compact_2dec_str(value: f32, buf: &mut [u8; 8]) -> Option<&str> {
+    if !value.is_finite() {
+        return Some("0");
+    }
+    let scaled = ((value as f64) * 100.0).round_ties_even() as i64;
+    if scaled == 0 {
+        return Some("0");
+    }
+    if scaled == 100 {
+        return Some("1");
+    }
+    if scaled > 0 && scaled < 100 {
+        let d1 = (scaled / 10) as u8;
+        let d2 = (scaled % 10) as u8;
+        buf[0] = b'.';
+        buf[1] = b'0' + d1;
+        if d2 == 0 {
+            return std::str::from_utf8(&buf[..2]).ok();
+        }
+        buf[2] = b'0' + d2;
+        return std::str::from_utf8(&buf[..3]).ok();
+    }
+    None
+}
+
+fn push_compact_2dec_attr(out: &mut String, key: &str, value: f32) {
+    out.push(' ');
+    out.push_str(key);
+    out.push_str("=\"");
+    let mut buf = [0u8; 8];
+    if let Some(s) = compact_2dec_str(value, &mut buf) {
+        out.push_str(s);
+    } else {
+        write_compact_2dec(out, value);
+    }
+    out.push('"');
+}
+
 /// Writes the `<defs>` block for a gradient fill straight into `out`.
 pub(crate) fn write_fill_svg_defs(
     out: &mut String,
@@ -150,23 +243,42 @@ pub(crate) fn write_fill_svg_defs(
     let y1 = 0.5 - 0.5 * angle_rad.cos();
     let x2 = 0.5 + 0.5 * angle_rad.sin();
     let y2 = 0.5 + 0.5 * angle_rad.cos();
-    let start_hex = start_color.hex_bytes();
-    let end_hex = end_color.hex_bytes();
-    let _ = write!(
-        out,
-        "<defs><linearGradient id=\"{id}\" x1=\"{x1:.2}\" y1=\"{y1:.2}\" x2=\"{x2:.2}\" y2=\"{y2:.2}\" gradientUnits=\"objectBoundingBox\"><stop offset=\"0%\" stop-color=\"{}\"",
-        std::str::from_utf8(&start_hex).unwrap_or("")
-    );
-    if !start_color.is_nontransparent() {
-        let _ = write!(out, " stop-opacity=\"{:.2}\"", start_color.opacity());
+    out.push_str("<defs><linearGradient id=\"");
+    out.push_str(id);
+    out.push('"');
+    let mut b1 = [0u8; 8];
+    if compact_2dec_str(x1, &mut b1) != Some("0") {
+        push_compact_2dec_attr(out, "x1", x1);
     }
-    let _ = write!(
-        out,
-        "/><stop offset=\"100%\" stop-color=\"{}\"",
-        std::str::from_utf8(&end_hex).unwrap_or("")
-    );
-    if !end_color.is_nontransparent() {
-        let _ = write!(out, " stop-opacity=\"{:.2}\"", end_color.opacity());
+    if compact_2dec_str(y1, &mut b1) != Some("0") {
+        push_compact_2dec_attr(out, "y1", y1);
+    }
+    if compact_2dec_str(x2, &mut b1) != Some("1") {
+        push_compact_2dec_attr(out, "x2", x2);
+    }
+    if compact_2dec_str(y2, &mut b1) != Some("0") {
+        push_compact_2dec_attr(out, "y2", y2);
+    }
+    out.push_str("><stop offset=\"0\" stop-color=\"");
+    let (start_hex, start_len) = start_color.hex_compact_bytes();
+    out.push_str(std::str::from_utf8(&start_hex[..start_len]).unwrap_or(""));
+    out.push('"');
+    let mut op_buf = [0u8; 4];
+    let start_op = Color::alpha_opacity_str(start_color.a, &mut op_buf);
+    if !start_op.is_empty() {
+        out.push_str(" stop-opacity=\"");
+        out.push_str(start_op);
+        out.push('"');
+    }
+    out.push_str("/><stop offset=\"1\" stop-color=\"");
+    let (end_hex, end_len) = end_color.hex_compact_bytes();
+    out.push_str(std::str::from_utf8(&end_hex[..end_len]).unwrap_or(""));
+    out.push('"');
+    let end_op = Color::alpha_opacity_str(end_color.a, &mut op_buf);
+    if !end_op.is_empty() {
+        out.push_str(" stop-opacity=\"");
+        out.push_str(end_op);
+        out.push('"');
     }
     out.push_str("/></linearGradient></defs>");
 }
@@ -237,15 +349,16 @@ pub fn generate_svg(width: f32, height: f32, x: f32, y: f32, data: String) -> St
     out
 }
 
-/// Writes the opening `<svg …>` tag (and the newline after it) with an optional
-/// logical `viewBox` size independent of the viewport `width`/`height`.
-pub(crate) fn write_svg_open_with_view_box(
+/// Writes the opening `<svg …>` tag with an optional logical `viewBox` size
+/// and optional root `font-family`.
+pub(crate) fn write_svg_open_with_view_box_and_font(
     out: &mut String,
     width: f32,
     height: f32,
     x: f32,
     y: f32,
     view_box: Option<(f32, f32)>,
+    font_family: Option<&str>,
 ) {
     let (vb_w, vb_h) = view_box.unwrap_or((width, height));
     out.push_str("<svg width=\"");
@@ -267,18 +380,39 @@ pub(crate) fn write_svg_open_with_view_box(
         write_float(out, y);
         out.push('"');
     }
-    out.push_str(">\n");
+    if let Some(font) = font_family
+        && !font.is_empty()
+    {
+        out.push_str(" font-family=\"");
+        let _ = push_escaped_attr(out, font);
+        out.push('"');
+    }
+    out.push('>');
 }
 
-/// Writes the opening `<svg …>` tag (and the newline after it) so a chart
-/// can stream its components right behind it.
+/// Writes the opening `<svg …>` tag with an optional logical `viewBox` size
+/// independent of the viewport `width`/`height`.
+#[cfg(test)]
+pub(crate) fn write_svg_open_with_view_box(
+    out: &mut String,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+    view_box: Option<(f32, f32)>,
+) {
+    write_svg_open_with_view_box_and_font(out, width, height, x, y, view_box, None);
+}
+
+/// Writes the opening `<svg …>` tag so a chart can stream its components
+/// right behind it.
 pub(crate) fn write_svg_open(out: &mut String, width: f32, height: f32, x: f32, y: f32) {
-    write_svg_open_with_view_box(out, width, height, x, y, None);
+    write_svg_open_with_view_box_and_font(out, width, height, x, y, None, None);
 }
 
 /// Writes the closing `</svg>` tag.
 pub(crate) fn write_svg_close(out: &mut String) {
-    out.push_str("\n</svg>");
+    out.push_str("</svg>");
 }
 
 /// Adds accessibility metadata to an SVG produced by a chart's `svg()`: sets
@@ -306,9 +440,9 @@ pub fn svg_with_accessibility(svg: &str, title: &str, desc: &str) -> String {
     // The first `>` closes the root `<svg …>` tag (attribute values are quoted
     // and contain no `>`), so this turns it into `<svg … role="img">`.
     let open = open.replacen('>', " role=\"img\">", 1);
-    let mut children = format!("\n<title>{}</title>", encode_text(title));
+    let mut children = format!("<title>{}</title>", encode_text(title));
     if !desc.is_empty() {
-        children.push_str(&format!("\n<desc>{}</desc>", encode_text(desc)));
+        children.push_str(&format!("<desc>{}</desc>", encode_text(desc)));
     }
     format!("{open}{children}{rest}")
 }
@@ -403,6 +537,18 @@ impl<'a> TagWriter<'a> {
         }
         self
     }
+    pub(crate) fn stroke_width(&mut self, value: f32, inherited_sw: bool) -> &mut Self {
+        if inherited_sw || !is_unit_stroke_width(value) {
+            self.float(ATTR_STROKE_WIDTH, value);
+        }
+        self
+    }
+    pub(crate) fn opt_stroke_width(&mut self, value: Option<f32>, inherited_sw: bool) -> &mut Self {
+        if let Some(value) = value {
+            self.stroke_width(value, inherited_sw);
+        }
+        self
+    }
     /// A value that is known to be safe markup (hex colors, keywords).
     pub(crate) fn raw(&mut self, key: &str, value: &str) -> &mut Self {
         if !value.is_empty() {
@@ -446,8 +592,8 @@ impl<'a> TagWriter<'a> {
         color: Option<Color>,
     ) -> &mut Self {
         if let Some(color) = color {
-            let hex = color.hex_bytes();
-            self.raw(key, std::str::from_utf8(&hex).unwrap_or(""));
+            let (hex, hex_len) = color.hex_compact_bytes();
+            self.raw(key, std::str::from_utf8(&hex[..hex_len]).unwrap_or(""));
             let mut op_buf = [0u8; 4];
             self.raw(opacity_key, Color::alpha_opacity_str(color.a, &mut op_buf));
         }
@@ -462,8 +608,11 @@ impl<'a> TagWriter<'a> {
                         self.raw(ATTR_FILL_OPACITY, "0");
                     }
                 } else {
-                    let hex = c.hex_bytes();
-                    self.raw(ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
+                    let (hex, hex_len) = c.hex_compact_bytes();
+                    self.raw(
+                        ATTR_FILL,
+                        std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+                    );
                     let mut op_buf = [0u8; 4];
                     self.raw(
                         ATTR_FILL_OPACITY,
@@ -504,28 +653,34 @@ impl<'a> TagWriter<'a> {
     pub(crate) fn close(self) {
         self.out.push_str("/>");
     }
+    /// Finishes the opening tag `<g ...>` so child elements can be streamed
+    /// inside it and closed manually with `</g>`.
+    pub(crate) fn open_group(self) {
+        self.out.push('>');
+    }
     /// Closes the element around `data` (already escaped markup / text).
+    #[allow(dead_code)]
     pub(crate) fn close_with(self, data: &str) {
-        self.out.push_str(">\n");
+        self.out.push('>');
         self.out.push_str(data);
-        self.out.push_str("\n</");
+        self.out.push_str("</");
         self.out.push_str(self.tag);
         self.out.push('>');
     }
     /// Closes the element around content streamed directly into `self.out`.
     pub(crate) fn close_with_fn(self, f: impl FnOnce(&mut String)) {
-        self.out.push_str(">\n");
+        self.out.push('>');
         f(self.out);
-        self.out.push_str("\n</");
+        self.out.push_str("</");
         self.out.push_str(self.tag);
         self.out.push('>');
     }
     /// Closes the element with an optional `<title>` child.
     pub(crate) fn close_with_title(self, title: &Option<String>) {
         if let Some(t) = title {
-            self.out.push_str(">\n<title>");
+            self.out.push_str("><title>");
             write_escaped_text(self.out, t);
-            self.out.push_str("</title>\n</");
+            self.out.push_str("</title></");
             self.out.push_str(self.tag);
             self.out.push('>');
         } else {
@@ -648,7 +803,7 @@ impl RawPath {
             }
         }
         if self.stroke.is_some() && self.stroke_width > 0.0 {
-            w.float(ATTR_STROKE_WIDTH, self.stroke_width)
+            w.stroke_width(self.stroke_width, false)
                 .color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke)
                 .opt_text(
                     ATTR_STROKE_DASH_ARRAY,
@@ -711,7 +866,7 @@ impl Line {
             return;
         }
         let mut w = TagWriter::open(out, TAG_LINE);
-        w.float(ATTR_STROKE_WIDTH, self.stroke_width);
+        w.stroke_width(self.stroke_width, false);
         self.write_coordinates(&mut w);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
             .opt_text(ATTR_STROKE_DASH_ARRAY, self.stroke_dash_array.as_ref());
@@ -719,7 +874,7 @@ impl Line {
     }
     /// Writes only the end points, for lines inside a `<g>` that carries the
     /// stroke attributes.
-    fn write_bare(&self, out: &mut String) {
+    pub(crate) fn write_bare(&self, out: &mut String) {
         let mut w = TagWriter::open(out, TAG_LINE);
         self.write_coordinates(&mut w);
         w.close();
@@ -781,7 +936,7 @@ impl Rect {
         let mut w = TagWriter::open(out, TAG_RECT);
         self.write_geometry(&mut w);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
-            .opt_float(ATTR_STROKE_WIDTH, self.stroke_width)
+            .opt_stroke_width(self.stroke_width, false)
             .opt_text(
                 ATTR_STROKE_DASH_ARRAY,
                 self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
@@ -794,20 +949,41 @@ impl Rect {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
-    /// Writes only the geometry, for rects inside a `<g>` that carries the
-    /// paint attributes.
-    fn write_bare(&self, out: &mut String) {
+    /// Writes geometry and non-paint attributes for rects inside a `<g>` that
+    /// carries the paint attributes.
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
         let mut w = TagWriter::open(out, TAG_RECT);
         self.write_geometry(&mut w);
-        w.close();
+        w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
     fn write_geometry(&self, w: &mut TagWriter<'_>) {
-        w.float(ATTR_X, self.left)
-            .float(ATTR_Y, self.top)
-            .float(ATTR_WIDTH, self.width)
-            .float(ATTR_HEIGHT, self.height)
-            .opt_float(ATTR_RX, self.rx)
-            .opt_float(ATTR_RY, self.ry);
+        if !is_zero_coord(self.left) {
+            w.float(ATTR_X, self.left);
+        }
+        if !is_zero_coord(self.top) {
+            w.float(ATTR_Y, self.top);
+        }
+        w.float(ATTR_WIDTH, self.width)
+            .float(ATTR_HEIGHT, self.height);
+        match (self.rx, self.ry) {
+            (Some(rx), Some(ry)) if is_zero_coord(rx) && is_zero_coord(ry) => {}
+            (Some(rx), Some(ry)) if same_tenth(rx, ry) => {
+                w.float(ATTR_RX, rx);
+            }
+            (Some(rx), Some(ry)) => {
+                w.float(ATTR_RX, rx).float(ATTR_RY, ry);
+            }
+            (Some(rx), None) if !is_zero_coord(rx) => {
+                w.float(ATTR_RX, rx);
+            }
+            (None, Some(ry)) if !is_zero_coord(ry) => {
+                w.float(ATTR_RY, ry);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -845,7 +1021,7 @@ impl Polyline {
         }
         let mut w = TagWriter::open(out, TAG_POLYLINE);
         w.raw(ATTR_FILL, "none")
-            .float(ATTR_STROKE_WIDTH, self.stroke_width);
+            .stroke_width(self.stroke_width, false);
         if !self.points.is_empty() {
             w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
         }
@@ -909,7 +1085,7 @@ impl Circle {
         self.write_geometry(&mut w);
         // A stroke width without a stroke color would be dead weight.
         if self.stroke_color.is_some() {
-            w.float(ATTR_STROKE_WIDTH, self.stroke_width);
+            w.stroke_width(self.stroke_width, false);
         }
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
             .opt_text(
@@ -923,8 +1099,11 @@ impl Circle {
                     ATTR_FILL_OPACITY,
                     Color::alpha_opacity_str(color.a, &mut op_buf),
                 );
-                let hex = color.hex_bytes();
-                w.raw(ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
+                let (hex, hex_len) = color.hex_compact_bytes();
+                w.raw(
+                    ATTR_FILL,
+                    std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+                );
             }
             None => {
                 w.raw(ATTR_FILL, "none");
@@ -934,12 +1113,14 @@ impl Circle {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
-    /// Writes only the geometry, for circles inside a `<g>` that carries the
-    /// paint attributes.
-    fn write_bare(&self, out: &mut String) {
+    /// Writes geometry and non-paint attributes for circles inside a `<g>` that
+    /// carries the paint attributes.
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
         let mut w = TagWriter::open(out, TAG_CIRCLE);
         self.write_geometry(&mut w);
-        w.close();
+        w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
     fn write_geometry(&self, w: &mut TagWriter<'_>) {
         w.float(ATTR_CX, self.cx)
@@ -1056,14 +1237,18 @@ impl Polygon {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
-    /// Writes only the points, for polygons inside a `<g>` that carries the
-    /// paint attributes.
-    fn write_bare(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_POLYGON);
-        if !self.points.is_empty() {
-            w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
+    /// Writes points and non-paint attributes for polygons inside a `<g>` that
+    /// carries the paint attributes.
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+        if self.points.is_empty() {
+            return;
         }
-        w.close();
+        let mut w = TagWriter::open(out, TAG_POLYGON);
+        w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points))
+            .opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
 }
 
@@ -1097,25 +1282,23 @@ impl Shape {
         out
     }
     pub(crate) fn write_svg(&self, out: &mut String) {
-        let mut d = String::new();
-        for ring in self.rings.iter().filter(|ring| ring.len() > 1) {
-            if !d.is_empty() {
-                d.push(' ');
-            }
-            write_straight_path(&mut d, ring, true);
-        }
-        if d.is_empty() {
+        if !self.rings.iter().any(|ring| ring.len() > 1) {
             return;
         }
         let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &d);
+        w.attr_raw_fn(ATTR_D, |out| {
+            let mut pb = PathBuilder::new(out);
+            for ring in self.rings.iter().filter(|ring| ring.len() > 1) {
+                write_straight_path_into(&mut pb, ring, true);
+            }
+        });
         // An outline inside another one is cut out of it.
         if self.rings.len() > 1 {
             w.raw("fill-rule", "evenodd");
         }
         w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill);
         if self.color.is_some() && self.stroke_width > 0.0 {
-            w.float(ATTR_STROKE_WIDTH, self.stroke_width).color(
+            w.stroke_width(self.stroke_width, false).color(
                 ATTR_STROKE,
                 ATTR_STROKE_OPACITY,
                 self.color,
@@ -1141,31 +1324,13 @@ impl Bubble {
     pub(crate) fn write_path(&self, out: &mut String) {
         let first = get_pie_point(self.x, self.y, self.r, -140.0);
         let last = get_pie_point(self.x, self.y, self.r, 140.0);
-        out.push_str("M ");
-        write_point_comma(out, first.x, first.y);
-        out.push_str(" A ");
-        write_float(out, self.r);
-        out.push(',');
-        write_float(out, self.r);
-        out.push_str(" 0,0,1 ");
-        write_point_comma(out, self.x - self.r, self.y);
-        out.push_str(" A ");
-        write_float(out, self.r);
-        out.push(',');
-        write_float(out, self.r);
-        out.push_str(" 0,0,1 ");
-        write_point_comma(out, self.x + self.r, self.y);
-        out.push_str(" A ");
-        write_float(out, self.r);
-        out.push(',');
-        write_float(out, self.r);
-        out.push_str(" 0,0,1 ");
-        write_point_comma(out, last.x, last.y);
-        out.push_str(" L ");
-        write_float(out, self.x);
-        out.push(',');
-        write_float(out, self.y + self.r * 1.5);
-        out.push_str(" Z");
+        let mut pb = PathBuilder::new(out);
+        pb.move_to(first.x, first.y);
+        pb.arc_to(self.r, self.r, 0.0, 0, 1, self.x - self.r, self.y);
+        pb.arc_to(self.r, self.r, 0.0, 0, 1, self.x + self.r, self.y);
+        pb.arc_to(self.r, self.r, 0.0, 0, 1, last.x, last.y);
+        pb.line_to(self.x, self.y + self.r * 1.5);
+        pb.close();
     }
     /// Returns the SVG path data for this bubble pin.
     pub(crate) fn path(&self) -> String {
@@ -1248,6 +1413,9 @@ impl Text {
         out
     }
     pub(crate) fn write_svg(&self, out: &mut String) {
+        self.write_svg_with_font(out, None);
+    }
+    pub(crate) fn write_svg_with_font(&self, out: &mut String, default_font: Option<&str>) {
         if self.spans.is_empty() && self.text.is_empty() {
             return;
         }
@@ -1257,15 +1425,59 @@ impl Text {
             .opt_float(ATTR_Y, self.y)
             .opt_float(ATTR_DX, self.dx)
             .opt_float(ATTR_DY, self.dy)
-            .opt_text(ATTR_FONT_WEIGHT, self.font_weight.as_ref())
-            .opt_text(ATTR_FONT_STYLE, self.font_style.as_ref())
+            .opt_text(
+                ATTR_FONT_WEIGHT,
+                self.font_weight.as_ref().filter(|v| v.as_str() != "normal"),
+            )
+            .opt_text(
+                ATTR_FONT_STYLE,
+                self.font_style.as_ref().filter(|v| v.as_str() != "normal"),
+            )
             .opt_text(ATTR_TRANSFORM, self.transform.as_ref())
-            .opt_text(ATTR_DOMINANT_BASELINE, self.dominant_baseline.as_ref())
-            .opt_text(ATTR_TEXT_ANCHOR, self.text_anchor.as_ref())
+            .opt_text(
+                ATTR_DOMINANT_BASELINE,
+                self.dominant_baseline
+                    .as_ref()
+                    .filter(|v| v.as_str() != "auto"),
+            )
+            .opt_text(
+                ATTR_TEXT_ANCHOR,
+                self.text_anchor.as_ref().filter(|v| v.as_str() != "start"),
+            )
             .opt_text(ATTR_ALIGNMENT_BASELINE, self.alignment_baseline.as_ref())
-            .opt_text(ATTR_FONT_FAMILY, self.font_family.as_ref())
+            .opt_text(
+                ATTR_FONT_FAMILY,
+                self.font_family
+                    .as_ref()
+                    .filter(|ff| Some(ff.as_str()) != default_font),
+            )
             .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color)
             .opt_text(ATTR_CLASS, self.class.as_ref());
+        self.write_content(w);
+    }
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+        self.write_svg_in_group_opts(out, false);
+    }
+    pub(crate) fn write_svg_in_group_opts(&self, out: &mut String, emit_text_anchor: bool) {
+        if self.spans.is_empty() && self.text.is_empty() {
+            return;
+        }
+        let mut w = TagWriter::open(out, TAG_TEXT);
+        w.opt_float(ATTR_X, self.x)
+            .opt_float(ATTR_Y, self.y)
+            .opt_float(ATTR_DX, self.dx)
+            .opt_float(ATTR_DY, self.dy)
+            .opt_text(ATTR_TRANSFORM, self.transform.as_ref());
+        if emit_text_anchor {
+            w.opt_text(
+                ATTR_TEXT_ANCHOR,
+                self.text_anchor.as_ref().filter(|v| v.as_str() != "start"),
+            );
+        }
+        w.opt_text(ATTR_CLASS, self.class.as_ref());
+        self.write_content(w);
+    }
+    fn write_content(&self, w: TagWriter<'_>) {
         if self.spans.is_empty() {
             w.close_with_fn(|out| write_escaped_text(out, &self.text));
         } else {
@@ -1296,17 +1508,8 @@ impl Text {
 
 /// Opens the `<g>` that carries the paint shared by every symbol of a line,
 /// so the per-point shapes only carry their geometry.
-fn open_symbol_group(
-    out: &mut String,
-    stroke_width: Option<f32>,
-    stroke: Option<Color>,
-    fill: Option<Color>,
-) {
+fn open_symbol_fill_group(out: &mut String, fill: Option<Color>) {
     let mut w = TagWriter::open(out, TAG_GROUP);
-    if let Some(stroke_width) = stroke_width {
-        w.float(ATTR_STROKE_WIDTH, stroke_width);
-    }
-    w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, stroke);
     match fill {
         Some(color) => {
             w.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(color));
@@ -1315,32 +1518,30 @@ fn open_symbol_group(
             w.raw(ATTR_FILL, "none");
         }
     }
-    w.out.push_str(">\n");
+    w.out.push('>');
 }
 
-fn write_circle_symbols(out: &mut String, points: &[Point], c: &Circle) {
+fn write_circle_symbols(
+    out: &mut String,
+    points: &[Point],
+    r: f32,
+    fill: Option<Color>,
+    in_outer: bool,
+) {
     if points.is_empty() {
         return;
     }
-    open_symbol_group(
-        out,
-        c.stroke_color.map(|_| c.stroke_width),
-        c.stroke_color,
-        c.fill,
-    );
-    for (i, p) in points.iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        Circle {
-            cx: p.x,
-            cy: p.y,
-            r: c.r,
-            ..Default::default()
-        }
-        .write_bare(out);
+    if !in_outer {
+        open_symbol_fill_group(out, fill);
     }
-    out.push_str("\n</g>");
+    for p in points {
+        let mut w = TagWriter::open(out, TAG_CIRCLE);
+        w.float(ATTR_CX, p.x).float(ATTR_CY, p.y).float(ATTR_R, r);
+        w.close();
+    }
+    if !in_outer {
+        out.push_str("</g>");
+    }
 }
 
 fn write_rect_symbols(
@@ -1348,50 +1549,31 @@ fn write_rect_symbols(
     points: &[Point],
     r: f32,
     fill: Option<Color>,
-    stroke: Option<Color>,
+    in_outer: bool,
 ) {
     if points.is_empty() {
         return;
     }
-    open_symbol_group(out, None, stroke, fill);
-    for (i, p) in points.iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        Rect {
-            left: p.x - r,
-            top: p.y - r,
-            width: r * 2.0,
-            height: r * 2.0,
-            ..Default::default()
-        }
-        .write_bare(out);
+    if !in_outer {
+        open_symbol_fill_group(out, fill);
     }
-    out.push_str("\n</g>");
-}
-
-fn write_polygon_symbols(
-    out: &mut String,
-    points: &[Point],
-    fill: Option<Color>,
-    stroke: Option<Color>,
-    shape: impl Fn(&Point) -> Vec<Point>,
-) {
-    if points.is_empty() {
-        return;
-    }
-    open_symbol_group(out, None, stroke, fill);
-    for (i, p) in points.iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
+    let size = r * 2.0;
+    for p in points {
+        let mut w = TagWriter::open(out, TAG_RECT);
+        let x = p.x - r;
+        let y = p.y - r;
+        if !is_zero_coord(x) {
+            w.float(ATTR_X, x);
         }
-        Polygon {
-            points: shape(p),
-            ..Default::default()
+        if !is_zero_coord(y) {
+            w.float(ATTR_Y, y);
         }
-        .write_bare(out);
+        w.float(ATTR_WIDTH, size).float(ATTR_HEIGHT, size);
+        w.close();
     }
-    out.push_str("\n</g>");
+    if !in_outer {
+        out.push_str("</g>");
+    }
 }
 
 fn write_triangle_symbols(
@@ -1399,16 +1581,35 @@ fn write_triangle_symbols(
     points: &[Point],
     r: f32,
     fill: Option<Color>,
-    stroke: Option<Color>,
+    in_outer: bool,
 ) {
-    // Equilateral triangle pointing upward; r = circumradius.
-    write_polygon_symbols(out, points, fill, stroke, |p| {
-        vec![
-            (p.x, p.y - r).into(),
-            (p.x + r * 0.866, p.y + r * 0.5).into(),
-            (p.x - r * 0.866, p.y + r * 0.5).into(),
-        ]
-    })
+    if points.is_empty() {
+        return;
+    }
+    if !in_outer {
+        open_symbol_fill_group(out, fill);
+    }
+    let dx = r * 0.866;
+    let dy = r * 0.5;
+    for p in points {
+        let pts = [
+            Point { x: p.x, y: p.y - r },
+            Point {
+                x: p.x + dx,
+                y: p.y + dy,
+            },
+            Point {
+                x: p.x - dx,
+                y: p.y + dy,
+            },
+        ];
+        let mut w = TagWriter::open(out, TAG_POLYGON);
+        w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &pts));
+        w.close();
+    }
+    if !in_outer {
+        out.push_str("</g>");
+    }
 }
 
 fn write_diamond_symbols(
@@ -1416,16 +1617,28 @@ fn write_diamond_symbols(
     points: &[Point],
     r: f32,
     fill: Option<Color>,
-    stroke: Option<Color>,
+    in_outer: bool,
 ) {
-    write_polygon_symbols(out, points, fill, stroke, |p| {
-        vec![
-            (p.x, p.y - r).into(),
-            (p.x + r, p.y).into(),
-            (p.x, p.y + r).into(),
-            (p.x - r, p.y).into(),
-        ]
-    })
+    if points.is_empty() {
+        return;
+    }
+    if !in_outer {
+        open_symbol_fill_group(out, fill);
+    }
+    for p in points {
+        let pts = [
+            Point { x: p.x, y: p.y - r },
+            Point { x: p.x + r, y: p.y },
+            Point { x: p.x, y: p.y + r },
+            Point { x: p.x - r, y: p.y },
+        ];
+        let mut w = TagWriter::open(out, TAG_POLYGON);
+        w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &pts));
+        w.close();
+    }
+    if !in_outer {
+        out.push_str("</g>");
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1479,25 +1692,6 @@ impl Default for Pie {
     }
 }
 
-fn write_point_comma(out: &mut String, x: f32, y: f32) {
-    write_float(out, x);
-    out.push(',');
-    write_float(out, y);
-}
-
-fn write_arc(out: &mut String, rx: f32, ry: f32, large: u8, sweep: u8, p: Point) {
-    out.push_str(" A");
-    write_float(out, rx);
-    out.push(' ');
-    write_float(out, ry);
-    out.push_str(" 0 ");
-    out.push((b'0' + large) as char);
-    out.push(' ');
-    out.push((b'0' + sweep) as char);
-    out.push(' ');
-    write_point_comma(out, p.x, p.y);
-}
-
 struct PathPaint<'a> {
     fill: &'a Fill,
     stroke_color: Option<Color>,
@@ -1539,23 +1733,22 @@ impl Pie {
         let start_angle = self.start_angle;
         let end_angle = start_angle + self.delta;
 
+        let mut pb = PathBuilder::new(out);
         // 左下角第一个点
-        out.push('M');
         if self.ir == 0.0 {
-            write_point_comma(out, self.cx, self.cy);
+            pb.move_to(self.cx, self.cy);
         } else {
             let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, start_angle);
-            write_point_comma(out, point.x, point.y);
+            pb.move_to(point.x, point.y);
         }
 
         // 左侧直线
         let point = get_pie_point(self.cx, self.cy, self.r - border_radius, start_angle);
-        out.push_str(" L");
-        write_point_comma(out, point.x, point.y);
+        pb.line_to(point.x, point.y);
 
         // 左上圆角
         let point = get_pie_point(self.cx, self.cy, self.r, start_angle + border_angle);
-        write_arc(out, border_radius, border_radius, 0, 1, point);
+        pb.arc_to(border_radius, border_radius, 0.0, 0, 1, point.x, point.y);
 
         // 大圆弧
         // 如果过大，要先划一半
@@ -1566,42 +1759,41 @@ impl Pie {
                 self.r,
                 self.start_angle + 180.0 - border_angle,
             );
-            write_arc(out, r, r, 0, 1, point);
+            pb.arc_to(r, r, 0.0, 0, 1, point.x, point.y);
         }
 
         let point = get_pie_point(self.cx, self.cy, self.r, end_angle - border_angle);
-        write_arc(out, r, r, 0, 1, point);
+        pb.arc_to(r, r, 0.0, 0, 1, point.x, point.y);
 
         // 右上圆角
         let point = get_pie_point(self.cx, self.cy, self.r - border_radius, end_angle);
-        write_arc(out, border_radius, border_radius, 0, 1, point);
+        pb.arc_to(border_radius, border_radius, 0.0, 0, 1, point.x, point.y);
 
         // 右侧直线
         let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, end_angle);
-        out.push_str(" L");
-        write_point_comma(out, point.x, point.y);
+        pb.line_to(point.x, point.y);
 
         if self.ir > 0.0 {
             // 右下圆角
             let point = get_pie_point(self.cx, self.cy, self.ir, end_angle - border_angle);
-            write_arc(out, border_radius, border_radius, 0, 1, point);
+            pb.arc_to(border_radius, border_radius, 0.0, 0, 1, point.x, point.y);
 
             // 小圆弧
             // 如果过大，要先划一半
             if self.delta > 180.0 {
                 let point = get_pie_point(self.cx, self.cy, self.ir, end_angle - 180.0);
-                write_arc(out, ir, ir, 0, 0, point);
+                pb.arc_to(ir, ir, 0.0, 0, 0, point.x, point.y);
             }
 
             let point = get_pie_point(self.cx, self.cy, self.ir, start_angle + border_angle);
-            write_arc(out, ir, ir, 0, 0, point);
+            pb.arc_to(ir, ir, 0.0, 0, 0, point.x, point.y);
 
             // 左下圆角
             let point = get_pie_point(self.cx, self.cy, self.ir + border_radius, start_angle);
-            write_arc(out, border_radius, border_radius, 0, 1, point);
+            pb.arc_to(border_radius, border_radius, 0.0, 0, 1, point.x, point.y);
         }
 
-        out.push_str(" Z");
+        pb.close();
     }
     /// Returns the SVG path data for this pie slice.
     pub(crate) fn path(&self) -> String {
@@ -1701,25 +1893,24 @@ impl Sector {
             (self.start_angle, self.delta)
         };
         let end = start + delta;
+        let mut pb = PathBuilder::new(out);
 
         // The whole ring: an arc cannot end where it starts, so each circle
         // is two halves; the hole runs the other way round to stay empty.
         if delta >= 360.0 {
             let p_start = get_pie_point(self.cx, self.cy, r, start);
             let p_mid = get_pie_point(self.cx, self.cy, r, start + 180.0);
-            out.push('M');
-            write_point_comma(out, p_start.x, p_start.y);
-            write_arc(out, r, r, 1, 1, p_mid);
-            write_arc(out, r, r, 1, 1, p_start);
-            out.push_str(" Z");
+            pb.move_to(p_start.x, p_start.y);
+            pb.arc_to(r, r, 0.0, 1, 1, p_mid.x, p_mid.y);
+            pb.arc_to(r, r, 0.0, 1, 1, p_start.x, p_start.y);
+            pb.close();
             if ir > 0.0 {
                 let p_start = get_pie_point(self.cx, self.cy, ir, start);
                 let p_mid = get_pie_point(self.cx, self.cy, ir, start + 180.0);
-                out.push_str(" M");
-                write_point_comma(out, p_start.x, p_start.y);
-                write_arc(out, ir, ir, 1, 0, p_mid);
-                write_arc(out, ir, ir, 1, 0, p_start);
-                out.push_str(" Z");
+                pb.move_to(p_start.x, p_start.y);
+                pb.arc_to(ir, ir, 0.0, 1, 0, p_mid.x, p_mid.y);
+                pb.arc_to(ir, ir, 0.0, 1, 0, p_start.x, p_start.y);
+                pb.close();
             }
             return;
         }
@@ -1728,27 +1919,25 @@ impl Sector {
         let cap = (r - ir) / 2.0;
         let p_r_start = get_pie_point(self.cx, self.cy, r, start);
         let p_r_end = get_pie_point(self.cx, self.cy, r, end);
-        out.push('M');
-        write_point_comma(out, p_r_start.x, p_r_start.y);
-        write_arc(out, r, r, large, 1, p_r_end);
+        pb.move_to(p_r_start.x, p_r_start.y);
+        pb.arc_to(r, r, 0.0, large, 1, p_r_end.x, p_r_end.y);
 
         // Down the far end, round or straight.
         let p_ir_end = get_pie_point(self.cx, self.cy, ir, end);
         if self.round_cap {
-            write_arc(out, cap, cap, 0, 1, p_ir_end);
+            pb.arc_to(cap, cap, 0.0, 0, 1, p_ir_end.x, p_ir_end.y);
         } else {
-            out.push_str(" L");
-            write_point_comma(out, p_ir_end.x, p_ir_end.y);
+            pb.line_to(p_ir_end.x, p_ir_end.y);
         }
         // Back along the inner edge; a wedge has only its tip there.
         if ir > 0.0 {
             let p_ir_start = get_pie_point(self.cx, self.cy, ir, start);
-            write_arc(out, ir, ir, large, 0, p_ir_start);
+            pb.arc_to(ir, ir, 0.0, large, 0, p_ir_start.x, p_ir_start.y);
         }
         if self.round_cap {
-            write_arc(out, cap, cap, 0, 1, p_r_start);
+            pb.arc_to(cap, cap, 0.0, 0, 1, p_r_start.x, p_r_start.y);
         }
-        out.push_str(" Z");
+        pb.close();
     }
     /// The outline of the sector as path data.
     pub(crate) fn path(&self) -> String {
@@ -1839,26 +2028,36 @@ impl Ribbon {
         let (source, target) = (ordered(self.source), ordered(self.target));
         let p_s0 = get_pie_point(self.cx, self.cy, r, source.0);
         let p_s1 = get_pie_point(self.cx, self.cy, r, source.1);
-        out.push('M');
-        write_point_comma(out, p_s0.x, p_s0.y);
-        write_arc(out, r, r, u8::from(source.1 - source.0 > 180.0), 1, p_s1);
-        out.push_str(" Q");
-        write_point_comma(out, self.cx, self.cy);
-        out.push(' ');
+        let mut pb = PathBuilder::new(out);
+        pb.move_to(p_s0.x, p_s0.y);
+        pb.arc_to(
+            r,
+            r,
+            0.0,
+            u8::from(source.1 - source.0 > 180.0),
+            1,
+            p_s1.x,
+            p_s1.y,
+        );
         if source == target {
-            write_point_comma(out, p_s0.x, p_s0.y);
-            out.push_str(" Z");
+            pb.quad_to(self.cx, self.cy, p_s0.x, p_s0.y);
+            pb.close();
             return;
         }
         let p_t0 = get_pie_point(self.cx, self.cy, r, target.0);
         let p_t1 = get_pie_point(self.cx, self.cy, r, target.1);
-        write_point_comma(out, p_t0.x, p_t0.y);
-        write_arc(out, r, r, u8::from(target.1 - target.0 > 180.0), 1, p_t1);
-        out.push_str(" Q");
-        write_point_comma(out, self.cx, self.cy);
-        out.push(' ');
-        write_point_comma(out, p_s0.x, p_s0.y);
-        out.push_str(" Z");
+        pb.quad_to(self.cx, self.cy, p_t0.x, p_t0.y);
+        pb.arc_to(
+            r,
+            r,
+            0.0,
+            u8::from(target.1 - target.0 > 180.0),
+            1,
+            p_t1.x,
+            p_t1.y,
+        );
+        pb.quad_to(self.cx, self.cy, p_s0.x, p_s0.y);
+        pb.close();
     }
     /// The outline of the ribbon as path data: along the first arc, across
     /// to the second one, along it, and back.
@@ -1939,21 +2138,24 @@ fn write_point_list(out: &mut String, points: &[Point]) {
     }
 }
 
-/// Straight `M x y L x y` path data. `close` appends ` Z`.
-pub(crate) fn write_straight_path(out: &mut String, points: &[Point], close: bool) {
+/// Compact straight path data via `PathBuilder`. `close` appends `z`.
+pub(crate) fn write_straight_path_into(pb: &mut PathBuilder<'_>, points: &[Point], close: bool) {
     for (index, p) in points.iter().enumerate() {
-        if index > 0 {
-            out.push(' ');
+        if index == 0 {
+            pb.move_to(p.x, p.y);
+        } else {
+            pb.line_to(p.x, p.y);
         }
-        out.push(if index == 0 { 'M' } else { 'L' });
-        out.push(' ');
-        write_float(out, p.x);
-        out.push(' ');
-        write_float(out, p.y);
     }
-    if close {
-        out.push_str(" Z");
+    if close && !points.is_empty() {
+        pb.close();
     }
+}
+
+/// Straight `M x y ...` path data. `close` appends `z`.
+pub(crate) fn write_straight_path(out: &mut String, points: &[Point], close: bool) {
+    let mut pb = PathBuilder::new(out);
+    write_straight_path_into(&mut pb, points, close);
 }
 
 /// One attribute, skipped when `value` is empty (same rule as `SVGTag`).
@@ -1975,53 +2177,76 @@ impl<'a> BaseLine<'a> {
         if self.points.is_empty() || self.stroke_width <= 0.0 {
             return;
         }
-        let draw_symbol = matches!(
-            self.symbol,
+        let symbol_fill = match &self.symbol {
             Some(
-                Symbol::Circle(_, _)
-                    | Symbol::Rect(_, _)
-                    | Symbol::Triangle(_, _)
-                    | Symbol::Diamond(_, _)
-            )
-        );
+                Symbol::Circle(_, fill)
+                | Symbol::Rect(_, fill)
+                | Symbol::Triangle(_, fill)
+                | Symbol::Diamond(_, fill),
+            ) => Some(*fill),
+            _ => None,
+        };
+        let draw_symbol = symbol_fill.is_some();
+        let is_circle_symbol = matches!(self.symbol, Some(Symbol::Circle(_, _)));
+        let outer_has_fill_none = draw_symbol && self.fill.is_none() && symbol_fill == Some(None);
+        let group_has_sw =
+            draw_symbol && (is_circle_symbol || is_unit_stroke_width(self.stroke_width));
+
         if draw_symbol {
-            out.push_str("<g>\n");
+            let mut gw = TagWriter::open(out, TAG_GROUP);
+            if group_has_sw {
+                gw.stroke_width(self.stroke_width, false);
+            }
+            gw.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
+            if outer_has_fill_none {
+                gw.raw(ATTR_FILL, "none");
+            }
+            out.push('>');
         }
         out.push_str("<path");
         out.push_str(" d=\"");
-        if self.is_smooth {
-            // Smooth curves ignore `close`; only straight lines honour it.
-            let _ = if self.monotone_y {
-                SmoothCurve::write_monotone_points(self.points, false, out)
+        {
+            let mut pb = PathBuilder::new(out);
+            if self.is_smooth {
+                // Smooth curves ignore `close`; only straight lines honour it.
+                SmoothCurve::write_points_into(self.points, false, self.monotone_y, &mut pb);
+            } else if let Some(step) = self.step {
+                write_straight_path_into(&mut pb, &step_points(self.points, step), self.close);
             } else {
-                SmoothCurve::write_points(self.points, false, out)
-            };
-        } else if let Some(step) = self.step {
-            write_straight_path(out, &step_points(self.points, step), self.close);
-        } else {
-            write_straight_path(out, self.points, self.close);
+                write_straight_path_into(&mut pb, self.points, self.close);
+            }
         }
         out.push('"');
-        out.push(' ');
-        out.push_str(ATTR_STROKE_WIDTH);
-        out.push_str("=\"");
-        write_float(out, self.stroke_width);
-        out.push('"');
+        if (!draw_symbol || !group_has_sw) && !is_unit_stroke_width(self.stroke_width) {
+            out.push(' ');
+            out.push_str(ATTR_STROKE_WIDTH);
+            out.push_str("=\"");
+            write_float(out, self.stroke_width);
+            out.push('"');
+        }
         if let Some(fill) = self.fill {
-            let hex = fill.hex_bytes();
-            push_attr(out, ATTR_FILL, std::str::from_utf8(&hex).unwrap_or(""));
+            let (hex, hex_len) = fill.hex_compact_bytes();
+            push_attr(
+                out,
+                ATTR_FILL,
+                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+            );
             let mut op_buf = [0u8; 4];
             push_attr(
                 out,
                 ATTR_FILL_OPACITY,
                 Color::alpha_opacity_str(fill.a, &mut op_buf),
             );
-        } else {
+        } else if !outer_has_fill_none {
             out.push_str(" fill=\"none\"");
         }
-        if let Some(color) = self.color {
-            let hex = color.hex_bytes();
-            push_attr(out, ATTR_STROKE, std::str::from_utf8(&hex).unwrap_or(""));
+        if !draw_symbol && let Some(color) = self.color {
+            let (hex, hex_len) = color.hex_compact_bytes();
+            push_attr(
+                out,
+                ATTR_STROKE,
+                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+            );
             let mut op_buf = [0u8; 4];
             push_attr(
                 out,
@@ -2044,31 +2269,22 @@ impl<'a> BaseLine<'a> {
         }
         out.push_str("/>");
         if draw_symbol {
-            out.push('\n');
             match &self.symbol {
-                Some(Symbol::Circle(r, fill)) => write_circle_symbols(
-                    out,
-                    self.points,
-                    &Circle {
-                        stroke_color: self.color,
-                        fill: *fill,
-                        stroke_width: self.stroke_width,
-                        r: *r,
-                        ..Default::default()
-                    },
-                ),
+                Some(Symbol::Circle(r, fill)) => {
+                    write_circle_symbols(out, self.points, *r, *fill, outer_has_fill_none)
+                }
                 Some(Symbol::Rect(r, fill)) => {
-                    write_rect_symbols(out, self.points, *r, *fill, self.color)
+                    write_rect_symbols(out, self.points, *r, *fill, outer_has_fill_none)
                 }
                 Some(Symbol::Triangle(r, fill)) => {
-                    write_triangle_symbols(out, self.points, *r, *fill, self.color)
+                    write_triangle_symbols(out, self.points, *r, *fill, outer_has_fill_none)
                 }
                 Some(Symbol::Diamond(r, fill)) => {
-                    write_diamond_symbols(out, self.points, *r, *fill, self.color)
+                    write_diamond_symbols(out, self.points, *r, *fill, outer_has_fill_none)
                 }
                 _ => {}
             }
-            out.push_str("\n</g>");
+            out.push_str("</g>");
         }
     }
 }
@@ -2202,29 +2418,11 @@ impl SmoothLineFill {
         let last = self.points[self.points.len() - 1];
         let first = self.points[0];
         write_fill_path(out, &self.fill, grad_seen, |out| {
-            let _ = if monotone_y {
-                SmoothCurve::write_monotone_points(&self.points, false, out)
-            } else {
-                SmoothCurve::write_points(&self.points, false, out)
-            };
-            // The curve does not end with a space; the closing move is
-            // concatenated the same way (`…99.1M 555.2`).
-            out.push_str("M ");
-            write_float(out, last.x);
-            out.push(' ');
-            write_float(out, last.y);
-            out.push_str(" L ");
-            write_float(out, last.x);
-            out.push(' ');
-            write_float(out, self.bottom);
-            out.push_str(" L ");
-            write_float(out, first.x);
-            out.push(' ');
-            write_float(out, self.bottom);
-            out.push_str(" L ");
-            write_float(out, first.x);
-            out.push(' ');
-            write_float(out, first.y);
+            let mut pb = PathBuilder::new(out);
+            SmoothCurve::write_points_into(&self.points, false, monotone_y, &mut pb);
+            pb.line_to(last.x, self.bottom);
+            pb.line_to(first.x, self.bottom);
+            pb.close();
         });
     }
 }
@@ -2273,13 +2471,10 @@ impl SmoothBand {
         bottom.reverse();
         let mut w = TagWriter::open(out, TAG_PATH);
         w.attr_raw_fn(ATTR_D, |out| {
-            let _ = if monotone_y {
-                SmoothCurve::write_monotone_points(&self.top, false, out)
-            } else {
-                SmoothCurve::write_points(&self.top, false, out)
-            };
-            let _ = SmoothCurve::write_points_joined(&bottom, monotone_y, out);
-            out.push_str(" Z");
+            let mut pb = PathBuilder::new(out);
+            SmoothCurve::write_points_into(&self.top, false, monotone_y, &mut pb);
+            SmoothCurve::write_points_joined_into(&bottom, monotone_y, &mut pb);
+            pb.close();
         });
         w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill)
             .opt_text(ATTR_CLASS, self.class.as_ref())
@@ -2381,16 +2576,14 @@ impl StraightLineFill {
         if self.points.is_empty() || self.fill.is_transparent() {
             return;
         }
-        let mut points = Vec::with_capacity(self.points.len() + 3);
-        points.extend_from_slice(&self.points);
         let last = self.points[self.points.len() - 1];
         let first = self.points[0];
-        points.push((last.x, self.bottom).into());
-        points.push((first.x, self.bottom).into());
-        points.push(first);
-        let close = self.close;
         write_fill_path(out, &self.fill, grad_seen, |out| {
-            write_straight_path(out, &points, close);
+            let mut pb = PathBuilder::new(out);
+            write_straight_path_into(&mut pb, &self.points, false);
+            pb.line_to(last.x, self.bottom);
+            pb.line_to(first.x, self.bottom);
+            pb.close();
         });
     }
 }
@@ -2464,15 +2657,10 @@ impl Grid {
         if !has_verticals && !has_horizontals {
             return;
         }
-        // The stroke lives on the group; each line only carries its ends.
-        let mut w = TagWriter::open(out, TAG_GROUP);
-        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
-            .float(ATTR_STROKE_WIDTH, self.stroke_width)
-            .opt_text(
-                ATTR_STROKE_DASH_ARRAY,
-                self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
-            );
-        w.close_with_fn(|out| {
+        // Emit all grid lines as a single merged path with shortest relative commands.
+        let mut w = TagWriter::open(out, TAG_PATH);
+        w.attr_raw_fn(ATTR_D, |out| {
+            let mut pb = PathBuilder::new(out);
             if has_verticals {
                 let unit = (self.right - self.left) / (self.verticals) as f32;
                 for index in 0..=self.verticals {
@@ -2480,14 +2668,7 @@ impl Grid {
                         continue;
                     }
                     let x = self.left + unit * index as f32;
-                    Line {
-                        left: x,
-                        top: self.top,
-                        right: x,
-                        bottom: self.bottom,
-                        ..Default::default()
-                    }
-                    .write_bare(out);
+                    pb.line_segment(x, self.top, x, self.bottom);
                 }
             }
             if has_horizontals {
@@ -2497,17 +2678,17 @@ impl Grid {
                         continue;
                     }
                     let y = self.top + unit * index as f32;
-                    Line {
-                        left: self.left,
-                        top: y,
-                        right: self.right,
-                        bottom: y,
-                        ..Default::default()
-                    }
-                    .write_bare(out);
+                    pb.line_segment(self.left, y, self.right, y);
                 }
             }
         });
+        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
+            .stroke_width(self.stroke_width, false)
+            .opt_text(
+                ATTR_STROKE_DASH_ARRAY,
+                self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
+            );
+        w.close();
     }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
@@ -2951,42 +3132,74 @@ impl Axis {
     }
     /// Streams the axis SVG fragment directly into `out`.
     pub(crate) fn write_svg(&self, out: &mut String) -> Result<()> {
+        self.write_svg_with_font(out, None)
+    }
+    pub(crate) fn write_svg_with_font(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+    ) -> Result<()> {
         let AxisParts {
             is_transparent: _,
             segments: line_segments,
             texts,
         } = self.build_parts()?;
-        out.push_str("<g>\n");
         if !line_segments.is_empty() {
-            let mut w = TagWriter::open(out, TAG_GROUP);
-            // The stroke width lives on the group; the axis line and ticks only
-            // carry their ends.
-            w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
-                .float(ATTR_STROKE_WIDTH, self.stroke_width);
-            w.close_with_fn(|out| {
-                for (i, (left, top, right, bottom)) in line_segments.iter().enumerate() {
-                    if i > 0 {
-                        out.push('\n');
-                    }
-                    Line {
-                        left: *left,
-                        top: *top,
-                        right: *right,
-                        bottom: *bottom,
-                        ..Default::default()
-                    }
-                    .write_bare(out);
+            let mut w = TagWriter::open(out, TAG_PATH);
+            w.attr_raw_fn(ATTR_D, |out| {
+                let mut pb = PathBuilder::new(out);
+                for (left, top, right, bottom) in &line_segments {
+                    pb.line_segment(*left, *top, *right, *bottom);
                 }
             });
+            w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
+                .stroke_width(self.stroke_width, false);
+            w.close();
         }
-        out.push('\n');
-        for (i, t) in texts.iter().enumerate() {
-            if i > 0 {
-                out.push('\n');
+        let non_empty: Vec<&Text> = texts
+            .iter()
+            .filter(|t| !t.spans.is_empty() || !t.text.is_empty())
+            .collect();
+        if non_empty.len() == 1 {
+            non_empty[0].write_svg_with_font(out, default_font);
+        } else if non_empty.len() >= 2 {
+            let first = non_empty[0];
+            let all_same_anchor = non_empty.iter().all(|t| t.text_anchor == first.text_anchor);
+            let group_anchor = all_same_anchor
+                .then_some(first.text_anchor.as_ref())
+                .flatten()
+                .filter(|v| v.as_str() != "start");
+            let group_font_weight = first
+                .font_weight
+                .as_ref()
+                .filter(|v| v.as_str() != "normal");
+            let group_font_family = first
+                .font_family
+                .as_ref()
+                .filter(|ff| Some(ff.as_str()) != default_font);
+            let has_group_attr = first.font_size.is_some()
+                || first.font_color.is_some()
+                || group_font_weight.is_some()
+                || group_font_family.is_some()
+                || group_anchor.is_some();
+            if has_group_attr {
+                let mut w = TagWriter::open(out, TAG_GROUP);
+                w.opt_float(ATTR_FONT_SIZE, first.font_size)
+                    .opt_text(ATTR_FONT_WEIGHT, group_font_weight)
+                    .opt_text(ATTR_TEXT_ANCHOR, group_anchor)
+                    .opt_text(ATTR_FONT_FAMILY, group_font_family)
+                    .color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
+                w.close_with_fn(|out| {
+                    for t in &non_empty {
+                        t.write_svg_in_group_opts(out, !all_same_anchor);
+                    }
+                });
+            } else {
+                for t in &non_empty {
+                    t.write_svg_with_font(out, default_font);
+                }
             }
-            t.write_svg(out);
         }
-        out.push_str("\n</g>");
         Ok(())
     }
     /// Renders the component to an SVG fragment.
@@ -3105,8 +3318,15 @@ pub struct Legend {
 impl Legend {
     /// Streams the legend entry SVG fragment directly into `out`.
     pub(crate) fn write_svg(&self, out: &mut String) {
+        self.write_svg_with_font(out, None, false);
+    }
+    pub(crate) fn write_svg_with_font(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        in_text_group: bool,
+    ) {
         let stroke_width = 2.0;
-        out.push_str("<g>\n");
         match self.category {
             LegendCategory::Rect => {
                 let height = 10.0_f32;
@@ -3149,41 +3369,66 @@ impl Legend {
                 .write_svg(out);
             }
             _ => {
-                Line {
-                    stroke_width,
-                    color: self.stroke_color,
-                    left: self.left,
-                    top: self.top + LEGEND_HEIGHT / 2.0,
-                    right: self.left + LEGEND_WIDTH,
-                    bottom: self.top + LEGEND_HEIGHT / 2.0,
-                    ..Default::default()
-                }
-                .write_svg(out);
-                out.push('\n');
-                Circle {
-                    stroke_width,
-                    stroke_color: self.stroke_color,
-                    fill: self.fill,
-                    cx: self.left + LEGEND_WIDTH / 2.0,
-                    cy: self.top + LEGEND_HEIGHT / 2.0,
-                    r: 5.5,
-                    ..Default::default()
-                }
-                .write_svg(out);
+                let mut w = TagWriter::open(out, TAG_GROUP);
+                w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
+                    .stroke_width(stroke_width, false);
+                w.close_with_fn(|out| {
+                    Line {
+                        left: self.left,
+                        top: self.top + LEGEND_HEIGHT / 2.0,
+                        right: self.left + LEGEND_WIDTH,
+                        bottom: self.top + LEGEND_HEIGHT / 2.0,
+                        ..Default::default()
+                    }
+                    .write_bare(out);
+                    let mut cw = TagWriter::open(out, TAG_CIRCLE);
+                    cw.float(ATTR_CX, self.left + LEGEND_WIDTH / 2.0)
+                        .float(ATTR_CY, self.top + LEGEND_HEIGHT / 2.0)
+                        .float(ATTR_R, 5.5);
+                    match self.fill {
+                        Some(color) => {
+                            let mut op_buf = [0u8; 4];
+                            cw.raw(
+                                ATTR_FILL_OPACITY,
+                                Color::alpha_opacity_str(color.a, &mut op_buf),
+                            );
+                            let (hex, hex_len) = color.hex_compact_bytes();
+                            cw.raw(
+                                ATTR_FILL,
+                                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+                            );
+                        }
+                        None => {
+                            cw.raw(ATTR_FILL, "none");
+                        }
+                    }
+                    cw.close();
+                });
             }
         }
-        out.push('\n');
         if !self.text.is_empty() {
             let mut w = TagWriter::open(out, TAG_TEXT);
-            w.float(ATTR_FONT_SIZE, self.font_size)
-                .float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)
-                .float(ATTR_Y, self.top + self.font_size)
-                .opt_text(ATTR_FONT_WEIGHT, self.font_weight.as_ref())
-                .text(ATTR_FONT_FAMILY, &self.font_family)
-                .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
+            if in_text_group {
+                w.float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)
+                    .float(ATTR_Y, self.top + self.font_size);
+            } else {
+                w.float(ATTR_FONT_SIZE, self.font_size)
+                    .float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)
+                    .float(ATTR_Y, self.top + self.font_size)
+                    .opt_text(
+                        ATTR_FONT_WEIGHT,
+                        self.font_weight.as_ref().filter(|v| v.as_str() != "normal"),
+                    )
+                    .opt_text(
+                        ATTR_FONT_FAMILY,
+                        (!self.font_family.is_empty()
+                            && Some(self.font_family.as_str()) != default_font)
+                            .then_some(&self.font_family),
+                    )
+                    .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
+            }
             w.close_with_fn(|out| write_escaped_text(out, &self.text));
         }
-        out.push_str("\n</g>");
     }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
@@ -3215,32 +3460,27 @@ mod tests {
         };
         // Along the first arc, through the center to the second one, along
         // it, and back through the center.
-        let band = "M100,50 A50 50 0 0 1 150,100 Q100,100 100,150 \
-                    A50 50 0 0 1 50,100 Q100,100 100,50 Z";
+        let band = "M100 50a50 50 0 0 1 50 50q-50 0-50 50a50 50 0 0 1-50-50q50 0 50-50z";
         assert_eq!(band, ribbon((0.0, 90.0), (180.0, 270.0)).path());
         assert_eq!(
-            format!(r###"<path d="{band}" fill="#000000"/>"###),
+            format!(r###"<path d="{band}" fill="#000"/>"###),
             ribbon((0.0, 90.0), (180.0, 270.0)).svg()
         );
         // The angles of an arc may come in either order.
         assert_eq!(band, ribbon((90.0, 0.0), (270.0, 180.0)).path());
         // An arc of more than half a turn takes the long way round.
         assert_eq!(
-            "M100,50 A50 50 0 1 1 50,100 Q100,100 50,100 \
-             A50 50 0 0 1 100,50 Q100,100 100,50 Z",
+            "M100 50a50 50 0 1 1-50 50q50 0 0 0a50 50 0 0 1 50-50q0 50 0 0z",
             ribbon((0.0, 270.0), (270.0, 360.0)).path()
         );
         // From an arc back to itself.
         assert_eq!(
-            "M100,50 A50 50 0 0 1 150,100 Q100,100 100,50 Z",
+            "M100 50a50 50 0 0 1 50 50q-50 0-50-50z",
             ribbon((0.0, 90.0), (0.0, 90.0)).path()
         );
         // A full turn stops just short of its start, to stay an arc.
         let whole = ribbon((0.0, 360.0), (0.0, 360.0)).path();
-        assert!(
-            whole.starts_with("M100,50 A50 50 0 1 1 99.9,50 Q"),
-            "{whole}"
-        );
+        assert!(whole.starts_with("M100 50a50 50 0 1 1-.1 0q"), "{whole}");
 
         // Class, style, title and data attributes; a gradient brings its
         // definition along.
@@ -3275,47 +3515,46 @@ mod tests {
         };
         // A quarter of a ring, clockwise from 12 o'clock: out along the
         // outer edge, back along the inner one.
-        let quarter = "M100,50 A50 50 0 0 1 150,100 L120,100 A20 20 0 0 0 100,80 Z";
+        let quarter = "M100 50a50 50 0 0 1 50 50h-30a20 20 0 0 0-20-20z";
         assert_eq!(quarter, sector(0.0, 90.0).path());
         assert_eq!(
-            format!(r###"<path d="{quarter}" fill="#000000"/>"###),
+            format!(r###"<path d="{quarter}" fill="#000"/>"###),
             sector(0.0, 90.0).svg()
         );
         // A backwards sweep is the same shape.
         assert_eq!(quarter, sector(90.0, -90.0).path());
         // More than half a turn takes the long way round on both edges.
         assert_eq!(
-            "M100,50 A50 50 0 1 1 50,100 L80,100 A20 20 0 1 0 100,80 Z",
+            "M100 50a50 50 0 1 1-50 50h30a20 20 0 1 0 20-20z",
             sector(0.0, 270.0).path()
         );
         // However thin, a sector keeps its angles.
         assert_eq!(
-            "M100,50 A50 50 0 0 1 100.9,50 L100.3,80 A20 20 0 0 0 100,80 Z",
+            "M100 50a50 50 0 0 1 .9 0l-.6 30a20 20 0 0 0-.3 0z",
             sector(0.0, 1.0).path()
         );
         // Without an inner radius it is a wedge from the center.
         let mut wedge = sector(0.0, 90.0);
         wedge.ir = 0.0;
-        assert_eq!("M100,50 A50 50 0 0 1 150,100 L100,100 Z", wedge.path());
+        assert_eq!("M100 50a50 50 0 0 1 50 50h-50z", wedge.path());
         // A full turn is two outlines of two halves each: the ring, and
         // the hole the other way round.
-        let ring = "M100,50 A50 50 0 1 1 100,150 A50 50 0 1 1 100,50 Z \
-                    M100,80 A20 20 0 1 0 100,120 A20 20 0 1 0 100,80 Z";
+        let ring =
+            "M100 50a50 50 0 1 1 0 100 50 50 0 1 1 0-100zm0 30a20 20 0 1 0 0 40 20 20 0 1 0 0-40z";
         assert_eq!(ring, sector(0.0, 360.0).path());
         assert_eq!(ring, sector(0.0, 720.0).path());
         // Round caps: half circles as wide as the ring, at both ends.
         let mut round = sector(0.0, 90.0);
         round.round_cap = true;
         assert_eq!(
-            "M100,50 A50 50 0 0 1 150,100 A15 15 0 0 1 120,100 A20 20 0 0 0 100,80 \
-             A15 15 0 0 1 100,50 Z",
+            "M100 50a50 50 0 0 1 50 50 15 15 0 0 1-30 0 20 20 0 0 0-20-20 15 15 0 0 1 0-30z",
             round.path()
         );
         // An inner radius beyond the outer one leaves nothing, not a mess.
         let mut inverted = sector(0.0, 90.0);
         inverted.ir = 80.0;
         assert_eq!(
-            "M100,50 A50 50 0 0 1 150,100 L150,100 A50 50 0 0 0 100,50 Z",
+            "M100 50a50 50 0 0 1 50 50h0a50 50 0 0 0-50-50z",
             inverted.path()
         );
 
@@ -3336,7 +3575,7 @@ mod tests {
         assert_eq!(None, line.color);
 
         assert_eq!(
-            r###"<line stroke-width="1" x1="0" y1="1" x2="30" y2="5" stroke="#000000"/>"###,
+            r###"<line x1="0" y1="1" x2="30" y2="5" stroke="#000"/>"###,
             Line {
                 color: Some((0, 0, 0).into()),
                 stroke_width: 1.0,
@@ -3350,7 +3589,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<line stroke-width="1" x1="0" y1="1" x2="30" y2="5" stroke="#000000" stroke-opacity="0.5"/>"###,
+            r###"<line x1="0" y1="1" x2="30" y2="5" stroke="#000" stroke-opacity=".5"/>"###,
             Line {
                 color: Some((0, 0, 0, 128).into()),
                 stroke_width: 1.0,
@@ -3364,7 +3603,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<line stroke-width="1" x1="0" y1="1" x2="30" y2="5"/>"###,
+            r###"<line x1="0" y1="1" x2="30" y2="5"/>"###,
             Line {
                 color: None,
                 stroke_width: 1.0,
@@ -3378,7 +3617,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<line stroke-width="1" x1="30" y1="10" x2="300" y2="10" stroke="#000000" stroke-opacity="0.5" stroke-dasharray="4,2"/>"###,
+            r###"<line x1="30" y1="10" x2="300" y2="10" stroke="#000" stroke-opacity=".5" stroke-dasharray="4,2"/>"###,
             Line {
                 color: Some((0, 0, 0, 128).into()),
                 stroke_width: 1.0,
@@ -3395,7 +3634,7 @@ mod tests {
     #[test]
     fn test_rect_dataset() {
         assert_eq!(
-            r###"<rect x="0" y="0" width="10" height="10" data-date="2026-01-05" data-value="2" data-note="a&quot;b&amp;c"/>"###,
+            r###"<rect width="10" height="10" data-date="2026-01-05" data-value="2" data-note="a&quot;b&amp;c"/>"###,
             Rect {
                 left: 0.0,
                 top: 0.0,
@@ -3421,7 +3660,7 @@ mod tests {
     #[test]
     fn test_rect() {
         assert_eq!(
-            r###"<rect x="0" y="0" width="50" height="20" rx="3" ry="4" stroke="#000000" fill="#FFFFFF"/>"###,
+            r###"<rect width="50" height="20" rx="3" ry="4" stroke="#000" fill="#FFF"/>"###,
             Rect {
                 color: Some((0, 0, 0).into()),
                 fill: Some(Fill::Solid((255, 255, 255).into())),
@@ -3437,7 +3676,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<rect x="0" y="0" width="50" height="20" rx="3" ry="4" stroke="#000000" stroke-opacity="0.5" fill="#FFFFFF" fill-opacity="0.2"/>"###,
+            r###"<rect width="50" height="20" rx="3" ry="4" stroke="#000" stroke-opacity=".5" fill="#FFF" fill-opacity=".2"/>"###,
             Rect {
                 color: Some((0, 0, 0, 128).into()),
                 fill: Some(Fill::Solid((255, 255, 255, 50).into())),
@@ -3453,7 +3692,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<rect x="0" y="0" width="50" height="20"/>"###,
+            r###"<rect width="50" height="20"/>"###,
             Rect {
                 left: 0.0,
                 top: 0.0,
@@ -3466,7 +3705,7 @@ mod tests {
 
         // Linear gradient fill
         assert_eq!(
-            r###"<defs><linearGradient id="grad_FF0000FF_0000FFFF_90" x1="0.00" y1="0.50" x2="1.00" y2="0.50" gradientUnits="objectBoundingBox"><stop offset="0%" stop-color="#FF0000"/><stop offset="100%" stop-color="#0000FF"/></linearGradient></defs><rect x="0" y="0" width="100" height="50" fill="url(#grad_FF0000FF_0000FFFF_90)"/>"###,
+            r###"<defs><linearGradient id="grad_FF0000FF_0000FFFF_90" y1=".5" y2=".5"><stop offset="0" stop-color="#F00"/><stop offset="1" stop-color="#00F"/></linearGradient></defs><rect width="100" height="50" fill="url(#grad_FF0000FF_0000FFFF_90)"/>"###,
             Rect {
                 fill: Some(Fill::LinearGradient {
                     start_color: (255, 0, 0).into(),
@@ -3493,7 +3732,7 @@ mod tests {
         };
 
         assert_eq!(
-            r###"<path d="M 40.4,61.5 A 15,15 0,0,1 35,50 A 15,15 0,0,1 65,50 A 15,15 0,0,1 59.6,61.5 L 50,72.5 Z" fill="#7EB26D"/>"###,
+            r###"<path d="M40.4 61.5A15 15 0 0 1 35 50a15 15 0 0 1 30 0 15 15 0 0 1-5.4 11.5l-9.6 11z" fill="#7EB26D"/>"###,
             c.svg()
         );
     }
@@ -3505,7 +3744,7 @@ mod tests {
         assert_eq!(None, polyline.color);
 
         assert_eq!(
-            r###"<polyline fill="none" stroke-width="1" points="0,0 10,30 20,60 30,120" stroke="#000000"/>"###,
+            r###"<polyline fill="none" points="0,0 10,30 20,60 30,120" stroke="#000"/>"###,
             Polyline {
                 color: Some((0, 0, 0).into()),
                 stroke_width: 1.0,
@@ -3520,7 +3759,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<polyline fill="none" stroke-width="1" points="0,0 10,30 20,60 30,120" stroke="#000000" stroke-opacity="0.5"/>"###,
+            r###"<polyline fill="none" points="0,0 10,30 20,60 30,120" stroke="#000" stroke-opacity=".5"/>"###,
             Polyline {
                 color: Some((0, 0, 0, 128).into()),
                 stroke_width: 1.0,
@@ -3535,7 +3774,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<polyline fill="none" stroke-width="1" points="0,0 10,30 20,60 30,120"/>"###,
+            r###"<polyline fill="none" points="0,0 10,30 20,60 30,120"/>"###,
             Polyline {
                 color: None,
                 stroke_width: 1.0,
@@ -3559,7 +3798,7 @@ mod tests {
         assert_eq!(3.0, c.r);
 
         assert_eq!(
-            r###"<circle cx="10" cy="10" r="3" stroke-width="1" stroke="#000000" fill="#FFFFFF"/>"###,
+            r###"<circle cx="10" cy="10" r="3" stroke="#000" fill="#FFF"/>"###,
             Circle {
                 stroke_color: Some((0, 0, 0).into()),
                 fill: Some((255, 255, 255).into()),
@@ -3573,7 +3812,7 @@ mod tests {
         );
 
         assert_eq!(
-            r###"<circle cx="10" cy="10" r="3" stroke-width="1" stroke="#000000" stroke-opacity="0.5" fill-opacity="0.08" fill="#FFFFFF"/>"###,
+            r###"<circle cx="10" cy="10" r="3" stroke="#000" stroke-opacity=".5" fill-opacity=".08" fill="#FFF"/>"###,
             Circle {
                 stroke_color: Some((0, 0, 0, 128).into()),
                 fill: Some((255, 255, 255, 20).into()),
@@ -3604,7 +3843,7 @@ mod tests {
     #[test]
     fn test_arrow() {
         assert_eq!(
-            r###"<path d="M 30 30 L 25 25 L 40 30 L 25 35 Z" stroke-width="1" fill="#7EB26D" stroke="#7EB26D"/>"###,
+            r###"<path d="M30 30l-5-5 15 5-15 5z" fill="#7EB26D" stroke="#7EB26D"/>"###,
             Arrow {
                 x: 30.0,
                 y: 30.0,
@@ -3618,7 +3857,7 @@ mod tests {
     #[test]
     fn test_polygon() {
         assert_eq!(
-            r###"<polygon points="0,0 10,30 20,60 30,20" stroke="#000000" fill="#FFFFFF"/>"###,
+            r###"<polygon points="0,0 10,30 20,60 30,20" stroke="#000" fill="#FFF"/>"###,
             Polygon {
                 color: Some((0, 0, 0).into()),
                 fill: Some((255, 255, 255).into()),
@@ -3633,7 +3872,7 @@ mod tests {
             .svg()
         );
         assert_eq!(
-            r###"<polygon points="0,0 10,30 20,60 30,20" stroke="#000000" stroke-opacity="0.5" fill="#FFFFFF" fill-opacity="0.08"/>"###,
+            r###"<polygon points="0,0 10,30 20,60 30,20" stroke="#000" stroke-opacity=".5" fill="#FFF" fill-opacity=".08"/>"###,
             Polygon {
                 color: Some((0, 0, 0, 128).into()),
                 fill: Some((255, 255, 255, 20).into()),
@@ -3667,9 +3906,7 @@ mod tests {
     #[test]
     fn test_text() {
         assert_eq!(
-            r###"<text font-size="14" x="0" y="0" dx="5" dy="5" font-weight="bold" transform="translate(-36 45.5)" font-family="Roboto" fill="#000000">
-Hello World!
-</text>"###,
+            r###"<text font-size="14" x="0" y="0" dx="5" dy="5" font-weight="bold" transform="translate(-36 45.5)" font-family="Roboto" fill="#000">Hello World!</text>"###,
             Text {
                 text: "Hello World!".to_string(),
                 font_family: Some(DEFAULT_FONT_FAMILY.to_string()),
@@ -3687,9 +3924,7 @@ Hello World!
         );
 
         assert_eq!(
-            r###"<text>
-Hello World!
-</text>"###,
+            r###"<text>Hello World!</text>"###,
             Text {
                 text: "Hello World!".to_string(),
                 ..Default::default()
@@ -3712,7 +3947,7 @@ Hello World!
             ..Default::default()
         };
         assert_eq!(
-            r###"<path d="M298.1,201.9 L421.1,78.9 A8 8 0 0 1 432.8,79.5 A250 250 0 0 1 499.8,241.3 A8 8 0 0 1 492,250 L318,250 A8 8 0 0 1 310,247.9 A60 60 0 0 0 293.9,209.1 A8 8 0 0 1 298.1,201.9 Z" fill="#000000" fill-opacity="0.5" stroke="#000000"/>"###,
+            r###"<path d="M298.1 201.9l123-123a8 8 0 0 1 11.7.6 250 250 0 0 1 67 161.8 8 8 0 0 1-7.8 8.7H318a8 8 0 0 1-8-2.1 60 60 0 0 0-16.1-38.8 8 8 0 0 1 4.2-7.2z" fill="#000" fill-opacity=".5" stroke="#000"/>"###,
             p.svg()
         );
 
@@ -3729,7 +3964,7 @@ Hello World!
             ..Default::default()
         };
         assert_eq!(
-            r###"<path d="M250,250 L426.8,73.2 A0 0 0 0 1 432.8,79.5 A250 250 0 0 1 499.8,241.3 A0 0 0 0 1 500,250 L250,250 Z" fill="#000000" fill-opacity="0.5" stroke="#000000"/>"###,
+            r###"<path d="M250 250L426.8 73.2l6 6.3a250 250 0 0 1 67 161.8l.2 8.7H250z" fill="#000" fill-opacity=".5" stroke="#000"/>"###,
             p.svg()
         );
 
@@ -3745,7 +3980,7 @@ Hello World!
             ..Default::default()
         };
         assert_eq!(
-            r###"<path d="M250,250 L421.1,78.9 A8 8 0 0 1 432.8,79.5 A250 250 0 0 1 499.8,241.3 A8 8 0 0 1 492,250 L258,250 Z" fill="#000000" fill-opacity="0.5" stroke="#000000"/>"###,
+            r###"<path d="M250 250L421.1 78.9a8 8 0 0 1 11.7.6 250 250 0 0 1 67 161.8 8 8 0 0 1-7.8 8.7H258z" fill="#000" fill-opacity=".5" stroke="#000"/>"###,
             p.svg()
         );
 
@@ -3761,7 +3996,7 @@ Hello World!
             ..Default::default()
         };
         assert_eq!(
-            r###"<path d="M173.3,126.7 L179.7,120.3 A8 8 0 0 1 186.6,115.9 A50 50 0 0 1 115.9,186.6 A50 50 0 0 1 100.1,147.4 A8 8 0 0 1 108.2,146.3 L117.1,147.1 A8 8 0 0 1 125,148.7 A25 25 0 0 0 174.9,152.2 A25 25 0 0 0 168.3,133 A8 8 0 0 1 173.3,126.7 Z" fill="#000000" fill-opacity="0.5" stroke="#000000"/>"###,
+            r###"<path d="M173.3 126.7l6.4-6.4a8 8 0 0 1 6.9-4.4 50 50 0 0 1-70.7 70.7 50 50 0 0 1-15.8-39.2 8 8 0 0 1 8.1-1.1l8.9.8a8 8 0 0 1 7.9 1.6 25 25 0 0 0 49.9 3.5 25 25 0 0 0-6.6-19.2 8 8 0 0 1 5-6.3z" fill="#000" fill-opacity=".5" stroke="#000"/>"###,
             p.svg()
         );
     }
@@ -3774,16 +4009,7 @@ Hello World!
         assert_eq!(Some(Symbol::Circle(2.0, None)), line.symbol);
 
         assert_eq!(
-            r###"<g>
-<path d="M0,0 C2.5 7.5, 8.1 22.3, 10 30 C13.1 42.3, 17.7 81.1, 20 80 C22.7 78.6, 26.7 24.9, 30 20 C31.7 17.4, 37.5 42.5, 40 50" stroke-width="1" fill="none" stroke="#000000"/>
-<g stroke-width="1" stroke="#000000" fill="#FFFFFF">
-<circle cx="0" cy="0" r="3"/>
-<circle cx="10" cy="30" r="3"/>
-<circle cx="20" cy="80" r="3"/>
-<circle cx="30" cy="20" r="3"/>
-<circle cx="40" cy="50" r="3"/>
-</g>
-</g>"###,
+            r###"<g stroke="#000"><path d="M0 0c2.5 7.5 8.1 22.3 10 30 3.1 12.3 7.7 51.1 10 50 2.7-1.4 6.7-55.1 10-60 1.7-2.6 7.5 22.5 10 30" fill="none"/><g fill="#FFF"><circle cx="0" cy="0" r="3"/><circle cx="10" cy="30" r="3"/><circle cx="20" cy="80" r="3"/><circle cx="30" cy="20" r="3"/><circle cx="40" cy="50" r="3"/></g></g>"###,
             SmoothLine {
                 color: Some((0, 0, 0).into()),
                 points: vec![
@@ -3801,7 +4027,7 @@ Hello World!
         );
 
         assert_eq!(
-            r###"<path d="M0,0 C2.5 7.5, 8.1 22.3, 10 30 C13.1 42.3, 17.7 81.1, 20 80 C22.7 78.6, 26.7 24.9, 30 20 C31.7 17.4, 37.5 42.5, 40 50" stroke-width="1" fill="none"/>"###,
+            r###"<path d="M0 0c2.5 7.5 8.1 22.3 10 30 3.1 12.3 7.7 51.1 10 50 2.7-1.4 6.7-55.1 10-60 1.7-2.6 7.5 22.5 10 30" fill="none"/>"###,
             SmoothLine {
                 color: None,
                 points: vec![
@@ -3827,16 +4053,7 @@ Hello World!
         assert_eq!(Some(Symbol::Circle(2.0, None)), line.symbol);
 
         assert_eq!(
-            r###"<g>
-<path d="M 0 0 L 10 30 L 20 80 L 30 20 L 40 50" stroke-width="1" fill="none" stroke="#000000"/>
-<g stroke-width="1" stroke="#000000" fill="none">
-<circle cx="0" cy="0" r="3"/>
-<circle cx="10" cy="30" r="3"/>
-<circle cx="20" cy="80" r="3"/>
-<circle cx="30" cy="20" r="3"/>
-<circle cx="40" cy="50" r="3"/>
-</g>
-</g>"###,
+            r###"<g stroke="#000" fill="none"><path d="M0 0l10 30 10 50 10-60 10 30"/><circle cx="0" cy="0" r="3"/><circle cx="10" cy="30" r="3"/><circle cx="20" cy="80" r="3"/><circle cx="30" cy="20" r="3"/><circle cx="40" cy="50" r="3"/></g>"###,
             StraightLine {
                 color: Some((0, 0, 0).into()),
                 points: vec![
@@ -3854,7 +4071,7 @@ Hello World!
         );
 
         assert_eq!(
-            r###"<path d="M 0 0 L 10 30 L 20 80 L 30 20 L 40 50" stroke-width="1" fill="none"/>"###,
+            r###"<path d="M0 0l10 30 10 50 10-60 10 30" fill="none"/>"###,
             StraightLine {
                 color: None,
                 points: vec![
@@ -3879,7 +4096,7 @@ Hello World!
         assert_eq!(Fill::Solid((255, 255, 255, 255).into()), fill.fill);
 
         assert_eq!(
-            r###"<path d="M0,0 C2.5 7.5, 8.1 22.3, 10 30 C13.1 42.3, 17.7 81.1, 20 80 C22.7 78.6, 26.7 24.9, 30 20 C31.7 17.4, 37.5 42.5, 40 50M 40 50 L 40 100 L 0 100 L 0 0" fill="#000000" fill-opacity="0.5"/>"###,
+            r###"<path d="M0 0c2.5 7.5 8.1 22.3 10 30 3.1 12.3 7.7 51.1 10 50 2.7-1.4 6.7-55.1 10-60 1.7-2.6 7.5 22.5 10 30v50H0z" fill="#000" fill-opacity=".5"/>"###,
             SmoothLineFill {
                 fill: Fill::Solid((0, 0, 0, 128).into()),
                 points: vec![
@@ -3901,7 +4118,7 @@ Hello World!
         assert_eq!(0.0, fill.bottom);
 
         assert_eq!(
-            r###"<path d="M 0 0 L 10 30 L 20 80 L 30 20 L 40 50 L 40 100 L 0 100 L 0 0" fill="#000000" fill-opacity="0.5"/>"###,
+            r###"<path d="M0 0l10 30 10 50 10-60 10 30v50H0z" fill="#000" fill-opacity=".5"/>"###,
             StraightLineFill {
                 fill: Fill::Solid((0, 0, 0, 128).into()),
                 points: vec![
@@ -3921,9 +4138,7 @@ Hello World!
     #[test]
     fn test_grid() {
         assert_eq!(
-            r###"<g stroke="#000000" stroke-width="1">
-<line x1="58.3" y1="10" x2="58.3" y2="300"/><line x1="106.7" y1="10" x2="106.7" y2="300"/><line x1="155" y1="10" x2="155" y2="300"/><line x1="203.3" y1="10" x2="203.3" y2="300"/><line x1="251.7" y1="10" x2="251.7" y2="300"/><line x1="10" y1="68" x2="300" y2="68"/><line x1="10" y1="126" x2="300" y2="126"/><line x1="10" y1="184" x2="300" y2="184"/><line x1="10" y1="242" x2="300" y2="242"/>
-</g>"###,
+            r###"<path d="M58.3 10v290M106.7 10v290M155 10v290M203.3 10v290M251.7 10v290M10 68h290M10 126h290M10 184h290M10 242h290" stroke="#000"/>"###,
             Grid {
                 left: 10.0,
                 top: 10.0,
@@ -3953,40 +4168,7 @@ Hello World!
         assert_eq!(5.0, a.tick_length);
 
         assert_eq!(
-            r###"<g>
-<g stroke="#000000" stroke-width="1">
-<line x1="0" y1="50" x2="300" y2="50"/>
-<line x1="0" y1="50" x2="0" y2="55"/>
-<line x1="42.9" y1="50" x2="42.9" y2="55"/>
-<line x1="85.7" y1="50" x2="85.7" y2="55"/>
-<line x1="128.6" y1="50" x2="128.6" y2="55"/>
-<line x1="171.4" y1="50" x2="171.4" y2="55"/>
-<line x1="214.3" y1="50" x2="214.3" y2="55"/>
-<line x1="257.1" y1="50" x2="257.1" y2="55"/>
-<line x1="300" y1="50" x2="300" y2="55"/>
-</g>
-<text font-size="14" x="7.4" y="69" font-family="Roboto" fill="#000000">
-Mon
-</text>
-<text font-size="14" x="52.3" y="69" font-family="Roboto" fill="#000000">
-Tue
-</text>
-<text font-size="14" x="93.1" y="69" font-family="Roboto" fill="#000000">
-Wed
-</text>
-<text font-size="14" x="138" y="69" font-family="Roboto" fill="#000000">
-Thu
-</text>
-<text font-size="14" x="184.9" y="69" font-family="Roboto" fill="#000000">
-Fri
-</text>
-<text font-size="14" x="224.7" y="69" font-family="Roboto" fill="#000000">
-Sat
-</text>
-<text font-size="14" x="266.6" y="69" font-family="Roboto" fill="#000000">
-Sun
-</text>
-</g>"###,
+            r###"<path d="M0 50h300M0 50v5m42.9-5v5m42.8-5v5m42.9-5v5m42.8-5v5m42.9-5v5m42.8-5v5M300 50v5" stroke="#000"/><g font-size="14" font-family="Roboto" fill="#000"><text x="7.4" y="69">Mon</text><text x="52.3" y="69">Tue</text><text x="93.1" y="69">Wed</text><text x="138" y="69">Thu</text><text x="184.9" y="69">Fri</text><text x="224.7" y="69">Sat</text><text x="266.6" y="69">Sun</text></g>"###,
             Axis {
                 position: Position::Bottom,
                 split_number: 7,
@@ -4015,13 +4197,7 @@ Sun
     #[test]
     fn test_legend() {
         assert_eq!(
-            r###"<g>
-<line stroke-width="2" x1="10" y1="40" x2="35" y2="40" stroke="#000000"/>
-<circle cx="22.5" cy="40" r="5.5" stroke-width="2" stroke="#000000" fill="#000000"/>
-<text font-size="14" x="38" y="44" font-family="Roboto" fill="#000000">
-Line
-</text>
-</g>"###,
+            r###"<g stroke="#000" stroke-width="2"><line x1="10" y1="40" x2="35" y2="40"/><circle cx="22.5" cy="40" r="5.5" fill="#000"/></g><text font-size="14" x="38" y="44" font-family="Roboto" fill="#000">Line</text>"###,
             Legend {
                 text: "Line".to_string(),
                 font_size: 14.0,
@@ -4037,12 +4213,7 @@ Line
         );
 
         assert_eq!(
-            r###"<g>
-<rect x="10" y="35" width="25" height="10" stroke="#000000" fill="#000000"/>
-<text font-size="14" x="38" y="44" font-family="Roboto" fill="#000000">
-Line
-</text>
-</g>"###,
+            r###"<rect x="10" y="35" width="25" height="10" stroke="#000" fill="#000"/><text font-size="14" x="38" y="44" font-family="Roboto" fill="#000">Line</text>"###,
             Legend {
                 text: "Line".to_string(),
                 font_size: 14.0,
@@ -4095,7 +4266,7 @@ Line
             text: "A & B < C > D".to_string(),
             ..Default::default()
         };
-        assert_eq!("<text>\nA &amp; B &lt; C &gt; D\n</text>", t.svg());
+        assert_eq!("<text>A &amp; B &lt; C &gt; D</text>", t.svg());
 
         let spanned = Text {
             spans: vec![
@@ -4118,7 +4289,7 @@ Line
             ..Default::default()
         };
         assert_eq!(
-            "<text>\nplain <tspan font-weight=\"bold\" font-style=\"italic\">b&amp;i</tspan>\n</text>",
+            "<text>plain <tspan font-weight=\"bold\" font-style=\"italic\">b&amp;i</tspan></text>",
             spanned.svg()
         );
 
@@ -4130,7 +4301,7 @@ Line
             ..Default::default()
         };
         assert_eq!(
-            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"20\">\n<title>x &lt; y &amp; z &gt; 0</title>\n</rect>",
+            "<rect width=\"10\" height=\"20\"><title>x &lt; y &amp; z &gt; 0</title></rect>",
             r.svg()
         );
 
@@ -4157,10 +4328,13 @@ Line
         let mut streamed_band = String::new();
         band.write_svg(&mut streamed_band);
         assert_eq!(band.svg(), streamed_band);
-        assert!(streamed_band.starts_with("<path d=\"M0,10 "));
+        assert!(
+            streamed_band.starts_with("<path d=\"M0 10c"),
+            "{streamed_band}"
+        );
         assert!(
             streamed_band
-                .contains("fill=\"#0A141E\" fill-opacity=\"0.5\" class=\"band\" data-k=\"v\"")
+                .contains("fill=\"#0A141E\" fill-opacity=\".5\" class=\"band\" data-k=\"v\"")
         );
         assert!(streamed_band.contains("<title>A &amp; B</title>"));
 
@@ -4191,14 +4365,14 @@ Line
             ..Default::default()
         };
         let axis_svg = transparent_axis.svg().unwrap();
-        assert!(axis_svg.starts_with("<g>\n\n\n<text "));
-        assert!(axis_svg.ends_with("\n</g>"));
+        assert!(axis_svg.starts_with("<text "), "{axis_svg}");
+        assert!(axis_svg.ends_with("</text>"), "{axis_svg}");
 
         // write_svg_open_with_view_box with offset and viewBox.
         let mut svg_open = String::new();
         write_svg_open_with_view_box(&mut svg_open, 100.0, 50.0, 10.5, 20.0, Some((200.0, 100.0)));
         assert_eq!(
-            "<svg width=\"100\" height=\"50\" viewBox=\"0 0 200 100\" xmlns=\"http://www.w3.org/2000/svg\" x=\"10.5\" y=\"20\">\n",
+            "<svg width=\"100\" height=\"50\" viewBox=\"0 0 200 100\" xmlns=\"http://www.w3.org/2000/svg\" x=\"10.5\" y=\"20\">",
             svg_open
         );
     }

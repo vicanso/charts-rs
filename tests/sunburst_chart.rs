@@ -54,7 +54,9 @@ fn labels(svg: &str) -> Vec<(String, f32)> {
         .filter_map(|tag| {
             let start = tag.find("transform=\"rotate(")? + 18;
             let turn = tag[start..start + tag[start..].find(' ')?].parse().ok()?;
-            Some((tag.split('\n').nth(1)?.to_string(), turn))
+            let body_start = tag.find('>')? + 1;
+            let body_end = body_start + tag[body_start..].find("</text>")?;
+            Some((tag[body_start..body_end].trim().to_string(), turn))
         })
         .collect()
 }

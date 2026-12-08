@@ -41,7 +41,7 @@ pub fn compact_svg(svg: &str) -> String {
         return svg.to_string();
     };
     hoist_font_family(&mut root);
-    compact_node(&mut root, false);
+    compact_node(&mut root, false, false, false);
     let mut out = String::with_capacity(svg.len());
     serialize(&root, &mut out);
     out
@@ -228,19 +228,37 @@ const INHERITABLE: &[&str] = &[
     "dominant-baseline",
 ];
 
-fn compact_node(element: &mut Element<'_>, inherited_stroke_width: bool) {
+fn compact_node(
+    element: &mut Element<'_>,
+    inherited_stroke_width: bool,
+    inherited_text_anchor: bool,
+    inherited_dominant_baseline: bool,
+) {
     // Children first (bottom-up), so groups see already-compacted shapes.
     let child_stroke_width = inherited_stroke_width || element.attr("stroke-width").is_some();
+    let child_text_anchor = inherited_text_anchor || element.attr("text-anchor").is_some();
+    let child_dominant_baseline =
+        inherited_dominant_baseline || element.attr("dominant-baseline").is_some();
     for child in element.children.iter_mut() {
         if let Node::Element(e) = child {
-            compact_node(e, child_stroke_width);
+            compact_node(
+                e,
+                child_stroke_width,
+                child_text_anchor,
+                child_dominant_baseline,
+            );
         }
     }
     collapse_groups(element);
     shape_to_path(element);
     hoist_to_group(element);
     merge_paths(element);
-    tidy_attrs(element, inherited_stroke_width);
+    tidy_attrs(
+        element,
+        inherited_stroke_width,
+        inherited_text_anchor,
+        inherited_dominant_baseline,
+    );
 }
 
 /// Splices the children of attribute-less `<g>` children into `element`.
@@ -401,7 +419,8 @@ fn hoist_to_group(element: &mut Element<'_>) {
     }
 }
 
-/// Puts a font family shared by every `<text>` on the root element.
+/// Puts a font family shared by every `<text>` on the root element, and strips
+/// redundant `font-family` attributes from descendants.
 fn hoist_font_family(root: &mut Element<'_>) {
     #[derive(Clone, Copy)]
     enum SharedFont<'a> {
@@ -410,9 +429,10 @@ fn hoist_font_family(root: &mut Element<'_>) {
         Mixed,
     }
 
-    fn scan<'a>(e: &'a Element<'a>, state: &mut SharedFont<'a>) {
+    fn scan<'a>(e: &'a Element<'a>, inherited: Option<&'a str>, state: &mut SharedFont<'a>) {
+        let eff = e.attr("font-family").or(inherited);
         if e.name.as_ref() == "text" {
-            match (*state, e.attr("font-family")) {
+            match (*state, eff) {
                 (SharedFont::Unseen, Some(fam)) => *state = SharedFont::Same(fam),
                 (SharedFont::Same(prev), Some(fam)) if prev == fam => {}
                 _ => {
@@ -422,30 +442,50 @@ fn hoist_font_family(root: &mut Element<'_>) {
             }
         }
         for child in e.child_elements() {
-            scan(child, state);
+            scan(child, eff, state);
             if matches!(*state, SharedFont::Mixed) {
                 return;
             }
         }
     }
 
-    fn strip(e: &mut Element<'_>) {
-        if e.name.as_ref() == "text" {
+    fn strip_all(e: &mut Element<'_>, is_root: bool) {
+        if !is_root {
             e.remove_attr("font-family");
         }
         for child in e.children.iter_mut() {
             if let Node::Element(c) = child {
-                strip(c);
+                strip_all(c, false);
+            }
+        }
+    }
+
+    fn strip_redundant(e: &mut Element<'_>, inherited: Option<&str>, is_root: bool) {
+        let own = e.attr("font-family").map(str::to_owned);
+        let eff = if !is_root && let (Some(inh), Some(cur)) = (inherited, own.as_deref()) {
+            if inh == cur {
+                e.remove_attr("font-family");
+            }
+            Some(cur)
+        } else {
+            own.as_deref().or(inherited)
+        };
+        let next_inh = eff.map(str::to_owned);
+        for child in e.children.iter_mut() {
+            if let Node::Element(c) = child {
+                strip_redundant(c, next_inh.as_deref(), false);
             }
         }
     }
 
     let mut state = SharedFont::Unseen;
-    scan(root, &mut state);
+    scan(root, None, &mut state);
     if let SharedFont::Same(family) = state {
         let family = family.to_string();
-        strip(root);
+        strip_all(root, true);
         root.set_attr("font-family", Cow::Owned(family));
+    } else if root.attr("font-family").is_some() {
+        strip_redundant(root, None, true);
     }
 }
 
@@ -500,7 +540,12 @@ fn same_attrs_but_d(
 }
 
 /// Drops defaults, shortens colors and numbers.
-fn tidy_attrs(element: &mut Element<'_>, inherited_stroke_width: bool) {
+fn tidy_attrs(
+    element: &mut Element<'_>,
+    inherited_stroke_width: bool,
+    inherited_text_anchor: bool,
+    inherited_dominant_baseline: bool,
+) {
     let is_rect = element.name.as_ref() == "rect";
     element.attrs.retain(|(k, v)| {
         let k = k.as_ref();
@@ -508,6 +553,8 @@ fn tidy_attrs(element: &mut Element<'_>, inherited_stroke_width: bool) {
         !matches!((k, v), ("fill-opacity", "1") | ("stroke-opacity", "1"))
             && !(is_rect && (k == "x" || k == "y") && v == "0")
             && !(k == "stroke-width" && v == "1" && !inherited_stroke_width)
+            && !(k == "text-anchor" && v == "start" && !inherited_text_anchor)
+            && !(k == "dominant-baseline" && v == "auto" && !inherited_dominant_baseline)
     });
     let mut dec_buf = [0_u8; 40];
     for (k, v) in element.attrs.iter_mut() {
@@ -530,6 +577,12 @@ fn tidy_attrs(element: &mut Element<'_>, inherited_stroke_width: bool) {
                 }
             }
         }
+    }
+    if is_rect
+        && let (Some(rx), Some(ry)) = (element.attr("rx"), element.attr("ry"))
+        && rx == ry
+    {
+        element.remove_attr("ry");
     }
 }
 

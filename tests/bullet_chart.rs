@@ -266,16 +266,16 @@ fn colors_of_the_bands_the_bar_and_the_target() {
     );
     let fills: Vec<String> = bands(&svg).iter().map(|band| band.fill.clone()).collect();
     // From the first color on, and round again for a band past the last.
-    assert_eq!(vec!["#EE6666", "#FAC858", "#EE6666", "#EE6666"], fills);
+    assert_eq!(vec!["#E66", "#FAC858", "#E66", "#E66"], fills);
     let bars = bars(&svg);
     assert_eq!(
-        ("#5470C6", "#00AA00"),
+        ("#5470C6", "#0A0"),
         (bars[0].fill.as_str(), bars[1].fill.as_str())
     );
     assert!(targets(&svg).iter().all(|(.., color)| color == "#123456"));
     // On a dark theme the target is in the light color of its title.
     let dark = chart(r#"{"theme": "dark", "bullets": [{"name": "a", "value": 3, "target": 4}]}"#);
-    assert_eq!("#EEEEEE", targets(&dark)[0].3);
+    assert_eq!("#EEE", targets(&dark)[0].3);
 }
 
 #[test]
@@ -372,5 +372,5 @@ fn bullets_in_rust_with_tooltips_and_in_a_multi_chart() {
         .unwrap()
         .svg()
         .unwrap();
-    assert!(rects(&empty).is_empty() && empty.contains(">\nNo data\n</text>"));
+    assert!(rects(&empty).is_empty() && empty.contains(">No data</text>"));
 }

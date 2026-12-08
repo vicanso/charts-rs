@@ -53,14 +53,31 @@ fn table_body_font_weight_and_background() {
             r##"{{"data": [["Name", "Price"], ["Datadog Inc", "97.32"], ["Gitlab Inc", "51.63"]]{extra}}}"##
         )
     };
+    fn text_weights(svg: &str) -> Vec<&str> {
+        svg.match_indices("<text")
+            .map(|(pos, _)| common::inherited_attr(svg, pos, "font-weight").unwrap_or("normal"))
+            .collect()
+    }
     let plain = TableChart::from_json(&json("")).unwrap().svg().unwrap();
-    assert_eq!(0, plain.matches(r#"font-weight="bold""#).count());
+    assert_eq!(
+        0,
+        text_weights(&plain)
+            .into_iter()
+            .filter(|&w| w == "bold")
+            .count()
+    );
 
     // The weight of the body rows, as the header has one of its own.
     let chart = TableChart::from_json(&json(r#", "body_font_weight": "bold""#)).unwrap();
     assert_eq!(Some("bold".to_string()), chart.body.font.weight);
     let svg = chart.svg().unwrap();
-    assert_eq!(4, svg.matches(r#"font-weight="bold""#).count());
+    assert_eq!(
+        4,
+        text_weights(&svg)
+            .into_iter()
+            .filter(|&w| w == "bold")
+            .count()
+    );
     // A header weight wins in the header, a cell style in its cell.
     let svg = TableChart::from_json(&json(
         r#", "body_font_weight": "bold", "header_font_weight": "lighter",
@@ -69,9 +86,10 @@ fn table_body_font_weight_and_background() {
     .unwrap()
     .svg()
     .unwrap();
-    assert_eq!(3, svg.matches(r#"font-weight="bold""#).count());
-    assert_eq!(2, svg.matches(r#"font-weight="lighter""#).count());
-    assert_eq!(1, svg.matches(r#"font-weight="normal""#).count());
+    let weights = text_weights(&svg);
+    assert_eq!(3, weights.iter().filter(|&&w| w == "bold").count());
+    assert_eq!(2, weights.iter().filter(|&&w| w == "lighter").count());
+    assert_eq!(1, weights.iter().filter(|&&w| w == "normal").count());
 
     // The background behind the title; the rows have colors of their own.
     let chart = TableChart::from_json(&json(
@@ -97,9 +115,7 @@ fn table_body_font_weight_and_background() {
 }
 
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key)? + key.len();
-    Some(&tag[start..start + tag[start..].find('"')?])
+    common::attr_str(tag, name)
 }
 
 fn number(tag: &str, name: &str) -> f32 {
@@ -133,7 +149,7 @@ fn lines(svg: &str) -> Vec<Vec<(f32, f32)>> {
 
 /// Where the text of a cell is: `(x, y)`.
 fn text_at(svg: &str, text: &str) -> (f32, f32) {
-    let ending = format!(">\n{text}\n</text>");
+    let ending = format!(">{text}</text>");
     let end = svg.find(&ending).unwrap_or_else(|| panic!("{text:?}"));
     let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
     (number(tag, "x"), number(tag, "y"))
@@ -202,9 +218,8 @@ fn a_cell_of_numbers_is_a_sparkline() {
     assert_eq!((190.0, top), (number(dots[0], "cx"), number(dots[0], "cy")));
     // In the first color of the palette.
     assert!(
-        tags(&svg, "polyline")
-            .iter()
-            .all(|t| attr(t, "stroke") == Some("#5470C6"))
+        svg.match_indices("<polyline")
+            .all(|(pos, _)| common::inherited_attr(&svg, pos, "stroke") == Some("#5470C6"))
     );
 
     // The text of the other cells is where it would be.
@@ -228,9 +243,13 @@ fn sparklines_as_bars_and_in_rust() {
     .unwrap()
     .svg()
     .unwrap();
-    let bars: Vec<&str> = tags(&svg, "rect")
-        .into_iter()
-        .filter(|tag| attr(tag, "fill") == Some("#123456"))
+    let bars: Vec<&str> = svg
+        .match_indices("<rect")
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "fill") == Some("#123456"))
+        .map(|(pos, _)| {
+            let tail = &svg[pos..];
+            &tail[..tail.find('>').unwrap()]
+        })
         .collect();
     // A bar for every value there is, from 0: up for one above it, down for
     // one below, in four slots of 20 pixels.
@@ -264,7 +283,7 @@ fn sparklines_as_bars_and_in_rust() {
     // of its text.
     assert_eq!(1, lines(&svg).len());
     assert_eq!(2, tags(&svg, "circle").len());
-    assert!(!svg.contains(">\nName\n</text>"));
+    assert!(!svg.contains(">Name</text>"));
     assert!(!svg.contains("NaN") && !svg.contains("inf"));
     // A sparkline of nothing draws nothing, and one of a cell that is not
     // there is not drawn.

@@ -9,10 +9,15 @@ use charts_rs::{
 };
 
 fn attr(tag: &str, name: &str) -> f32 {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    tag[start..end].parse().unwrap()
+    common::attr_str(tag, name)
+        .map(|s| s.parse().unwrap())
+        .unwrap_or_else(|| {
+            if name == "x" || name == "y" {
+                0.0
+            } else {
+                panic!("missing {name} in {tag}");
+            }
+        })
 }
 
 /// `(x, y, width, height)` of every `<rect>` after the background.
@@ -47,7 +52,7 @@ fn bar_negative_values_hang_from_zero_line() {
     let svg = chart.svg().unwrap();
     assert_valid_numbers(&svg);
     assert!(
-        svg.lines().any(|l| l.trim() == "0"),
+        common::text_contents(&svg).contains(&"0"),
         "0 must be an axis tick"
     );
     let bars = rects(&svg);
@@ -292,8 +297,9 @@ fn mark_point_skips_missing_points() {
         vec!["a".into(), "b".into(), "c".into(), "d".into()],
     );
     let svg = chart.svg().unwrap();
-    assert!(svg.lines().any(|l| l.trim() == "47"), "max marker shows 47");
-    assert!(!svg.lines().any(|l| l.trim() == "23"), "23 is not the max");
+    let texts = common::text_contents(&svg);
+    assert!(texts.contains(&"47"), "max marker shows 47");
+    assert!(!texts.contains(&"23"), "23 is not the max");
 }
 
 #[test]
@@ -336,7 +342,7 @@ fn gauge_label_shows_out_of_range_value() {
     .svg()
     .unwrap();
     assert!(
-        svg.lines().any(|l| l.trim() == "250"),
+        common::text_contents(&svg).contains(&"250"),
         "label keeps the raw value"
     );
 }

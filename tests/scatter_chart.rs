@@ -96,7 +96,18 @@ fn scatter_series_symbols() {
     }
     // A color of its own instead of the color of the series.
     let colored = chart(r##"[{"type": "rect", "color": "#123456"}, "diamond"]"##);
-    assert_eq!(2, colored.matches(r##"fill="#123456""##).count());
+    let colored_count: usize = ["<rect", "<polygon", "<circle"]
+        .into_iter()
+        .map(|pat| {
+            colored
+                .match_indices(pat)
+                .filter(|&(pos, _)| {
+                    common::inherited_attr(&colored, pos, "fill") == Some("#123456")
+                })
+                .count()
+        })
+        .sum();
+    assert_eq!(2, colored_count);
     assert!(!plain.contains("#123456"));
 }
 
@@ -118,17 +129,21 @@ fn circles(svg: &str, series: &str) -> Vec<(f32, f32)> {
 
 /// The points of every fitted curve of the svg.
 fn curves(svg: &str) -> Vec<Vec<(f32, f32)>> {
-    svg.split("<path d=\"M ")
+    svg.split("<path")
         .skip(1)
-        .filter(|t| t[..t.find("/>").unwrap()].contains("ct-regression"))
-        .map(|t| {
-            t[..t.find('"').unwrap()]
-                .split(" L ")
-                .map(|p| {
-                    let (x, y) = p.split_once(' ').unwrap();
-                    (x.parse().unwrap(), y.parse().unwrap())
-                })
-                .collect()
+        .filter_map(|tag| {
+            let head = &tag[..tag.find("/>")?];
+            head.contains("ct-regression").then(|| {
+                common::parse_path_steps(common::attr_str(head, "d").unwrap())
+                    .into_iter()
+                    .filter_map(|step| match step {
+                        common::PathStep::MoveTo(x, y) | common::PathStep::LineTo(x, y) => {
+                            Some((x, y))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
         })
         .collect()
 }
@@ -176,10 +191,10 @@ fn scatter_regression() {
     // In the color of its series, with its formula.
     assert!(svg.contains(r##"stroke="#5470C6" class="ct-regression""##));
     assert!(
-        svg.contains("\ny = 2x\n") || svg.contains("\ny = 2x + 0\n"),
+        svg.contains(">y = 2x</text>") || svg.contains(">y = 2x + 0</text>"),
         "{svg}"
     );
-    assert!(svg.contains("\ny = -x + 10\n"));
+    assert!(svg.contains(">y = -x + 10</text>"));
     // The points are where they were.
     assert_eq!(circles(&plain, "a"), circles(&svg, "a"));
 
@@ -372,7 +387,7 @@ fn scatter_marginal_histogram() {
         short.h
     );
     // Two series are drawn over each other.
-    assert!(svg.contains(r#"fill-opacity="0.55""#), "{svg}");
+    assert!(svg.contains(r#"fill-opacity=".55""#), "{svg}");
 }
 
 #[test]
@@ -490,9 +505,7 @@ struct ContourLine {
 }
 
 fn attr_str(tag: &str, name: &str) -> String {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).unwrap() + key.len();
-    tag[start..start + tag[start..].find('"').unwrap()].to_string()
+    common::attr_str(tag, name).unwrap().to_string()
 }
 
 /// The density lines of the svg, in the order they were drawn.
@@ -503,15 +516,15 @@ fn contour_lines(svg: &str) -> Vec<ContourLine> {
         .map(|tag| {
             let head = &tag[..tag.find("/>").unwrap()];
             let d = attr_str(head, "d");
-            let closed = d.ends_with(" Z");
+            let closed = d.ends_with(['z', 'Z']);
             let mut points = Vec::new();
-            let mut tokens = d.trim_end_matches(" Z").split_whitespace();
-            while let Some(command) = tokens.next() {
-                let (Some(x), Some(y)) = (tokens.next(), tokens.next()) else {
-                    break;
-                };
-                assert!(command == "M" || command == "L", "{command}");
-                points.push((x.parse().unwrap(), y.parse().unwrap()));
+            for step in common::parse_path_steps(&d) {
+                match step {
+                    common::PathStep::MoveTo(x, y) | common::PathStep::LineTo(x, y) => {
+                        points.push((x, y));
+                    }
+                    _ => {}
+                }
             }
             let class = attr_str(head, "class");
             let level = class
@@ -591,7 +604,7 @@ fn scatter_contour_lines_sit_under_the_points() {
         .unwrap();
     assert!(tag.contains("stroke-width=\"1.5\""));
     assert!(tag.contains("fill=\"none\""));
-    assert!(lines.iter().all(|line| line.opacity == "0.82"));
+    assert!(lines.iter().all(|line| line.opacity == ".82"));
     let mut levels: Vec<_> = lines.iter().map(|line| line.level).collect();
     levels.sort_unstable();
     levels.dedup();
@@ -615,7 +628,7 @@ fn scatter_contour_lines_sit_under_the_points() {
     assert!(
         contour_lines(&overlaid)
             .iter()
-            .all(|line| line.opacity == "0.55")
+            .all(|line| line.opacity == ".55")
     );
 
     // A second series too small to draw leaves the first at full strength.
@@ -626,7 +639,7 @@ fn scatter_contour_lines_sit_under_the_points() {
     assert!(
         contour_lines(&single)
             .iter()
-            .all(|line| line.opacity == "0.82")
+            .all(|line| line.opacity == ".82")
     );
 }
 

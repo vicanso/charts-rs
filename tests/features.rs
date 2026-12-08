@@ -15,10 +15,15 @@ fn count(svg: &str, needle: &str) -> usize {
 }
 
 fn attr(tag: &str, name: &str) -> f32 {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    tag[start..end].parse().unwrap()
+    common::attr_str(tag, name)
+        .map(|s| s.parse().unwrap())
+        .unwrap_or_else(|| {
+            if name == "x" || name == "y" {
+                0.0
+            } else {
+                panic!("missing {name} in {tag}");
+            }
+        })
 }
 
 fn rects(svg: &str) -> Vec<(f32, f32, f32, f32)> {
@@ -58,7 +63,7 @@ fn horizontal_bar_parity_with_bar_chart() {
     // Negative values hang left of the zero line without negative widths.
     assert!(!svg.contains("width=\"-"));
     // Per-bar color, axis formatter, template label, animation and data-*.
-    assert!(svg.contains("fill=\"#FF0000\""));
+    assert!(svg.contains("fill=\"#F00\""));
     assert!(svg.contains("0 kg"), "value axis uses axis_formatter");
     assert!(svg.contains("a: 3"), "label uses the {{b}}: {{c}} template");
     assert!(svg.contains("hbar-grow") && svg.contains("bar-anim"));
@@ -133,9 +138,13 @@ fn per_series_line_overrides() {
     chart.series.smooth = false;
     chart.series.fill = false;
     let svg = chart.svg().unwrap();
-    // One curved (C commands) filled path for S, one straight polyline for P.
-    assert!(svg.contains(" C"), "series S is smooth");
-    assert_eq!(1, count(&svg, "fill-opacity=\"0.39\""), "only S is filled");
+    // One curved (C/c commands) filled path for S, one straight polyline for P.
+    let has_curve = svg
+        .split("<path")
+        .skip(1)
+        .any(|t| common::attr_str(t, "d").is_some_and(|d| d.contains(['c', 'C'])));
+    assert!(has_curve, "series S is smooth: {svg}");
+    assert_eq!(1, count(&svg, "fill-opacity=\".39\""), "only S is filled");
     // P draws no symbols; giving it the default adds one circle per point.
     let without = count(&svg, "<circle");
     chart.series_list[1].symbol = None;
@@ -167,7 +176,10 @@ fn mark_lines_on_bar_charts_and_fixed_values() {
     let chart = BarChart::new(vec![series], vec!["a".into(), "b".into(), "c".into()]);
     let svg = chart.svg().unwrap();
     assert_eq!(2, count(&svg, "stroke-dasharray=\"4,2\""), "two mark lines");
-    assert!(svg.lines().any(|l| l.trim() == "25"), "fixed value label");
+    assert!(
+        common::text_contents(&svg).contains(&"25"),
+        "fixed value label"
+    );
     // The label sits inside the plot (right aligned before the arrow).
     assert!(svg.contains("text-anchor=\"end\""));
 
@@ -338,7 +350,7 @@ fn label_formatter_templates_on_cartesian_charts() {
     // Precision-only formatters keep the legacy number formatting.
     chart.series.label.formatter = "{:.2}".into();
     assert!(!chart.svg().unwrap().contains("120.00"));
-    assert!(chart.svg().unwrap().lines().any(|l| l.trim() == "120"));
+    assert!(common::text_contents(&chart.svg().unwrap()).contains(&"120"));
 }
 
 #[test]
@@ -360,7 +372,11 @@ fn node_chart_options() {
     river.series.smooth = true;
     let smooth = river.svg().unwrap();
     assert!(straight.contains("<polygon") && !smooth.contains("<polygon"));
-    assert!(smooth.contains("<path") && smooth.contains(" C"));
+    let smooth_has_curve = smooth
+        .split("<path")
+        .skip(1)
+        .any(|t| common::attr_str(t, "d").is_some_and(|d| d.contains(['c', 'C'])));
+    assert!(smooth.contains("<path") && smooth_has_curve, "{smooth}");
 
     let mut radar = RadarChart::new(
         vec![("A", vec![1.0, 2.0, 3.0]).into()],
@@ -405,7 +421,7 @@ fn node_chart_options() {
         "zero slice has no label: {svg}"
     );
     pie.min_show_label_angle = 200.0;
-    assert!(!pie.svg().unwrap().lines().any(|l| l.trim() == "A"));
+    assert!(!common::text_contents(&pie.svg().unwrap()).contains(&"A"));
 }
 
 #[test]
@@ -422,8 +438,9 @@ fn axis_range_options() {
     let mut chart = BarChart::new(vec![("A", vec![150.0]).into()], vec!["a".into()]);
     chart.y_axis_configs[0].max = Some(100.0);
     let svg = chart.svg().unwrap();
-    assert!(svg.lines().any(|l| l.trim() == "100"));
-    assert!(!svg.lines().any(|l| l.trim() == "170"));
+    let texts = common::text_contents(&svg);
+    assert!(texts.contains(&"100"));
+    assert!(!texts.contains(&"170"));
     // Alignment of title/legend still parses.
     let chart = BarChart::from_json(r#"{"title_align": "right"}"#).unwrap();
     assert_eq!(Align::Right, chart.title.align);
@@ -452,7 +469,12 @@ fn mark_areas_and_horizontal_mark_lines() {
     .svg()
     .unwrap();
     // Two translucent bands spanning the plot width.
-    assert_eq!(2, count(&svg, "fill-opacity=\"0.16\""), "{svg}");
+    let area_rects = |s: &str| {
+        s.match_indices("<rect")
+            .filter(|&(pos, _)| common::inherited_attr(s, pos, "fill-opacity") == Some(".16"))
+            .count()
+    };
+    assert_eq!(2, area_rects(&svg), "{svg}");
     let bands: Vec<_> = rects(&svg);
     assert_eq!(2, bands.len());
     assert!(bands[0].3 > 0.0 && bands[1].3 > 0.0);
@@ -480,9 +502,9 @@ fn mark_areas_and_horizontal_mark_lines() {
         .svg()
         .unwrap();
     assert_eq!(1, count(&svg, "stroke-dasharray=\"4,2\""));
-    assert_eq!(2, count(&svg, "fill-opacity=\"0.16\""));
+    assert_eq!(2, area_rects(&svg));
     assert!(
-        svg.lines().any(|l| l.trim() == "20"),
+        common::text_contents(&svg).contains(&"20"),
         "average label: {svg}"
     );
 }
@@ -504,7 +526,12 @@ fn x_axis_label_overflow_modes() {
     let ellipsis = make(AxisLabelOverflow::Ellipsis).svg().unwrap();
     // Count the label text nodes (the bars' data-category attributes carry
     // the names too).
-    let visible = |svg: &str| svg.lines().filter(|l| l.starts_with("Label ")).count();
+    let visible = |svg: &str| {
+        common::text_contents(svg)
+            .into_iter()
+            .filter(|l| l.starts_with("Label "))
+            .count()
+    };
     assert!(visible(&thin) < 12, "thinning skips labels: {thin}");
     assert_eq!(
         12,
@@ -568,15 +595,24 @@ fn shared_paint_is_hoisted_to_groups() {
     );
     chart.series.symbol = Some(Symbol::Circle(3.0, None));
     let svg = chart.svg().unwrap();
-    // Symbols: one group carries the paint, the circles only their geometry.
-    assert!(svg.contains("<g stroke-width=\"2\""), "{svg}");
-    assert!(svg.contains("<circle cx=\"") && !svg.contains("<circle cx=\"93\" cy=\"") || true);
-    let bare = svg
-        .lines()
-        .filter(|l| l.starts_with("<circle"))
-        .filter(|l| !l.contains("stroke"))
+    // Symbols: a group carries the paint, the point circles only their geometry.
+    assert!(svg.contains("stroke-width=\"2\""), "{svg}");
+    let bare_point_circles = svg
+        .split("<circle")
+        .skip(1)
+        .filter(|t| {
+            let head = &t[..t.find('>').unwrap()];
+            head.contains("r=\"3\"") && !head.contains("stroke") && !head.contains("fill")
+        })
         .count();
-    assert_eq!(3, bare, "{svg}");
-    // Grid lines carry no stroke width of their own: the group does.
-    assert!(svg.contains("stroke-width=\"1\">\n<line x1="), "{svg}");
+    assert_eq!(3, bare_point_circles, "{svg}");
+    // Grid lines are consolidated into a single compact <path>.
+    assert!(
+        svg.split("<path").skip(1).any(|t| {
+            let head = &t[..t.find('>').unwrap()];
+            common::attr_str(head, "stroke").is_some()
+                && common::attr_str(head, "stroke-width").is_none()
+        }),
+        "{svg}"
+    );
 }

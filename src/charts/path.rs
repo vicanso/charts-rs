@@ -13,6 +13,352 @@
 use super::util::*;
 use std::fmt;
 
+/// Builds compact SVG path `d` strings directly into an output `String` in
+/// exact 0.1 px (`i64` tenths) integer coordinates with zero intermediate
+/// allocations.
+pub(crate) struct PathBuilder<'a> {
+    out: &'a mut String,
+    cx: i64,
+    cy: i64,
+    sx: i64,
+    sy: i64,
+    last_cmd: u8,
+    after_num: bool,
+    last_has_dot: bool,
+    has_moved: bool,
+}
+
+#[inline]
+fn to_tenths(v: f32) -> i64 {
+    if !v.is_finite() {
+        return 0;
+    }
+    (v.clamp(-1e14, 1e14) as f64 * 10.0).round_ties_even() as i64
+}
+
+#[inline]
+fn digit_count(mut mag: u64) -> usize {
+    if mag < 10 {
+        return 1;
+    }
+    if mag < 100 {
+        return 2;
+    }
+    if mag < 1_000 {
+        return 3;
+    }
+    if mag < 10_000 {
+        return 4;
+    }
+    if mag < 100_000 {
+        return 5;
+    }
+    if mag < 1_000_000 {
+        return 6;
+    }
+    let mut digits = 6;
+    mag /= 1_000_000;
+    while mag > 0 {
+        digits += 1;
+        mag /= 10;
+    }
+    digits
+}
+
+#[inline]
+fn tenths_len(t: i64) -> usize {
+    if t == 0 {
+        return 1;
+    }
+    let neg = usize::from(t < 0);
+    let mag = t.unsigned_abs();
+    let int_part = mag / 10;
+    let frac = mag % 10;
+    let int_len = if int_part == 0 {
+        0
+    } else {
+        digit_count(int_part)
+    };
+    let frac_len = if frac == 0 { 0 } else { 2 };
+    neg + int_len + frac_len
+}
+
+#[inline]
+fn needs_sep(after_num: bool, last_has_dot: bool, t: i64) -> bool {
+    if !after_num || t < 0 {
+        return false;
+    }
+    !(t > 0 && t < 10 && last_has_dot)
+}
+
+#[inline]
+fn format_tenths_into(t: i64, buf: &mut [u8; 24]) -> (&str, bool) {
+    if t == 0 {
+        buf[23] = b'0';
+        return (std::str::from_utf8(&buf[23..]).unwrap_or("0"), false);
+    }
+    let neg = t < 0;
+    let mag = t.unsigned_abs();
+    let mut int_part = mag / 10;
+    let frac = (mag % 10) as u8;
+    let mut pos = buf.len();
+    let has_dot = frac != 0;
+    if has_dot {
+        pos -= 1;
+        buf[pos] = b'0' + frac;
+        pos -= 1;
+        buf[pos] = b'.';
+    }
+    while int_part > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (int_part % 10) as u8;
+        int_part /= 10;
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    (std::str::from_utf8(&buf[pos..]).unwrap_or(""), has_dot)
+}
+
+impl<'a> PathBuilder<'a> {
+    #[inline]
+    pub(crate) fn new(out: &'a mut String) -> Self {
+        Self {
+            out,
+            cx: 0,
+            cy: 0,
+            sx: 0,
+            sy: 0,
+            last_cmd: 0,
+            after_num: false,
+            last_has_dot: false,
+            has_moved: false,
+        }
+    }
+
+    #[inline]
+    fn command(&mut self, cmd: u8) {
+        if self.last_cmd == cmd && !matches!(cmd, b'M' | b'm' | b'z') {
+            return;
+        }
+        self.out.push(cmd as char);
+        self.last_cmd = cmd;
+        self.after_num = false;
+        self.last_has_dot = false;
+    }
+
+    #[inline]
+    fn push_tenths(&mut self, t: i64) {
+        if needs_sep(self.after_num, self.last_has_dot, t) {
+            self.out.push(' ');
+        }
+        let mut buf = [0u8; 24];
+        let (s, has_dot) = format_tenths_into(t, &mut buf);
+        self.out.push_str(s);
+        self.after_num = true;
+        self.last_has_dot = has_dot;
+    }
+
+    #[inline]
+    fn push_flag(&mut self, flag: u8) {
+        if self.after_num {
+            self.out.push(' ');
+        }
+        self.out.push(if flag != 0 { '1' } else { '0' });
+        self.after_num = true;
+        self.last_has_dot = false;
+    }
+
+    #[inline]
+    fn single_cost(&self, cmd: u8, a: i64) -> usize {
+        let prefix = if self.last_cmd == cmd && !matches!(cmd, b'M' | b'm' | b'z') {
+            usize::from(needs_sep(self.after_num, self.last_has_dot, a))
+        } else {
+            1
+        };
+        prefix + tenths_len(a)
+    }
+
+    #[inline]
+    fn pair_cost(&self, cmd: u8, a: i64, b: i64) -> usize {
+        let a_has_dot = !a.unsigned_abs().is_multiple_of(10);
+        self.single_cost(cmd, a) + usize::from(needs_sep(true, a_has_dot, b)) + tenths_len(b)
+    }
+
+    #[inline]
+    pub(crate) fn move_to(&mut self, x: f32, y: f32) {
+        let x_t = to_tenths(x);
+        let y_t = to_tenths(y);
+        let dx = x_t - self.cx;
+        let dy = y_t - self.cy;
+        if !self.has_moved || self.pair_cost(b'M', x_t, y_t) <= self.pair_cost(b'm', dx, dy) {
+            self.command(b'M');
+            self.push_tenths(x_t);
+            self.push_tenths(y_t);
+        } else {
+            self.command(b'm');
+            self.push_tenths(dx);
+            self.push_tenths(dy);
+        }
+        self.has_moved = true;
+        self.cx = x_t;
+        self.cy = y_t;
+        self.sx = x_t;
+        self.sy = y_t;
+    }
+
+    #[inline]
+    pub(crate) fn line_to(&mut self, x: f32, y: f32) {
+        let x_t = to_tenths(x);
+        let y_t = to_tenths(y);
+        let dx = x_t - self.cx;
+        let dy = y_t - self.cy;
+        if dy == 0 {
+            if self.single_cost(b'H', x_t) < self.single_cost(b'h', dx) {
+                self.command(b'H');
+                self.push_tenths(x_t);
+            } else {
+                self.command(b'h');
+                self.push_tenths(dx);
+            }
+        } else if dx == 0 {
+            if self.single_cost(b'V', y_t) < self.single_cost(b'v', dy) {
+                self.command(b'V');
+                self.push_tenths(y_t);
+            } else {
+                self.command(b'v');
+                self.push_tenths(dy);
+            }
+        } else if self.pair_cost(b'L', x_t, y_t) < self.pair_cost(b'l', dx, dy) {
+            self.command(b'L');
+            self.push_tenths(x_t);
+            self.push_tenths(y_t);
+        } else {
+            self.command(b'l');
+            self.push_tenths(dx);
+            self.push_tenths(dy);
+        }
+        self.cx = x_t;
+        self.cy = y_t;
+    }
+
+    #[inline]
+    pub(crate) fn line_segment(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        self.move_to(x1, y1);
+        self.line_to(x2, y2);
+    }
+
+    #[inline]
+    pub(crate) fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let x1_t = to_tenths(x1);
+        let y1_t = to_tenths(y1);
+        let x2_t = to_tenths(x2);
+        let y2_t = to_tenths(y2);
+        let x_t = to_tenths(x);
+        let y_t = to_tenths(y);
+        self.command(b'c');
+        self.push_tenths(x1_t - self.cx);
+        self.push_tenths(y1_t - self.cy);
+        self.push_tenths(x2_t - self.cx);
+        self.push_tenths(y2_t - self.cy);
+        self.push_tenths(x_t - self.cx);
+        self.push_tenths(y_t - self.cy);
+        self.cx = x_t;
+        self.cy = y_t;
+    }
+
+    #[inline]
+    pub(crate) fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let x1_t = to_tenths(x1);
+        let y1_t = to_tenths(y1);
+        let x_t = to_tenths(x);
+        let y_t = to_tenths(y);
+        self.command(b'q');
+        self.push_tenths(x1_t - self.cx);
+        self.push_tenths(y1_t - self.cy);
+        self.push_tenths(x_t - self.cx);
+        self.push_tenths(y_t - self.cy);
+        self.cx = x_t;
+        self.cy = y_t;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(crate) fn arc_to(
+        &mut self,
+        rx: f32,
+        ry: f32,
+        rot: f32,
+        large: u8,
+        sweep: u8,
+        x: f32,
+        y: f32,
+    ) {
+        let rx_t = to_tenths(rx);
+        let ry_t = to_tenths(ry);
+        if rx_t == 0 && ry_t == 0 {
+            self.line_to(x, y);
+            return;
+        }
+        let rot_t = to_tenths(rot);
+        let x_t = to_tenths(x);
+        let y_t = to_tenths(y);
+        let dx = x_t - self.cx;
+        let dy = y_t - self.cy;
+        let abs_cmd_cost = if self.last_cmd == b'A' {
+            usize::from(needs_sep(self.after_num, self.last_has_dot, rx_t))
+        } else {
+            1
+        };
+        let rel_cmd_cost = if self.last_cmd == b'a' {
+            usize::from(needs_sep(self.after_num, self.last_has_dot, rx_t))
+        } else {
+            1
+        };
+        let x_has_dot = !x_t.unsigned_abs().is_multiple_of(10);
+        let dx_has_dot = !dx.unsigned_abs().is_multiple_of(10);
+        let abs_cost = abs_cmd_cost
+            + usize::from(x_t >= 0)
+            + tenths_len(x_t)
+            + usize::from(needs_sep(true, x_has_dot, y_t))
+            + tenths_len(y_t);
+        let rel_cost = rel_cmd_cost
+            + usize::from(dx >= 0)
+            + tenths_len(dx)
+            + usize::from(needs_sep(true, dx_has_dot, dy))
+            + tenths_len(dy);
+        if abs_cost < rel_cost {
+            self.command(b'A');
+            self.push_tenths(rx_t);
+            self.push_tenths(ry_t);
+            self.push_tenths(rot_t);
+            self.push_flag(large);
+            self.push_flag(sweep);
+            self.push_tenths(x_t);
+            self.push_tenths(y_t);
+        } else {
+            self.command(b'a');
+            self.push_tenths(rx_t);
+            self.push_tenths(ry_t);
+            self.push_tenths(rot_t);
+            self.push_flag(large);
+            self.push_flag(sweep);
+            self.push_tenths(dx);
+            self.push_tenths(dy);
+        }
+        self.cx = x_t;
+        self.cy = y_t;
+    }
+
+    #[inline]
+    pub(crate) fn close(&mut self) {
+        self.command(b'z');
+        self.cx = self.sx;
+        self.cy = self.sy;
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 /// A quadratic Bézier segment from `(x1, y1)` to `(x2, y2)` with a computed
 /// control point.
@@ -179,14 +525,24 @@ impl SmoothCurve {
         Self::write_points_with(points, close, true, out)
     }
 
-    /// Writes smooth path data starting with `L x y` instead of `M x,y`, for
-    /// chaining the return edge of a `SmoothBand`.
-    pub(crate) fn write_points_joined(
+    /// Writes smooth path data directly into a `PathBuilder`.
+    pub(crate) fn write_points_into(
+        points: &[Point],
+        close: bool,
+        monotone_y: bool,
+        pb: &mut PathBuilder<'_>,
+    ) {
+        Self::write_points_pb(points, close, monotone_y, false, pb);
+    }
+
+    /// Writes smooth path data starting with a line-to instead of a move-to,
+    /// for chaining the return edge of a `SmoothBand`.
+    pub(crate) fn write_points_joined_into(
         points: &[Point],
         monotone_y: bool,
-        out: &mut impl fmt::Write,
-    ) -> fmt::Result {
-        Self::write_points_impl(points, false, monotone_y, true, out)
+        pb: &mut PathBuilder<'_>,
+    ) {
+        Self::write_points_pb(points, false, monotone_y, true, pb);
     }
 
     fn write_points_with(
@@ -195,19 +551,25 @@ impl SmoothCurve {
         monotone_y: bool,
         out: &mut impl fmt::Write,
     ) -> fmt::Result {
-        Self::write_points_impl(points, close, monotone_y, false, out)
+        if points.is_empty() {
+            return Ok(());
+        }
+        let mut buf = String::with_capacity(points.len() * 20);
+        let mut pb = PathBuilder::new(&mut buf);
+        Self::write_points_pb(points, close, monotone_y, false, &mut pb);
+        out.write_str(&buf)
     }
 
-    fn write_points_impl(
+    fn write_points_pb(
         points: &[Point],
         close: bool,
         monotone_y: bool,
         join_with_line: bool,
-        out: &mut impl fmt::Write,
-    ) -> fmt::Result {
+        pb: &mut PathBuilder<'_>,
+    ) {
         let count = points.len();
         if count == 0 {
-            return Ok(());
+            return;
         }
         let tension = 0.25;
         // Prevent cubic spline overshoot on open x-monotonic series (e.g. bump
@@ -224,15 +586,9 @@ impl SmoothCurve {
         let mut curr_cp = first_cp;
 
         if join_with_line {
-            out.write_str(" L")?;
-            write_float_to(out, points[0].x)?;
-            out.write_str(" ")?;
-            write_float_to(out, points[0].y)?;
+            pb.line_to(points[0].x, points[0].y);
         } else {
-            out.write_str("M")?;
-            write_float_to(out, points[0].x)?;
-            out.write_str(",")?;
-            write_float_to(out, points[0].y)?;
+            pb.move_to(points[0].x, points[0].y);
         }
 
         for index in 0..count {
@@ -251,32 +607,20 @@ impl SmoothCurve {
             if let Some(cp1_value) = cp1
                 && let Some(cp2_value) = cp2
             {
-                out.write_str(" C")?;
-                write_float_to(out, cp1_value.x)?;
-                out.write_str(" ")?;
-                write_float_to(out, cp1_value.y)?;
-                out.write_str(", ")?;
-                write_float_to(out, cp2_value.x)?;
-                out.write_str(" ")?;
-                write_float_to(out, cp2_value.y)?;
-                out.write_str(", ")?;
-                write_float_to(out, next_point.x)?;
-                out.write_str(" ")?;
-                write_float_to(out, next_point.y)?;
+                pb.cubic_to(
+                    cp1_value.x,
+                    cp1_value.y,
+                    cp2_value.x,
+                    cp2_value.y,
+                    next_point.x,
+                    next_point.y,
+                );
             } else {
                 let p = cp1.unwrap_or(cp2.unwrap_or_default());
-                out.write_str(" Q")?;
-                write_float_to(out, p.x)?;
-                out.write_str(" ")?;
-                write_float_to(out, p.y)?;
-                out.write_str(", ")?;
-                write_float_to(out, next_point.x)?;
-                out.write_str(" ")?;
-                write_float_to(out, next_point.y)?;
+                pb.quad_to(p.x, p.y, next_point.x, next_point.y);
             }
             curr_cp = next_cp;
         }
-        Ok(())
     }
 }
 
@@ -288,8 +632,50 @@ impl fmt::Display for SmoothCurve {
 
 #[cfg(test)]
 mod tests {
-    use super::{QuadraticBezier, SmoothCurve};
+    use super::{
+        PathBuilder, QuadraticBezier, SmoothCurve, format_tenths_into, tenths_len, to_tenths,
+    };
     use pretty_assertions::assert_eq;
+    #[test]
+    fn path_builder_tenths_and_separators() {
+        let mut buf = [0u8; 24];
+        for t in (-1050..=1050).chain([i64::MAX / 16, i64::MIN / 16]) {
+            let (s, has_dot) = format_tenths_into(t, &mut buf);
+            assert_eq!(s.len(), tenths_len(t), "len mismatch for t={t}: {s:?}");
+            assert_eq!(s.contains('.'), has_dot, "dot mismatch for t={t}: {s:?}");
+        }
+        assert_eq!(0, to_tenths(f32::NAN));
+        assert_eq!(0, to_tenths(-0.0));
+
+        let mut d = String::new();
+        let mut pb = PathBuilder::new(&mut d);
+        pb.move_to(0.0, 0.0);
+        pb.line_to(1.5, 0.5);
+        pb.line_to(3.0, 1.0);
+        pb.line_to(3.0, 1.5);
+        assert_eq!("M0 0l1.5.5L3 1v.5", d);
+
+        d.clear();
+        let mut pb = PathBuilder::new(&mut d);
+        pb.move_to(1.0, -2.0);
+        pb.line_to(0.5, 0.5);
+        pb.line_to(-0.5, 0.0);
+        assert_eq!("M1-2L.5.5-.5 0", d);
+
+        d.clear();
+        let mut pb = PathBuilder::new(&mut d);
+        pb.line_segment(38.0, 87.0, 550.0, 87.0);
+        pb.line_segment(38.0, 133.3, 550.0, 133.3);
+        assert_eq!("M38 87h512M38 133.3h512", d);
+
+        d.clear();
+        let mut pb = PathBuilder::new(&mut d);
+        pb.move_to(10.0, 10.0);
+        pb.arc_to(2.0, 2.0, 0.0, 0, 1, 14.0, 10.0);
+        pb.close();
+        assert_eq!("M10 10a2 2 0 0 1 4 0z", d);
+    }
+
     #[test]
     fn quadratic_bezier() {
         let str = QuadraticBezier {
@@ -316,7 +702,7 @@ mod tests {
         }
         .to_string();
         assert_eq!(
-            "M10,10 C12.5 20, 17.2 40.1, 20 50 C22.2 57.6, 28.1 81.9, 30 80 C33.1 76.9, 36.5 42.2, 40 30 C41.5 24.7, 47.5 15, 50 10",
+            "M10 10c2.5 10 7.2 30.1 10 40 2.2 7.6 8.1 31.9 10 30 3.1-3.1 6.5-37.8 10-50 1.5-5.3 7.5-15 10-20",
             str
         );
 
@@ -332,7 +718,7 @@ mod tests {
         }
         .to_string();
         assert_eq!(
-            "M10,10 C6.2 15.1, 17.2 40.1, 20 50 C22.2 57.6, 28.1 81.9, 30 80 C33.1 76.9, 36.5 42.2, 40 30 C41.5 24.7, 52.7 11.8, 50 10 C45.2 6.8, 13.7 5.1, 10 10",
+            "M10 10c-3.8 5.1 7.2 30.1 10 40 2.2 7.6 8.1 31.9 10 30 3.1-3.1 6.5-37.8 10-50 1.5-5.3 12.7-18.2 10-20-4.8-3.2-36.3-4.9-40 0",
             str
         );
 
@@ -354,7 +740,7 @@ mod tests {
             .to_string()
         );
         assert_eq!(
-            "M10,20",
+            "M10 20",
             SmoothCurve {
                 points: vec![(10.0, 20.0).into()],
                 close: false
@@ -362,7 +748,7 @@ mod tests {
             .to_string()
         );
         assert_eq!(
-            "M10,20 C0 0, 0 0, 10 20",
+            "M10 20c-10-20-10-20 0 0",
             SmoothCurve {
                 points: vec![(10.0, 20.0).into()],
                 close: true
@@ -370,7 +756,7 @@ mod tests {
             .to_string()
         );
         assert_eq!(
-            "M10,20 C10 20, 30 40, 30 40 C30 40, 10 20, 10 20",
+            "M10 20c0 0 20 20 20 20 0 0-20-20-20-20",
             SmoothCurve {
                 points: vec![(10.0, 20.0).into(), (30.0, 40.0).into()],
                 close: true
@@ -395,23 +781,44 @@ mod tests {
         for pts in [base, reversed] {
             let mut d = String::new();
             SmoothCurve::write_monotone_points(&pts, false, &mut d).unwrap();
-            let segs: Vec<&str> = d.split(" C").skip(1).collect();
-            assert_eq!(segs.len(), pts.len() - 1);
-            for (i, seg) in segs.iter().enumerate() {
+            // Tokenize numbers after 'M' and 'c' (relative cubic control points).
+            let mut nums = Vec::new();
+            let bytes = d.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if b.is_ascii_digit() || b == b'-' || b == b'.' {
+                    let start = i;
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == b'.' && bytes[start] != b'.' {
+                        i += 1;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                    nums.push(d[start..i].parse::<f32>().unwrap());
+                } else {
+                    i += 1;
+                }
+            }
+            assert_eq!(nums.len(), 2 + (pts.len() - 1) * 6, "d={d}");
+            let (mut cx, mut cy) = (nums[0], nums[1]);
+            for (i, chunk) in nums[2..].as_chunks::<6>().0.iter().enumerate() {
                 let y_lo = pts[i].y.min(pts[i + 1].y);
                 let y_hi = pts[i].y.max(pts[i + 1].y);
-                let coords: Vec<f32> = seg
-                    .replace(',', " ")
-                    .split_whitespace()
-                    .map(|s| s.parse::<f32>().unwrap())
-                    .collect();
-                assert_eq!(coords.len(), 6);
-                for &cy in &[coords[1], coords[3], coords[5]] {
+                for &dy in &[chunk[1], chunk[3], chunk[5]] {
+                    let y = cy + dy;
                     assert!(
-                        cy >= y_lo - 0.05 && cy <= y_hi + 0.05,
-                        "segment {i} y={cy} overshoots [{y_lo}, {y_hi}] in {d}"
+                        y >= y_lo - 0.05 && y <= y_hi + 0.05,
+                        "segment {i} y={y} overshoots [{y_lo}, {y_hi}] in {d}"
                     );
                 }
+                cx += chunk[4];
+                cy += chunk[5];
+                let _ = cx;
             }
         }
     }

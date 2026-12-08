@@ -84,7 +84,7 @@ dark_box -> light_box: Check
     assert_valid_svg(&svg);
     assert!(svg.contains("Dark Node"));
     assert!(svg.contains("Bright Node"));
-    assert!(svg.contains("#FFFFFF") || svg.contains("#ffffff"));
+    assert!(svg.contains("#FFFFFF") || svg.contains("#ffffff") || svg.contains("#FFF"));
 }
 
 #[test]

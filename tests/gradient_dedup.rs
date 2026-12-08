@@ -20,9 +20,11 @@ fn duplicate_gradients_share_one_def() {
     }
     let svg = canvas.svg().unwrap();
     // The three identical gradients collapse into a single <defs> block,
-    // while all three shapes still reference it.
+    // and the shared fill is hoisted onto a `<g fill="url(#grad_...)">`
+    // wrapping all three shapes.
     assert_eq!(1, svg.matches("<linearGradient").count());
-    assert_eq!(3, svg.matches("url(#grad_").count());
+    assert_eq!(1, svg.matches("url(#grad_").count());
+    assert_eq!(3, svg.matches("<rect").count());
 
     // A standalone shape keeps emitting its own defs.
     let single = Rect {

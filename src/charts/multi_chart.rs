@@ -1289,7 +1289,7 @@ impl MultiChart {
             }
         }
 
-        let svg = generate_svg(x, y, 0.0, 0.0, arr.join("\n"));
+        let svg = generate_svg(x, y, 0.0, 0.0, arr.join(""));
         if self.compact {
             return Ok(super::compact::compact_svg(&svg));
         }

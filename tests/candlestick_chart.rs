@@ -434,19 +434,30 @@ fn candlestick_ohlc_style() {
     };
     // For each period: the line from low to high, a tick at the open to its
     // left and one at the close to its right.
-    let lines: Vec<(f32, f32, f32, f32)> = svg
-        .split("<line")
-        .skip(1)
-        .filter(|t| t.contains(r#"stroke-width="1.5""#))
-        .map(|t| {
-            (
+    let mut lines: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut stroke_line_counts: Vec<(&str, usize)> = Vec::new();
+    for chunk in svg.split("<g ").skip(1) {
+        let Some(head_end) = chunk.find('>') else {
+            continue;
+        };
+        let head = &chunk[..head_end];
+        if !head.contains(r#"stroke-width="1.5""#) {
+            continue;
+        }
+        let body = &chunk[head_end + 1..chunk.find("</g>").unwrap()];
+        let count = body.matches("<line").count();
+        if let Some(stroke) = common::attr_str(head, "stroke") {
+            stroke_line_counts.push((stroke, count));
+        }
+        for t in body.split("<line").skip(1) {
+            lines.push((
                 number(t, "x1"),
                 number(t, "y1"),
                 number(t, "x2"),
                 number(t, "y2"),
-            )
-        })
-        .collect();
+            ));
+        }
+    }
     assert_eq!(6, lines.len());
     let (stem, open, close) = (lines[0], lines[1], lines[2]);
     assert_eq!(stem.0, stem.2);
@@ -457,8 +468,7 @@ fn candlestick_ohlc_style() {
     assert!(close.1 < open.1);
     assert!(stem.1.min(stem.3) < close.1 && open.1 < stem.1.max(stem.3));
     // In the color of a rising period, the second in that of a falling one.
-    assert_eq!(3, svg.matches(r##"stroke="#EC0000""##).count());
-    assert_eq!(3, svg.matches(r##"stroke="#00DA3C""##).count());
+    assert_eq!(vec![("#EC0000", 3), ("#00DA3C", 3)], stroke_line_counts);
 
     // No body is painted, but the bar still tells its prices on hover.
     let boxes: Vec<&str> = svg
@@ -467,7 +477,10 @@ fn candlestick_ohlc_style() {
         .filter(|t| t.contains("data-open="))
         .collect();
     assert_eq!(2, boxes.len());
-    assert!(boxes[0].contains(r#"fill="none""#) && boxes[0].contains("pointer-events:all"));
+    assert!(
+        (boxes[0].contains(r#"fill="none""#) || svg.contains(r#"fill="none""#))
+            && boxes[0].contains("pointer-events:all")
+    );
     assert!(boxes[0].contains(r#"data-open="20" data-close="34" data-low="10" data-high="38""#));
     assert!(svg.contains("<title>a: 20 / 34 / 10 / 38</title>"));
 

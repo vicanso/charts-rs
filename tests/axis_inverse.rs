@@ -3,26 +3,137 @@ mod common;
 
 use charts_rs::{AxisScale, BarChart, Error, HorizontalBarChart, LineChart, ScatterChart, Series};
 
-fn attr(tag: &str, name: &str) -> f32 {
+fn opt_attr(tag: &str, name: &str) -> Option<f32> {
     let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    tag[start..end].parse().unwrap()
+    let start = tag.find(&key).map(|i| i + key.len())?;
+    let end = start + tag[start..].find('"')?;
+    tag[start..end].parse().ok()
+}
+
+fn attr(tag: &str, name: &str) -> f32 {
+    opt_attr(tag, name).unwrap()
 }
 
 /// The points of every straight path of the svg.
 fn paths(svg: &str) -> Vec<Vec<(f32, f32)>> {
-    svg.split("<path d=\"M ")
+    svg.split("<path ")
         .skip(1)
-        .map(|t| {
-            t[..t.find('"').unwrap()]
-                .trim_end_matches(" Z")
-                .split(" L ")
-                .map(|p| {
-                    let (x, y) = p.split_once(' ').unwrap();
-                    (x.parse().unwrap(), y.parse().unwrap())
-                })
-                .collect()
+        .filter_map(|tag| {
+            let attrs = &tag[..tag.find('>')?];
+            let ds = attrs.find("d=\"").map(|i| i + 3)?;
+            let d = &attrs[ds..ds + attrs[ds..].find('"')?];
+            if d.contains('c')
+                || d.contains('C')
+                || d.contains('a')
+                || d.contains('A')
+                || d.get(1..).is_some_and(|rest| rest.contains(['M', 'm']))
+            {
+                return None;
+            }
+            let b = d.as_bytes();
+            let mut i = 0;
+            let mut cmd = b'M';
+            let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
+            let (mut sx, mut sy) = (0.0_f32, 0.0_f32);
+            let mut pts = Vec::new();
+            let next_num = |i: &mut usize| -> Option<f32> {
+                while *i < b.len() && (b[*i] == b' ' || b[*i] == b',') {
+                    *i += 1;
+                }
+                if *i >= b.len() || b[*i].is_ascii_alphabetic() {
+                    return None;
+                }
+                let start = *i;
+                if b[*i] == b'-' || b[*i] == b'+' {
+                    *i += 1;
+                }
+                let mut saw_dot = false;
+                while *i < b.len() {
+                    if b[*i].is_ascii_digit() {
+                        *i += 1;
+                    } else if b[*i] == b'.' && !saw_dot {
+                        saw_dot = true;
+                        *i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                d[start..*i].parse().ok()
+            };
+            let round_t = |v: f32| (v * 10.0).round() / 10.0;
+            while i < b.len() {
+                while i < b.len() && (b[i] == b' ' || b[i] == b',') {
+                    i += 1;
+                }
+                if i >= b.len() {
+                    break;
+                }
+                if b[i].is_ascii_alphabetic() {
+                    cmd = b[i];
+                    i += 1;
+                    if cmd == b'z' || cmd == b'Z' {
+                        pts.push((sx, sy));
+                        cx = sx;
+                        cy = sy;
+                    }
+                    continue;
+                }
+                match cmd {
+                    b'M' => {
+                        let (x, y) = (next_num(&mut i)?, next_num(&mut i)?);
+                        cx = round_t(x);
+                        cy = round_t(y);
+                        sx = cx;
+                        sy = cy;
+                        pts.push((cx, cy));
+                        cmd = b'L';
+                    }
+                    b'm' => {
+                        let (dx, dy) = (next_num(&mut i)?, next_num(&mut i)?);
+                        cx = round_t(cx + dx);
+                        cy = round_t(cy + dy);
+                        sx = cx;
+                        sy = cy;
+                        pts.push((cx, cy));
+                        cmd = b'l';
+                    }
+                    b'L' => {
+                        let (x, y) = (next_num(&mut i)?, next_num(&mut i)?);
+                        cx = round_t(x);
+                        cy = round_t(y);
+                        pts.push((cx, cy));
+                    }
+                    b'l' => {
+                        let (dx, dy) = (next_num(&mut i)?, next_num(&mut i)?);
+                        cx = round_t(cx + dx);
+                        cy = round_t(cy + dy);
+                        pts.push((cx, cy));
+                    }
+                    b'H' => {
+                        cx = round_t(next_num(&mut i)?);
+                        pts.push((cx, cy));
+                    }
+                    b'h' => {
+                        cx = round_t(cx + next_num(&mut i)?);
+                        pts.push((cx, cy));
+                    }
+                    b'V' => {
+                        cy = round_t(next_num(&mut i)?);
+                        pts.push((cx, cy));
+                    }
+                    b'v' => {
+                        cy = round_t(cy + next_num(&mut i)?);
+                        pts.push((cx, cy));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(pts)
+        })
+        .filter(|pts| {
+            // Skip grid / axis stroke paths (which contain multiple M subpaths
+            // separated by disjoint jumps, e.g., grid ticks): series paths only move once.
+            pts.len() >= 2
         })
         .collect()
 }
@@ -34,8 +145,8 @@ fn bars(svg: &str) -> Vec<(f32, f32, f32, f32)> {
         .filter(|t| t.contains("data-series="))
         .map(|t| {
             (
-                attr(t, "x"),
-                attr(t, "y"),
+                opt_attr(t, "x").unwrap_or(0.0),
+                opt_attr(t, "y").unwrap_or(0.0),
                 attr(t, "width"),
                 attr(t, "height"),
             )
@@ -48,8 +159,10 @@ fn numbers(svg: &str) -> Vec<(f32, f32)> {
     svg.split("<text")
         .skip(1)
         .filter_map(|t| {
-            let text = t.split('\n').nth(1)?.trim();
-            Some((text.parse().ok()?, attr(t, "y")))
+            let gt = t.find('>')?;
+            let end = gt + 1 + t[gt + 1..].find("</text>")?;
+            let text = t[gt + 1..end].trim();
+            Some((text.parse().ok()?, attr(&t[..gt], "y")))
         })
         .collect()
 }
@@ -234,7 +347,10 @@ fn inverse_axes_of_other_charts() {
         assert!((a.2 - b.2).abs() < 0.1, "{a:?} {b:?}");
     }
     // Their labels are past their end: left of it.
-    let label = svg.split("<text").find(|t| t.contains("\n33\n")).unwrap();
+    let label = svg
+        .split("<text")
+        .find(|t| t.contains(">33</text>"))
+        .unwrap();
     assert!(attr(label, "x") + attr(label, "dx") < inverse[1].0);
 }
 

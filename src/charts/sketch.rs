@@ -9,7 +9,7 @@ use super::component::{
     fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points, write_link_open_svg,
 };
 use super::error::Result;
-use super::path::SmoothCurve;
+use super::path::{PathBuilder, SmoothCurve};
 use super::util::{Point, format_float, write_float};
 use std::collections::HashSet;
 
@@ -1025,7 +1025,6 @@ fn write_sketch_rect(
                 .dataset(&r.dataset);
             w.close_with_title(&r.title);
         } else {
-            out.push('\n');
             write_stroke_path(
                 out,
                 &stroke_d,
@@ -1047,7 +1046,6 @@ fn write_sketch_rect(
     {
         let outline = sketch_outline_color(fill);
         let stroke_d = sketch_rect_stroke_d(rect, radii, roughness, false, rng);
-        out.push('\n');
         write_stroke_path(
             out,
             &stroke_d,
@@ -1101,7 +1099,6 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
                 .dataset(&c.dataset);
             w.close_with_title(&c.title);
         } else {
-            out.push('\n');
             write_stroke_path(
                 out,
                 &d,
@@ -1121,7 +1118,6 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
     {
         let outline = darken_color(fill, 0.32);
         let d = sketch_circle_stroke_d(c.cx, c.cy, c.r, roughness, false, rng);
-        out.push('\n');
         write_stroke_path(
             out,
             &d,
@@ -1192,7 +1188,6 @@ fn write_sketch_polygon(
                 .dataset(&p.dataset);
             w.close_with_title(&p.title);
         } else {
-            out.push('\n');
             write_stroke_path(
                 out,
                 &stroke_d,
@@ -1215,7 +1210,6 @@ fn write_sketch_polygon(
         };
         if let Some(outline) = outline_info {
             let stroke_d = sketch_polyline_d(&p.points, true, roughness, false, rng);
-            out.push('\n');
             write_stroke_path(
                 out,
                 &stroke_d,
@@ -1242,7 +1236,6 @@ fn write_sketch_symbol(
     rng: &mut SketchRng,
 ) {
     for p in points {
-        out.push('\n');
         match *symbol {
             Symbol::Circle(r, fill) => {
                 let c = Circle {
@@ -1349,7 +1342,7 @@ fn write_sketch_base_line(
         )
     );
     if has_symbol {
-        out.push_str("<g>\n");
+        out.push_str("<g>");
     }
 
     let dashed = line.stroke_dash_array.is_some_and(|d| !d.is_empty());
@@ -1392,7 +1385,6 @@ fn write_sketch_base_line(
             && !sc.is_transparent()
         {
             let stroke_d = build_d(!dashed && line.path_length.is_none(), rng);
-            out.push('\n');
             write_stroke_path(
                 out,
                 &stroke_d,
@@ -1431,7 +1423,7 @@ fn write_sketch_base_line(
             roughness,
             rng,
         );
-        out.push_str("\n</g>");
+        out.push_str("</g>");
     }
 }
 
@@ -1497,7 +1489,6 @@ fn write_sketch_axis(
     let mut children = String::with_capacity(line_group.len() + texts.len() * 96);
     children.push_str(&line_group);
     for t in &texts {
-        children.push('\n');
         text_with_sketch_font(t, cfg).write_svg(&mut children);
     }
     let gw = TagWriter::open(out, TAG_GROUP);
@@ -1556,7 +1547,6 @@ fn write_sketch_legend(
                 ..Default::default()
             };
             write_sketch_line(&mut children, &line, roughness, rng);
-            children.push('\n');
             let dot = Circle {
                 stroke_width,
                 stroke_color: l.stroke_color,
@@ -1569,7 +1559,6 @@ fn write_sketch_legend(
             write_sketch_circle(&mut children, &dot, roughness, rng);
         }
     }
-    children.push('\n');
     let label = Text {
         text: l.text.clone(),
         font_family: Some(l.font_family.clone()),
@@ -1619,7 +1608,6 @@ fn write_sketch_filled_path(
 
     if let Some(sc) = shape.stroke_color {
         let sd = sketch_svg_path_d(shape.raw_d, roughness * 0.8, true, rng);
-        out.push('\n');
         write_stroke_path(
             out,
             &sd,
@@ -1634,7 +1622,6 @@ fn write_sketch_filled_path(
     } else if shape.auto_outline && roughness > 0.0 && fill_effective_opacity(shape.fill) >= 0.5 {
         let outline = sketch_outline_color(shape.fill);
         let sd = sketch_svg_path_d(shape.raw_d, roughness * 0.8, false, rng);
-        out.push('\n');
         write_stroke_path(
             out,
             &sd,
@@ -1756,9 +1743,6 @@ fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut Ske
 
     if !no_stroke {
         let stroke_d = sketch_svg_path_d(&raw_d, roughness * 0.75, false, rng);
-        if !no_fill {
-            out.push('\n');
-        }
         write_stroke_path(
             out,
             &stroke_d,
@@ -1867,22 +1851,12 @@ fn write_sketch_smooth_band(
     let mut raw_d = String::with_capacity((b.top.len() + b.bottom.len()) * 32);
     let mut bottom = b.bottom.clone();
     bottom.reverse();
-    let mut bottom_d = String::with_capacity(bottom.len() * 32);
-    if monotone_y {
-        let _ = SmoothCurve::write_monotone_points(&b.top, false, &mut raw_d);
-        let _ = SmoothCurve::write_monotone_points(&bottom, false, &mut bottom_d);
-    } else {
-        let _ = SmoothCurve::write_points(&b.top, false, &mut raw_d);
-        let _ = SmoothCurve::write_points(&bottom, false, &mut bottom_d);
+    {
+        let mut pb = PathBuilder::new(&mut raw_d);
+        SmoothCurve::write_points_into(&b.top, false, monotone_y, &mut pb);
+        SmoothCurve::write_points_joined_into(&bottom, monotone_y, &mut pb);
+        pb.close();
     }
-    let (start, rest) = bottom_d.split_once(' ').unwrap_or((&bottom_d, ""));
-    raw_d.push_str(" L");
-    raw_d.push_str(&start.trim_start_matches('M').replace(',', " "));
-    if !rest.is_empty() {
-        raw_d.push(' ');
-        raw_d.push_str(rest);
-    }
-    raw_d.push_str(" Z");
     let d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
     let mut w = TagWriter::open(out, TAG_PATH);
     w.raw(ATTR_D, &d)
@@ -1921,9 +1895,6 @@ fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mu
 
     if has_stroke {
         let stroke_d = sketch_svg_path_d(&r.d, roughness * 0.85, !dashed && !has_fill, rng);
-        if has_fill {
-            out.push('\n');
-        }
         let mut w = TagWriter::open(out, TAG_PATH);
         w.raw(ATTR_D, &stroke_d);
         if let Some(ref tf) = transform {
@@ -2018,7 +1989,6 @@ pub(crate) fn write_component_sketch(
             if roughness > 0.0 && !b.fill.is_transparent() && b.fill.opacity() >= 0.5 {
                 let outline = darken_color(b.fill, 0.32);
                 let sd = sketch_svg_path_d(&raw_d, roughness * 0.8, false, &mut rng);
-                out.push('\n');
                 write_stroke_path(
                     out,
                     &sd,

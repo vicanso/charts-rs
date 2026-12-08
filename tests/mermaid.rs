@@ -18,6 +18,47 @@ fn assert_valid_svg(svg: &str) {
     );
 }
 
+fn attr_f32(tag: &str, name: &str) -> f32 {
+    common::attr_str(tag, name)
+        .map(|s| s.parse().unwrap())
+        .unwrap_or_else(|| {
+            if name == "x" || name == "y" {
+                0.0
+            } else {
+                panic!("missing attr `{name}` in `{tag}`");
+            }
+        })
+}
+
+fn rect_box(tag: &str) -> (f32, f32, f32, f32) {
+    (
+        attr_f32(tag, "x"),
+        attr_f32(tag, "y"),
+        attr_f32(tag, "width"),
+        attr_f32(tag, "height"),
+    )
+}
+
+fn element_heads<'a>(svg: &'a str, elem: &str) -> Vec<(usize, &'a str)> {
+    let pat = format!("<{elem}");
+    svg.match_indices(&pat)
+        .filter_map(|(pos, _)| {
+            let tail = &svg[pos..];
+            tail.find('>').map(|end| (pos, &tail[..end]))
+        })
+        .collect()
+}
+
+fn text_pos_head<'a>(svg: &'a str, label: &str) -> (usize, &'a str) {
+    let needle = format!(">{label}</text>");
+    let pos = svg
+        .find(&needle)
+        .unwrap_or_else(|| panic!("missing text `{label}` in {svg}"));
+    let start = svg[..pos].rfind("<text").unwrap();
+    let tail = &svg[start..];
+    (start, &tail[..tail.find('>').unwrap()])
+}
+
 #[test]
 fn flowchart_directions_shapes_and_edges() {
     for dir in ["TD", "TB", "BT", "LR", "RL"] {
@@ -87,7 +128,7 @@ flowchart LR;
     assert!(svg.contains("网关"));
     assert!(svg.contains("a &lt; b &amp; \"ok\""));
     assert!(svg.contains("#FF7F50")); // coral
-    assert!(svg.contains("#FF0000")); // linkStyle
+    assert!(svg.contains("#F00") || svg.contains("#FF0000")); // linkStyle
     assert!(svg.contains("font-weight=\"bold\""));
 }
 
@@ -1089,22 +1130,25 @@ sequenceDiagram
 "#;
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
-    // C has both a top header and a bottom footer (2 occurrences of `\nC\n`).
+    // C has both a top header and a bottom footer (2 occurrences of `>C</text>`).
     assert_eq!(
-        svg.matches("\nC\n").count(),
+        svg.matches(">C</text>").count(),
         2,
         "participant C should have top header and bottom footer: {svg}"
     );
     // D is created inline and destroyed (no top header, no bottom footer) -> 1 occurrence.
     assert_eq!(
-        svg.matches("\nD\n").count(),
+        svg.matches(">D</text>").count(),
         1,
         "created+destroyed participant D should render exactly one box (no footer): {svg}"
     );
     // Destroy cross (stroke-width="2.2") must be present (2 diagonal lines).
+    let cross_lines = element_heads(&svg, "line")
+        .into_iter()
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "stroke-width") == Some("2.2"))
+        .count();
     assert_eq!(
-        svg.matches("stroke-width=\"2.2\"").count(),
-        2,
+        cross_lines, 2,
         "expected destroy cross (2 diagonal lines): {svg}"
     );
     // C's header box is at y="29" and footer at y="261"; D's box is at y="152" (inline, not top).
@@ -1310,13 +1354,13 @@ gantt
     // Extract task bar rects (those with `data-name=`) and verify distinct fills for done/active/normal/crit.
     let fill_for = |name: &str| -> String {
         let needle = format!("data-name=\"{name}\"");
-        let line = svg
-            .lines()
-            .find(|l| l.contains(&needle))
+        let (pos, _) = element_heads(&svg, "rect")
+            .into_iter()
+            .find(|(_, head)| head.contains(&needle))
             .unwrap_or_else(|| panic!("missing task {name} in {svg}"));
-        let start = line.find("fill=\"").unwrap() + 6;
-        let end = start + line[start..].find('"').unwrap();
-        line[start..end].to_string()
+        common::inherited_attr(&svg, pos, "fill")
+            .unwrap()
+            .to_string()
     };
     let done_fill = fill_for("Completed");
     let active_fill = fill_for("InFlight");
@@ -1375,15 +1419,15 @@ flowchart LR
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
     assert!(
-        svg.contains("\nCar\n"),
+        svg.contains(">Car</text>"),
         "fa:fa-car should be stripped: {svg}"
     );
     assert!(
-        svg.contains("\nRepo: main\n"),
+        svg.contains(">Repo: main</text>"),
         "fab:fa-github stripped while preserving colon: {svg}"
     );
     assert!(
-        svg.contains("\nDone\n"),
+        svg.contains(">Done</text>"),
         "fas:fa-check should be stripped: {svg}"
     );
     assert!(!svg.contains("fa:fa-"), "raw fa:fa-* token leaked: {svg}");
@@ -1391,7 +1435,7 @@ flowchart LR
     assert!(!svg.contains("fas:fa-"), "raw fas:fa-* token leaked: {svg}");
 
     // Cross markers (--x): 2 edges x 2 diagonal lines = 4 <line> elements, each spanning ~10.5px.
-    let cross_lines: Vec<&str> = svg.lines().filter(|l| l.starts_with("<line ")).collect();
+    let cross_lines = element_heads(&svg, "line");
     assert_eq!(cross_lines.len(), 4, "expected 4 cross-marker lines: {svg}");
 }
 
@@ -1415,18 +1459,10 @@ sequenceDiagram
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
     // Extract fragment frame rects (stroke-width="1.4" with transparent fill).
-    let frames: Vec<(f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("stroke-width=\"1.4\""))
-        .map(|l| {
-            let get = |k: &str| -> f32 {
-                let pat = format!("{k}=\"");
-                let s = l.find(&pat).unwrap() + pat.len();
-                let e = s + l[s..].find('"').unwrap();
-                l[s..e].parse().unwrap()
-            };
-            (get("x"), get("width"))
-        })
+    let frames: Vec<(f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "stroke-width") == Some("1.4"))
+        .map(|(_, head)| (attr_f32(head, "x"), attr_f32(head, "width")))
         .collect();
     assert_eq!(
         frames.len(),
@@ -1469,21 +1505,11 @@ flowchart BT
     assert!(svg.contains("c1"));
     assert!(svg.contains("d1"));
 
-    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = line.find(&pat).unwrap() + pat.len();
-            let e = s + line[s..].find('"').unwrap();
-            line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
-    };
-
-    // Subgraph rects have `rx="8" ry="8"`; Outer is drawn first (depth 0).
-    let sg_rects: Vec<(f32, f32, f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
-        .map(parse_rect)
+    // Subgraph rects have `rx="8"`; Outer is drawn first (depth 0).
+    let sg_rects: Vec<(f32, f32, f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("8"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(
         sg_rects.len(),
@@ -1493,17 +1519,9 @@ flowchart BT
     let (ox, oy, ow, oh) = sg_rects[0];
 
     // Find c1's <text> position and verify it lies strictly outside Outer's bounding box.
-    let lines: Vec<&str> = svg.lines().collect();
-    let c1_idx = lines.iter().position(|l| *l == "c1").unwrap();
-    let c1_text_line = lines[c1_idx - 1];
-    let get_attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-    let c1_x = get_attr(c1_text_line, "x");
-    let c1_y = get_attr(c1_text_line, "y");
+    let (_, c1_text) = text_pos_head(&svg, "c1");
+    let c1_x = attr_f32(c1_text, "x");
+    let c1_y = attr_f32(c1_text, "y");
     let inside_outer = c1_x >= ox && c1_x <= ox + ow && c1_y >= oy && c1_y <= oy + oh;
     assert!(
         !inside_outer,
@@ -1514,19 +1532,17 @@ flowchart BT
 
     // Titles `Outer` and `Inner` should shift off-center (`text-anchor="start"` or `"end"`)
     // to stay clear of the vertical `a2 --> d1` edge.
-    let inner_idx = lines.iter().position(|l| *l == "Inner").unwrap();
-    let outer_idx = lines.iter().position(|l| *l == "Outer").unwrap();
+    let (inner_pos, inner_head) = text_pos_head(&svg, "Inner");
+    let (outer_pos, outer_head) = text_pos_head(&svg, "Outer");
+    let inner_anchor = common::inherited_attr(&svg, inner_pos, "text-anchor").unwrap_or("start");
+    let outer_anchor = common::inherited_attr(&svg, outer_pos, "text-anchor").unwrap_or("start");
     assert!(
-        lines[inner_idx - 1].contains("text-anchor=\"start\"")
-            || lines[inner_idx - 1].contains("text-anchor=\"end\""),
-        "Inner title should shift clear of crossing edge: {}",
-        lines[inner_idx - 1]
+        inner_anchor == "start" || inner_anchor == "end",
+        "Inner title should shift clear of crossing edge: {inner_head}"
     );
     assert!(
-        lines[outer_idx - 1].contains("text-anchor=\"start\"")
-            || lines[outer_idx - 1].contains("text-anchor=\"end\""),
-        "Outer title should shift clear of crossing edge: {}",
-        lines[outer_idx - 1]
+        outer_anchor == "start" || outer_anchor == "end",
+        "Outer title should shift clear of crossing edge: {outer_head}"
     );
 }
 
@@ -1549,17 +1565,10 @@ erDiagram
 
     // Verify `has` and `manages` label boxes do not overlap.
     let label_box = |label: &str| -> (f32, f32, f32, f32) {
-        let lines: Vec<&str> = svg.lines().collect();
-        let idx = lines.iter().position(|l| *l == label).unwrap();
-        // The pill <rect> immediately precedes the <text> element.
-        let rect_line = lines[idx - 2];
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = rect_line.find(&pat).unwrap() + pat.len();
-            let e = s + rect_line[s..].find('"').unwrap();
-            rect_line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
+        let (t_pos, _) = text_pos_head(&svg, label);
+        let r_start = svg[..t_pos].rfind("<rect").unwrap();
+        let r_head = &svg[r_start..r_start + svg[r_start..].find('>').unwrap()];
+        rect_box(r_head)
     };
     let (hx, hy, hw, hh) = label_box("has");
     let (mx, my, mw, mh) = label_box("manages");
@@ -1592,9 +1601,9 @@ fn m12_sankey_margin_and_reduced_crossings() {
     };
     let mut transport_y = None;
     let mut residential_y = None;
-    for line in svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("data-name="))
+    for (_, line) in element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, h)| h.contains("data-name="))
     {
         let x = get_attr(line, "x");
         let y = get_attr(line, "y");
@@ -1636,13 +1645,14 @@ fn m13_radar_polygon_vertical_centering() {
 
     // Find the outer pentagon grid ring (`stroke-width="1" fill="none"`)
     // and check that its visual top/bottom whitespace in the plot area is balanced.
-    let grid_paths: Vec<&str> = svg
-        .lines()
-        .filter(|l| {
-            l.starts_with("<path d=\"M ")
-                && l.contains(" Z\"")
-                && l.contains("fill=\"none\"")
-                && l.contains("stroke-width=\"1\"")
+    let grid_paths: Vec<&str> = element_heads(&svg, "path")
+        .into_iter()
+        .filter_map(|(pos, head)| {
+            let d = common::attr_str(head, "d")?;
+            (d.ends_with(['z', 'Z'])
+                && common::inherited_attr(&svg, pos, "fill") == Some("none")
+                && common::inherited_attr(&svg, pos, "stroke-width").unwrap_or("1") == "1")
+                .then_some(head)
         })
         .collect();
     assert!(
@@ -1650,20 +1660,11 @@ fn m13_radar_polygon_vertical_centering() {
         "expected radar grid polygons: {svg}"
     );
     let outer = grid_paths.last().unwrap();
-    let d_attr = outer
-        .split("d=\"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
+    let d_attr = common::attr_str(outer, "d").unwrap();
     let mut min_y = f32::INFINITY;
     let mut max_y = f32::NEG_INFINITY;
-    for seg in d_attr.split(['M', 'L', 'Z']) {
-        let mut nums = seg.split_whitespace();
-        if let (Some(_x), Some(y_str)) = (nums.next(), nums.next())
-            && let Ok(y) = y_str.parse::<f32>()
-        {
+    for step in common::parse_path_steps(d_attr) {
+        if let common::PathStep::MoveTo(_, y) | common::PathStep::LineTo(_, y) = step {
             min_y = min_y.min(y);
             max_y = max_y.max(y);
         }
@@ -1811,20 +1812,13 @@ gantt
     assert!(!svg.contains("data-name=\"Code Freeze\""));
     assert!(!svg.contains("data-name=\"GA Cut\""));
     // Both vertical marker dashed lines (`stroke-width="1.4"`) must be rendered.
-    assert_eq!(
-        svg.matches("stroke-width=\"1.4\"").count(),
-        2,
-        "expected 2 vertical marker lines: {svg}"
-    );
+    let marker_lines = element_heads(&svg, "line")
+        .into_iter()
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "stroke-width") == Some("1.4"))
+        .count();
+    assert_eq!(marker_lines, 2, "expected 2 vertical marker lines: {svg}");
     // Coincident vertical marker labels (`Code Freeze` and `GA Cut`) must stagger vertically.
-    let lines: Vec<&str> = svg.lines().collect();
-    let y_of = |lbl: &str| -> f32 {
-        let idx = lines.iter().position(|l| *l == lbl).unwrap();
-        let tag = lines[idx - 1];
-        let s = tag.find("y=\"").unwrap() + 3;
-        let e = s + tag[s..].find('"').unwrap();
-        tag[s..e].parse().unwrap()
-    };
+    let y_of = |lbl: &str| -> f32 { attr_f32(text_pos_head(&svg, lbl).1, "y") };
     assert!(
         (y_of("GA Cut") - y_of("Code Freeze")).abs() >= 10.0,
         "coincident vert marker labels should stagger vertically"
@@ -2233,19 +2227,8 @@ xychart-beta
 
 /// Extracts the `(x, y)` of the `<text>` element whose content is `label`.
 fn text_pos(svg: &str, label: &str) -> (f32, f32) {
-    let needle = format!(">\n{label}\n<");
-    let end = svg
-        .find(&needle)
-        .unwrap_or_else(|| panic!("label {label} missing"));
-    let start = svg[..end].rfind("<text").unwrap();
-    let tag = &svg[start..end];
-    let get = |k: &str| -> f32 {
-        let pat = format!(" {k}=\"");
-        let s = tag.find(&pat).unwrap() + pat.len();
-        let e = s + tag[s..].find('"').unwrap();
-        tag[s..e].parse().unwrap()
-    };
-    (get("x"), get("y"))
+    let (_, tag) = text_pos_head(svg, label);
+    (attr_f32(tag, "x"), attr_f32(tag, "y"))
 }
 
 #[test]
@@ -2344,7 +2327,7 @@ fn mermaid_theme_variables() {
         "expected primaryColor fill: {svg}"
     );
     assert!(
-        contains_ci(&svg, "#ffffff"),
+        contains_ci(&svg, "#ffffff") || contains_ci(&svg, "#fff"),
         "expected contrast-safe white node text on dark indigo fill: {svg}"
     );
     assert!(
@@ -2533,12 +2516,14 @@ fn utf8_cjk_parsing_no_panic() {
 
 #[test]
 fn theme_variables_adapter_title_and_dark_background_contrast() {
-    let parse_text_fills = |svg: &str, needle: &str| -> String {
+    let text_fill = |svg: &str, needle: &str| -> String {
         let pos = svg
             .find(needle)
             .unwrap_or_else(|| panic!("missing `{needle}` in {svg}"));
         let start = svg[..pos].rfind("<text").unwrap();
-        svg[start..pos].to_string()
+        common::inherited_attr(svg, start, "fill")
+            .unwrap_or("")
+            .to_string()
     };
 
     // 1. Timeline JSON with title_text and darkMode themeVariables (no textColor/titleColor).
@@ -2562,10 +2547,10 @@ fn theme_variables_adapter_title_and_dark_background_contrast() {
         !tl_svg.contains("fill-opacity=\"0\""),
         "adapter text must never be transparent: {tl_svg}"
     );
-    let title_tag = parse_text_fills(&tl_svg, "Timeline Dark via themeVariables");
+    let title_fill = text_fill(&tl_svg, "Timeline Dark via themeVariables");
     assert!(
-        !title_tag.contains("fill=\"#000000\""),
-        "dark title must not be black: {title_tag}"
+        title_fill != "#000000" && title_fill != "#000",
+        "dark title must not be black: {title_fill}"
     );
 
     // 2. Timeline .mmd with in-source title + theme: base + darkMode.
@@ -2573,8 +2558,8 @@ fn theme_variables_adapter_title_and_dark_background_contrast() {
     let tl_mmd_svg = mermaid_to_svg(tl_mmd).unwrap();
     assert_valid_svg(&tl_mmd_svg);
     assert!(!tl_mmd_svg.contains("fill-opacity=\"0\""));
-    let mmd_title_tag = parse_text_fills(&tl_mmd_svg, "In-Source Title");
-    assert!(!mmd_title_tag.contains("fill=\"#000000\""));
+    let mmd_title_fill = text_fill(&tl_mmd_svg, "In-Source Title");
+    assert!(mmd_title_fill != "#000000" && mmd_title_fill != "#000");
 
     // 3. Pie JSON with title_text + pie1/pie2 (no textColor/titleColor).
     let pie_json = serde_json::json!({
@@ -2589,8 +2574,8 @@ fn theme_variables_adapter_title_and_dark_background_contrast() {
         .unwrap();
     assert_valid_svg(&pie_svg);
     assert!(!pie_svg.contains("fill-opacity=\"0\""), "{pie_svg}");
-    let pie_title_tag = parse_text_fills(&pie_svg, "Pie Invisible Title Test");
-    assert!(pie_title_tag.contains("fill=\"#"), "{pie_title_tag}");
+    let pie_title_fill = text_fill(&pie_svg, "Pie Invisible Title Test");
+    assert!(pie_title_fill.starts_with('#'), "{pie_title_fill}");
 
     // 4. Dark themeVariables.background without darkMode must infer light text on titles/clusters/edges.
     let dark_bg_json = serde_json::json!({
@@ -2609,28 +2594,28 @@ fn theme_variables_adapter_title_and_dark_background_contrast() {
         .unwrap();
     assert_valid_svg(&dark_svg);
     for label in ["Dark BG without darkMode flag", "Dark Cluster", "route"] {
-        let tag = parse_text_fills(&dark_svg, label);
+        let fill = text_fill(&dark_svg, label);
         assert!(
-            !tag.contains("fill=\"#464646\"") && !tag.contains("fill=\"#909090\""),
-            "expected light text for `{label}` on dark background, got {tag}"
+            fill != "#464646" && fill != "#909090",
+            "expected light text for `{label}` on dark background, got {fill}"
         );
     }
 
     // 5. Dark/light clusterBkg keeps readable subgraph/composite title contrast (>= 3.5).
     let fc_cluster = "%%{init: {'theme': 'base', 'themeVariables': {'textColor': '#1e293b', 'clusterBkg': '#1e293b'}}}%%\nflowchart LR\n  subgraph S [Dark Header]\n    A --> B\n  end";
     let fc_cluster_svg = mermaid_to_svg(fc_cluster).unwrap();
-    let fc_tag = parse_text_fills(&fc_cluster_svg, "Dark Header");
+    let fc_fill = text_fill(&fc_cluster_svg, "Dark Header");
     assert!(
-        fc_tag.contains("fill=\"#FFFFFF\""),
-        "expected crisp light title on dark clusterBkg: {fc_tag} in {fc_cluster_svg}"
+        fc_fill == "#FFF" || fc_fill == "#FFFFFF",
+        "expected crisp light title on dark clusterBkg: {fc_fill} in {fc_cluster_svg}"
     );
 
     let blk_cluster = "%%{init: {'theme': 'base', 'themeVariables': {'darkMode': true, 'clusterBkg': '#f8fafc'}}}%%\nblock-beta\n  block:g[\"Light Block\"]\n    A\n  end";
     let blk_cluster_svg = mermaid_to_svg(blk_cluster).unwrap();
-    let blk_tag = parse_text_fills(&blk_cluster_svg, "Light Block");
-    assert!(
-        blk_tag.contains("fill=\"#1F2328\""),
-        "expected crisp dark title on light block clusterBkg: {blk_tag} in {blk_cluster_svg}"
+    let blk_fill = text_fill(&blk_cluster_svg, "Light Block");
+    assert_eq!(
+        blk_fill, "#1F2328",
+        "expected crisp dark title on light block clusterBkg: {blk_fill} in {blk_cluster_svg}"
     );
 }
 
@@ -2648,19 +2633,10 @@ flowchart TB
 "#;
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
-    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = line.find(&pat).unwrap() + pat.len();
-            let e = s + line[s..].find('"').unwrap();
-            line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
-    };
-    let sg_rects: Vec<(f32, f32, f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
-        .map(parse_rect)
+    let sg_rects: Vec<(f32, f32, f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("8"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(sg_rects.len(), 2, "{svg}");
     let (ax, ay, aw, ah) = sg_rects[0];
@@ -2688,33 +2664,18 @@ block-beta
 "#;
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
-    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = line.find(&pat).unwrap() + pat.len();
-            let e = s + line[s..].find('"').unwrap();
-            line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
-    };
-    let parse_attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-    let root_svg = svg.lines().next().unwrap();
-    let svg_w = parse_attr(root_svg, "width");
-    let comp_line = svg
-        .lines()
-        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
+    let root_svg = &svg[..svg.find('>').unwrap()];
+    let svg_w = attr_f32(root_svg, "width");
+    let (_, comp_line) = element_heads(&svg, "rect")
+        .into_iter()
+        .find(|(_, head)| common::attr_str(head, "rx") == Some("8"))
         .unwrap();
-    let (cx, _, cw, _) = parse_rect(comp_line);
+    let (cx, _, cw, _) = rect_box(comp_line);
     // Sibling block `b` rect comes after `a` rect; block leaf nodes use rx="3".
-    let node_rects: Vec<(f32, f32, f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
-        .map(parse_rect)
+    let node_rects: Vec<(f32, f32, f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("3"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert!(node_rects.len() >= 2, "{svg}");
     let (bx, _, bw, _) = *node_rects.last().unwrap();
@@ -2744,16 +2705,10 @@ erDiagram
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
     let label_box = |label: &str| -> (f32, f32, f32, f32) {
-        let lines: Vec<&str> = svg.lines().collect();
-        let idx = lines.iter().position(|l| *l == label).unwrap();
-        let rect_line = lines[idx - 2];
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = rect_line.find(&pat).unwrap() + pat.len();
-            let e = s + rect_line[s..].find('"').unwrap();
-            rect_line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
+        let (t_pos, _) = text_pos_head(&svg, label);
+        let r_start = svg[..t_pos].rfind("<rect").unwrap();
+        let r_head = &svg[r_start..r_start + svg[r_start..].find('>').unwrap()];
+        rect_box(r_head)
     };
     let (rx, ry, rw, rh) = label_box("reports_to");
     for child_lbl in ["opens", "holds"] {
@@ -2769,11 +2724,8 @@ erDiagram
             cy + ch
         );
     }
-    let root_svg = svg.lines().next().unwrap();
-    let w_pat = "width=\"";
-    let ws = root_svg.find(w_pat).unwrap() + w_pat.len();
-    let we = ws + root_svg[ws..].find('"').unwrap();
-    let svg_w: f32 = root_svg[ws..we].parse().unwrap();
+    let root_svg = &svg[..svg.find('>').unwrap()];
+    let svg_w = attr_f32(root_svg, "width");
     assert!(
         rx + rw <= svg_w,
         "right-side self-loop label (`{}`) exceeded SVG width `{svg_w}`",
@@ -2797,24 +2749,12 @@ gitGraph LR:
 "#;
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
-    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = line.find(&pat).unwrap() + pat.len();
-            let e = s + line[s..].find('"').unwrap();
-            line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
-    };
-    let root_svg = svg.lines().next().unwrap();
-    let w_pat = "width=\"";
-    let ws = root_svg.find(w_pat).unwrap() + w_pat.len();
-    let we = ws + root_svg[ws..].find('"').unwrap();
-    let svg_w: f32 = root_svg[ws..we].parse().unwrap();
-    let tag_rects: Vec<(f32, f32, f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
-        .map(parse_rect)
+    let root_svg = &svg[..svg.find('>').unwrap()];
+    let svg_w = attr_f32(root_svg, "width");
+    let tag_rects: Vec<(f32, f32, f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("3"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(tag_rects.len(), 3, "{svg}");
     for (tx, ty, tw, _) in tag_rects {
@@ -2857,21 +2797,15 @@ classDiagram
     assert!(svg.contains("parent"), "{svg}");
     assert!(svg.contains("Aggregate root"), "{svg}");
 
-    let lines: Vec<&str> = svg.lines().collect();
-    let attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-    let parent_idx = lines.iter().position(|l| *l == "parent").unwrap();
-    let pill_line = lines[parent_idx - 2];
-    let pill_x = attr(pill_line, "x");
-    let pill_w = attr(pill_line, "width");
+    let (parent_pos, _) = text_pos_head(&svg, "parent");
+    let pill_start = svg[..parent_pos].rfind("<rect").unwrap();
+    let pill_line = &svg[pill_start..pill_start + svg[pill_start..].find('>').unwrap()];
+    let pill_x = attr_f32(pill_line, "x");
+    let pill_w = attr_f32(pill_line, "width");
     let pill_right = pill_x + pill_w;
 
-    let note_idx = lines.iter().position(|l| *l == "Aggregate root").unwrap();
-    let note_text_x = attr(lines[note_idx - 1], "x");
+    let (_, note_head) = text_pos_head(&svg, "Aggregate root");
+    let note_text_x = attr_f32(note_head, "x");
     assert!(
         note_text_x > pill_right + 16.0,
         "note must sit cleanly right of self-loop pill (pill_right={pill_right}, note_text_x={note_text_x}): {svg}"
@@ -2890,23 +2824,10 @@ architecture-beta
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
 
-    let attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-    let badge_rects: Vec<(f32, f32, f32, f32)> = svg
-        .lines()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"11\""))
-        .map(|l| {
-            (
-                attr(l, "x"),
-                attr(l, "y"),
-                attr(l, "width"),
-                attr(l, "height"),
-            )
-        })
+    let badge_rects: Vec<(f32, f32, f32, f32)> = element_heads(&svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("11"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(badge_rects.len(), 2, "{svg}");
     let badge_top = badge_rects[0].1;
@@ -2918,9 +2839,10 @@ architecture-beta
     );
 
     // Second edge (`gw:L --> R:audit`) must detour above `badge_top` or below `badge_bot`.
-    let edge_paths: Vec<&str> = svg
-        .lines()
-        .filter(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+    let edge_paths: Vec<&str> = element_heads(&svg, "path")
+        .into_iter()
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "stroke-linecap") == Some("round"))
+        .map(|(_, head)| head)
         .collect();
     assert_eq!(edge_paths.len(), 2, "{svg}");
     let detour_path = edge_paths[1];
@@ -2968,9 +2890,10 @@ block-beta
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
 
-    let edge_paths: Vec<&str> = svg
-        .lines()
-        .filter(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+    let edge_paths: Vec<&str> = element_heads(&svg, "path")
+        .into_iter()
+        .filter(|&(pos, _)| common::inherited_attr(&svg, pos, "stroke-linecap") == Some("round"))
+        .map(|(_, head)| head)
         .collect();
     assert_eq!(edge_paths.len(), 2, "{svg}");
     for path in edge_paths {
@@ -3011,14 +2934,7 @@ packet-beta
     }
     assert!(!svg.contains("C..."), "CWR must not ellipsize: {svg}");
 
-    let lines: Vec<&str> = svg.lines().collect();
-    let x_of = |text: &str| -> f32 {
-        let idx = lines.iter().position(|l| *l == text).unwrap();
-        let tline = lines[idx - 1];
-        let s = tline.find("x=\"").unwrap() + 3;
-        let e = s + tline[s..].find('"').unwrap();
-        tline[s..e].parse().unwrap()
-    };
+    let x_of = |text: &str| -> f32 { attr_f32(text_pos_head(&svg, text).1, "x") };
     let dx_1000_1001 = x_of("1001") - x_of("1000");
     assert!(
         dx_1000_1001 >= 27.0,
@@ -3086,22 +3002,23 @@ kanban
 
 #[test]
 fn p1_explicit_light_theme_dark_background_adapters_contrast() {
-    let text_tag = |svg: &str, needle: &str| -> String {
+    let text_fill = |svg: &str, needle: &str| -> String {
         let pos = svg
             .find(needle)
             .unwrap_or_else(|| panic!("missing `{needle}` in {svg}"));
         let start = svg[..pos].rfind("<text").unwrap();
-        svg[start..pos].to_string()
+        common::inherited_attr(svg, start, "fill")
+            .unwrap_or("")
+            .to_string()
     };
 
     let assert_light_fill = |svg: &str, needle: &str| {
-        let tag = text_tag(svg, needle);
-        let s = tag.find("fill=\"").expect("missing fill attr") + 6;
-        let e = s + tag[s..].find('"').unwrap();
-        let c = Color::parse(&tag[s..e]).unwrap();
+        let fill = text_fill(svg, needle);
+        let c = Color::parse(&fill)
+            .unwrap_or_else(|| panic!("missing/bad fill for `{needle}` ({fill})"));
         assert!(
             c.is_light(),
-            "expected light text color for `{needle}` on #0f172a, got {} ({tag})",
+            "expected light text color for `{needle}` on #0f172a, got {} ({fill})",
             c.hex()
         );
     };
@@ -3149,8 +3066,9 @@ fn p1_explicit_light_theme_dark_background_adapters_contrast() {
         .svg()
         .unwrap();
     assert_valid_svg(&pie_titled_svg);
-    assert!(
-        text_tag(&pie_titled_svg, "Custom Title Color Pie").contains("fill=\"#38BDF8\""),
+    assert_eq!(
+        text_fill(&pie_titled_svg, "Custom Title Color Pie"),
+        "#38BDF8",
         "{pie_titled_svg}"
     );
     assert_light_fill(&pie_titled_svg, "Core: 60%");
@@ -3225,24 +3143,15 @@ fn p1_explicit_light_theme_dark_background_adapters_contrast() {
         .svg()
         .unwrap();
     assert_valid_svg(&rev_pie_svg);
-    assert!(
-        text_tag(&rev_pie_svg, "Core: 60%").contains("fill=\"#464646\""),
+    assert_eq!(
+        text_fill(&rev_pie_svg, "Core: 60%"),
+        "#464646",
         "{rev_pie_svg}"
     );
 }
 
 #[test]
 fn p2_state_note_on_composite_state_no_duplicate_node() {
-    let parse_rect = |line: &str| -> (f32, f32, f32, f32) {
-        let get = |k: &str| -> f32 {
-            let pat = format!("{k}=\"");
-            let s = line.find(&pat).unwrap() + pat.len();
-            let e = s + line[s..].find('"').unwrap();
-            line[s..e].parse().unwrap()
-        };
-        (get("x"), get("y"), get("width"), get("height"))
-    };
-
     // 1. Post-definition notes on composite state (left & right).
     let src = r#"
 stateDiagram-v2
@@ -3258,28 +3167,24 @@ stateDiagram-v2
     let svg = mermaid_to_svg(src).unwrap();
     assert_valid_svg(&svg);
     assert_eq!(
-        svg.lines().filter(|l| *l == "Processing").count(),
+        common::text_contents(&svg)
+            .into_iter()
+            .filter(|&t| t == "Processing")
+            .count(),
         1,
         "composite state `Processing` must appear only once (no duplicate leaf node): {svg}"
     );
     assert!(svg.contains("Payment flow"), "{svg}");
     assert!(svg.contains("Entry point"), "{svg}");
 
-    let sg_line = svg
-        .lines()
-        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
+    let (_, sg_line) = element_heads(&svg, "rect")
+        .into_iter()
+        .find(|(_, head)| common::attr_str(head, "rx") == Some("8"))
         .unwrap();
-    let (sx, _, sw, _) = parse_rect(sg_line);
-    let note_xs: Vec<f32> = svg
-        .lines()
-        .filter(|l| *l == "Payment flow" || *l == "Entry point")
-        .map(|lbl| {
-            let idx = svg.lines().position(|l| l == lbl).unwrap();
-            let tline = svg.lines().nth(idx - 1).unwrap();
-            let xs = tline.find("x=\"").unwrap() + 3;
-            let xe = xs + tline[xs..].find('"').unwrap();
-            tline[xs..xe].parse::<f32>().unwrap()
-        })
+    let (sx, _, sw, _) = rect_box(sg_line);
+    let note_xs: Vec<f32> = ["Payment flow", "Entry point"]
+        .into_iter()
+        .map(|lbl| attr_f32(text_pos_head(&svg, lbl).1, "x"))
         .collect();
     assert!(
         note_xs[0] > sx + sw,
@@ -3314,23 +3219,19 @@ stateDiagram-v2
     let fwd_svg = mermaid_to_svg(fwd_src).unwrap();
     assert_valid_svg(&fwd_svg);
     assert_eq!(
-        fwd_svg.lines().filter(|l| *l == "AsyncPool").count(),
+        common::text_contents(&fwd_svg)
+            .into_iter()
+            .filter(|&t| t == "AsyncPool")
+            .count(),
         1,
         "forward-referenced composite must not spawn duplicate standalone node: {fwd_svg}"
     );
-    let fwd_sg = fwd_svg
-        .lines()
-        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"8\""))
+    let (_, fwd_sg) = element_heads(&fwd_svg, "rect")
+        .into_iter()
+        .find(|(_, head)| common::attr_str(head, "rx") == Some("8"))
         .unwrap();
-    let (fsx, _, fsw, _) = parse_rect(fwd_sg);
-    let idx = fwd_svg
-        .lines()
-        .position(|l| l == "Background workers")
-        .unwrap();
-    let tline = fwd_svg.lines().nth(idx - 1).unwrap();
-    let xs = tline.find("x=\"").unwrap() + 3;
-    let xe = xs + tline[xs..].find('"').unwrap();
-    let note_x: f32 = tline[xs..xe].parse().unwrap();
+    let (fsx, _, fsw, _) = rect_box(fwd_sg);
+    let note_x = attr_f32(text_pos_head(&fwd_svg, "Background workers").1, "x");
     assert!(
         note_x > fsx + fsw,
         "right note on concurrent composite must stay outside box ({note_x} vs {}): {fwd_svg}",
@@ -3395,18 +3296,12 @@ fn p2_narrow_mermaid_in_multichart_widens_header_without_truncation() {
 
     // Check child SVG viewBox widths widened beyond the ~130px raw flowchart width (avoiding 3.5x upscale).
     let child_viewboxes: Vec<f32> = svg
-        .lines()
-        .skip(1)
-        .filter(|l| l.starts_with("<svg ") && l.contains("viewBox=\"0 0 "))
-        .map(|line| {
-            let s = line.find("viewBox=\"0 0 ").unwrap() + 12;
-            let e = s + line[s..].find('"').unwrap();
-            let vb_parts: Vec<f32> = line[s..e]
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            vb_parts[0]
-        })
+        .split("<svg ")
+        .skip(2)
+        .filter_map(|p| p.split('>').next())
+        .filter_map(|line| common::attr_str(line, "viewBox"))
+        .filter_map(|vb| vb.strip_prefix("0 0 "))
+        .map(|rest| rest.split_whitespace().next().unwrap().parse().unwrap())
         .collect();
     assert_eq!(child_viewboxes.len(), 2, "{svg}");
     for vb_w in child_viewboxes {
@@ -3431,19 +3326,13 @@ fn p2_narrow_mermaid_in_multichart_widens_header_without_truncation() {
 
 #[test]
 fn p2_class_parallel_edge_pills_no_overlap_tb_and_lr() {
-    let attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
     let pill_rects = |svg: &str| -> Vec<(f32, f32, f32, f32)> {
-        svg.lines()
-            .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
-            .map(|l| {
-                let x = attr(l, "x");
-                let y = attr(l, "y");
-                (x, y, x + attr(l, "width"), y + attr(l, "height"))
+        element_heads(svg, "rect")
+            .into_iter()
+            .filter(|(_, head)| common::attr_str(head, "rx") == Some("9"))
+            .map(|(_, head)| {
+                let (x, y, w, h) = rect_box(head);
+                (x, y, x + w, y + h)
             })
             .collect()
     };
@@ -3497,13 +3386,6 @@ classDiagram
 
 #[test]
 fn p2_class_lr_and_rl_top_self_loop_clears_outgoing_edges_and_notes() {
-    let attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-
     let lr_src = r#"
 classDiagram
   direction LR
@@ -3526,21 +3408,23 @@ classDiagram
     assert!(lr_svg.contains("Aggregate root"), "{lr_svg}");
 
     // Locate Order card rect (first rounded rect rx="4" with stroke).
-    let lines: Vec<&str> = lr_svg.lines().collect();
-    let order_line = lines
-        .iter()
-        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"4\"") && l.contains("fill=\"none\""))
+    let (_, order_line) = element_heads(&lr_svg, "rect")
+        .into_iter()
+        .find(|&(pos, head)| {
+            common::attr_str(head, "rx") == Some("4")
+                && common::inherited_attr(&lr_svg, pos, "fill") == Some("none")
+        })
         .unwrap();
-    let order_x = attr(order_line, "x");
-    let order_y = attr(order_line, "y");
-    let order_w = attr(order_line, "width");
+    let order_x = attr_f32(order_line, "x");
+    let order_y = attr_f32(order_line, "y");
+    let order_w = attr_f32(order_line, "width");
     let order_right = order_x + order_w;
 
     // Self-loop path is the first edge <path>; verify its endpoints sit on Order's TOP
     // edge (y == order_y) and arch above order_y rather than exiting Order's right edge.
-    let loop_path = lines
-        .iter()
-        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+    let (_, loop_path) = element_heads(&lr_svg, "path")
+        .into_iter()
+        .find(|&(pos, _)| common::inherited_attr(&lr_svg, pos, "stroke-linecap") == Some("round"))
         .unwrap();
     let ds = loop_path.find("d=\"").unwrap() + 3;
     let de = ds + loop_path[ds..].find('"').unwrap();
@@ -3574,13 +3458,12 @@ classDiagram
     );
 
     // Self-loop pill ("parent") sits cleanly inside top canvas bounds and does not overlap any other pill.
-    let pills: Vec<(f32, f32, f32, f32)> = lines
-        .iter()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
-        .map(|l| {
-            let x = attr(l, "x");
-            let y = attr(l, "y");
-            (x, y, x + attr(l, "width"), y + attr(l, "height"))
+    let pills: Vec<(f32, f32, f32, f32)> = element_heads(&lr_svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("9"))
+        .map(|(_, head)| {
+            let (x, y, w, h) = rect_box(head);
+            (x, y, x + w, y + h)
         })
         .collect();
     assert_eq!(pills.len(), 4, "{lr_svg}");
@@ -3621,13 +3504,6 @@ classDiagram
 
 #[test]
 fn p2_block_non_adjacent_edges_detour_around_intermediate_blocks() {
-    let attr = |line: &str, k: &str| -> f32 {
-        let pat = format!("{k}=\"");
-        let s = line.find(&pat).unwrap() + pat.len();
-        let e = s + line[s..].find('"').unwrap();
-        line[s..e].parse().unwrap()
-    };
-
     // Same-row col 0 -> col 2 detouring cleanly around col 1 (db).
     let row_src = r#"
 block-beta
@@ -3639,25 +3515,17 @@ block-beta
 "#;
     let row_svg = mermaid_to_svg(row_src).unwrap();
     assert_valid_svg(&row_svg);
-    let lines: Vec<&str> = row_svg.lines().collect();
-    let box_rects: Vec<(f32, f32, f32, f32)> = lines
-        .iter()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
-        .map(|l| {
-            (
-                attr(l, "x"),
-                attr(l, "y"),
-                attr(l, "width"),
-                attr(l, "height"),
-            )
-        })
+    let box_rects: Vec<(f32, f32, f32, f32)> = element_heads(&row_svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("3"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(box_rects.len(), 3, "{row_svg}");
     let db = box_rects[1];
 
-    let edge_path = lines
-        .iter()
-        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+    let (_, edge_path) = element_heads(&row_svg, "path")
+        .into_iter()
+        .find(|&(pos, _)| common::inherited_attr(&row_svg, pos, "stroke-linecap") == Some("round"))
         .unwrap();
     let ds = edge_path.find("d=\"").unwrap() + 3;
     let de = ds + edge_path[ds..].find('"').unwrap();
@@ -3685,12 +3553,12 @@ block-beta
     );
 
     // Pill "bypass" must also sit outside db and within top/bottom SVG bounds.
-    let pill_line = lines
-        .iter()
-        .find(|l| l.starts_with("<rect ") && l.contains("rx=\"9\""))
+    let (_, pill_line) = element_heads(&row_svg, "rect")
+        .into_iter()
+        .find(|(_, head)| common::attr_str(head, "rx") == Some("9"))
         .unwrap();
-    let pill_y = attr(pill_line, "y");
-    let pill_h = attr(pill_line, "height");
+    let pill_y = attr_f32(pill_line, "y");
+    let pill_h = attr_f32(pill_line, "height");
     assert!(
         pill_y >= 2.0 && (pill_y + pill_h < db.1 || pill_y > db.1 + db.3),
         "expected detour pill outside db and inside canvas: pill_y={pill_y}, db={db:?}:\n{row_svg}"
@@ -3707,24 +3575,16 @@ block-beta
 "#;
     let col_svg = mermaid_to_svg(col_src).unwrap();
     assert_valid_svg(&col_svg);
-    let col_lines: Vec<&str> = col_svg.lines().collect();
-    let col_boxes: Vec<(f32, f32, f32, f32)> = col_lines
-        .iter()
-        .filter(|l| l.starts_with("<rect ") && l.contains("rx=\"3\""))
-        .map(|l| {
-            (
-                attr(l, "x"),
-                attr(l, "y"),
-                attr(l, "width"),
-                attr(l, "height"),
-            )
-        })
+    let col_boxes: Vec<(f32, f32, f32, f32)> = element_heads(&col_svg, "rect")
+        .into_iter()
+        .filter(|(_, head)| common::attr_str(head, "rx") == Some("3"))
+        .map(|(_, head)| rect_box(head))
         .collect();
     assert_eq!(col_boxes.len(), 3, "{col_svg}");
     let col_db = col_boxes[1];
-    let col_path = col_lines
-        .iter()
-        .find(|l| l.starts_with("<path ") && l.contains("stroke-linecap=\"round\""))
+    let (_, col_path) = element_heads(&col_svg, "path")
+        .into_iter()
+        .find(|&(pos, _)| common::inherited_attr(&col_svg, pos, "stroke-linecap") == Some("round"))
         .unwrap();
     let cds = col_path.find("d=\"").unwrap() + 3;
     let cde = cds + col_path[cds..].find('"').unwrap();

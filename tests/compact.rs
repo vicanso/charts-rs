@@ -144,8 +144,11 @@ fn compact_is_smaller_and_equals_the_post_pass() {
             );
         }
     }
+    // Default `plain` output already eliminates newlines, shortens hex colors
+    // and alpha values, emits compact relative paths, merges grid/axis lines,
+    // and hoists group/root attributes; `compact` still trims more bytes on top.
     assert!(
-        total_compact * 100 < total_plain * 80,
+        total_compact * 100 < total_plain * 98,
         "overall {total_plain} -> {total_compact} bytes"
     );
 }

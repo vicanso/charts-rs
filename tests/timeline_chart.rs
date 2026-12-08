@@ -122,14 +122,12 @@ fn timeline_chart_dark_and_chalk_pill_contrast() {
         // Parse <text ...>Jan / Aug tags directly.
         let mut jan_fill = None;
         let mut aug_fill = None;
-        for part in svg.split("<text").skip(1) {
-            let head_end = part.find('>').unwrap();
-            let close = part.find("</text>").unwrap();
-            let body = part[head_end + 1..close].trim();
-            let head = &part[..head_end];
-            if let Some(i) = head.find("fill=\"") {
-                let rest = &head[i + 6..];
-                let fill = &rest[..rest.find('"').unwrap()];
+        for (pos, _) in svg.match_indices("<text") {
+            let tail = &svg[pos..];
+            let head_end = tail.find('>').unwrap();
+            let close = tail.find("</text>").unwrap();
+            let body = tail[head_end + 1..close].trim();
+            if let Some(fill) = common::inherited_attr(&svg, pos, "fill") {
                 if body == "Jan" {
                     jan_fill = Some(fill.to_string());
                 } else if body == "Aug" {
@@ -137,7 +135,7 @@ fn timeline_chart_dark_and_chalk_pill_contrast() {
                 }
             }
         }
-        assert_eq!(jan_fill.as_deref(), Some("#FFFFFF"), "theme {theme}: {svg}");
+        assert_eq!(jan_fill.as_deref(), Some("#FFF"), "theme {theme}: {svg}");
         assert_eq!(aug_fill.as_deref(), Some("#1E293B"), "theme {theme}: {svg}");
     }
 }
@@ -154,7 +152,7 @@ fn timeline_chart_transparent_title_font_color_fallback() {
     .unwrap();
     dark.title.font.color.a = 0;
     let dark_svg = dark.svg().unwrap();
-    assert!(dark_svg.contains("fill=\"#FFFFFF\""), "{dark_svg}");
+    assert!(dark_svg.contains("fill=\"#FFF\""), "{dark_svg}");
     assert!(!dark_svg.contains("fill-opacity=\"0\""), "{dark_svg}");
 
     // Light canvas + transparent title_font_color falls back to dark ink (#464646).

@@ -122,7 +122,7 @@ fn heatmap_punch_card() {
         circles[0].split(" fill=\"").nth(1).unwrap()[..7].to_string(),
         circles[1].split(" fill=\"").nth(1).unwrap()[..7].to_string()
     );
-    assert!(!svg.lines().any(|l| l.trim() == "25"));
+    assert!(!common::text_contents(&svg).contains(&"25"));
 
     // Cells by default, as before.
     let cells = HeatmapChart::from_json(&json("")).unwrap().svg().unwrap();
@@ -134,7 +134,7 @@ fn heatmap_punch_card() {
             .unwrap()
     );
     assert_eq!(9, cells.matches("<rect").count());
-    assert!(cells.lines().any(|l| l.trim() == "25"));
+    assert!(common::text_contents(&cells).contains(&"25"));
 
     let message = match HeatmapChart::from_json(&json(r#", "symbol": "square""#)) {
         Ok(_) => panic!("accepted"),

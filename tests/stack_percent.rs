@@ -4,13 +4,13 @@ mod common;
 use charts_rs::{BarChart, Error, HorizontalBarChart, LineChart, PolarBarChart, Position, Series};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
 fn number(tag: &str, name: &str) -> f32 {
+    if (name == "x" || name == "y") && common::attr_str(tag, name).is_none() {
+        return 0.0;
+    }
     attr(tag, name).parse().unwrap()
 }
 
@@ -32,10 +32,7 @@ fn values(svg: &str) -> Vec<&str> {
 
 /// The text nodes of the svg.
 fn texts(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('<'))
-        .collect()
+    common::text_contents(svg)
 }
 
 fn err(result: Result<impl Sized, Error>) -> String {
@@ -176,7 +173,7 @@ fn axis_and_labels_can_be_set() {
     // The labels read in percent, in the middle of their bars.
     let svg = chart(series()).svg().unwrap();
     let bars_of = bars(&svg);
-    let label = svg.split("<text").find(|t| t.contains("\n25%\n")).unwrap();
+    let label = svg.split("<text").find(|t| t.contains(">25%<")).unwrap();
     let (top, height) = (number(bars_of[0], "y"), number(bars_of[0], "height"));
     let baseline = number(label, "y") + number(label, "dy");
     assert!(
@@ -201,7 +198,7 @@ fn axis_and_labels_can_be_set() {
         texts.contains(&"25 pct") && texts.contains(&"100 pct"),
         "{texts:?}"
     );
-    let label = svg.split("<text").find(|t| t.contains("\nA 25\n")).unwrap();
+    let label = svg.split("<text").find(|t| t.contains(">A 25<")).unwrap();
     assert!(number(label, "y") <= number(bars(&svg)[0], "y"));
     // A fixed end of the axis is not moved to 100.
     chart.y_axis_configs[0].max = Some(200.0);
@@ -220,7 +217,7 @@ fn labels_inside_bars_without_shares() {
     let place = |svg: &str| -> (f32, f32, f32) {
         let label = svg
             .split("<text")
-            .find(|t| t.contains("\n30\n") && t.contains(" dy="))
+            .find(|t| t.contains(">30<") && t.contains(" dy="))
             .unwrap();
         let bar = bars(svg)[1];
         (

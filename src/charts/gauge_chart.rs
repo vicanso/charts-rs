@@ -19,14 +19,57 @@ use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 
-/// Generate arc approximation points (360 segments per full revolution).
-fn arc_points(cx: f32, cy: f32, r: f32, start: f32, end_deg: f32, n: usize) -> Vec<Point> {
-    (0..=n)
-        .map(|i| {
-            let angle = start + i as f32 * (end_deg - start) / n as f32;
-            get_pie_point(cx, cy, r, angle)
-        })
-        .collect()
+/// Emits an exact SVG `<circle>` (for full revolutions) or `<path>` arc
+/// (with `A`) instead of a 360-point polyline approximation.
+#[allow(clippy::too_many_arguments)]
+fn push_gauge_arc(
+    body: &mut canvas::Canvas,
+    (cx, cy): (f32, f32),
+    arc_r: f32,
+    start_deg: f32,
+    end_deg: f32,
+    color: Color,
+    stroke_width: f32,
+) {
+    let sweep = end_deg - start_deg;
+    if sweep.abs() >= 359.95 {
+        body.circle(Circle {
+            cx,
+            cy,
+            r: arc_r,
+            stroke_color: Some(color),
+            fill: None,
+            stroke_width,
+            ..Default::default()
+        });
+        return;
+    }
+    if sweep.abs() <= 0.01 {
+        return;
+    }
+    let abs_cx = cx + body.margin.left;
+    let abs_cy = cy + body.margin.top;
+    let p0 = get_pie_point(abs_cx, abs_cy, arc_r, start_deg);
+    let p1 = get_pie_point(abs_cx, abs_cy, arc_r, end_deg);
+    let mut d = String::with_capacity(48);
+    let mut pb = super::path::PathBuilder::new(&mut d);
+    pb.move_to(p0.x, p0.y);
+    pb.arc_to(
+        arc_r,
+        arc_r,
+        0.0,
+        u8::from(sweep.abs() > 180.0),
+        u8::from(sweep >= 0.0),
+        p1.x,
+        p1.y,
+    );
+    body.append(Component::RawPath(RawPath {
+        d,
+        fill: None,
+        stroke: Some(color),
+        stroke_width,
+        ..Default::default()
+    }));
 }
 
 /// Formats a gauge number with at most one decimal (trailing `.0` dropped)
@@ -275,11 +318,15 @@ impl GaugeChart {
             .max(1.0);
         for (ring, (index, _, value)) in values.iter().enumerate() {
             let arc_r = r - arc_width / 2.0 - ring as f32 * (arc_width + RING_GAP);
-            body.polyline(Polyline {
-                color: Some(self.background_arc_color),
-                stroke_width: arc_width,
-                points: arc_points(cx, cy, arc_r, start, start + sweep, 360),
-            });
+            push_gauge_arc(
+                body,
+                (cx, cy),
+                arc_r,
+                start,
+                start + sweep,
+                self.background_arc_color,
+                arc_width,
+            );
             let ratio = if self.max > self.min {
                 ((value.clamp(self.min, self.max) - self.min) / (self.max - self.min))
                     .clamp(0.0, 1.0)
@@ -287,12 +334,15 @@ impl GaugeChart {
                 0.0
             };
             if ratio > 0.0 {
-                let pieces = ((360.0 * ratio).round() as usize).max(1);
-                body.polyline(Polyline {
-                    color: Some(get_color(&self.series.colors, *index)),
-                    stroke_width: arc_width,
-                    points: arc_points(cx, cy, arc_r, start, start + ratio * sweep, pieces),
-                });
+                push_gauge_arc(
+                    body,
+                    (cx, cy),
+                    arc_r,
+                    start,
+                    start + ratio * sweep,
+                    get_color(&self.series.colors, *index),
+                    arc_width,
+                );
             }
         }
         // The values, one line each, centered on the middle of the rings.
@@ -377,8 +427,7 @@ impl GaugeChart {
         // arc center radius (middle of the stroke)
         let arc_r = r - self.arc_width / 2.0;
 
-        // ── Background arc (full sweep, many polyline segments) ───────────────
-        let n_full = 360_usize;
+        // ── Background arc ───────────────────────────────────────────────────
         // Where a value lies along the scale, from 0 to 1.
         let share = |value: f32| -> f32 {
             if self.max > self.min {
@@ -395,23 +444,29 @@ impl GaugeChart {
         // The other series of a dial with several pointers.
         let others: Vec<(usize, &Series, f32)> = self.values().into_iter().skip(1).collect();
         if limits.is_empty() {
-            let bg_pts = arc_points(cx, cy, arc_r, start, end, n_full);
-            body.polyline(Polyline {
-                color: Some(self.background_arc_color),
-                stroke_width: self.arc_width,
-                points: bg_pts,
-            });
+            push_gauge_arc(
+                &mut body,
+                (cx, cy),
+                arc_r,
+                start,
+                end,
+                self.background_arc_color,
+                self.arc_width,
+            );
         } else {
             // The scale in its segments, each from one limit to the next.
             let mut from = self.min;
             for (index, to) in limits.iter().copied().chain([self.max]).enumerate() {
                 let (a, b) = (start + share(from) * sweep, start + share(to) * sweep);
-                let pieces = ((n_full as f32 * (share(to) - share(from))).round() as usize).max(1);
-                body.polyline(Polyline {
-                    color: Some(self.segment_color(index)),
-                    stroke_width: self.arc_width,
-                    points: arc_points(cx, cy, arc_r, a, b, pieces),
-                });
+                push_gauge_arc(
+                    &mut body,
+                    (cx, cy),
+                    arc_r,
+                    a,
+                    b,
+                    self.segment_color(index),
+                    self.arc_width,
+                );
                 from = to;
             }
         }
@@ -429,14 +484,15 @@ impl GaugeChart {
         // The progress of the one value of the dial: segments, and several
         // pointers, leave the arc to the scale.
         if ratio > 0.0 && limits.is_empty() && others.is_empty() {
-            let n_prog = (n_full as f32 * ratio).round() as usize;
-            let n_prog = n_prog.max(1);
-            let prog_pts = arc_points(cx, cy, arc_r, start, value_angle, n_prog);
-            body.polyline(Polyline {
-                color: Some(progress_color),
-                stroke_width: self.arc_width,
-                points: prog_pts,
-            });
+            push_gauge_arc(
+                &mut body,
+                (cx, cy),
+                arc_r,
+                start,
+                value_angle,
+                progress_color,
+                self.arc_width,
+            );
         }
 
         // ── Tick marks ────────────────────────────────────────────────────────

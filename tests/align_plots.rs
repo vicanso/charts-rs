@@ -16,16 +16,7 @@ fn attr(tag: &str, name: &str) -> Option<f32> {
 /// the horizontal lines that most of the lines across it are.
 fn plot_edges(svg: &str) -> (f32, f32) {
     let mut counts: Vec<((f32, f32), usize)> = vec![];
-    for tag in svg.split("<line").skip(1) {
-        let tag = &tag[..tag.find('>').unwrap()];
-        let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
-            attr(tag, "x1"),
-            attr(tag, "y1"),
-            attr(tag, "x2"),
-            attr(tag, "y2"),
-        ) else {
-            continue;
-        };
+    for (x1, y1, x2, y2) in common::lines(svg) {
         if y1 != y2 || x2 - x1 < 50.0 {
             continue;
         }
@@ -86,7 +77,7 @@ fn a_plot_further_in_than_its_axes_put_it() {
     // what is added is room to the left of them.
     let svg = bar(r#", "grid_left": 100"#);
     let label = |svg: &str| -> f32 {
-        let end = svg.find(">\n3.1M\n").unwrap();
+        let end = svg.find(">3.1M<").unwrap();
         let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
         attr(tag, "x").unwrap()
     };

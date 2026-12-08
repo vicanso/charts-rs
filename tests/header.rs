@@ -14,12 +14,18 @@ const SUB_TITLE: f32 = 20.0;
 
 /// The y the first text with this content is written at.
 fn y_of(svg: &str, text: &str) -> f32 {
-    let ending = format!(">\n{text}\n</text>");
+    let ending = format!(">{text}</text>");
     let end = svg
         .find(&ending)
         .unwrap_or_else(|| panic!("{text:?} is not in {svg}"));
     let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
-    let start = tag.find(" y=\"").unwrap() + 4;
+    let key = "y=\"";
+    let start = if tag.starts_with(key) {
+        key.len()
+    } else {
+        let spaced = " y=\"";
+        tag.find(spaced).unwrap() + spaced.len()
+    };
     tag[start..start + tag[start..].find('"').unwrap()]
         .parse()
         .unwrap()

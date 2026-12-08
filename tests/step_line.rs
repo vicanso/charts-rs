@@ -4,30 +4,14 @@ mod common;
 use charts_rs::{BarChart, Error, LineChart, LineStep, Series, SeriesBand, SeriesCategory};
 
 fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
-    let key = format!(" {name}=\"");
-    let start = tag.find(&key).map(|i| i + key.len()).unwrap();
-    let end = start + tag[start..].find('"').unwrap();
-    &tag[start..end]
+    common::attr_str(tag, name).unwrap()
 }
 
 type Points = Vec<(f32, f32)>;
 
-/// The points of every path of the svg that is made of straight segments,
-/// lines and area outlines alike.
+/// The points of every straight series path of the svg, lines and areas alike.
 fn paths(svg: &str) -> Vec<Points> {
-    svg.split("<path d=\"M ")
-        .skip(1)
-        .map(|t| {
-            t[..t.find('"').unwrap()]
-                .trim_end_matches(" Z")
-                .split(" L ")
-                .map(|p| {
-                    let (x, y) = p.split_once(' ').unwrap();
-                    (x.parse().unwrap(), y.parse().unwrap())
-                })
-                .collect()
-        })
-        .collect()
+    common::single_path_points(svg)
 }
 
 /// The corners of every polygon of the svg.
@@ -132,10 +116,15 @@ fn markers_and_labels_stay_on_the_points() {
     assert_eq!(3, steps.matches(r#"class="ct-trigger""#).count());
     // Only the path of the line differs.
     let strip = |svg: &str| -> String {
-        svg.lines()
-            .filter(|l| !l.starts_with("<path d="))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let pos = svg
+            .match_indices("<path d=\"")
+            .find_map(|(i, _)| {
+                let end = i + svg[i..].find('>')?;
+                svg[i..end].contains(r#"fill="none""#).then_some(i + 9)
+            })
+            .unwrap();
+        let d_end = pos + svg[pos..].find('"').unwrap();
+        format!("{}{}", &svg[..pos], &svg[d_end..])
     };
     assert_eq!(strip(&plain), strip(&steps));
     assert_ne!(plain, steps);
@@ -151,7 +140,11 @@ fn step_wins_over_smooth() {
     assert_eq!(steps, chart.svg().unwrap());
     // Without the step the curve is back.
     chart.series_list[0].step = None;
-    assert!(chart.svg().unwrap().contains(" C"));
+    let curved = chart.svg().unwrap();
+    assert!(
+        curved.contains(r#"fill="none""#) && curved.contains("c"),
+        "{curved}"
+    );
 }
 
 #[test]

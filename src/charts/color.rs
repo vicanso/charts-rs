@@ -46,6 +46,29 @@ impl Color {
             HEX_UPPER[(self.b & 0x0F) as usize],
         ]
     }
+    /// Writes `#RGB` (when each channel's nibbles match) or `#RRGGBB` into a
+    /// 7-byte stack buffer and returns `(buf, len)`.
+    #[inline]
+    pub(crate) fn hex_compact_bytes(&self) -> ([u8; 7], usize) {
+        if (((self.r ^ (self.r >> 4)) | (self.g ^ (self.g >> 4)) | (self.b ^ (self.b >> 4))) & 0x0F)
+            == 0
+        {
+            (
+                [
+                    b'#',
+                    HEX_UPPER[(self.r & 0x0F) as usize],
+                    HEX_UPPER[(self.g & 0x0F) as usize],
+                    HEX_UPPER[(self.b & 0x0F) as usize],
+                    0,
+                    0,
+                    0,
+                ],
+                4,
+            )
+        } else {
+            (self.hex_bytes(), 7)
+        }
+    }
     /// Appends `#RRGGBB` directly to `out` without allocating.
     pub(crate) fn write_hex(&self, out: &mut String) {
         let bytes = self.hex_bytes();
@@ -53,9 +76,8 @@ impl Color {
             out.push_str(s);
         }
     }
-    /// Formats alpha `0..=255` as an SVG opacity attribute value into `buf`
-    /// (`""` for 255, `"0"` for 0, else trimmed 2-decimal matching
-    /// `format_opacity(color.opacity())`).
+    /// Formats alpha `0..=255` as a compact SVG opacity attribute value into
+    /// `buf` (`""` for 255, `"0"` for 0, else `.d` / `.dd` without leading `0`).
     pub(crate) fn alpha_opacity_str(a: u8, buf: &mut [u8; 4]) -> &str {
         if a == 255 {
             return "";
@@ -72,14 +94,13 @@ impl Color {
         }
         let d1 = (pct / 10) as u8;
         let d2 = (pct % 10) as u8;
-        buf[0] = b'0';
-        buf[1] = b'.';
-        buf[2] = b'0' + d1;
+        buf[0] = b'.';
+        buf[1] = b'0' + d1;
         if d2 == 0 {
-            return std::str::from_utf8(&buf[..3]).unwrap_or("");
+            return std::str::from_utf8(&buf[..2]).unwrap_or("");
         }
-        buf[3] = b'0' + d2;
-        std::str::from_utf8(&buf[..4]).unwrap_or("")
+        buf[2] = b'0' + d2;
+        std::str::from_utf8(&buf[..3]).unwrap_or("")
     }
     /// Converts color to hex format.
     pub fn hex(&self) -> String {
@@ -685,7 +706,29 @@ mod tests {
             } else {
                 super::super::util::format_opacity(c.opacity())
             };
+            let expected = if expected.starts_with("0.") {
+                &expected[1..]
+            } else {
+                &expected
+            };
             assert_eq!(expected, fast, "opacity mismatch for a={a}");
+        }
+    }
+    #[test]
+    fn hex_compact_shortens_matching_nibbles() {
+        let cases = [
+            ((255, 255, 255), "#FFF"),
+            ((0, 0, 0), "#000"),
+            ((238, 238, 238), "#EEE"),
+            ((0x11, 0x22, 0x33), "#123"),
+            ((0x54, 0x70, 0xC6), "#5470C6"),
+            ((0x11, 0x22, 0x34), "#112234"),
+            ((0x12, 0x22, 0x33), "#122233"),
+        ];
+        for ((r, g, b), expected) in cases {
+            let c: Color = (r, g, b).into();
+            let (buf, len) = c.hex_compact_bytes();
+            assert_eq!(expected, std::str::from_utf8(&buf[..len]).unwrap());
         }
     }
     #[test]

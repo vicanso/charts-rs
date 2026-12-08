@@ -249,10 +249,7 @@ fn dot_snapshots() {
 }
 
 fn parse_attr(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
-    let start = tag.find(&needle)? + needle.len();
-    let end = tag[start..].find('"')? + start;
-    Some(tag[start..end].to_string())
+    common::attr_str(tag, name).map(str::to_string)
 }
 
 fn parse_attr_f32(tag: &str, name: &str) -> Option<f32> {
@@ -285,31 +282,40 @@ fn rects_overlap(a: SvgRect, b: SvgRect) -> bool {
 }
 
 fn extract_pill_rect_for_label(svg: &str, label: &str) -> SvgRect {
-    let needle = format!("\n{label}\n</text>");
+    let needle = format!(">{label}</text>");
     let pos = svg
         .find(&needle)
         .unwrap_or_else(|| panic!("missing label `{label}` in svg:\n{svg}"));
     let before = &svg[..pos];
     let rect_start = before
-        .rfind("<rect ")
+        .rfind("<rect")
         .unwrap_or_else(|| panic!("missing pill rect before `{label}`"));
     let rect_end = before[rect_start..].find("/>").unwrap() + rect_start;
     let rect_tag = &before[rect_start..rect_end];
     SvgRect {
-        x: parse_attr_f32(rect_tag, "x").unwrap(),
-        y: parse_attr_f32(rect_tag, "y").unwrap(),
+        x: parse_attr_f32(rect_tag, "x").unwrap_or(0.0),
+        y: parse_attr_f32(rect_tag, "y").unwrap_or(0.0),
         w: parse_attr_f32(rect_tag, "width").unwrap(),
         h: parse_attr_f32(rect_tag, "height").unwrap(),
     }
 }
 
+fn extract_text_inherited_attr<'a>(svg: &'a str, text: &str, attr: &str) -> Option<&'a str> {
+    let needle = format!(">{text}</text>");
+    let pos = svg
+        .find(&needle)
+        .unwrap_or_else(|| panic!("missing text `{text}` in svg:\n{svg}"));
+    let start = svg[..pos].rfind("<text").unwrap();
+    common::inherited_attr(svg, start, attr)
+}
+
 fn extract_text_attrs(svg: &str, text: &str) -> (String, f32, f32) {
-    let needle = format!("\n{text}\n</text>");
+    let needle = format!(">{text}</text>");
     let pos = svg
         .find(&needle)
         .unwrap_or_else(|| panic!("missing text `{text}` in svg:\n{svg}"));
     let before = &svg[..pos];
-    let start = before.rfind("<text ").unwrap();
+    let start = before.rfind("<text").unwrap();
     let tag = &before[start..];
     (
         tag.to_string(),
@@ -338,12 +344,16 @@ fn html_table_borders_on_shape_none_and_bgcolor_contrast() {
 
         // `t_bordered` and `t_plain` must draw outer + cell borders (non-zero stroke-width + stroke).
         let stroked_rects: Vec<&str> = svg
-            .split("<rect ")
-            .skip(1)
-            .filter_map(|s| s.split("/>").next())
-            .filter(|tag| {
-                parse_attr(tag, "stroke").is_some()
-                    && parse_attr_f32(tag, "stroke-width").unwrap_or(0.0) > 0.5
+            .match_indices("<rect")
+            .filter_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let tag = &tail[..tail.find("/>").unwrap()];
+                (common::inherited_attr(&svg, pos, "stroke").is_some()
+                    && common::inherited_attr(&svg, pos, "stroke-width")
+                        .and_then(|s| s.parse::<f32>().ok())
+                        .unwrap_or(1.0)
+                        > 0.5)
+                    .then_some(tag)
             })
             .collect();
         // t_bordered: 1 outer + 2 cells = 3; t_no_outer: 2 cells; t_plain: 1 outer + 1 cell = 2 -> total 7.
@@ -371,9 +381,9 @@ fn html_table_borders_on_shape_none_and_bgcolor_contrast() {
         "expected dark contrast text on white table in dark theme, got {unfilled_tag}"
     );
     let (dark_cell_tag, _, _) = extract_text_attrs(&dark_svg, "Dark Cell");
-    let dark_cell_fill = parse_attr(&dark_cell_tag, "fill").unwrap();
+    let dark_cell_fill = extract_text_inherited_attr(&dark_svg, "Dark Cell", "fill").unwrap();
     assert!(
-        dark_cell_fill == "#FFFFFF" || dark_cell_fill == "#EEEEEE",
+        dark_cell_fill == "#FFF" || dark_cell_fill == "#EEE" || dark_cell_fill == "#EEEEEE",
         "expected light text on dark cell, got {dark_cell_tag}"
     );
     let (red_tag, _, _) = extract_text_attrs(&dark_svg, "Explicit Red");
@@ -388,7 +398,8 @@ fn html_table_borders_on_shape_none_and_bgcolor_contrast() {
     let light_svg = dot_to_svg(light_table_src).unwrap();
     assert_valid_svg(&light_svg);
     let (lt_tag, _, _) = extract_text_attrs(&light_svg, "Dark Table Unfilled");
-    assert_eq!(parse_attr(&lt_tag, "fill").unwrap(), "#FFFFFF");
+    let lt_fill = extract_text_inherited_attr(&light_svg, "Dark Table Unfilled", "fill").unwrap();
+    assert!(lt_fill == "#FFF" || lt_fill == "#FFFFFF", "{lt_tag}");
 }
 
 #[test]
@@ -600,19 +611,31 @@ fn record_justification_and_backslash_escapes() {
     let svg = dot_to_svg(src).unwrap();
     assert_valid_svg(&svg);
 
-    let (l1_tag, l1_x, _) = extract_text_attrs(&svg, "left1");
-    let (l2_tag, l2_x, _) = extract_text_attrs(&svg, "long_left_2");
-    assert_eq!(parse_attr(&l1_tag, "text-anchor").unwrap(), "start");
-    assert_eq!(parse_attr(&l2_tag, "text-anchor").unwrap(), "start");
+    let (_, l1_x, _) = extract_text_attrs(&svg, "left1");
+    let (_, l2_x, _) = extract_text_attrs(&svg, "long_left_2");
+    assert_eq!(
+        extract_text_inherited_attr(&svg, "left1", "text-anchor").unwrap_or("start"),
+        "start"
+    );
+    assert_eq!(
+        extract_text_inherited_attr(&svg, "long_left_2", "text-anchor").unwrap_or("start"),
+        "start"
+    );
     assert!(
         (l1_x - l2_x).abs() < 0.2,
         "left lines x mismatch: {l1_x} vs {l2_x}"
     );
 
-    let (r1_tag, r1_x, _) = extract_text_attrs(&svg, "right1");
-    let (r2_tag, r2_x, _) = extract_text_attrs(&svg, "long_right_2");
-    assert_eq!(parse_attr(&r1_tag, "text-anchor").unwrap(), "end");
-    assert_eq!(parse_attr(&r2_tag, "text-anchor").unwrap(), "end");
+    let (_, r1_x, _) = extract_text_attrs(&svg, "right1");
+    let (_, r2_x, _) = extract_text_attrs(&svg, "long_right_2");
+    assert_eq!(
+        extract_text_inherited_attr(&svg, "right1", "text-anchor").unwrap(),
+        "end"
+    );
+    assert_eq!(
+        extract_text_inherited_attr(&svg, "long_right_2", "text-anchor").unwrap(),
+        "end"
+    );
     assert!(
         (r1_x - r2_x).abs() < 0.2,
         "right lines x mismatch: {r1_x} vs {r2_x}"
@@ -631,7 +654,7 @@ fn record_justification_and_backslash_escapes() {
 
     // `\\n` must render literal `\n` on one line instead of double-unescaping into a break.
     assert!(
-        svg.contains("\nLiteral\\nText\n</text>"),
+        svg.contains(">Literal\\nText</text>"),
         "expected literal `Literal\\nText` on one line in:\n{svg}"
     );
     assert!(
@@ -855,12 +878,13 @@ fn interior_record_and_html_table_port_routing() {
 
         // Locate t2's outer rect (contains Left Sibling / Target Port / Right Sibling).
         let t2_outer = svg
-            .split("<rect ")
-            .skip(1)
-            .filter_map(|s| s.split("/>").next())
-            .filter(|tag| {
-                parse_attr(tag, "fill").as_deref() == Some("#FFFFFF")
-                    && parse_attr(tag, "stroke").as_deref() == Some("#334155")
+            .match_indices("<rect")
+            .filter_map(|(pos, _)| {
+                let tail = &svg[pos..];
+                let tag = &tail[..tail.find("/>").unwrap()];
+                (common::inherited_attr(&svg, pos, "fill") == Some("#FFF")
+                    && common::inherited_attr(&svg, pos, "stroke") == Some("#334155"))
+                .then_some(tag)
             })
             .nth(1)
             .expect("missing t2 outer rect");
@@ -1139,8 +1163,8 @@ fn scaled_dot_chart_returns_scaled_dimensions_in_multichart() {
         .filter_map(|part| part.split('>').next())
         .map(|tag| {
             (
-                parse_attr_f32(&format!(" {tag}"), " x").unwrap(),
-                parse_attr_f32(&format!(" {tag}"), " y").unwrap(),
+                parse_attr_f32(tag, "x").unwrap_or(0.0),
+                parse_attr_f32(tag, "y").unwrap_or(0.0),
                 parse_attr_f32(tag, "width").unwrap(),
                 parse_attr_f32(tag, "height").unwrap(),
             )
@@ -1188,8 +1212,8 @@ fn scaled_dot_chart_returns_scaled_dimensions_in_multichart() {
         .filter_map(|part| part.split('>').next())
         .map(|tag| {
             (
-                parse_attr_f32(&format!(" {tag}"), " x").unwrap(),
-                parse_attr_f32(&format!(" {tag}"), " y").unwrap(),
+                parse_attr_f32(tag, "x").unwrap_or(0.0),
+                parse_attr_f32(tag, "y").unwrap_or(0.0),
                 parse_attr_f32(tag, "width").unwrap(),
                 parse_attr_f32(tag, "height").unwrap(),
             )
