@@ -45,6 +45,13 @@ pub enum Error {
         /// The parse failure reported by the font parser.
         message: String,
     },
+    /// Reading a file (such as a font file) failed.
+    Io {
+        /// Path of the file that could not be read.
+        path: std::path::PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
 
     // Raster encoding (image-encoder feature); the source types live behind
     // the optional `resvg` / `image` dependencies, so the variants are gated.
@@ -69,7 +76,7 @@ pub enum Error {
         source: resvg::usvg::Error,
     },
     /// The image encoder failed.
-    #[cfg(feature = "raster")]
+    #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
     Image {
         /// The underlying encoding error.
         source: image::ImageError,
@@ -115,6 +122,7 @@ impl fmt::Display for Error {
             Error::Json { source } => write!(f, "Json is invalid: {source}"),
             Error::FontNotFound { name } => write!(f, "Error font: {name} not found"),
             Error::ParseFont { message } => write!(f, "Error parse font: {message}"),
+            Error::Io { path, source } => write!(f, "Error reading {}: {source}", path.display()),
             #[cfg(feature = "raster")]
             Error::Size { width, height } => {
                 write!(f, "Image size is invalid, width: {width}, height: {height}")
@@ -123,7 +131,7 @@ impl fmt::Display for Error {
             Error::Raw { size } => write!(f, "Image from raw is fail, size:{size}"),
             #[cfg(feature = "raster")]
             Error::Parse { source } => write!(f, "Error to parse: {source}"),
-            #[cfg(feature = "raster")]
+            #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { source } => write!(f, "Encode fail: {source}"),
             #[cfg(feature = "mermaid")]
             Error::Mermaid { line, message } => match line {
@@ -159,9 +167,10 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Json { source } => Some(source),
+            Error::Io { source, .. } => Some(source),
             #[cfg(feature = "raster")]
             Error::Parse { source } => Some(source),
-            #[cfg(feature = "raster")]
+            #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { source } => Some(source),
             _ => None,
         }
@@ -176,13 +185,14 @@ impl Error {
             Error::Json { .. } => "json",
             Error::FontNotFound { .. } => "font_not_found",
             Error::ParseFont { .. } => "parse_font",
+            Error::Io { .. } => "io",
             #[cfg(feature = "raster")]
             Error::Size { .. } => "image_size",
             #[cfg(feature = "raster")]
             Error::Raw { .. } => "image_raw",
             #[cfg(feature = "raster")]
             Error::Parse { .. } => "svg_parse",
-            #[cfg(feature = "raster")]
+            #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { .. } => "image_encode",
             #[cfg(feature = "mermaid")]
             Error::Mermaid { .. } => "mermaid",

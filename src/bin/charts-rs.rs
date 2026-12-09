@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use charts_rs::{
-    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, add_fonts, list_chart_types,
-    list_diagram_languages, list_theme_name, render_chart_from_value, render_diagram,
-    render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size, svg_to_png_with_size,
-    svg_to_webp_with_size, validate_chart_json, validate_diagram,
+    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, add_font_buffers,
+    list_chart_types, list_diagram_languages, list_theme_name, render_chart_from_value,
+    render_diagram, render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size,
+    svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json, validate_diagram,
 };
 #[cfg(feature = "sources")]
 use charts_rs::{SourceFormat, convert_source, list_source_formats};
@@ -494,9 +494,9 @@ fn run(args: &Args) -> Result<(), Failure> {
                 .map_err(|e| Failure::fail(format!("cannot load font {path}: {e}")))?;
             buffers.push(bytes);
         }
-        let refs: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
-        add_fonts(&refs).map_err(|e| Failure::fail(format!("cannot load fonts: {e}")))?;
-        Some(hash_font_buffers(&buffers))
+        let salt = hash_font_buffers(&buffers);
+        add_font_buffers(buffers).map_err(|e| Failure::fail(format!("cannot load fonts: {e}")))?;
+        Some(salt)
     };
 
     let config = load_config(args.config.as_deref())?;

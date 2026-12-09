@@ -218,22 +218,26 @@ assert!(svg.starts_with("<svg"));
 
 ## Benchmark
 
-The SVG of a chart is generated in well under a millisecond. Turning it into
-a PNG takes a few milliseconds: parsing the SVG, rasterizing and encoding
-it. Charts of 600 × 400 pixels, on one thread of an Apple M4 Pro, with Rust
-1.99:
+The SVG of a chart or diagram is generated in tens of microseconds. Turning
+it into a PNG takes about 1–2.5 milliseconds: parsing the SVG, rasterizing and
+encoding it. Default 600 × 400 pixel charts (or auto-sized diagrams) on one
+thread of an Apple M4 Pro, with Rust 1.100:
 
-| Chart | SVG | PNG, from the SVG |
-|-------|----:|------------------:|
-| Bar: 4 series of 7 values, one of them a line, with labels | 41 µs | 1.7 ms |
-| Line: 2 series of 100 points, smooth and filled | 158 µs | 3.4 ms |
-| Pie: 12 slices | 52 µs | 1.4 ms |
-| Sankey: 8 nodes, 10 links | 71 µs | 1.2 ms |
-| The bar chart at 1200 × 800 pixels | 41 µs | 3.4 ms |
+| Chart / Diagram | SVG | PNG, from the SVG |
+|-----------------|----:|------------------:|
+| Bar: 4 series of 7 values, one of them a line, with labels | 12.9 µs | 1.3 ms |
+| Line: 2 series of 100 points, smooth and filled | 33.8 µs | 2.5 ms |
+| Pie: 12 slices | 13.2 µs | 1.0 ms |
+| Sankey: 8 nodes, 10 links | 21.6 µs | 1.1 ms |
+| The bar chart at 1200 × 800 pixels | 12.9 µs | 2.5 ms |
+| Mermaid flowchart: 7 nodes, 8 edges, subgraph & styles | 21.0 µs | 1.0 ms |
+| Mermaid sequence: 4 participants, box, autonumber & alt/else | 18.7 µs | 2.0 ms |
+| Graphviz DOT digraph: 7 nodes, 2 clusters, HTML table ports | 45.4 µs | 1.4 ms |
+| D2 architecture: 7 nodes, 2 nested containers & shapes | 37.6 µs | 1.2 ms |
 
-These are the numbers of `cargo bench --features png`
-([`benches/bench.rs`](./benches/bench.rs)), which measures the SVG of more
-charts as well. They depend on the machine.
+These are the numbers of `cargo bench --features "mermaid,dot,d2,png"`
+([`benches/bench.rs`](./benches/bench.rs)), which measures larger line charts
+(1k/10k points), tables and force graphs as well. They depend on the machine.
 
 ## Minimum supported Rust version
 

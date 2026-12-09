@@ -186,7 +186,10 @@ cargo run --example mermaid --features mermaid  # Mermaid diagrams (flowchart, s
 SVG output works with the default build. Raster export is opt-in, one
 feature per format: `png`, `jpeg`, `webp` and `avif` enable `svg_to_png`,
 `svg_to_jpeg`, … (and their `_with_size` variants). Pick only what you need —
-`avif` in particular pulls in the heavyweight `rav1e` encoder:
+`avif` in particular pulls in the heavyweight `rav1e` encoder. If you run your
+own image encoder (for custom quality, quantized PNG, etc.), enable only
+`raster` to get straight 8-bit RGBA pixels via `svg_to_rgba` while sharing
+the library's font database without pulling in `image`:
 
 ```toml
 [dependencies]
@@ -198,7 +201,7 @@ charts-rs = { version = "2", features = ["png"] }
 An image is as large as its chart, or as large as asked for:
 
 ```rust,no_run
-use charts_rs::{BarChart, svg_to_png_with_size};
+use charts_rs::{BarChart, svg_to_png_with_size, svg_to_rgba};
 let chart = BarChart::from_json(
     r###"{"series_list": [{"name": "Email", "data": [120, 132, 101]}], "x_axis_data": ["Mon", "Tue", "Wed"]}"###,
 ).unwrap();
@@ -209,6 +212,9 @@ let png = svg_to_png_with_size(&svg, Some(800), Some(400)).unwrap();
 
 // Scale to width 800, preserve aspect ratio
 let png = svg_to_png_with_size(&svg, Some(800), None).unwrap();
+
+// Or get straight (width, height, rgba8) pixels for a custom encoder
+let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 ```
 
 ### Compact SVG
@@ -1509,15 +1515,26 @@ assert!(out.markdown.contains("<svg"));
 ## Fonts
 
 ```rust,no_run
-use charts_rs::add_fonts;
+use charts_rs::{DEFAULT_FONT_DATA, add_font_buffers, add_font_files, add_fonts};
+
+// From files on disk (moves Vec<u8> buffers directly, zero extra copy):
+add_font_files(["path/to/Regular.otf", "path/to/Bold.otf"]).unwrap();
+
+// Or move owned buffers you already hold:
 let buf = std::fs::read("path/to/font.ttf").unwrap();
-add_fonts(&[&buf]).unwrap();
+add_font_buffers([buf]).unwrap();
+
+// Or borrow static/embedded slices:
+add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 ```
 
 A font is known by the names of its family, in every language it gives them
 in: `"font_family": "PingFang SC"` and `"苹方-简"` are the same font. Every
 face of a collection (`.ttc`) is registered, and text is measured with the
-regular face of a family. `get_font_families()` lists the names.
+regular face of a family. `get_font_families()` lists the names. Duplicate font
+buffers are deduplicated by content so repeated calls do not keep extra copies
+in memory, and the raster pipeline (`raster` feature / `svg_to_rgba`) shares
+the same underlying font bytes via `Arc`.
 
 A `font_family` that is not registered is still written to the SVG (the
 viewer resolves it), but text is measured with the default font.
@@ -1525,11 +1542,12 @@ viewer resolves it), but text is measured with the default font.
 A font is kept as its bytes and its glyphs are read as text is measured with
 them, so a large CJK font costs no more memory than its file.
 
-**Server / HTTP deployment.** When serving charts with CJK text, preload a
-CJK font once at startup via `add_fonts` and expose `get_font_families()` to
-clients or MCP tools. Without loaded CJK fonts, text width measurement falls
-back to `Roboto` (producing inaccurate label spacing) and raster export (`png`,
-etc.) may render missing glyphs.
+**Server / HTTP deployment.** When serving charts with CJK text, preload fonts
+once at startup via `add_font_files` / `add_font_buffers` (or use `svg_to_rgba`
+if your service runs its own encoder so it shares the same font database) and
+expose `get_font_families()` to clients or MCP tools. Without loaded CJK fonts,
+text width measurement falls back to `Roboto` (producing inaccurate label
+spacing) and raster export (`png`, etc.) may render missing glyphs.
 
 ## Development
 

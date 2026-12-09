@@ -452,9 +452,12 @@ impl OutlineBuilder for OutlineBox {
 
 struct FontRegistry {
     fonts: HashMap<String, Arc<FontFace>>,
-    // Raw bytes of every registered font; the raster fontdb (image-encoder)
+    // Raw bytes of every registered font; the raster fontdb (raster feature)
     // needs the original data to rebuild itself when fonts change.
     datas: Vec<FontData>,
+    // Hash of each entry in `datas` (at the same index) for fast content
+    // deduplication before falling back to full-slice comparison.
+    hashes: Vec<u64>,
 }
 
 // Bumped whenever the registry changes so the per-thread measurement caches
@@ -546,6 +549,26 @@ fn get_family_from_face(face: &Face) -> String {
     family.trim().to_string()
 }
 
+#[inline]
+fn font_data_hash(bytes: &[u8]) -> u64 {
+    splitmix64(fx_bytes(0, bytes))
+}
+
+fn find_matching_data(
+    hashes: &[u64],
+    datas: &[FontData],
+    hash: u64,
+    bytes: &[u8],
+) -> Option<FontData> {
+    hashes
+        .iter()
+        .zip(datas.iter())
+        .find_map(|(&existing_hash, existing_data)| {
+            (existing_hash == hash && (**existing_data).as_ref() == bytes)
+                .then(|| existing_data.clone())
+        })
+}
+
 fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
     static GLOBAL_FONTS: OnceLock<ArcSwap<FontRegistry>> = OnceLock::new();
     if let Some(cell) = GLOBAL_FONTS.get() {
@@ -561,43 +584,116 @@ fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
     let registry = FontRegistry {
         fonts,
         datas: vec![data],
+        hashes: vec![font_data_hash(DEFAULT_FONT_DATA)],
     };
     // A concurrent caller may have initialized first; keep whichever won.
     Ok(GLOBAL_FONTS.get_or_init(|| ArcSwap::from_pointee(registry)))
 }
 
-/// Registers fonts (TTF/OTF data, or a collection of them: TTC); the family
-/// names are read from the fonts themselves, in every language they are
-/// given in (`"PingFang SC"` and `"苹方-简"`), and each face of a collection
-/// is registered. Fonts can be added at any time — new fonts take effect for
-/// subsequent renders, replacing any font already registered under the same
-/// family.
-///
-/// Text is measured with one face of a family: of the faces given in one
-/// call, the regular one (upright, of normal weight and width) or the one
-/// nearest to it.
-pub fn add_fonts(fonts: &[&[u8]]) -> Result<()> {
-    // Parse up front so errors surface before the registry is touched.
+enum FontBytes<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+}
+
+impl FontBytes<'_> {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            FontBytes::Borrowed(bytes) => bytes,
+            FontBytes::Owned(bytes) => bytes,
+        }
+    }
+
+    fn into_font_data(self) -> FontData {
+        match self {
+            FontBytes::Borrowed(bytes) => Arc::new(bytes.to_vec()),
+            // Move ownership straight into `Arc` without copying or reallocating.
+            FontBytes::Owned(bytes) => Arc::new(bytes),
+        }
+    }
+}
+
+struct ParsedFontInput {
+    hash: u64,
+    data: FontData,
+    faces: Vec<(FaceNames, FontFace)>,
+}
+
+fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let cell = global_fonts()?;
+    let snapshot = cell.load();
+
+    // Parse up front so errors surface before the registry is touched, and
+    // reuse any already-registered identical bytes before copying `Borrowed`.
+    let mut parsed: Vec<ParsedFontInput> = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let hash = font_data_hash(input.as_slice());
+        let data = find_matching_data(&snapshot.hashes, &snapshot.datas, hash, input.as_slice())
+            .or_else(|| {
+                parsed.iter().find_map(|item| {
+                    (item.hash == hash && (*item.data).as_ref() == input.as_slice())
+                        .then(|| item.data.clone())
+                })
+            })
+            .unwrap_or_else(|| input.into_font_data());
+
+        let count = ttf_parser::fonts_in_collection((*data).as_ref()).unwrap_or(1);
+        let mut error = None;
+        let mut faces = Vec::new();
+        for index in 0..count.max(1) {
+            match FontFace::new(data.clone(), index) {
+                Ok(face) => faces.push(face),
+                Err(e) => {
+                    error.get_or_insert(e);
+                }
+            }
+        }
+        // A file none of whose faces can be read is no font; a collection
+        // with a face that cannot is used for the others.
+        if faces.is_empty()
+            && let Some(e) = error
+        {
+            return Err(e);
+        }
+        parsed.push(ParsedFontInput { hash, data, faces });
+    }
+    if parsed.is_empty() {
+        return Ok(());
+    }
+
+    // One call at a time from here on. The fonts of the rasterizer are built
+    // again from the registry as this call leaves it: were two calls to do
+    // that at once, the one that ends last could put an older set back.
+    static REGISTERING: Mutex<()> = Mutex::new(());
+    let _registering = REGISTERING.lock().unwrap_or_else(|e| e.into_inner());
+    let current = cell.load();
+
     // For each name the face of this call it stands for, and how much that
     // face is the one the name asks for: a family before an old alias, an
     // upright face before a slanted one, then the weight and the width.
     type Rank = (bool, (bool, u16, u16));
     let mut chosen: HashMap<String, (Rank, Arc<FontFace>)> = HashMap::new();
-    let mut datas = Vec::with_capacity(fonts.len());
-    for data in fonts.iter() {
-        let data: FontData = Arc::new(data.to_vec());
-        let count = ttf_parser::fonts_in_collection((*data).as_ref()).unwrap_or(1);
-        let mut error = None;
-        let mut read = false;
-        for index in 0..count.max(1) {
-            let (names, face) = match FontFace::new(data.clone(), index) {
-                Ok(face) => face,
-                Err(e) => {
-                    error.get_or_insert(e);
-                    continue;
-                }
-            };
-            read = true;
+    let mut new_hashes: Vec<u64> = Vec::new();
+    let mut new_datas: Vec<FontData> = Vec::new();
+
+    for item in parsed {
+        let canonical = find_matching_data(
+            &current.hashes,
+            &current.datas,
+            item.hash,
+            (*item.data).as_ref(),
+        )
+        .or_else(|| find_matching_data(&new_hashes, &new_datas, item.hash, (*item.data).as_ref()))
+        .unwrap_or_else(|| {
+            new_hashes.push(item.hash);
+            new_datas.push(item.data.clone());
+            item.data
+        });
+
+        for (names, mut face) in item.faces {
+            face.data = canonical.clone();
             let face = Arc::new(face);
             let aliases = names.alias.into_iter().map(|name| (name, true));
             let families = names.families.into_iter().map(|name| (name, false));
@@ -611,35 +707,86 @@ pub fn add_fonts(fonts: &[&[u8]]) -> Result<()> {
                 }
             }
         }
-        // A file none of whose faces can be read is no font; a collection
-        // with a face that cannot is used for the others.
-        if let Some(e) = error.filter(|_| !read) {
-            return Err(e);
-        }
-        datas.push(data);
     }
-    let cell = global_fonts()?;
-    if datas.is_empty() {
+
+    let datas_changed = !new_datas.is_empty();
+    let fonts_changed = chosen.iter().any(|(family, (_, face))| {
+        current.fonts.get(family).is_none_or(|existing| {
+            !Arc::ptr_eq(&existing.data, &face.data) || existing.index != face.index
+        })
+    });
+    if !datas_changed && !fonts_changed {
         return Ok(());
     }
-    // One call at a time from here on. The fonts of the rasterizer are built
-    // again from the registry as this call leaves it: were two calls to do
-    // that at once, the one that ends last could put an older set back.
-    static REGISTERING: Mutex<()> = Mutex::new(());
-    let _registering = REGISTERING.lock().unwrap_or_else(|e| e.into_inner());
-    cell.rcu(|current| {
-        let mut fonts = current.fonts.clone();
-        for (family, (_, font)) in chosen.iter() {
-            fonts.insert(family.clone(), font.clone());
-        }
-        let mut all = current.datas.clone();
-        all.extend(datas.iter().cloned());
-        FontRegistry { fonts, datas: all }
-    });
+
+    let mut fonts = current.fonts.clone();
+    for (family, (_, font)) in chosen {
+        fonts.insert(family, font);
+    }
+    let mut datas = current.datas.clone();
+    datas.extend(new_datas);
+    let mut hashes = current.hashes.clone();
+    hashes.extend(new_hashes);
+
+    cell.store(Arc::new(FontRegistry {
+        fonts,
+        datas,
+        hashes,
+    }));
     FONT_GENERATION.fetch_add(1, Ordering::Release);
     #[cfg(feature = "raster")]
-    super::encoder::rebuild_fontdb(&cell.load().datas);
+    if datas_changed {
+        super::encoder::rebuild_fontdb(&cell.load().datas);
+    }
     Ok(())
+}
+
+/// Registers fonts (TTF/OTF data, or a collection of them: TTC); the family
+/// names are read from the fonts themselves, in every language they are
+/// given in (`"PingFang SC"` and `"苹方-简"`), and each face of a collection
+/// is registered. Fonts can be added at any time — new fonts take effect for
+/// subsequent renders, replacing any font already registered under the same
+/// family. Duplicate font buffers are ignored by content so repeated calls do
+/// not consume extra memory.
+///
+/// Text is measured with one face of a family: of the faces given in one
+/// call, the regular one (upright, of normal weight and width) or the one
+/// nearest to it.
+///
+/// When you already hold owned `Vec<u8>` buffers (for example from
+/// `std::fs::read`), prefer [`add_font_buffers`] or [`add_font_files`] to avoid
+/// an extra copy.
+pub fn add_fonts(fonts: &[&[u8]]) -> Result<()> {
+    let inputs = fonts.iter().map(|data| FontBytes::Borrowed(data)).collect();
+    register_fonts(inputs)
+}
+
+/// Registers owned font buffers (TTF/OTF/TTC) without copying their bytes into
+/// an intermediate buffer.
+///
+/// Duplicate font buffers are deduplicated by content against already
+/// registered fonts and within the same call, while still updating active
+/// family mappings using the same selection rules as [`add_fonts`].
+pub fn add_font_buffers(fonts: impl IntoIterator<Item = Vec<u8>>) -> Result<()> {
+    let inputs = fonts.into_iter().map(FontBytes::Owned).collect();
+    register_fonts(inputs)
+}
+
+/// Reads font files from disk and registers them via [`add_font_buffers`]
+/// without making an extra in-memory copy of each file.
+pub fn add_font_files<P: AsRef<std::path::Path>>(paths: impl IntoIterator<Item = P>) -> Result<()> {
+    let iter = paths.into_iter();
+    let (_, upper) = iter.size_hint();
+    let mut buffers = Vec::with_capacity(upper.unwrap_or(0));
+    for path in iter {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        buffers.push(bytes);
+    }
+    add_font_buffers(buffers)
 }
 
 #[cfg(feature = "raster")]
@@ -1289,10 +1436,13 @@ pub fn text_wrap_fit(
 #[cfg(test)]
 mod tests {
     use super::{
-        Extent, GLYPH_CACHE_LIMIT, GLYPHS, get_font, get_font_families, measure_label_row_width,
+        Arc, Extent, FONT_GENERATION, GLYPH_CACHE_LIMIT, GLYPHS, Mutex, Ordering, get_font,
+        get_font_families, global_fonts, measure_label_row_width,
         measure_text as measure_font_text, measure_text_width_family, text_ellipsis, text_wrap_fit,
     };
-    use crate::{DEFAULT_FONT_DATA, add_fonts, format_string};
+    use crate::{
+        DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_font_buffers, add_fonts, format_string,
+    };
     use pretty_assertions::assert_eq;
 
     fn reference_text_ellipsis(
@@ -1525,6 +1675,7 @@ mod tests {
 
     #[test]
     fn tls_font_slot_invalidates_after_add_fonts() {
+        let _test_guard = test_registry_lock();
         // Warm TLS slot on an unregistered family (falls back to Roboto),
         // then register it and verify the slot refreshes via FONT_GENERATION.
         let before = get_font("Roboto").unwrap().id;
@@ -1550,5 +1701,128 @@ mod tests {
         add_fonts(&[&font_bytes]).unwrap();
         let registered = get_font("SlotTf").unwrap().id;
         assert_ne!(fallback_before, registered);
+    }
+
+    fn test_registry_lock() -> std::sync::MutexGuard<'static, ()> {
+        static TEST_REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+        TEST_REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // Mutates only the `modified` timestamp inside the `head` table so the
+    // bytes are distinct while the family name remains `"Roboto"` (avoiding
+    // interference with `measure_text`).
+    fn roboto_with_modified_tag(tag: u64) -> Vec<u8> {
+        let mut bytes = DEFAULT_FONT_DATA.to_vec();
+        let u32_at = |data: &[u8], at: usize| {
+            u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize
+        };
+        let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let head_offset = (0..count)
+            .map(|i| 12 + i * 16)
+            .find(|&record| &bytes[record..record + 4] == b"head")
+            .map(|record| u32_at(&bytes, record + 8))
+            .expect("head table");
+        bytes[head_offset + 28..head_offset + 36].copy_from_slice(&tag.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn add_font_buffers_moves_bytes_without_copying() {
+        let _test_guard = test_registry_lock();
+        let bytes = roboto_with_modified_tag(0x1111_2222_3333_4444);
+        let expected_bytes = bytes.clone();
+        let expected_ptr = bytes.as_ptr();
+
+        add_font_buffers([bytes]).unwrap();
+
+        let registry = global_fonts().unwrap().load();
+        let stored = registry
+            .datas
+            .iter()
+            .find(|d| (***d).as_ref() == expected_bytes.as_slice())
+            .expect("owned buffer must be stored");
+        assert_eq!((**stored).as_ref().as_ptr(), expected_ptr);
+        let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+        assert!(Arc::ptr_eq(&active.data, stored));
+    }
+
+    #[test]
+    fn register_fonts_deduplicates_identical_bytes() {
+        let _test_guard = test_registry_lock();
+        let bytes = roboto_with_modified_tag(0xAAAA_BBBB_CCCC_DDDD);
+
+        // Passing duplicate slices within one call stores one copy.
+        add_fonts(&[&bytes, &bytes]).unwrap();
+        let reg1 = global_fonts().unwrap().load();
+        let matches1: Vec<_> = reg1
+            .datas
+            .iter()
+            .filter(|d| (***d).as_ref() == bytes.as_slice())
+            .collect();
+        assert_eq!(matches1.len(), 1);
+        let first_arc = matches1[0].clone();
+        let gen_after_first = FONT_GENERATION.load(Ordering::Acquire);
+
+        // Repeating the already-active bytes via `add_fonts` and
+        // `add_font_buffers` is a complete no-op: count stays 1, Arc pointer
+        // stays identical, and generation does not advance.
+        add_fonts(&[&bytes]).unwrap();
+        add_font_buffers([bytes.clone()]).unwrap();
+
+        let reg2 = global_fonts().unwrap().load();
+        let matches2: Vec<_> = reg2
+            .datas
+            .iter()
+            .filter(|d| (***d).as_ref() == bytes.as_slice())
+            .collect();
+        assert_eq!(matches2.len(), 1);
+        assert!(Arc::ptr_eq(&first_arc, matches2[0]));
+        assert_eq!(FONT_GENERATION.load(Ordering::Acquire), gen_after_first);
+
+        // Re-registering DEFAULT_FONT_DATA reuses the existing embedded slice
+        // without adding a duplicate entry, while restoring `"Roboto"`'s
+        // active face and advancing FONT_GENERATION.
+        add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
+        let reg3 = global_fonts().unwrap().load();
+        assert_eq!(
+            reg3.datas
+                .iter()
+                .filter(|d| (***d).as_ref() == DEFAULT_FONT_DATA)
+                .count(),
+            1
+        );
+        let active_roboto = reg3.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+        assert_eq!((*active_roboto.data).as_ref(), DEFAULT_FONT_DATA);
+        assert_eq!(FONT_GENERATION.load(Ordering::Acquire), gen_after_first + 1);
+    }
+
+    #[test]
+    fn concurrent_registrations_of_same_bytes_store_one_copy() {
+        let _test_guard = test_registry_lock();
+        let bytes = roboto_with_modified_tag(0x9999_8888_7777_6666);
+
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let bytes_ref = bytes.as_slice();
+                let owned = bytes.clone();
+                scope.spawn(move || {
+                    if i % 2 == 0 {
+                        add_fonts(&[bytes_ref]).unwrap();
+                    } else {
+                        add_font_buffers([owned]).unwrap();
+                    }
+                });
+            }
+        });
+
+        let registry = global_fonts().unwrap().load();
+        let matches: Vec<_> = registry
+            .datas
+            .iter()
+            .filter(|d| (***d).as_ref() == bytes.as_slice())
+            .collect();
+        assert_eq!(matches.len(), 1);
+        let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+        assert!(Arc::ptr_eq(&active.data, matches[0]));
     }
 }

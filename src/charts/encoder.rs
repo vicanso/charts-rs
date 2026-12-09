@@ -10,8 +10,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 use image::ImageFormat;
 use resvg::{tiny_skia, usvg};
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -103,10 +105,8 @@ fn render_to_pixmap(
     Ok(pixmap)
 }
 
-fn encode_pixmap(pixmap: tiny_skia::Pixmap, format: image::ImageFormat) -> Result<Vec<u8>> {
-    let (width, height) = (pixmap.width(), pixmap.height());
-    // `take` hands over the pixel buffer without copying the whole frame.
-    let data = pixmap.take();
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
+fn encode_rgba(width: u32, height: u32, data: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
     let size = data.len();
     #[cfg(feature = "png")]
     if format == ImageFormat::Png {
@@ -147,28 +147,88 @@ fn encode_pixmap(pixmap: tiny_skia::Pixmap, format: image::ImageFormat) -> Resul
     Ok(buf.into_inner())
 }
 
-fn save_image(svg: &str, format: image::ImageFormat) -> Result<Vec<u8>> {
-    let tree = parse_tree(svg)?;
-    let pixmap = render_to_pixmap(&tree, None, None)?;
-    encode_pixmap(pixmap, format)
-}
-
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 fn save_image_with_size(
     svg: &str,
-    format: image::ImageFormat,
+    format: ImageFormat,
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
+    let (w, h, data) = svg_to_rgba(svg, width, height)?;
+    encode_rgba(w, h, data, format)
+}
+
+#[cold]
+#[inline(never)]
+fn demultiply_slice(slice: &mut [u8]) {
+    for px in slice.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a != 255
+            && a != 0
+            && let Some(pm) = tiny_skia::PremultipliedColorU8::from_rgba(px[0], px[1], px[2], a)
+        {
+            let c = pm.demultiply();
+            px[0] = c.red();
+            px[1] = c.green();
+            px[2] = c.blue();
+        }
+    }
+}
+
+fn demultiply_rgba_in_place(rgba: &mut [u8]) {
+    const ALPHA_MASK: u64 = u64::from_le_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
+    let (chunks, tail) = rgba.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let (lanes, _) = chunk.as_chunks::<8>();
+        let w0 = u64::from_le_bytes(lanes[0]);
+        let w1 = u64::from_le_bytes(lanes[1]);
+        let w2 = u64::from_le_bytes(lanes[2]);
+        let w3 = u64::from_le_bytes(lanes[3]);
+        let and_acc = w0 & w1 & w2 & w3;
+        let or_acc = w0 | w1 | w2 | w3;
+        if (and_acc & ALPHA_MASK) != ALPHA_MASK && (or_acc & ALPHA_MASK) != 0 {
+            demultiply_slice(chunk);
+        }
+    }
+    if tail
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|&[_, _, _, a]| a != 255 && a != 0)
+    {
+        demultiply_slice(tail);
+    }
+}
+
+/// Rasterizes `svg` into straight (unpremultiplied) 8-bit RGBA pixels
+/// `(width, height, rgba)`, using the fonts registered in `charts-rs`.
+///
+/// The returned buffer has length `width * height * 4` in row-major
+/// `R, G, B, A` byte order, suitable for passing directly to external
+/// encoders without maintaining a separate `resvg` font database.
+///
+/// When `width` and/or `height` are provided, the output is scaled
+/// accordingly; if only one dimension is provided, the other is computed to
+/// preserve aspect ratio.
+#[cfg_attr(docsrs, doc(cfg(feature = "raster")))]
+pub fn svg_to_rgba(
+    svg: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<(u32, u32, Vec<u8>)> {
     let tree = parse_tree(svg)?;
     let pixmap = render_to_pixmap(&tree, width, height)?;
-    encode_pixmap(pixmap, format)
+    let (w, h) = (pixmap.width(), pixmap.height());
+    let mut data = pixmap.take();
+    demultiply_rgba_in_place(&mut data);
+    Ok((w, h, data))
 }
 
 /// Converts svg to png.
 #[cfg(feature = "png")]
 #[cfg_attr(docsrs, doc(cfg(feature = "png")))]
 pub fn svg_to_png(svg: &str) -> Result<Vec<u8>> {
-    save_image(svg, image::ImageFormat::Png)
+    save_image_with_size(svg, ImageFormat::Png, None, None)
 }
 
 /// Converts svg to png, scaling to the given width and/or height.
@@ -176,14 +236,14 @@ pub fn svg_to_png(svg: &str) -> Result<Vec<u8>> {
 #[cfg(feature = "png")]
 #[cfg_attr(docsrs, doc(cfg(feature = "png")))]
 pub fn svg_to_png_with_size(svg: &str, width: Option<u32>, height: Option<u32>) -> Result<Vec<u8>> {
-    save_image_with_size(svg, image::ImageFormat::Png, width, height)
+    save_image_with_size(svg, ImageFormat::Png, width, height)
 }
 
 /// Converts svg to jpeg.
 #[cfg(feature = "jpeg")]
 #[cfg_attr(docsrs, doc(cfg(feature = "jpeg")))]
 pub fn svg_to_jpeg(svg: &str) -> Result<Vec<u8>> {
-    save_image(svg, image::ImageFormat::Jpeg)
+    save_image_with_size(svg, ImageFormat::Jpeg, None, None)
 }
 
 /// Converts svg to jpeg, scaling to the given width and/or height.
@@ -194,14 +254,14 @@ pub fn svg_to_jpeg_with_size(
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
-    save_image_with_size(svg, image::ImageFormat::Jpeg, width, height)
+    save_image_with_size(svg, ImageFormat::Jpeg, width, height)
 }
 
 /// Converts svg to webp.
 #[cfg(feature = "webp")]
 #[cfg_attr(docsrs, doc(cfg(feature = "webp")))]
 pub fn svg_to_webp(svg: &str) -> Result<Vec<u8>> {
-    save_image(svg, image::ImageFormat::WebP)
+    save_image_with_size(svg, ImageFormat::WebP, None, None)
 }
 
 /// Converts svg to webp, scaling to the given width and/or height.
@@ -212,14 +272,14 @@ pub fn svg_to_webp_with_size(
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
-    save_image_with_size(svg, image::ImageFormat::WebP, width, height)
+    save_image_with_size(svg, ImageFormat::WebP, width, height)
 }
 
 /// Converts svg to avif.
 #[cfg(feature = "avif")]
 #[cfg_attr(docsrs, doc(cfg(feature = "avif")))]
 pub fn svg_to_avif(svg: &str) -> Result<Vec<u8>> {
-    save_image(svg, image::ImageFormat::Avif)
+    save_image_with_size(svg, ImageFormat::Avif, None, None)
 }
 
 /// Converts svg to avif, scaling to the given width and/or height.
@@ -230,13 +290,73 @@ pub fn svg_to_avif_with_size(
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
-    save_image_with_size(svg, image::ImageFormat::Avif, width, height)
+    save_image_with_size(svg, ImageFormat::Avif, width, height)
 }
 
-#[cfg(all(test, feature = "png"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn demultiply_matches_tiny_skia_across_all_pairs_and_block_boundaries() {
+        let mut pixmap_ours = Vec::new();
+        let mut pixmap_expected = Vec::new();
+        for a in 0_u8..=255 {
+            for c in 0_u8..=a {
+                pixmap_ours.extend_from_slice(&[c, c, c, a]);
+                let demul = tiny_skia::PremultipliedColorU8::from_rgba(c, c, c, a)
+                    .unwrap()
+                    .demultiply();
+                pixmap_expected.extend_from_slice(&[
+                    demul.red(),
+                    demul.green(),
+                    demul.blue(),
+                    demul.alpha(),
+                ]);
+            }
+        }
+        demultiply_rgba_in_place(&mut pixmap_ours);
+        assert_eq!(pixmap_ours, pixmap_expected);
+
+        // Verify empty, opaque-only, transparent-only, and translucent pixels
+        // across 32-byte chunks and non-multiple tails.
+        let mut empty = Vec::new();
+        demultiply_rgba_in_place(&mut empty);
+        assert!(empty.is_empty());
+
+        for len in [28, 32, 36, 100] {
+            let mut opaque = vec![255_u8; len];
+            demultiply_rgba_in_place(&mut opaque);
+            assert!(opaque.iter().all(|&b| b == 255), "opaque len={len}");
+
+            let mut transparent = vec![0_u8; len];
+            demultiply_rgba_in_place(&mut transparent);
+            assert!(transparent.iter().all(|&b| b == 0), "transparent len={len}");
+
+            let mut buf = opaque;
+            for offset in [0, 32.min(len - 4), len - 4] {
+                buf[offset..offset + 4].copy_from_slice(&[64, 32, 0, 128]);
+            }
+            let expected_demul = tiny_skia::PremultipliedColorU8::from_rgba(64, 32, 0, 128)
+                .unwrap()
+                .demultiply();
+            demultiply_rgba_in_place(&mut buf);
+            for offset in [0, 32.min(len - 4), len - 4] {
+                assert_eq!(
+                    &buf[offset..offset + 4],
+                    &[
+                        expected_demul.red(),
+                        expected_demul.green(),
+                        expected_demul.blue(),
+                        expected_demul.alpha(),
+                    ],
+                    "len={len} offset={offset}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "png")]
     #[test]
     fn svg_to_png_matches_lossless_raster_pixels() {
         let mut chart = crate::BarChart::new(
@@ -254,8 +374,7 @@ mod tests {
         chart.title.text = "PNG Lossless Check".to_string();
         let svg = chart.svg().unwrap();
 
-        let tree = parse_tree(&svg).unwrap();
-        let expected_pixmap = render_to_pixmap(&tree, None, None).unwrap();
+        let (expected_w, expected_h, expected_rgba) = svg_to_rgba(&svg, None, None).unwrap();
 
         let png_bytes = svg_to_png(&svg).unwrap();
         assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
@@ -263,18 +382,18 @@ mod tests {
         let decoded = image::load_from_memory_with_format(&png_bytes, ImageFormat::Png)
             .expect("valid PNG")
             .to_rgba8();
-        assert_eq!(decoded.width(), expected_pixmap.width());
-        assert_eq!(decoded.height(), expected_pixmap.height());
-        assert_eq!(decoded.as_raw().as_slice(), expected_pixmap.data());
+        assert_eq!(decoded.width(), expected_w);
+        assert_eq!(decoded.height(), expected_h);
+        assert_eq!(decoded.as_raw().as_slice(), expected_rgba.as_slice());
 
         // Also check scaled output via svg_to_png_with_size.
-        let scaled_pixmap = render_to_pixmap(&tree, Some(400), None).unwrap();
+        let (scaled_w, scaled_h, scaled_rgba) = svg_to_rgba(&svg, Some(400), None).unwrap();
         let scaled_png = svg_to_png_with_size(&svg, Some(400), None).unwrap();
         let scaled_decoded = image::load_from_memory_with_format(&scaled_png, ImageFormat::Png)
             .expect("valid scaled PNG")
             .to_rgba8();
-        assert_eq!(scaled_decoded.width(), scaled_pixmap.width());
-        assert_eq!(scaled_decoded.height(), scaled_pixmap.height());
-        assert_eq!(scaled_decoded.as_raw().as_slice(), scaled_pixmap.data());
+        assert_eq!(scaled_decoded.width(), scaled_w);
+        assert_eq!(scaled_decoded.height(), scaled_h);
+        assert_eq!(scaled_decoded.as_raw().as_slice(), scaled_rgba.as_slice());
     }
 }

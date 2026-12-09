@@ -166,36 +166,67 @@ let (_conv, svg) = convert_and_render_source(
 
 ## Chart Selection Guide
 
-| Data shape / intent | Chart type(s) | Primary data key(s) |
-|---|---|---|
-| Category comparison (vertical / horizontal) | `bar`, `horizontal_bar` | `x_axis_data`, `series_list` |
-| Trend / time series / area / step / band / slope chart | `line` | `x_axis_data` or `x_axis_values`, `series_list` (`end_label: "both"` for slope charts) |
-| Part-to-whole / rings / Nightingale rose | `pie` | `series_list` |
-| Conversion / stage drop-off | `funnel` | `series_list` |
-| Correlation / bubble / regression / density | `scatter` | `series_list` (flat `[x,y,...]`) |
-| Distribution / quartiles | `histogram`, `box_plot` | `series_list` / `x_axis_data` + `box_series` or `violin_series` (`box_style: "violin"`) |
-| Bridge / cumulative +/- steps | `waterfall` | `x_axis_data`, `data` |
-| Financial OHLC | `candlestick` | `x_axis_data`, `series_list` (4 per category) |
-| KPI single value / cards / targets | `stat`, `gauge`, `bullet` | `items` / `series_list` / `bullets` |
-| Multi-metric comparison / radial bars | `radar`, `polar_bar` | `indicators` / `x_axis_data`, `series_list` |
-| 2D matrix / daily calendar activity | `heatmap`, `calendar` | `x_axis_data` + `y_axis_data` + `series.data` / `data` |
-| Hierarchy | `treemap`, `sunburst`, `tree` | `series_data` (recursive) |
-| Directed flow / circular flow / network | `sankey`, `chord`, `graph` | `nodes`, `links` |
-| Multi-dimensional / stream over time | `parallel`, `theme_river` | `x_axis_data`, `series_list` |
-| Project timeline / tasks | `gantt` | `tasks` |
-| Roadmap / milestones / incident timeline | `timeline` | `periods` |
-| Geographic choropleth / scatter / bubble / flows | `map`, `lines` | `geo_json` (object or map name), `data`, `points` / `lines` |
-| Tabular data + inline sparklines | `table` | `data` (2D cell array) |
-| Keyword frequency / tag cloud | `word_cloud` | `words` (`{name, value}`) |
-| Stacked / aligned composite dashboard | `multi` | `child_charts` |
-| Flowcharts, sequence, ER, class, state, mindmap, etc. | `mermaid` | `source` |
-| Graphviz DOT directed (`digraph`) & undirected (`graph`) | `dot` | `source` |
-| WaveDrom timing waveforms (`signal`) & bitfields (`reg`) | `wavedrom` | `source` |
-| svgbob ASCII/Unicode box & arrow diagrams | `svgbob` | `source` |
-| C4 architecture diagrams (Structurizr / Mermaid C4 / PlantUML C4) | `c4` | `source` |
-| DBML entity-relationship diagrams (`Table`, `Ref`, `Enum`) | `dbml` | `source` |
-| PlantUML subset (sequence, class, activity, state, component, mindmap, WBS, gantt) | `plantuml` | `source` |
-| D2 declarative architecture, flowchart, container, `sql_table`, and `class` diagrams | `d2` | `source` |
+Pick the narrowest chart type whose visual encoding matches the user's question and data shape. Do not default to `bar` or `line` when a specialized chart (`waterfall`, `bullet`, `sankey`, `box_plot`, `gantt`, `stat`, etc.) fits directly.
+
+### Core Data Charts & Composition (32 types)
+
+| Type | Best used for (use cases) | Prefer alternatives when | Primary data key(s) |
+|---|---|---|---|
+| `bar` | Discrete category comparison, grouped series, stacked or 100% composition (`stack` / `stack_percent`), bar+line combos (`category: "line"`), lollipop (`bar_style: "lollipop"`), and dumbbell range comparisons (`bar_style: "dumbbell"`). | Use `horizontal_bar` when category labels are long or ranked; `waterfall` for running cumulative deltas; `histogram` for continuous value binning. | `x_axis_data`, `series_list` |
+| `horizontal_bar` | Ranked top-N lists, leaderboards, survey bars, or categories with long labels where horizontal text reads cleanly; also supports `stack`, `stack_percent`, `lollipop`, and `dumbbell`. | Use `bar` for time-ordered buckets or bar+line combos; `bullet` when each metric needs its own scale, target marker, and threshold bands. | `x_axis_data`, `series_list` |
+| `waterfall` | Financial/budget bridges, revenue-to-profit breakdowns, and inventory deltas showing how positive and negative steps accumulate from start to subtotal/total (`[val, is_total]`). | Use stacked `bar` when comparing sub-parts of independent totals rather than sequential carry-over. | `x_axis_data`, `data` |
+| `polar_bar` | Cyclical or radial comparisons (hours of day, compass/wind sectors, multi-goal concentric progress rings with `category_axis: "radius"` and `round_cap: true`). | Use `bar` when exact linear bar length comparison matters more than cyclical framing; `radar` for polygon profiles across disparate scales. | `x_axis_data`, `y_axis_configs`, `series_list` |
+| `pie` | Simple part-to-whole shares (`<= 6` slices), donut rings (`inner_radius > 0`), nested comparison rings (`ring`), and Nightingale rose magnitude slices (`rose_type: true`). | Use `bar` / `horizontal_bar` for >6 categories or tiny share differences; `treemap` / `sunburst` for deep multi-level hierarchies. | `series_list` |
+| `funnel` | Monotonic stage-by-stage drop-off and conversion pipelines (impressions -> clicks -> signups -> paid orders, hiring stages). | Use `sankey` if stages branch or split across multiple paths; `bar` if stages do not represent a funnel sequence. | `series_list` |
+| `line` | Time-series trends, multi-series comparisons, area fills (`fill: true`), step functions (`step`), confidence/min-max envelopes (`band`), error bars, and directly labelled before/after slope charts (`end_label`). | Use `bar` for sparse discrete buckets; `gantt` for task start/end durations; `scatter` when x-values are irregular unpaired measurements. | `x_axis_data` or `x_axis_values`, `series_list` |
+| `theme_river` | Continuous stacked streamgraph showing how category volume and total share shift over ordered time periods (topic trends, traffic mix evolution). | Use `line` or stacked `bar` when exact baseline reading matters more than organic flow shape. | `x_axis_data`, `series_list` |
+| `calendar` | Daily activity density over months or a full year (commit heatmaps, SLA incidents, habit/attendance streaks per date). | Use `heatmap` for non-date 2D matrices (e.g., hour x weekday); `timeline` for milestone cards. | `start_date`, `end_date`, `data` |
+| `gantt` | Project schedules, sprints, and task dependencies along a time (or numeric) axis, with optional `progress` bars, category colors, `now` marker, and point milestones (`end` omitted/equal). | Use `timeline` for narrative release roadmaps or incident postmortems without progress bars; `bar` for non-duration metrics. | `tasks` |
+| `timeline` | Narrative roadmaps, quarterly product plans, company history milestones, and incident timelines grouping vertical event cards under horizontal period columns and `section` bands. | Use `gantt` for overlapping task duration bars and completion percentages; `calendar` for per-day density grids. | `periods` |
+| `candlestick` | Financial OHLC market prices and volatility intervals over trading periods (`[open, close, lowest, highest]` per period). | Use `line` (`band`) for statistical confidence intervals or single-price series. | `x_axis_data`, `series_list` |
+| `scatter` | Correlation between two numeric axes, 3-variable bubble charts (`bubble: true`), linear/polynomial regression fits (`regression`), marginal distributions (`marginal`), and 2D kernel density contours (`contour`). | Use `histogram` or `box_plot` for 1D distributions per category; `heatmap` when points are already aggregated into a regular grid. | `series_list` (flat `[x, y, ...]` pairs or triples) |
+| `histogram` | Frequency or percentage distribution of a continuous raw sample binned automatically or by `bin_width` (latency distribution, age/score spread, overlaid series). | Use `bar` when data are already grouped into labels; `box_plot` to compare quartiles across many categories side by side. | `series_list` (raw numeric samples) |
+| `box_plot` | Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`) or mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`). | Use `histogram` for detailed single-distribution binning; `bar` (`dumbbell`) for simple two-point comparisons. | `x_axis_data`, `box_series` or `violin_series` |
+| `heatmap` | 2D matrix intensity, punch cards, cohort retention tables, correlation matrices, or hour-by-weekday patterns across two categorical axes (`x_axis_data` x `y_axis_data`). | Use `calendar` when one axis is continuous calendar dates; `table` when exact cell text/sparklines matter more than color intensity. | `x_axis_data`, `y_axis_data`, `series.data` |
+| `radar` | Comparing 3–8 bounded multivariate attributes per entity (skill profiles, vendor scorecards, model evals across shared `indicators`). | Use `parallel` for >8 dimensions or vastly different unnormalized units; `horizontal_bar` when precise per-metric length comparison is required. | `indicators`, `series_list` |
+| `parallel` | High-dimensional multi-attribute comparison across independent axis scales (`price`, `weight`, `latency`, `rating` per item). | Use `radar` for compact closed-polygon profiles on normalized axes; `scatter` for two primary numeric variables. | `x_axis_data`, `series_list`, optional `y_axis_configs` |
+| `stat` | KPI executive summary cards laid out in a grid showing headline metric values, period-over-period `delta` badges, units, and optional inline `sparkline` trends. | Use `bullet` to benchmark metrics against targets and qualitative zones; `gauge` for a single dial progress indicator. | `items` |
+| `bullet` | Dense KPI benchmark rows comparing current `value` against a `target` line and poor/fair/good background `ranges`, each row with its own scale. | Use `stat` for card grids with sparklines/deltas; `gauge` when a visual speedometer metaphor is explicitly desired. | `bullets` |
+| `gauge` | Single-value capacity/SLA attainment dials (`gauge`), multi-segment threshold arcs (`thresholds`), or concentric activity rings (`multi_ring: true`). | Use `bullet` or `stat` when displaying 4+ KPIs cleanly without wasting space. | `series_list`, `min`, `max` |
+| `table` | Structured multi-column reports, financial sheets, styled status cells (`cell_styles`), and inline trend/bar sparklines (`sparklines`). | Use `heatmap` for pure numeric matrices; `stat` for large KPI summary numbers. | `data` (2D rows) |
+| `word_cloud` | Emphasizing relative keyword, topic, or search-term weights via collision-free deterministic spiral text sizing. | Use `horizontal_bar` when exact frequency ranking and numeric values must be read accurately. | `words` (`{name, value}`) |
+| `treemap` | Space-filling rectangular comparison of weighted leaf items and nested hierarchical groups (`series_data`), optimizing area readability for budgets, disk usage, or portfolio weights. | Use `sunburst` to emphasize parent-to-child ring depth; `pie` when there is only 1 flat level and `<= 6` slices. | `series_data` (or `series_list`) |
+| `sunburst` | Multi-level hierarchical composition shown as concentric rings (`inner_radius` -> outer leaves), tracing how sub-branches roll up into parent shares. | Use `treemap` when leaf area precision matters more than explicit depth rings; `tree` for topology without numeric weights. | `series_data` |
+| `tree` | Taxonomies, org charts, decision trees, and nested structure topology (`orthogonal` LR/RL/TB/BT or `radial`) without requiring quantitative area sizing. | Use `treemap` / `sunburst` when branch sizes encode quantities; `mermaid` (`mindmap`) for quick text-authored brainstorming maps. | `series_data` |
+| `sankey` | Multi-stage conserved flow volumes (energy grids, budget allocation, user funnel branching, cloud cost attribution) from left to right or top to bottom. | Use `chord` for bidirectional/cyclic flows within one closed set of entities; `funnel` for strict linear conversion stages. | `nodes`, `links` |
+| `chord` | Bidirectional or cyclic interaction volumes among a closed ring of entities (inter-region trade, service-to-service traffic, migration pairs). | Use `sankey` for acyclic multi-stage pipelines; `graph` for sparse general networks without ring proportionality. | `nodes`, `links` |
+| `graph` | Non-hierarchical entity networks, dependency clusters, and community topology using `force` or `circular` layout with weighted edges and `categories`. | Use `dot` / `mermaid` when deterministic layered hierarchy or labeled orthogonal routing is needed; `tree` for strict single-parent trees. | `nodes`, `links`, `categories` |
+| `map` | Geographic choropleth shading by region value and/or geo scatter/bubble markers using built-in registered map names (`register_geo_json`) or inline `geo_json`. | Use `lines` to show origin-destination routes/flights; `bar` / `horizontal_bar` when geography itself carries no insight. | `geo_json`, `data`, `points` |
+| `lines` | Origin-destination flows, logistics routes, or network arcs (`from` -> `to` weighted by `value`), either on a Cartesian plane or overlaid onto `geo_json` maps. | Use `map` for regional value shading without route lines; `sankey` / `chord` for non-spatial flows. | `lines`, optional `geo_json` |
+| `multi` | Composite dashboards combining heterogeneous child charts in vertical stacks (`gap`), aligned shared-x stacks (`align_plots`), 2D grids (`columns`), or explicit coordinates (`x`, `y`). | Use a single chart directly whenever only one chart is needed. | `child_charts` |
+
+### Diagram Languages (8 DSL types)
+
+| Type | Best used for (use cases) | Prefer alternatives when | Feature |
+|---|---|---|---|
+| `mermaid` | General software & technical docs: 19 diagram types (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `gitGraph`, `block-beta`, `architecture-beta`, `packet-beta`, `kanban`, plus lightweight chart adapters). | Use core JSON charts (`bar`, `line`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`) when you need rich axes, tooltips, formatters, or `MultiChart` precision; use `d2` for deep nested infra containers or `c4` for formal C4 views. | `mermaid` |
+| `d2` | Modern declarative system architecture, nested multi-tier cloud/infrastructure containers, 21 semantic shapes (`cylinder`, `queue`, `cloud`, `person`), and mixed `sql_table` / `class` blocks with automatic styling. | Use `mermaid` when broad Markdown compatibility or sequence/state/gitGraph/kanban diagrams are needed; use `c4` for strict Structurizr C4 semantics. | `d2` |
+| `c4` | Multi-level C4 software architecture (`SystemContext`, `Container`, `Component`, `Dynamic`, `Deployment`) written in Structurizr DSL, Mermaid C4, or PlantUML C4 stdlib macros with deployment nesting and boundary legends. | Use `d2` or `mermaid` (`flowchart` / `architecture-beta`) for ad-hoc topology sketches without formal C4 element/view hierarchy. | `c4` |
+| `dot` | Complex directed graphs (`digraph`), undirected force/circular graphs (`graph` with `layout=neato|circo`), `rank=same` constraints, clustered dependency graphs, and `record`/`<table>` multi-port struct or hardware blocks. | Use `mermaid` or `d2` for clean software docs without fine-grained Graphviz rank/port control. | `dot` |
+| `dbml` | Database schema ER diagrams authored directly in DBML (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`) with keys, constraints, cardinality, and column types. | Use `mermaid` (`erDiagram`) for lightweight conceptual ER diagrams; `d2` (`sql_table`) when mixing DB tables with services/queues. | `dbml` |
+| `plantuml` | Existing PlantUML specifications across the supported subset: `sequence`, `class`, modern `activity` (`if/while/fork`), `state`, `component`, `mindmap`, `WBS`, `gantt`, plus PlantUML C4 when `c4` is enabled. | Use `mermaid` for greenfield docs unless targeting PlantUML compatibility. | `plantuml` |
+| `wavedrom` | Hardware engineering digital timing waveforms (`signal`: clocks, buses, edges, node annotations) and bit/register field layouts (`reg`: MSB/LSB lanes, bit ranges). | Do not use for general charts or software sequence diagrams (use `mermaid` `sequenceDiagram` for message timing). | `wavedrom` |
+| `svgbob` | Turning ASCII or Unicode box-and-arrow diagrams (`+--+`, `--->`, diamonds, cylinders, bridges) directly into clean vector SVG diagrams. | Use structured DSLs (`mermaid`, `d2`, `dot`) when authoring diagrams from scratch rather than preserving an ASCII layout. | `svgbob` |
+
+### Disambiguation Rules (When to Choose A vs B)
+
+- **Core JSON charts vs `mermaid` chart adapters**: `mermaid` supports lightweight `pie`, `gantt`, `sankey-beta`, `radar-beta`, `treemap-beta`, `timeline`, and `xychart-beta` syntax for quick Markdown portability. Prefer the dedicated core JSON charts (`pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`, `bar`, `line`) whenever structured JSON validation, dual axes, tooltips, formatters, custom margins, themes, or `MultiChart` alignment are needed.
+- **KPIs**: Use `stat` for executive card grids with deltas + sparklines; `bullet` for compact target + qualitative-band comparisons across many metrics; `gauge` for dial/progress-ring metaphors (1–3 metrics max).
+- **Hierarchies**: Use `treemap` for area-proportional leaf comparisons; `sunburst` when ring depth matters; `tree` for parent-child link structure without quantitative areas.
+- **Flows & networks**: Use `sankey` for left-to-right acyclic staged volumes; `chord` for bidirectional flows between members of one group; `graph` for general undirected/clustered topology; `lines` for spatial (`from` -> `to`) routes.
+- **Distributions**: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (or `box_style: "violin"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
+- **Bars**: Use `horizontal_bar` when category names are long or ranked; `waterfall` when bars represent cumulative running sums; `polar_bar` for radial/cyclical data; `bar` (including `lollipop` / `dumbbell` / `stack_percent`) for standard discrete comparisons.
+- **Diagrams**: Prefer `mermaid` as the default diagram language (widest coverage); switch to `d2` for nested infra/cloud containers with `sql_table`, `c4` for Structurizr/C4 architecture views, `dot` for Graphviz rank/port/undirected layout, `dbml` for DBML database schemas, `plantuml` for existing `@startuml` specs, `wavedrom` for hardware waveforms/registers, and `svgbob` for ASCII-art diagrams.
 
 ## Minimal JSON Examples
 

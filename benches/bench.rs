@@ -1,3 +1,9 @@
+#[cfg(feature = "d2")]
+use charts_rs::d2_to_svg;
+#[cfg(feature = "dot")]
+use charts_rs::dot_to_svg;
+#[cfg(feature = "mermaid")]
+use charts_rs::mermaid_to_svg;
 use charts_rs::{
     BarChart, Box, DEFAULT_FONT_FAMILY, GraphChart, GraphLink, GraphNode, LegendCategory,
     LineChart, PieChart, SankeyChart, SeriesCategory, TableChart, measure_text_width_family,
@@ -215,6 +221,149 @@ fn svg_benchmarks(c: &mut Criterion) {
     });
 }
 
+#[cfg(feature = "mermaid")]
+const MERMAID_FLOWCHART: &str = r##"flowchart LR
+  Client([Client]) --> GW[API Gateway]
+  GW --> Auth{JWT Valid?}
+  Auth -->|Yes| Cache[(Redis Cache)]
+  Auth -. No .-> Reject([401 Unauthorized])
+  subgraph Core [Backend Services]
+    Cache -->|Miss| DB[(Primary DB)]
+    Cache ==>|Hit| Resp[JSON Response]
+    DB --> Resp
+  end
+  style Client fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E
+  style Reject fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+  classDef ok fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  class Resp ok"##;
+
+#[cfg(feature = "mermaid")]
+const MERMAID_SEQUENCE: &str = r#"sequenceDiagram
+  autonumber
+  title Order Checkout
+  box rgba(59, 130, 246, 0.14) Edge
+    actor User
+    participant Web
+  end
+  participant API
+  participant DB
+  User->>+Web: Place order
+  Web->>+API: POST /orders
+  API->>+DB: INSERT order
+  alt Payment OK
+    DB-->>-API: order_id
+    Note over API: Emit OrderCreated
+    API-->>-Web: 201 Created
+  else Declined
+    API-->>Web: 402 Payment Required
+  end
+  Web-->>-User: Show receipt"#;
+
+#[cfg(feature = "dot")]
+const DOT_DIGRAPH: &str = r##"digraph Architecture {
+  rankdir=LR;
+  nodesep=0.45;
+  ranksep=0.75;
+  node [shape=box, style="rounded,filled", fontsize=12];
+  edge [fontsize=10];
+
+  client [label="Client\nBrowser / SDK", shape=ellipse, fillcolor="#eef2ff", color="#4f46e5"];
+
+  subgraph cluster_edge {
+    label="Edge & Auth";
+    style="rounded,filled";
+    fillcolor="#f8fafc";
+    color="#94a3b8";
+    gw [label="API Gateway", fillcolor="#dbeafe", color="#2563eb"];
+    auth [label="JWT Verify?", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+    gw -> auth [label="check"];
+  }
+
+  subgraph cluster_core {
+    label="Core Services";
+    style="rounded,filled";
+    fillcolor="#f0fdf4";
+    color="#86efac";
+    api [label=<<b>Order Service</b><br/><font point-size="10">gRPC :8080</font>>, fillcolor="#dcfce7", color="#16a34a"];
+    schema [shape=none, label=<
+      <table border="1" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#ffffff" color="#0f766e">
+        <tr><td bgcolor="#ccfbf1" port="pk"><b>orders_tbl</b></td></tr>
+        <tr><td port="id" align="left">+ id: uuid (PK)</td></tr>
+        <tr><td port="status" align="left">+ state: enum</td></tr>
+      </table>
+    >];
+    db [label="Primary DB", shape=cylinder, fillcolor="#e0f2fe", color="#0284c7"];
+    api -> schema:pk [label="write"];
+    schema:id -> db [label="WAL"];
+  }
+
+  audit [label="Audit Log", shape=note, fillcolor="#f1f5f9", color="#64748b"];
+
+  client -> gw [label="HTTPS"];
+  auth -> api [label="ok"];
+  auth -> audit [label="deny", style=dashed, color="#dc2626", constraint=false];
+  api -> audit [label="emit", style=dotted];
+}"##;
+
+#[cfg(feature = "d2")]
+const D2_ARCHITECTURE: &str = r##"
+"""
+Architecture Banner & Core Flow
+"""
+direction: right
+classes: {
+  service: {
+    shape: rectangle
+    style.border-radius: 6
+    style.shadow: true
+  }
+  store: {
+    shape: cylinder
+  }
+}
+
+client: Web Client { shape: person }
+edge: Edge Network {
+  cdn: CDN
+  waf: WAF { shape: hexagon }
+  cdn -> waf: TLS
+}
+backend: Backend Cluster {
+  api: API Server { class: service }
+  worker: Queue Worker { class: service }
+  mq: Job Queue { shape: queue }
+  api -> mq: enqueue { style.stroke-dash: 4 }
+  mq -> worker: consume
+}
+db: Postgres { class: store; style.3d: true }
+
+client -> edge.cdn: HTTPS
+edge.waf -> backend.api: Proxy
+backend.api -> db: Read/Write
+backend.worker -> db: Persist
+"##;
+
+#[allow(unused_variables)]
+fn diagram_svg_benchmarks(c: &mut Criterion) {
+    #[cfg(feature = "mermaid")]
+    {
+        c.bench_function("mermaid flowchart svg", |b| {
+            b.iter(|| mermaid_to_svg(black_box(MERMAID_FLOWCHART)).unwrap())
+        });
+        c.bench_function("mermaid sequence svg", |b| {
+            b.iter(|| mermaid_to_svg(black_box(MERMAID_SEQUENCE)).unwrap())
+        });
+    }
+    #[cfg(feature = "dot")]
+    c.bench_function("dot digraph svg", |b| {
+        b.iter(|| dot_to_svg(black_box(DOT_DIGRAPH)).unwrap())
+    });
+    #[cfg(feature = "d2")]
+    c.bench_function("d2 architecture svg", |b| {
+        b.iter(|| d2_to_svg(black_box(D2_ARCHITECTURE)).unwrap())
+    });
+}
+
 /// From a finished SVG to the bytes of a PNG: parsing, rasterizing and
 /// encoding. The charts are 600 × 400 pixels; these are the numbers of the
 /// "Benchmark" section of the README.
@@ -240,6 +389,31 @@ fn png_benchmark(c: &mut Criterion) {
     c.bench_function("bar chart png (1200 x 800)", |b| {
         b.iter(|| svg_to_png_with_size(black_box(&bar), Some(1200), None).unwrap())
     });
+    #[cfg(feature = "mermaid")]
+    {
+        let fc = mermaid_to_svg(MERMAID_FLOWCHART).unwrap();
+        c.bench_function("mermaid flowchart png", |b| {
+            b.iter(|| svg_to_png(black_box(&fc)).unwrap())
+        });
+        let seq = mermaid_to_svg(MERMAID_SEQUENCE).unwrap();
+        c.bench_function("mermaid sequence png", |b| {
+            b.iter(|| svg_to_png(black_box(&seq)).unwrap())
+        });
+    }
+    #[cfg(feature = "dot")]
+    {
+        let dot = dot_to_svg(DOT_DIGRAPH).unwrap();
+        c.bench_function("dot digraph png", |b| {
+            b.iter(|| svg_to_png(black_box(&dot)).unwrap())
+        });
+    }
+    #[cfg(feature = "d2")]
+    {
+        let d2 = d2_to_svg(D2_ARCHITECTURE).unwrap();
+        c.bench_function("d2 architecture png", |b| {
+            b.iter(|| svg_to_png(black_box(&d2)).unwrap())
+        });
+    }
 }
 
 #[cfg(feature = "png")]
@@ -247,8 +421,14 @@ criterion_group!(
     benches,
     measure_text_benchmark,
     svg_benchmarks,
+    diagram_svg_benchmarks,
     png_benchmark
 );
 #[cfg(not(feature = "png"))]
-criterion_group!(benches, measure_text_benchmark, svg_benchmarks);
+criterion_group!(
+    benches,
+    measure_text_benchmark,
+    svg_benchmarks,
+    diagram_svg_benchmarks
+);
 criterion_main!(benches);

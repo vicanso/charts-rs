@@ -144,7 +144,7 @@ cargo run --example mermaid --features mermaid  # Mermaid 图表（flowchart、s
 
 ### 图片
 
-默认构建即可生成 SVG。导出位图需要按格式开启 feature：`png`、`jpeg`、`webp`、`avif` 分别提供 `svg_to_png`、`svg_to_jpeg` 等函数（以及对应的 `_with_size` 版本）。按需开启即可，其中 `avif` 会引入较重的 `rav1e` 编码器：
+默认构建即可生成 SVG。导出位图需要按格式开启 feature：`png`、`jpeg`、`webp`、`avif` 分别提供 `svg_to_png`、`svg_to_jpeg` 等函数（以及对应的 `_with_size` 版本）。按需开启即可，其中 `avif` 会引入较重的 `rav1e` 编码器；如果业务方需要自己控制编码参数（如量化 PNG、自定义 JPEG/AVIF quality 等），只需开启 `raster` feature，调用 `svg_to_rgba` 直接拿到非预乘的 8-bit RGBA 像素 `(width, height, rgba)`，即可与库内复用同一份字体库且不引入 `image` 依赖：
 
 ```toml
 [dependencies]
@@ -156,7 +156,7 @@ charts-rs = { version = "2", features = ["png"] }
 图片默认与图表同样大小，也可以指定尺寸：
 
 ```rust
-use charts_rs::{BarChart, svg_to_png_with_size};
+use charts_rs::{BarChart, svg_to_png_with_size, svg_to_rgba};
 let chart = BarChart::from_json(r###"{ ... }"###).unwrap();
 let svg = chart.svg().unwrap();
 
@@ -165,6 +165,9 @@ let png = svg_to_png_with_size(&svg, Some(800), Some(400)).unwrap();
 
 // 仅指定宽度，高度按比例自动计算
 let png = svg_to_png_with_size(&svg, Some(800), None).unwrap();
+
+// 或直接获取 (width, height, rgba8) 交由外部编码器压缩
+let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 ```
 
 ### 精简 SVG
@@ -1159,14 +1162,21 @@ assert!(out.markdown.contains("<svg"));
 ## 字体
 
 ```rust
+// 直接从磁盘读取并移交所有权（零额外拷贝）：
+add_font_files(["path/to/Regular.otf", "path/to/Bold.otf"]).unwrap();
+
+// 或把已读出的 Vec<u8> 直接移交：
 let buf = fs::read(file).unwrap();
-add_fonts(&[&buf]).unwrap();
+add_font_buffers([buf]).unwrap();
+
+// 也支持传入切片借用（例如静态嵌入的字节）：
+add_fonts(&[&bytes]).unwrap();
 ```
 
-字体按其字体族名称注册，并且包含各种语言的名称：`"font_family": "PingFang SC"` 与 `"苹方-简"` 是同一个字体。字体集合（`.ttc`）中的每个字体都会注册，文字宽度按该字体族的常规体测量。`get_font_families()` 可列出全部名称。
+字体按其字体族名称注册，并且包含各种语言的名称：`"font_family": "PingFang SC"` 与 `"苹方-简"` 是同一个字体。字体集合（`.ttc`）中的每个字体都会注册，文字宽度按该字体族的常规体测量。`get_font_families()` 可列出全部名称。字体注册内部按字节内容幂等去重，重复传入相同字体不会多占内存，且光栅化（`raster` feature / `svg_to_rgba`）通过 `Arc` 共享同一份底层字节。
 
 未注册的 `font_family` 仍会写入 SVG（由查看器解析），但文字宽度按默认字体测量。
 
 字体只保留原始字节，字形在测量文字时按需读取，因此加载大体积的中文字体也只占用字体文件本身大小的内存。
 
-**HTTP / MCP 服务端部署提示：** 如果需要渲染包含中文、日文或韩文字符的图表，请在服务启动时用 `add_fonts` 预加载对应字体，并用 `get_font_families()` 向客户端暴露可用字体列表；否则文字宽度测量会回退到 `Roboto` 导致排版偏差，光栅图导出（如 PNG）也可能缺字。
+**HTTP / MCP 服务端部署提示：** 如果需要渲染包含中文、日文或韩文字符的图表，请在服务启动时用 `add_font_files` / `add_font_buffers` 预加载对应字体，并用 `get_font_families()` 向客户端暴露可用字体列表；若服务自己做位图编码（如量化 PNG、WebP、AVIF），直接开启 `raster` 调用 `svg_to_rgba` 即可复用同一份字体内存；否则文字宽度测量会回退到 `Roboto` 导致排版偏差，光栅图导出（如 PNG）也可能缺字。

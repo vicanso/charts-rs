@@ -1,7 +1,8 @@
 mod common;
 
 use charts_rs::{
-    DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_fonts, get_font_families, measure_text_width_family,
+    DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, Error, add_font_buffers, add_font_files, add_fonts,
+    get_font_families, measure_text_width_family,
 };
 
 /// The box of a text at the sizes the charts write most of theirs in.
@@ -280,4 +281,67 @@ fn fonts_added_at_the_same_time_are_all_registered() {
         assert!(families.contains(name), "{name}: {families:?}");
         assert_eq!(width("Roboto", "Hello World!"), width(name, "Hello World!"));
     }
+}
+
+#[test]
+fn add_font_buffers_registers_replaces_and_validates() {
+    add_font_buffers([renamed("Buffer")]).unwrap();
+    assert!(get_font_families().unwrap().contains(&"Buffer".to_string()));
+    assert_eq!(
+        width("Roboto", "Hello World!"),
+        width("Buffer", "Hello World!")
+    );
+
+    // Invalid owned buffers fail cleanly without touching the registry.
+    let err = add_font_buffers([b"not a font".to_vec()]).unwrap_err();
+    assert!(err.to_string().starts_with("Error parse font: "), "{err}");
+
+    // Duplicate buffers within one call still register cleanly.
+    add_font_buffers([renamed("BufDup"), renamed("BufDup")]).unwrap();
+    assert_eq!(
+        width("Roboto", "Hello World!"),
+        width("BufDup", "Hello World!")
+    );
+
+    // Replacing a family's active face with an already-registered bold buffer
+    // still updates measurement even when its bytes are deduplicated.
+    let bold_wide = || -> Vec<u8> {
+        let mut font = renamed("BufRep");
+        let (os2, _) = table(&font, b"OS/2");
+        font[os2 + 4..os2 + 6].copy_from_slice(&700_u16.to_be_bytes());
+        let (head, _) = table(&font, b"head");
+        font[head + 18..head + 20].copy_from_slice(&1024_u16.to_be_bytes());
+        font
+    };
+    let regular = width("Roboto", "Hello World!");
+    add_font_buffers([bold_wide(), renamed("BufRep")]).unwrap();
+    assert_eq!(regular, width("BufRep", "Hello World!"));
+
+    add_font_buffers([bold_wide()]).unwrap();
+    assert!(width("BufRep", "Hello World!") > regular * 1.9);
+}
+
+#[test]
+fn add_font_files_loads_from_disk_and_reports_io_error() {
+    let temp_dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let font_path = temp_dir.join(format!("charts_rs_test_ondisk_{pid}.ttf"));
+    std::fs::write(&font_path, renamed("OnDisk")).unwrap();
+
+    let first = add_font_files([&font_path]);
+    let second = add_font_files([font_path.as_path()]);
+    let _ = std::fs::remove_file(&font_path);
+
+    first.unwrap();
+    second.unwrap();
+    assert!(get_font_families().unwrap().contains(&"OnDisk".to_string()));
+    assert_eq!(
+        width("Roboto", "Hello World!"),
+        width("OnDisk", "Hello World!")
+    );
+
+    let missing_path = temp_dir.join(format!("charts_rs_missing_{pid}.ttf"));
+    let err = add_font_files([&missing_path]).unwrap_err();
+    assert_eq!(err.code(), "io");
+    assert!(matches!(err, Error::Io { ref path, .. } if path == &missing_path));
 }

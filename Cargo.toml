@@ -52,15 +52,16 @@ ttf-parser = { version = "0.25.1", default-features = false, features = [
 ] }
 
 [features]
-# Internal plumbing: the shared raster pipeline (resvg + image). Enabled
-# automatically by the per-format features below; not meant to be used alone.
-raster = ["dep:resvg", "dep:image"]
+# Enables SVG rasterization to straight RGBA8 pixels (`svg_to_rgba`) via
+# `resvg`, sharing the registered font database. Also enabled automatically by
+# the per-format raster export features below.
+raster = ["dep:resvg"]
 # Per-format raster export. Pick only what you need — AVIF in particular
 # pulls in the heavyweight rav1e encoder.
-png = ["raster", "image/png"]
-jpeg = ["raster", "image/jpeg"]
-webp = ["raster", "image/webp"]
-avif = ["raster", "image/avif"]
+png = ["raster", "dep:image", "image/png"]
+jpeg = ["raster", "dep:image", "image/jpeg"]
+webp = ["raster", "dep:image", "image/webp"]
+avif = ["raster", "dep:image", "image/avif"]
 # Backwards-compatible umbrella enabling every raster format.
 image-encoder = ["png", "jpeg", "webp", "avif"]
 # Pure-Rust Mermaid diagram rendering (19 diagram types). Zero extra dependencies.

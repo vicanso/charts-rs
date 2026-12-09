@@ -162,7 +162,8 @@ pub use diagram_lang::{
 #[cfg(feature = "dot")]
 pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
 pub use font::{
-    DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_fonts, get_font_families, measure_text_width_family,
+    DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_font_buffers, add_font_files, add_fonts,
+    get_font_families, measure_text_width_family,
 };
 pub use funnel_chart::FunnelChart;
 pub use gantt_chart::{GanttChart, GanttTask};
