@@ -692,26 +692,45 @@ impl<'a> TagWriter<'a> {
 // Crate-level result type (see `error.rs`).
 use super::error::Result;
 
+/// One thing drawn on a [`Canvas`](crate::Canvas). A chart is a list of
+/// these, which the canvas serialises to SVG.
+#[derive(Clone, PartialEq, Debug)]
 pub enum Component {
+    /// An arrow head.
     Arrow(Arrow),
+    /// A pin marking a point.
     Bubble(Bubble),
+    /// A straight line segment.
     Line(Line),
+    /// A rectangle.
     Rect(Rect),
+    /// An open polyline.
     Polyline(Polyline),
+    /// A circle.
     Circle(Circle),
+    /// A closed polygon.
     Polygon(Polygon),
+    /// A text.
     Text(Text),
+    /// A smooth curve through points.
     SmoothLine(SmoothLine),
     #[doc(hidden)]
     MonotoneSmoothLine(SmoothLine),
+    /// Straight segments through points.
     StraightLine(StraightLine),
+    /// The area under a smooth curve.
     SmoothLineFill(SmoothLineFill),
     #[doc(hidden)]
     MonotoneSmoothLineFill(SmoothLineFill),
+    /// The area under straight segments.
     StraightLineFill(StraightLineFill),
+    /// A grid.
     Grid(Grid),
+    /// An axis: its line, ticks and labels.
     Axis(Axis),
+    /// A legend entry: its marker and label.
     Legend(Legend),
+    /// A pie slice, or a ring segment.
     Pie(Pie),
     /// A filled band between two smooth curves.
     SmoothBand(SmoothBand),
@@ -767,14 +786,22 @@ pub(crate) fn write_link_open_svg(
 #[allow(dead_code)]
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct RawPath {
-    pub(crate) d: String,
-    pub(crate) fill: Option<Color>,
-    pub(crate) stroke: Option<Color>,
-    pub(crate) stroke_width: f32,
-    pub(crate) stroke_dash_array: Option<String>,
-    pub(crate) stroke_linecap: Option<&'static str>,
-    pub(crate) stroke_linejoin: Option<&'static str>,
-    pub(crate) offset: (f32, f32),
+    /// Path data, as the `d` attribute of an SVG `<path>` takes it.
+    pub d: String,
+    /// Fill color; `None` (or a transparent color) is no fill.
+    pub fill: Option<Color>,
+    /// Stroke color; `None` is no stroke.
+    pub stroke: Option<Color>,
+    /// Stroke width; the path has no stroke unless it is above zero.
+    pub stroke_width: f32,
+    /// Dashes of the stroke, as `stroke-dasharray` takes them.
+    pub stroke_dash_array: Option<String>,
+    /// `stroke-linecap`, e.g. `"round"`.
+    pub stroke_linecap: Option<&'static str>,
+    /// `stroke-linejoin`, e.g. `"round"`.
+    pub stroke_linejoin: Option<&'static str>,
+    /// Translation applied to the path data.
+    pub offset: (f32, f32),
 }
 
 #[allow(dead_code)]

@@ -364,6 +364,11 @@ impl ChordChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
         let mut content = c.child(Box {
@@ -371,11 +376,11 @@ impl ChordChart {
             ..Default::default()
         });
         if content.width() <= 0.0 || content.height() <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         let Some((nodes, links)) = self.layout() else {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         };
         let total: f32 = nodes.iter().map(|n| n.value).sum();
 
@@ -613,9 +618,9 @@ impl ChordChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

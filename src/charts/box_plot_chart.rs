@@ -741,7 +741,7 @@ impl BoxPlotChart {
     fn setup_axes_and_grid(
         &self,
         all_values: Vec<f32>,
-    ) -> Result<(canvas::Canvas, AxisValues, f32, f32, f32), canvas::Result<String>> {
+    ) -> Result<(canvas::Canvas, AxisValues, f32, f32, f32), std::boxed::Box<canvas::Canvas>> {
         let mut c = self.new_canvas();
         let mut x_axis_height = self.x_axis.height;
         if self.x_axis.hidden {
@@ -752,7 +752,7 @@ impl BoxPlotChart {
             self.reserve_axis_titles(&mut c, &self.y_axis_configs, &self.x_axis.title, false);
 
         if all_values.is_empty() {
-            return Err(c.svg());
+            return Err(std::boxed::Box::new(c));
         }
 
         let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
@@ -839,12 +839,17 @@ impl BoxPlotChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         if self.series_list.is_empty()
             && (!self.box_series.is_empty() || !self.violin_series.is_empty())
         {
             let mut chart = self.clone();
             chart.fill_default();
-            return chart.svg();
+            return chart.canvas();
         }
 
         // Classic box-only fast path preserves all existing box plot outputs identically.
@@ -859,7 +864,7 @@ impl BoxPlotChart {
             let (c, y_axis_values, y_axis_width, axis_width, axis_height) =
                 match self.setup_axes_and_grid(all_values) {
                     Ok(ok) => ok,
-                    Err(svg) => return svg,
+                    Err(canvas) => return Ok(*canvas),
                 };
 
             let num_cats = self.x_axis.data.len().max(
@@ -870,7 +875,7 @@ impl BoxPlotChart {
                     .unwrap_or(0),
             );
             if num_cats == 0 {
-                return c.svg();
+                return Ok(c);
             }
 
             let num_series = self.box_series.len();
@@ -917,9 +922,9 @@ impl BoxPlotChart {
             }
 
             return if self.tooltip.show {
-                c.svg_with_style(TOOLTIP_STYLE)
+                Ok(c.with_style(TOOLTIP_STYLE))
             } else {
-                c.svg()
+                Ok(c)
             };
         }
 
@@ -928,7 +933,7 @@ impl BoxPlotChart {
         let (c, y_axis_values, y_axis_width, axis_width, axis_height) =
             match self.setup_axes_and_grid(all_values) {
                 Ok(ok) => ok,
-                Err(svg) => return svg,
+                Err(canvas) => return Ok(*canvas),
             };
 
         let num_cats = self
@@ -937,7 +942,7 @@ impl BoxPlotChart {
             .len()
             .max(prepared.iter().map(|ps| ps.cells.len()).max().unwrap_or(0));
         if num_cats == 0 {
-            return c.svg();
+            return Ok(c);
         }
 
         let num_series = prepared.len();
@@ -1007,9 +1012,9 @@ impl BoxPlotChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

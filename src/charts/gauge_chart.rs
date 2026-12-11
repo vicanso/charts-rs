@@ -372,6 +372,11 @@ impl GaugeChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
 
@@ -399,7 +404,7 @@ impl GaugeChart {
 
         if self.multi_ring {
             self.render_rings(&mut body, (cx, cy), r);
-            return c.svg();
+            return Ok(c);
         }
 
         let start = self.start_angle;
@@ -662,7 +667,7 @@ impl GaugeChart {
                     ..Default::default()
                 });
             }
-            return c.svg();
+            return Ok(c);
         }
 
         body.text(Text {
@@ -695,7 +700,7 @@ impl GaugeChart {
             });
         }
 
-        c.svg()
+        Ok(c)
     }
 }
 

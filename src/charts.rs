@@ -137,9 +137,9 @@ pub use common::{
 };
 pub use compact::compact_svg;
 pub use component::{
-    Axis, Circle, Grid, Legend, LegendCategory, Line, Pie, Polygon, Polyline, Rect, Ribbon, Sector,
-    Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill, Text,
-    svg_with_accessibility,
+    Axis, Circle, Component, Grid, Legend, LegendCategory, Line, Pie, Polygon, Polyline, RawPath,
+    Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
+    StraightLineFill, Text, svg_with_accessibility,
 };
 #[cfg(feature = "raster")]
 pub use encoder::*;
