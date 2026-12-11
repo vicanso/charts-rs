@@ -117,6 +117,11 @@ impl FunnelChart {
 
     /// Renders the funnel chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         if self.series_list.is_empty() {
             return Err(canvas::Error::Params {
                 message: "series_list is empty".to_string(),
@@ -159,7 +164,7 @@ impl FunnelChart {
             .map(|(_, v, _)| *v)
             .fold(f32::NEG_INFINITY, f32::max);
         if max_val <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         let total: f32 = stages.iter().map(|(_, v, _)| *v).sum();
 
@@ -368,9 +373,9 @@ impl FunnelChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

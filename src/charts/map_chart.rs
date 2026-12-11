@@ -1045,6 +1045,11 @@ impl MapChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let mut axis_top = self.render_header(&mut c);
 
@@ -1079,7 +1084,7 @@ impl MapChart {
             ..Default::default()
         });
         if content.width() <= 0.0 || content.height() <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // The regions and points on the plane, and the box around all of them.
@@ -1132,7 +1137,7 @@ impl MapChart {
         if left > right {
             // No region and no point, no map.
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
         if !has_region_coords {
             let pad_x = (right - left).max(1.0) * 0.08;
@@ -1155,7 +1160,7 @@ impl MapChart {
         // As large as fits, in the middle of what is left of the plot.
         let (plot_width, plot_height) = (content.width() - scale_width, content.height());
         if plot_width <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         let (map_width, map_height) = ((right - left).max(1e-9), (bottom - top).max(1e-9));
         let scale = (plot_width as f64 / map_width).min(plot_height as f64 / map_height);
@@ -1350,9 +1355,9 @@ impl MapChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

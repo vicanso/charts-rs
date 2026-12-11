@@ -270,6 +270,11 @@ impl TreemapChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let top = self.render_header(&mut c);
 
@@ -281,7 +286,7 @@ impl TreemapChart {
         let cw = content_c.width();
         let ch = content_c.height();
         if cw <= 0.0 || ch <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // The tree to lay out: nested data, or one leaf per series.
@@ -312,7 +317,7 @@ impl TreemapChart {
                 .collect()
         };
         if nodes.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
         let grand_total: f32 = nodes.iter().map(|n| n.value).sum();
         let formatter = &self.series.label.formatter;
@@ -656,9 +661,9 @@ impl TreemapChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

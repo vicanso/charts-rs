@@ -100,6 +100,11 @@ impl ThemeRiverChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);
@@ -112,7 +117,7 @@ impl ThemeRiverChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 || self.series_list.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
 
         let t_count = self
@@ -122,7 +127,7 @@ impl ThemeRiverChart {
             .max()
             .unwrap_or(0);
         if t_count == 0 {
-            return c.svg();
+            return Ok(c);
         }
 
         let font_size = self.series.label.font.size.max(10.0);
@@ -161,7 +166,7 @@ impl ThemeRiverChart {
             max_total = max_total.max(total);
         }
         if max_total <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         // Leave a small vertical margin so the widest point does not touch edges.
         let ky = (plot_h * 0.9) / max_total;
@@ -313,7 +318,7 @@ impl ThemeRiverChart {
             }
         }
 
-        c.svg()
+        Ok(c)
     }
 }
 

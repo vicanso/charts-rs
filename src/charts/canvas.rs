@@ -58,6 +58,9 @@ pub struct Canvas {
     // The texts written over the components when the canvas is turned into
     // SVG: placed then, as a table is only as high as its rows by then.
     texts: Rc<Vec<OverlayText>>,
+    // The CSS written into the SVG ahead of the components (tooltips,
+    // animations): it is the SVG's, and no component of the canvas.
+    style: Option<String>,
 }
 
 /// A text written over the components of a canvas, and the font family it is
@@ -131,6 +134,7 @@ impl Canvas {
             view_box: None,
             default_font_family: None,
             texts: Rc::new(vec![]),
+            style: None,
         }
     }
     /// Sets the texts that are written over the components.
@@ -162,6 +166,7 @@ impl Canvas {
             view_box: self.view_box,
             default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
+            style: self.style.clone(),
         }
     }
     /// Creates a child canvas.
@@ -183,6 +188,7 @@ impl Canvas {
             view_box: self.view_box,
             default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
+            style: self.style.clone(),
         }
     }
     /// Appends arrow widget to canvas.
@@ -552,9 +558,37 @@ impl Canvas {
         let mut components = self.components.borrow_mut();
         components.push(component);
     }
+    /// Sets the CSS written into the svg of the canvas, as
+    /// [`svg_with_style`](Self::svg_with_style) writes it.
+    pub(crate) fn with_style(mut self, style: &str) -> Self {
+        self.style = Some(style.to_string());
+        self
+    }
+    /// The components of the canvas, in the order they are drawn: what
+    /// [`svg`](Self::svg) serialises, followed by the texts written over the
+    /// chart. Their coordinates are in the [`view_box`](Self::view_box).
+    pub fn components(&self) -> Vec<Component> {
+        let (vb_w, vb_h) = self.view_box();
+        let mut components = self.components.borrow().clone();
+        components.extend(
+            self.texts
+                .iter()
+                .filter_map(|text| text.text(vb_w, vb_h))
+                .map(Component::Text),
+        );
+        components
+    }
+    /// The size of the coordinate space of the components, which the svg
+    /// scales to `width` x `height`.
+    pub fn view_box(&self) -> (f32, f32) {
+        self.view_box.unwrap_or((self.width, self.height))
+    }
     /// Generates the svg of canvas.
     pub fn svg(&self) -> Result<String> {
-        self.svg_with_prefix("")
+        match &self.style {
+            Some(style) => self.svg_with_style(style),
+            None => self.svg_with_prefix(""),
+        }
     }
     /// Writes the document once: the `<svg>` header, `prefix`, every
     /// component, and the closing tag, without a final copy of the body.
@@ -1515,5 +1549,106 @@ mod tests {
             r###"<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="15" width="25" height="10" stroke="#000" fill="#000"/><text font-size="14" x="38" y="24" font-family="Roboto" fill="#000">Email</text></svg>"###,
             c.svg().unwrap()
         );
+    }
+
+    /// For every chart fixture under `asset/`, the chart's `svg()` is its
+    /// `canvas()` serialised, and a canvas rebuilt from nothing but the
+    /// public component list serialises to the same bytes.
+    #[test]
+    fn components_rebuild_the_chart_svg() {
+        use crate::*;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        fn charted(chart_type: &str, json: &str) -> Option<(String, Canvas)> {
+            macro_rules! chart {
+                ($chart:ty) => {{
+                    let chart = <$chart>::from_json(json).ok()?;
+                    Some((chart.svg().unwrap(), chart.canvas().unwrap()))
+                }};
+            }
+            match chart_type {
+                "bar" => chart!(BarChart),
+                "box_plot" => chart!(BoxPlotChart),
+                "bullet" => chart!(BulletChart),
+                "calendar" => chart!(CalendarChart),
+                "candlestick" => chart!(CandlestickChart),
+                "chord" => chart!(ChordChart),
+                "funnel" => chart!(FunnelChart),
+                "gantt" => chart!(GanttChart),
+                "gauge" => chart!(GaugeChart),
+                "graph" => chart!(GraphChart),
+                "heatmap" => chart!(HeatmapChart),
+                "histogram" => chart!(HistogramChart),
+                "horizontal_bar" => chart!(HorizontalBarChart),
+                "line" => chart!(LineChart),
+                "lines" => chart!(LinesChart),
+                "map" => chart!(MapChart),
+                "parallel" => chart!(ParallelChart),
+                "pie" => chart!(PieChart),
+                "polar_bar" => chart!(PolarBarChart),
+                "radar" => chart!(RadarChart),
+                "sankey" => chart!(SankeyChart),
+                "scatter" => chart!(ScatterChart),
+                "stat" => chart!(StatChart),
+                "sunburst" => chart!(SunburstChart),
+                "table" => chart!(TableChart),
+                "theme_river" => chart!(ThemeRiverChart),
+                "timeline" => chart!(TimelineChart),
+                "tree" => chart!(TreeChart),
+                "treemap" => chart!(TreemapChart),
+                "waterfall" => chart!(WaterfallChart),
+                "word_cloud" => chart!(WordCloudChart),
+                // multi and the diagrams are not drawn on one canvas.
+                _ => None,
+            }
+        }
+
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("asset");
+        let mut fixtures: Vec<_> = std::fs::read_dir(&asset)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .flat_map(|dir| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
+        fixtures.sort();
+        let mut checked = 0;
+        for path in fixtures {
+            let dir = path
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap();
+            let chart_type = dir.strip_suffix("_chart").unwrap_or(dir);
+            let json = std::fs::read_to_string(&path).unwrap();
+            // Data beside the charts (a GeoJSON map) parses as no chart.
+            let Some((svg, canvas)) = charted(chart_type, &json) else {
+                continue;
+            };
+            assert_eq!(svg, canvas.svg().unwrap(), "{}", path.display());
+
+            // The list ends with the texts written over the chart, which the
+            // canvas keeps apart; the rest is what it serialises.
+            let components = canvas.components();
+            let (vb_w, vb_h) = canvas.view_box();
+            let overlays = canvas
+                .texts
+                .iter()
+                .filter_map(|t| t.text(vb_w, vb_h))
+                .count();
+            let (body, over) = components.split_at(components.len() - overlays);
+            assert!(over.iter().all(|c| matches!(c, Component::Text(_))));
+            let rebuilt = Canvas {
+                components: Rc::new(RefCell::new(body.to_vec())),
+                ..canvas.clone()
+            };
+            assert_eq!(svg, rebuilt.svg().unwrap(), "{}", path.display());
+            checked += 1;
+        }
+        assert!(checked >= 40, "{checked} fixtures checked");
     }
 }

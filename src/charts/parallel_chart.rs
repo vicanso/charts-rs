@@ -83,6 +83,11 @@ impl ParallelChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);
@@ -95,7 +100,7 @@ impl ParallelChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 || self.series_list.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
 
         // Number of axes: the dimension names if given, else the longest record.
@@ -109,7 +114,7 @@ impl ParallelChart {
                 .unwrap_or(0)
         };
         if n < 2 {
-            return c.svg();
+            return Ok(c);
         }
 
         let font_size = self.series.label.font.size.max(10.0);
@@ -252,7 +257,7 @@ impl ParallelChart {
             });
         }
 
-        c.svg()
+        Ok(c)
     }
 }
 

@@ -187,6 +187,11 @@ impl HistogramChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
 
@@ -288,7 +293,7 @@ impl HistogramChart {
         );
         let c = layout.canvas.clone();
         let Some(scale) = layout.x.as_ref() else {
-            return c.svg();
+            return Ok(c);
         };
         let y_axis_values = &layout.left;
         let max_height = layout.max_height;
@@ -421,9 +426,9 @@ impl HistogramChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

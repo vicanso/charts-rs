@@ -256,6 +256,11 @@ impl BulletChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
         let mut content = c.child(Box {
@@ -264,11 +269,11 @@ impl BulletChart {
         });
         if self.bullets.is_empty() {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
         let (width, height) = (content.width(), content.height());
         if width <= 0.0 || height <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         let config = get_y_axis_config(&self.y_axis_configs, 0);
         let measure = |text: &str, font_size: f32| -> f32 {
@@ -323,7 +328,7 @@ impl BulletChart {
         let plot_left = name_column;
         let plot_width = width - name_column - label_column;
         if plot_width <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // A row each, as high as the plot shares out. Below its bands is its
@@ -341,7 +346,7 @@ impl BulletChart {
         };
         let band = ((row - axis_height) * 0.7).min(MAX_BAND);
         if band <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         let bar_color = get_color(&self.series.colors, 0);
         let target_color = self.target_color.unwrap_or(self.title.font.color);
@@ -527,9 +532,9 @@ impl BulletChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

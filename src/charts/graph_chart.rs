@@ -204,6 +204,11 @@ impl GraphChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let mut axis_top = self.render_header(&mut c);
@@ -232,7 +237,7 @@ impl GraphChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // Collect node names (explicit first, then link-referenced), with color
@@ -296,7 +301,7 @@ impl GraphChart {
 
         let n = names.len();
         if n == 0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // Node radii: base size, scaled by sqrt(value) when values are provided.
@@ -392,9 +397,9 @@ impl GraphChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

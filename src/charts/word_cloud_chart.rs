@@ -186,6 +186,11 @@ impl WordCloudChart {
 
     /// Renders the word cloud chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let mut axis_top = self.render_header(&mut c);
 
@@ -223,11 +228,11 @@ impl WordCloudChart {
         });
         let (cw, ch) = (content.width(), content.height());
         if cw <= 0.0 || ch <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         if valid.is_empty() {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
 
         valid.sort_by(|a, b| b.1.value.total_cmp(&a.1.value));
@@ -349,7 +354,7 @@ impl WordCloudChart {
 
         if placed.is_empty() {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
 
         // Optically recenter the word cloud within the content box.
@@ -447,9 +452,9 @@ impl WordCloudChart {
                     ..Default::default()
                 });
             }
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

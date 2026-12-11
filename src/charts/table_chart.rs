@@ -576,9 +576,21 @@ impl TableChart {
     pub fn svg(&self) -> canvas::Result<String> {
         Ok(self.render()?.0)
     }
+    /// Lays the table out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        Ok(self.layout()?.0)
+    }
 
     /// Renders the svg and returns it with the computed (auto-sized) height.
     pub(crate) fn render(&self) -> canvas::Result<(String, f32)> {
+        let (c, height) = self.layout()?;
+        Ok((c.svg()?, height))
+    }
+
+    /// Lays the table out and returns its canvas with the computed
+    /// (auto-sized) height.
+    fn layout(&self) -> canvas::Result<(canvas::Canvas, f32)> {
         if self.data.is_empty() {
             return Err(canvas::Error::Params {
                 message: "data is empty".to_string(),
@@ -868,7 +880,7 @@ impl TableChart {
             );
         }
 
-        Ok((c.svg()?, height))
+        Ok((c, height))
     }
 }
 

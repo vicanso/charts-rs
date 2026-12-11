@@ -113,11 +113,16 @@ impl LineChart {
     }
     /// Converts line chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         // Shares of the stacks: the same chart, drawn from their percentages.
         if self.stack_percent {
             let mut chart = self.clone();
             chart.base.apply_stack_percent(&mut chart.y_axis_configs);
-            return chart.svg();
+            return chart.canvas();
         }
         if self.end_label != EndLabelPosition::None
             && (self.grid.left.is_none() || self.grid.right.is_none())
@@ -130,7 +135,7 @@ impl LineChart {
                 self.end_label_formatter.as_deref(),
             );
             if adjusted.grid != self.grid {
-                return adjusted.svg();
+                return adjusted.canvas();
             }
         }
         let c = self.new_canvas();
@@ -199,9 +204,9 @@ impl LineChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }
