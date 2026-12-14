@@ -694,6 +694,7 @@ use super::error::Result;
 
 /// One thing drawn on a [`Canvas`](crate::Canvas). A chart is a list of
 /// these, which the canvas serialises to SVG.
+#[non_exhaustive]
 #[derive(Clone, PartialEq, Debug)]
 pub enum Component {
     /// An arrow head.
@@ -714,13 +715,13 @@ pub enum Component {
     Text(Text),
     /// A smooth curve through points.
     SmoothLine(SmoothLine),
-    #[doc(hidden)]
+    /// A monotone smooth curve through points.
     MonotoneSmoothLine(SmoothLine),
     /// Straight segments through points.
     StraightLine(StraightLine),
     /// The area under a smooth curve.
     SmoothLineFill(SmoothLineFill),
-    #[doc(hidden)]
+    /// The area under a monotone smooth curve.
     MonotoneSmoothLineFill(SmoothLineFill),
     /// The area under straight segments.
     StraightLineFill(StraightLineFill),
@@ -734,7 +735,7 @@ pub enum Component {
     Pie(Pie),
     /// A filled band between two smooth curves.
     SmoothBand(SmoothBand),
-    #[doc(hidden)]
+    /// A filled band between two monotone smooth curves.
     MonotoneSmoothBand(SmoothBand),
     /// An annular sector with exact arcs.
     Sector(Sector),
@@ -1156,15 +1157,21 @@ impl Circle {
     }
 }
 
+/// An arrow head marker pointing right from its tail notch.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Arrow {
+    /// X coordinate of the tail notch.
     pub x: f32,
+    /// Y coordinate of the arrow centerline.
     pub y: f32,
+    /// Width (and wing span) of the arrow head.
     pub width: f32,
+    /// Fill and stroke color of the arrow head.
     pub stroke_color: Color,
 }
-impl Arrow {
-    pub fn default() -> Self {
+
+impl Default for Arrow {
+    fn default() -> Self {
         Arrow {
             x: 0.0,
             y: 0.0,
@@ -1172,6 +1179,10 @@ impl Arrow {
             stroke_color: Color::default(),
         }
     }
+}
+
+impl Arrow {
+    /// Renders the arrow head to an SVG fragment.
     pub fn svg(&self) -> String {
         let mut out = String::new();
         self.write_svg(&mut out);
@@ -1338,11 +1349,16 @@ impl Shape {
     }
 }
 
+/// A pin-shaped marker pointing downward to `(x, y + 1.5 * r)`.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Bubble {
+    /// Radius of the circular head.
     pub r: f32,
+    /// X coordinate of the circular head center.
     pub x: f32,
+    /// Y coordinate of the circular head center.
     pub y: f32,
+    /// Fill color of the pin.
     pub fill: Color,
 }
 
@@ -1374,6 +1390,7 @@ impl Bubble {
         );
         w.close();
     }
+    /// Renders the bubble pin to an SVG fragment.
     pub fn svg(&self) -> String {
         let mut out = String::new();
         self.write_svg(&mut out);

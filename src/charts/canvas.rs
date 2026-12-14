@@ -43,7 +43,11 @@ pub struct Canvas {
     pub x: f32,
     /// Y offset applied to appended components.
     pub y: f32,
-    /// The appended components; shared with child canvases.
+    /// Raw appended components shared with child canvases.
+    ///
+    /// Note: this list omits overlay texts (titles, subtitles, and custom chart
+    /// texts placed after layout). Prefer [`to_components`](Self::to_components)
+    /// when reading a laid-out chart for rendering.
     pub components: Rc<RefCell<Vec<Component>>>,
     /// Margin applied on top of the offset.
     pub margin: Box,
@@ -564,10 +568,11 @@ impl Canvas {
         self.style = Some(style.to_string());
         self
     }
-    /// The components of the canvas, in the order they are drawn: what
-    /// [`svg`](Self::svg) serialises, followed by the texts written over the
-    /// chart. Their coordinates are in the [`view_box`](Self::view_box).
-    pub fn components(&self) -> Vec<Component> {
+    /// Clones and returns the components of the canvas in paint order: what
+    /// [`svg`](Self::svg) serialises, followed by overlay texts written over
+    /// the chart. Their coordinates are in the [`view_box`](Self::view_box)
+    /// coordinate space.
+    pub fn to_components(&self) -> Vec<Component> {
         let (vb_w, vb_h) = self.view_box();
         let mut components = self.components.borrow().clone();
         components.extend(
@@ -1633,7 +1638,7 @@ mod tests {
 
             // The list ends with the texts written over the chart, which the
             // canvas keeps apart; the rest is what it serialises.
-            let components = canvas.components();
+            let components = canvas.to_components();
             let (vb_w, vb_h) = canvas.view_box();
             let overlays = canvas
                 .texts
