@@ -248,6 +248,11 @@ impl WaterfallChart {
 
     /// Renders the waterfall chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         if self.data.is_empty() {
             return Err(canvas::Error::Params {
                 message: "data is empty".to_string(),
@@ -527,9 +532,9 @@ impl WaterfallChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

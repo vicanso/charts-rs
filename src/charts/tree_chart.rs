@@ -328,6 +328,11 @@ impl TreeChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);
@@ -340,7 +345,7 @@ impl TreeChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 || self.series_data.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
 
         // ── Layout ────────────────────────────────────────────────────────────
@@ -361,7 +366,7 @@ impl TreeChart {
             );
         }
         if nodes.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
         let num_leaves = leaf.max(1.0);
         let max_depth = nodes.iter().map(|n| n.depth).max().unwrap_or(0);
@@ -853,9 +858,9 @@ impl TreeChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

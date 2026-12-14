@@ -255,6 +255,11 @@ impl GanttChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let mut axis_top = self.render_header(&mut c);
 
@@ -270,7 +275,7 @@ impl GanttChart {
                 top: axis_top,
                 ..Default::default()
             }));
-            return c.svg();
+            return Ok(c);
         }
         let mut rows: Vec<&str> = vec![];
         let mut categories: Vec<&str> = vec![];
@@ -332,7 +337,7 @@ impl GanttChart {
         };
         let plot_width = c.width() - y_axis_width;
         if plot_width <= 0.0 || plot_height <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         self.render_axis_titles(
             &titles,
@@ -775,9 +780,9 @@ impl GanttChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

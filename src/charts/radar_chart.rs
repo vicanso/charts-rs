@@ -173,6 +173,11 @@ impl RadarChart {
     }
     /// Converts bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         if self.indicators.len() < 3 {
             return Err(canvas::Error::Params {
                 message: "The count of indicator should be >= 3".to_string(),
@@ -390,7 +395,7 @@ impl RadarChart {
             });
         }
 
-        c.svg()
+        Ok(c)
     }
 }
 

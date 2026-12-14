@@ -442,6 +442,11 @@ impl CalendarChart {
 
     /// Renders the calendar heatmap to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let (sy, sm, sd) = parse_date(&self.start_date).ok_or_else(|| canvas::Error::Params {
             message: format!("invalid start_date: {}", self.start_date),
         })?;
@@ -575,7 +580,7 @@ impl CalendarChart {
             cd = next.2;
         }
 
-        c.svg()
+        Ok(c)
     }
 }
 

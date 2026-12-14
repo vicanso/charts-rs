@@ -302,6 +302,11 @@ impl HeatmapChart {
     }
     /// Converts heatmap chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         if self.x_axis.data.is_empty() || self.y_axis_data.is_empty() {
@@ -562,9 +567,9 @@ impl HeatmapChart {
         }
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

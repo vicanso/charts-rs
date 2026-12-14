@@ -155,6 +155,11 @@ impl CandlestickChart {
     }
     /// Converts candlestick chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let c = self.new_canvas();
         // Candles sit in evenly spaced slots (trading days), never on a
         // continuous axis.
@@ -363,9 +368,9 @@ impl CandlestickChart {
         );
 
         if self.tooltip.show {
-            c.svg_with_style(TOOLTIP_STYLE)
+            Ok(c.with_style(TOOLTIP_STYLE))
         } else {
-            c.svg()
+            Ok(c)
         }
     }
 }

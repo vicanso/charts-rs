@@ -500,6 +500,11 @@ impl SankeyChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);
@@ -512,7 +517,7 @@ impl SankeyChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         // A vertical diagram is the horizontal one, laid out for a plot on
@@ -527,7 +532,7 @@ impl SankeyChart {
             self.layout(cw, ch)
         };
         let Some((nodes, links)) = layout else {
-            return c.svg();
+            return Ok(c);
         };
 
         let grand_total: f32 = {
@@ -782,9 +787,9 @@ impl SankeyChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

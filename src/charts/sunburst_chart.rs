@@ -438,6 +438,11 @@ impl SunburstChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);
@@ -450,12 +455,12 @@ impl SunburstChart {
         let cw = content.width();
         let ch = content.height();
         if cw <= 0.0 || ch <= 0.0 || self.series_data.is_empty() {
-            return c.svg();
+            return Ok(c);
         }
 
         let total: f32 = self.series_data.iter().map(|n| n.total()).sum();
         if total <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         let depth = max_depth(&self.series_data).max(1);
@@ -468,7 +473,7 @@ impl SunburstChart {
         let inner = self.inner_radius.max(0.0);
         let available = max_r - inner;
         if available <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
         // Ring thicknesses from relative weights; levels without an explicit
         // weight get 1.0, so an empty `level_thickness` splits rings equally.
@@ -520,9 +525,9 @@ impl SunburstChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

@@ -231,6 +231,11 @@ impl HorizontalBarChart {
 
     /// Converts horizontal bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         if self.bar_style == BarStyle::Dumbbell
             && self.series_list.iter().any(|s| s.stack.is_some())
         {
@@ -238,7 +243,7 @@ impl HorizontalBarChart {
             for s in &mut chart.series_list {
                 s.stack = None;
             }
-            return chart.svg();
+            return chart.canvas();
         }
         // Shares of the stacks: the same chart, drawn from their percentages.
         if self.stack_percent {
@@ -248,7 +253,7 @@ impl HorizontalBarChart {
             if chart.series_label_position.is_none() {
                 chart.series_label_position = Some(Position::Inside);
             }
-            return chart.svg();
+            return chart.canvas();
         }
         let mut c = self.new_canvas();
 
@@ -983,9 +988,9 @@ impl HorizontalBarChart {
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
-            c.svg()
+            Ok(c)
         } else {
-            c.svg_with_style(&css)
+            Ok(c.with_style(&css))
         }
     }
 }

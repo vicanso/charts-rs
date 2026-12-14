@@ -380,6 +380,11 @@ impl TimelineChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
         let mut content = c.child(Box {
@@ -388,12 +393,12 @@ impl TimelineChart {
         });
         if self.periods.is_empty() {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
 
         let content_w = content.width();
         if content_w <= 0.0 || content.height() <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         let groups = self.period_groups();
@@ -577,6 +582,6 @@ impl TimelineChart {
             }
         }
 
-        c.svg()
+        Ok(c)
     }
 }

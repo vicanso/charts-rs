@@ -303,6 +303,11 @@ impl StatChart {
 
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
+        self.canvas()?.svg()
+    }
+    /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
+    /// serialises: a renderer other than SVG draws them from here.
+    pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
         let content = c.child(Box {
@@ -311,12 +316,12 @@ impl StatChart {
         });
         if self.items.is_empty() {
             self.render_empty_text(content);
-            return c.svg();
+            return Ok(c);
         }
 
         let (width, height) = (content.width(), content.height());
         if width <= 0.0 || height <= 0.0 {
-            return c.svg();
+            return Ok(c);
         }
 
         let (cols, rows) = self.grid_dims();
@@ -567,6 +572,6 @@ impl StatChart {
             }
         }
 
-        c.svg()
+        Ok(c)
     }
 }

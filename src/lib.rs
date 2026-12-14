@@ -602,6 +602,11 @@
 //!   be added in minor releases. Construct them via `new(…)`, `from_json`,
 //!   or functional update syntax (`..Default::default()`); exhaustive struct
 //!   literals are not covered by the compatibility guarantee.
+//! - [`Component`] is `#[non_exhaustive]`; keep a wildcard arm when matching.
+//!   Component structs ([`RawPath`], [`Arrow`], [`Bubble`], …) keep their
+//!   public fields, and new optional fields may be added in minor releases;
+//!   construct them with `..Default::default()` rather than exhaustive struct
+//!   literals.
 //! - [`Error`] is `#[non_exhaustive]`; keep a wildcard arm when matching.
 
 mod charts;
