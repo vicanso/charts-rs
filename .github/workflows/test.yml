@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        toolchain: [1.88.0, 1.89.0, 1.90.0, stable]
+        toolchain: [1.92.0, stable]
         # Cross-platform coverage on stable only, to keep the matrix small.
         include:
           - os: macos-latest
@@ -45,6 +45,9 @@ jobs:
     - name: Clippy (png only)
       if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
       run: cargo clippy --features=png --all-targets --all -- --deny=warnings
+    - name: Clippy (pdf only)
+      if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
+      run: cargo clippy --no-default-features --features=pdf --all-targets --all -- --deny=warnings
     - name: Clippy (all features)
       if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
       run: cargo clippy --all-features --all-targets --all -- --deny=warnings
@@ -71,6 +74,9 @@ jobs:
     - name: Run tests (png only)
       if: matrix.os == 'ubuntu-latest'
       run: cargo test --verbose --features png
+    - name: Run tests (pdf only)
+      if: matrix.os == 'ubuntu-latest'
+      run: cargo test --verbose --no-default-features --features pdf
     # The SVG output is deterministic, so run it on every platform.
     - name: Run tests (mermaid)
       run: cargo test --verbose --features mermaid

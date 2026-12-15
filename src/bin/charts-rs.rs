@@ -1,4 +1,4 @@
-//! charts-rs command line: renders diagrams across up to 8 languages (Mermaid, Graphviz DOT, WaveDrom, svgbob, C4, DBML, PlantUML, D2), JSON charts, Markdown fenced blocks, and structured source formats to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
+//! charts-rs command line: renders diagrams across up to 8 languages (Mermaid, Graphviz DOT, WaveDrom, svgbob, C4, DBML, PlantUML, D2), JSON charts, Markdown fenced blocks, and structured source formats to SVG, PDF, PNG, JPEG, WebP or AVIF without Node.js or a browser.
 
 use std::env;
 use std::fs;
@@ -12,6 +12,8 @@ use charts_rs::{
     render_diagram, render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size,
     svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json, validate_diagram,
 };
+#[cfg(feature = "pdf")]
+use charts_rs::{PdfOptions, svg_to_pdf_with};
 #[cfg(feature = "sources")]
 use charts_rs::{SourceFormat, convert_source, list_source_formats};
 use serde_json::{Map, Value};
@@ -75,9 +77,22 @@ fn usage() -> &'static str {
         } else {
             ""
         };
+        let (outputs_summary, format_list, scale_desc) = if cfg!(feature = "pdf") {
+            (
+                "SVG, PDF, PNG, JPEG, WebP or AVIF",
+                "svg, pdf, png, jpg, webp or avif",
+                "Scale factor of raster or PDF output (default 1)",
+            )
+        } else {
+            (
+                "SVG, PNG, JPEG, WebP or AVIF",
+                "svg, png, jpg, webp or avif",
+                "Pixel scale of raster output (default 1)",
+            )
+        };
 
         format!(
-            "charts-rs: render {diagrams} diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF\n\
+            "charts-rs: render {diagrams} diagrams and JSON charts to {outputs_summary}\n\
 \n\
 Usage: charts-rs -i <input> [-o <output>] [options]\n\
        charts-rs --check <input>...\n\
@@ -86,7 +101,7 @@ Input and output:\n\
   -i, --input <file>          {inputs} or Markdown (.md); - reads stdin\n\
   -o, --output <file>         Output file, its extension picks the format; - writes stdout\n\
                               (default: <input>.svg, or stdout when reading stdin)\n\
-  -e, --outputFormat <fmt>    svg, png, jpg, webp or avif (overrides the extension)\n\
+  -e, --outputFormat <fmt>    {format_list} (overrides the extension)\n\
       --type <chart>          Chart type of a JSON document without a \"type\" key\n\
       --language <lang>       Diagram language override (e.g. wavedrom, svgbob; see --list-languages)\n\
 {source_format_line}\
@@ -98,7 +113,7 @@ Look:\n\
   -w, --width <px>            Width of the chart\n\
   -H, --height <px>           Height of the chart\n\
   -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent\n\
-  -s, --scale <n>             Pixel scale of raster output (default 1)\n\
+  -s, --scale <n>             {scale_desc}\n\
   -c, --configFile <file>     JSON object of chart options, merged under the input\n\
       --font <file>           Register a TTF/OTF/TTC font (repeatable)\n\
       --font-family <name>    Font family to draw text with\n\
@@ -118,6 +133,7 @@ Exit status: 0 success, 1 invalid input or render error, 2 usage error.\n"
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
     Svg,
+    Pdf,
     Png,
     Jpeg,
     Webp,
@@ -128,6 +144,7 @@ impl Format {
     fn parse(raw: &str) -> Option<Self> {
         match raw.to_ascii_lowercase().as_str() {
             "svg" => Some(Self::Svg),
+            "pdf" => Some(Self::Pdf),
             "png" => Some(Self::Png),
             "jpg" | "jpeg" => Some(Self::Jpeg),
             "webp" => Some(Self::Webp),
@@ -139,6 +156,7 @@ impl Format {
     fn extension(self) -> &'static str {
         match self {
             Self::Svg => "svg",
+            Self::Pdf => "pdf",
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
@@ -396,9 +414,16 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
             "-o" | "--output" => args.output = Some(val),
             "-e" | "--outputFormat" | "--output-format" => match Format::parse(&val) {
                 Some(fmt) => args.format = Some(fmt),
-                None => set_err(Failure::usage(format!(
-                    "unknown output format `{val}`; expected svg, png, jpg, webp or avif"
-                ))),
+                None => {
+                    let expected = if cfg!(feature = "pdf") {
+                        "svg, pdf, png, jpg, webp or avif"
+                    } else {
+                        "svg, png, jpg, webp or avif"
+                    };
+                    set_err(Failure::usage(format!(
+                        "unknown output format `{val}`; expected {expected}"
+                    )));
+                }
             },
             "-t" | "--theme" => {
                 args.theme = Some(if val == "default" {
@@ -702,6 +727,7 @@ fn render_markdown_input(
     if is_inline && fmt != Format::Svg {
         return Err(Failure::usage("--inline embeds SVG; drop -e"));
     }
+    check_output_format(fmt)?;
 
     if !is_inline
         && let Some(dir) = &args.artefacts
@@ -1215,9 +1241,32 @@ fn encode(
             && (scale - 1.0).abs() > f32::EPSILON
             && !quiet
         {
-            eprintln!("charts-rs: --scale applies to raster output only");
+            let kinds = if cfg!(feature = "pdf") {
+                "raster or PDF"
+            } else {
+                "raster"
+            };
+            eprintln!("charts-rs: --scale applies to {kinds} output only");
         }
         return Ok(svg.into_bytes());
+    }
+
+    if fmt == Format::Pdf {
+        #[cfg(feature = "pdf")]
+        {
+            let mut opts = PdfOptions::default();
+            if let Some(s) = scale {
+                opts.scale = s;
+            }
+            return svg_to_pdf_with(&svg, &opts)
+                .map_err(|e| Failure::fail(format!("{label}: {e}")));
+        }
+        #[cfg(not(feature = "pdf"))]
+        {
+            return Err(Failure::usage(
+                "PDF output is disabled in this build (rebuild with `--features cli` or `--features pdf`)",
+            ));
+        }
     }
 
     let (target_w, target_h) = match scale {
@@ -1242,9 +1291,18 @@ fn encode(
         Format::Jpeg => svg_to_jpeg_with_size(&svg, target_w, target_h),
         Format::Webp => svg_to_webp_with_size(&svg, target_w, target_h),
         Format::Avif => svg_to_avif_with_size(&svg, target_w, target_h),
-        Format::Svg => unreachable!(),
+        Format::Svg | Format::Pdf => unreachable!(),
     }
     .map_err(|e| Failure::fail(format!("{label}: {e}")))
+}
+
+fn check_output_format(fmt: Format) -> Result<(), Failure> {
+    if fmt == Format::Pdf && !cfg!(feature = "pdf") {
+        return Err(Failure::usage(
+            "PDF output is disabled in this build (rebuild with `--features cli` or `--features pdf`)",
+        ));
+    }
+    Ok(())
 }
 
 fn write_output(dest: Option<&Path>, bytes: &[u8]) -> Result<(), Failure> {
@@ -1266,6 +1324,9 @@ fn write_output(dest: Option<&Path>, bytes: &[u8]) -> Result<(), Failure> {
 }
 
 fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
+    let fmt = resolve_format(args.format, args.output.as_deref())?;
+    check_output_format(fmt)?;
+
     if let (Some(lang), Some(src)) = (job.language, job.source.as_deref())
         && (!is_language_enabled(lang) || !validate_diagram(lang, src).valid)
     {
@@ -1275,7 +1336,6 @@ fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
     let svg = render_chart_from_value(&job.chart_type, &job.options)
         .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
 
-    let fmt = resolve_format(args.format, args.output.as_deref())?;
     let dest: Option<PathBuf> = match args.output.as_deref() {
         Some("-") => None,
         Some(path) => Some(PathBuf::from(path)),
@@ -1303,9 +1363,12 @@ fn resolve_format(explicit: Option<Format>, output: Option<&str>) -> Result<Form
             .and_then(|e| e.to_str())
             .and_then(Format::parse)
             .ok_or_else(|| {
-                Failure::usage(format!(
-                    "cannot tell the format of {out}; use .svg/.png/.jpg/.jpeg/.webp/.avif or -e"
-                ))
+                let exts = if cfg!(feature = "pdf") {
+                    ".svg/.pdf/.png/.jpg/.jpeg/.webp/.avif"
+                } else {
+                    ".svg/.png/.jpg/.jpeg/.webp/.avif"
+                };
+                Failure::usage(format!("cannot tell the format of {out}; use {exts} or -e"))
             });
     }
     Ok(Format::Svg)

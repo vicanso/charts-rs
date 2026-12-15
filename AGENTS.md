@@ -33,7 +33,7 @@ cargo fmt --all --check
 
 ## Architecture
 
-**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 32 chart types plus `MultiChart` composition (33 default type names; up to 41 total type names across 8 zero-dependency diagram language features: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), 10 deterministic source-format transpilers (`sources` feature), and 10 built-in themes, with an API inspired by Apache ECharts.
+**charts-rs** is a Rust library that generates SVG charts (optionally exported to vector PDF or raster PNG/JPEG/WebP/AVIF). It supports 32 chart types plus `MultiChart` composition (33 default type names; up to 41 total type names across 8 zero-dependency diagram language features: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), 10 deterministic source-format transpilers (`sources` feature), and 10 built-in themes, with an API inspired by Apache ECharts.
 
 ### Chart Types
 `BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `VennChart`, `WordCloudChart`, plus feature-gated `MermaidChart` (`mermaid`), `DotChart` (`dot`), `DbmlChart` (`dbml`), `WaveDromChart` (`wavedrom`), `SvgbobChart` (`svgbob`), `PlantUmlChart` (`plantuml`), `C4Chart` (`c4`), and `D2Chart` (`d2`).
@@ -59,7 +59,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
     → Canvas (coordinate system + SVG context)
     → Component primitives (Text, Line, Rect, Circle, etc.)
     → SVG string
-    → [optional] svg_to_png() via resvg (feature: image-encoder)
+    → [optional] svg_to_png() via resvg (feature: image-encoder) or svg_to_pdf() via krilla-svg (feature: pdf)
 ```
 
 ### Key Modules
@@ -77,6 +77,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/color.rs` | `Color` type with hex parsing (`"#345"`, `"#ffcc00"`) and opacity |
 | `src/charts/font.rs` | Font registry and text measurement via `ttf-parser` (glyphs are read lazily from the font bytes); custom TTF/OTF loading; default: embedded `Roboto.ttf` |
 | `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (`raster` / `png` / `jpeg` / `webp` / `avif` / `image-encoder` features; `RasterOptions`, `DEFAULT_MAX_RASTER_PIXELS`) |
+| `src/charts/pdf.rs` | Pure-Rust vector PDF export via `krilla` + `krilla-svg` (`pdf` feature; `svg_to_pdf*`, `PdfOptions`, `DEFAULT_MAX_PDF_PAGE_SIZE`) |
 | `src/charts/adaptive.rs` | Dual-pass rendering and CSS `@media (prefers-color-scheme: dark)` extraction for adaptive light/dark SVGs (`dark_theme`) |
 | `src/charts/compact.rs` | Compact SVG post-processor (`compact_svg`) stripping defaults/whitespace and merging shared path attributes |
 | `src/charts/limits.rs` | Thread-local resource limit and layout work-budget guard (`LimitsGuard`, `RenderLimits`) |
@@ -105,11 +106,12 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 - **Colors**: hex strings `"#345"` or `"#ffcc00"`; parsed in `color.rs`
 - **Box margins**: `left, top, right, bottom` (CSS-like padding/margin fields)
 - **`image-encoder` feature**: optional; enables PNG/JPEG/WebP/AVIF export
+- **`pdf` feature**: optional; enables pure-Rust vector PDF export via `krilla` + `krilla-svg` (`svg_to_pdf`, `svg_to_pdf_with_size`, `svg_to_pdf_with`, `PdfOptions`)
 - **`mermaid` feature**: optional (zero extra dependencies); enables pure-Rust SVG rendering for 21 Mermaid diagram types via `MermaidChart`, `mermaid_to_svg`, and `mermaid_to_svg_with_theme`
 - **`dot` feature**: optional (zero extra dependencies); enables pure-Rust Graphviz DOT (`digraph` / `graph`) SVG rendering via `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and `dot_validate`
 - **`dbml` / `wavedrom` / `svgbob` / `plantuml` / `c4` / `d2` features**: optional (zero extra dependencies); enable pure-Rust SVG rendering and validation for DBML, WaveDrom, svgbob, PlantUML subset, C4 (Structurizr / Mermaid C4 / PlantUML C4), and D2, and plug into `DiagramLanguage`, `MultiChart`, `schema`, `render_markdown`, and the CLI
 - **`sources` feature**: optional (zero extra dependencies); enables deterministic source-format transpilation (`SourceFormat`, `convert_source`, `list_source_formats`) across 10 formats (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`)
-- **`cli` feature**: equals `mermaid` + `dot` + `dbml` + `wavedrom` + `svgbob` + `plantuml` + `c4` + `d2` + `sources` + `image-encoder`; builds the `charts-rs` binary (`src/bin/charts-rs.rs`); tested by `tests/cli.rs`
+- **`cli` feature**: equals `mermaid` + `dot` + `dbml` + `wavedrom` + `svgbob` + `plantuml` + `c4` + `d2` + `sources` + `image-encoder` + `pdf`; builds the `charts-rs` binary (`src/bin/charts-rs.rs`); tested by `tests/cli.rs`
 - **Docs layout**: `README.md` / `README-zh.md` are the landing pages — six thumbnails (2×3), a full-width Mermaid flowchart banner, a collapsible showcase video, the selling points, a quick start, the benchmark; keep them short. How-to detail goes into `docs/guide.md` (its Rust snippets are compiled as doctests with the README's) and `docs/guide-zh.md`, every picture into `docs/gallery.md`, every JSON key into `docs/json.md` / `docs/json-zh.md`
 - **Options in Rust and JSON**: a JSON key is the Rust field path joined with `_` (`title_font_size` ↔ `title.font.size`); the exceptions are `x_boundary_gap` (`x_axis.boundary_gap`), `x_axis_type` (`x_axis.kind`), the `axis_` prefix of y axis keys, which the Rust fields leave out, and the `series` object of a heatmap (`heatmap_series`). JSON keys never change with the Rust structs
 

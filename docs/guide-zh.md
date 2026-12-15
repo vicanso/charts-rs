@@ -185,6 +185,46 @@ let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 | `max_pixels` | `16_777_216`（`DEFAULT_MAX_RASTER_PIXELS`） | 分配像素缓冲前检查的最大 `out_width * out_height` 上限（超限报 `limit_exceeded` / `limit.max_pixels`） |
 | `background` | `None` | 光栅化前填充在 SVG 底层的可选 [`Color`](https://docs.rs/charts-rs) 背景色 |
 
+### 矢量 PDF
+
+开启 `pdf` feature（不依赖 `raster` 与 `image-encoder`）即可通过 `krilla` + `krilla-svg` 将任意图表或图语言 SVG 转换为纯矢量 PDF：
+
+```toml
+[dependencies]
+charts-rs = { version = "2", features = ["pdf"] }
+```
+
+```rust
+use charts_rs::{BarChart, PdfOptions, svg_to_pdf, svg_to_pdf_with};
+
+let chart = BarChart::from_json(
+    r###"{"series_list": [{"name": "Email", "data": [120, 132, 101]}], "x_axis_data": ["Mon", "Tue", "Wed"]}"###,
+)
+.unwrap();
+let svg = chart.svg().unwrap();
+
+let pdf = svg_to_pdf(&svg).unwrap();
+assert!(pdf.starts_with(b"%PDF-1."));
+
+let mut opts = PdfOptions::default();
+opts.scale = 0.75;
+let scaled = svg_to_pdf_with(&svg, &opts).unwrap();
+assert!(scaled.starts_with(b"%PDF-1."));
+```
+
+`svg_to_pdf_with_size(&svg, width, height)` 可按整数 pt 尺寸缩放（仅传一边时按纵横比等比计算另一边），`svg_to_pdf_with(&svg, &PdfOptions)` 支持完整的页面与序列化参数控制：
+
+| `PdfOptions` 字段 | 默认值 | 说明 |
+|---|---|---|
+| `width` | `None` | 缩放前可选基准页面宽度（单位 pt，`height` 为 `None` 时按比例缩放） |
+| `height` | `None` | 缩放前可选基准页面高度（单位 pt，`width` 为 `None` 时按比例缩放） |
+| `scale` | `1.0` | 在确定 `width`/`height` 后应用的有限正数缩放倍率 |
+| `max_page_size` | `14_400.0`（`DEFAULT_MAX_PDF_PAGE_SIZE`） | 允许的最大页面宽/高上限（单位 pt，超限报 `limit_exceeded` / `limit.max_page_size`） |
+| `background` | `None` | 绘制 SVG 前铺满整页的可选 [`Color`](https://docs.rs/charts-rs) 背景色 |
+| `embed_text` | `true` | 将文字嵌入为可选中的 PDF 字体（`true`）或转为矢量路径轮廓（`false`） |
+| `filter_scale` | `4.0` | SVG 滤镜需栅格化为位图时的采样缩放倍率 |
+| `compress` | `true` | 是否对 PDF 内容流启用 deflate 压缩 |
+
 ### 精简 SVG
 
 `chart.compact = true`（JSON `"compact": true`）会按优化器的方式输出 SVG：去掉空白、路径用相对坐标和 `h`/`v` 简写、网格线与刻度合并为单个 path、公共属性提升到分组、去掉默认值与长十六进制颜色。渲染结果不变，体积通常小 20–30%。对已有的输出可直接调用 `charts_rs::compact_svg(&svg)`。
@@ -1266,10 +1306,10 @@ charts-rs --check docs/*.mmd
 
 运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--language`、`--source-format`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-languages`、`--list-themes`）。
 
-- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.wavedrom` 识别为 WaveDrom，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom `.json` 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
+- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.wavedrom` 识别为 WaveDrom，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom `.json` 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.pdf`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
 - **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 8 种图语言。
 - **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
-- **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
+- **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS 与 `-p` puppeteer 配置；支持 `-o out.pdf` / `-e pdf` 导出矢量 PDF（`-s` 按比例缩放页面尺寸）以及 Markdown 外链模式 `-e pdf`。
 
 ### Markdown 文档
 
@@ -1327,7 +1367,7 @@ add_font_buffers([buf]).unwrap();
 add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 ```
 
-字体按其字体族名称注册，并且包含各种语言的名称：`"font_family": "PingFang SC"` 与 `"苹方-简"` 是同一个字体。字体集合（`.ttc`）中的每个字体都会注册，文字宽度按该字体族的常规体测量。`get_font_families()` 可列出全部名称。字体注册内部按字节内容幂等去重，重复传入相同字体不会多占内存，且光栅化（`raster` feature / `svg_to_rgba`）通过 `Arc` 共享同一份底层字节。
+字体按其字体族名称注册，并且包含各种语言的名称：`"font_family": "PingFang SC"` 与 `"苹方-简"` 是同一个字体。字体集合（`.ttc`）中的每个字体都会注册，文字宽度按该字体族的常规体测量。`get_font_families()` 可列出全部名称。字体注册内部按字节内容幂等去重，重复传入相同字体不会多占内存，且光栅化（`raster` feature / `svg_to_rgba`）与矢量 PDF 导出（`pdf` feature / `svg_to_pdf`）均通过 `Arc` 共享同一份底层字节。
 
 未注册的 `font_family` 仍会写入 SVG（由查看器解析），但文字宽度按默认字体测量。
 
@@ -1337,7 +1377,7 @@ add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 
 ## 资源上限
 
-在多租户 HTTP API 或云端 MCP 服务中渲染不受信任的 JSON、图语言源码或结构化源文件时，请向 `RenderLimits` 传入受限入口（`validate_chart_json_with_limits`、`render_chart_from_json_with_limits`、`render_chart_from_value_with_limits`、`validate_diagram_with_limits`、`render_diagram_with_limits`、`convert_source_with_limits`、`convert_and_render_source_with_limits`），光栅导出则调用接收 `RasterOptions` 的 `svg_to_*_with`。
+在多租户 HTTP API 或云端 MCP 服务中渲染不受信任的 JSON、图语言源码或结构化源文件时，请向 `RenderLimits` 传入受限入口（`validate_chart_json_with_limits`、`render_chart_from_json_with_limits`、`render_chart_from_value_with_limits`、`validate_diagram_with_limits`、`render_diagram_with_limits`、`convert_source_with_limits`、`convert_and_render_source_with_limits`），光栅导出则调用接收 `RasterOptions` 的 `svg_to_*_with`，矢量 PDF 导出则传入 `PdfOptions` 至 `svg_to_pdf_with`。
 
 不带 `_with_limits` / `_with` 的既有入口（`render_chart_from_json`、`render_diagram`、`convert_source`、`<Chart>::svg`、`svg_to_png`）刻意保留各后端原有的 legacy 上限，绝不收紧既有调用方。
 
@@ -1372,8 +1412,8 @@ add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 
 通过 `error_codes()` 与 `feature_tags()` 可在运行时获取完整登记表，全量条目与英文文档 [guide.md](./guide.md#error-codes-and-feature-tags) 一致：
 
-- **错误码分类**：`core`（`params`、`json`、`font_not_found`、`parse_font`、`io`、`dark_theme_incompatible`）、`validation`（JSON Schema 校验与各图语言 `*_syntax`、`limit_exceeded` 等）、`diagram`（`feature_disabled`、`language_mismatch`、`syntax_error`、`unsupported_syntax`、`legacy_activity_unsupported`、`unsafe_include`、`unsafe_import`、`nesting_limit`、`grid_too_large` 等）、`raster`（`image_size`、`image_raw`、`svg_parse`、`image_encode`）与 `source`（`invalid_json`、`yaml_unsupported`、`invalid_openapi`、`no_tables` 等共 76 个）。
-- **已登记的 `feature` 标签域**：`limit.*`（`max_json_bytes`、`max_canvas_side`、`max_data_points`、`max_source_bytes`、`max_nodes`、`max_edges`、`max_nesting_depth`、`max_layout_work`、`max_svg_bytes`、`max_pixels`）、`chart.*`（`unknown_type`、`feature_disabled`）、`mermaid.*`（`zenuml`、`c4_disabled`、`unsupported_syntax`，另含已随 v2.8.0 实现保留的历史标签 `journey` 与 `requirement_diagram`）、`plantuml.*`（`legacy_activity`、`timing`、`salt`、`nwdiag`、`archimate`、`ditaa_dot`、`ebnf_regex`、`json_yaml`、`preprocessor_define`、`unsafe_include`、`ignored_skinparam`、`unsupported_syntax`）、`d2.*`、`c4.*`、`dbml.*`、`wavedrom.*`、`dot.*`、`svgbob.*`，以及源格式域 `open_api.*`（`yaml_input`）、`sql_ddl.*`（`unsupported_syntax`）、`graphql_sdl.*`（`unsupported_syntax`）、`protobuf.*`（`unsupported_syntax`）。
+- **错误码分类**：`core`（`params`、`json`、`font_not_found`、`parse_font`、`io`、`dark_theme_incompatible`）、`validation`（JSON Schema 校验与各图语言 `*_syntax`、`limit_exceeded` 等）、`diagram`（`feature_disabled`、`language_mismatch`、`syntax_error`、`unsupported_syntax`、`legacy_activity_unsupported`、`unsafe_include`、`unsafe_import`、`nesting_limit`、`grid_too_large` 等）、`raster`（`image_size`、`image_raw`、`svg_parse`、`image_encode`）、`pdf`（`pdf_encode`）与 `source`（`invalid_json`、`yaml_unsupported`、`invalid_openapi`、`no_tables` 等共 77 个）。
+- **已登记的 `feature` 标签域**：`limit.*`（`max_json_bytes`、`max_canvas_side`、`max_data_points`、`max_source_bytes`、`max_nodes`、`max_page_size`、`max_edges`、`max_nesting_depth`、`max_layout_work`、`max_svg_bytes`、`max_pixels`）、`chart.*`（`unknown_type`、`feature_disabled`）、`mermaid.*`（`zenuml`、`c4_disabled`、`unsupported_syntax`，另含已随 v2.8.0 实现保留的历史标签 `journey` 与 `requirement_diagram`）、`plantuml.*`（`legacy_activity`、`timing`、`salt`、`nwdiag`、`archimate`、`ditaa_dot`、`ebnf_regex`、`json_yaml`、`preprocessor_define`、`unsafe_include`、`ignored_skinparam`、`unsupported_syntax`）、`d2.*`、`c4.*`、`dbml.*`、`wavedrom.*`、`dot.*`、`svgbob.*`，以及源格式域 `open_api.*`（`yaml_input`）、`sql_ddl.*`（`unsupported_syntax`）、`graphql_sdl.*`（`unsupported_syntax`）、`protobuf.*`（`unsupported_syntax`）。
 
 完整条目明细见英文指南 [Error codes and feature tags](./guide.md#error-codes-and-feature-tags)。
 

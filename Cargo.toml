@@ -38,12 +38,17 @@ exclude = [
     "llms-full.txt",
 ]
 readme = "./README.md"
-rust-version = "1.88"
+rust-version = "1.92"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
 arc-swap = "1.9.5"
 image = { version = "0.25.10", default-features = false, optional = true }
+krilla = { version = "0.8.2", default-features = false, optional = true }
+krilla-svg = { version = "0.8.1", optional = true }
+krilla_usvg = { package = "usvg", version = "0.47.0", default-features = false, features = [
+    "text",
+], optional = true }
 resvg = { version = "0.50.0", default-features = false, features = [
     "text",
     "system-fonts",
@@ -68,6 +73,8 @@ webp = ["raster", "dep:image", "image/webp"]
 avif = ["raster", "dep:image", "image/avif"]
 # Backwards-compatible umbrella enabling every raster format.
 image-encoder = ["png", "jpeg", "webp", "avif"]
+# Pure-Rust vector PDF export (`svg_to_pdf`, `svg_to_pdf_with_size`, `svg_to_pdf_with`) via `krilla` + `krilla-svg`.
+pdf = ["dep:krilla-svg", "dep:krilla", "dep:krilla_usvg"]
 # Pure-Rust Mermaid diagram rendering (21 diagram types). Zero extra dependencies.
 mermaid = []
 # Pure-Rust Graphviz DOT diagram rendering (`digraph` / `graph`). Zero extra dependencies.
@@ -87,7 +94,7 @@ d2 = []
 # Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
 sources = []
 # Command-line tool: cargo install charts-rs --features cli
-cli = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2", "sources", "image-encoder"]
+cli = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2", "sources", "image-encoder", "pdf"]
 
 [[bin]]
 name = "charts-rs"

@@ -97,6 +97,8 @@ mod multi_chart;
 mod parallel_chart;
 mod params;
 mod path;
+#[cfg(feature = "pdf")]
+mod pdf;
 mod pie_chart;
 #[cfg(feature = "plantuml")]
 mod plantuml;
@@ -151,6 +153,8 @@ pub use encoder::*;
 pub use error::{Error, Result};
 pub use error_codes::{CodeInfo, FeatureTagInfo, error_codes, feature_tags};
 pub use fingerprint::render_fingerprint;
+#[cfg(feature = "pdf")]
+pub use pdf::*;
 
 #[cfg(feature = "c4")]
 pub use c4::{C4Chart, c4_to_svg, c4_to_svg_with_theme, c4_validate};

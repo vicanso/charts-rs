@@ -22,7 +22,7 @@
 pub struct CodeInfo {
     /// Stable lowercase `snake_case` error code string.
     pub code: &'static str,
-    /// High-level diagnostic category (`"core"`, `"validation"`, `"diagram"`, `"raster"`, `"source"`).
+    /// High-level diagnostic category (`"core"`, `"validation"`, `"diagram"`, `"raster"`, `"pdf"`, `"source"`).
     pub category: &'static str,
     /// Concise explanation of when this code is emitted.
     pub description: &'static str,
@@ -369,6 +369,11 @@ static ERROR_CODES: &[CodeInfo] = &[
         "Font binary failed `ttf-parser` header/table parsing.",
     ),
     code(
+        "pdf_encode",
+        "pdf",
+        "Vector PDF export (`svg_to_pdf*`) failed while parsing SVG or serializing PDF.",
+    ),
+    code(
         "plantuml_syntax",
         "validation",
         "PlantUML `source` failed syntax validation inside chart JSON validation.",
@@ -596,6 +601,11 @@ static FEATURE_TAGS: &[FeatureTagInfo] = &[
         "limit.max_nodes",
         "limit",
         "Diagram or chart node/item count exceeds `RenderLimits::max_nodes`.",
+    ),
+    tag(
+        "limit.max_page_size",
+        "limit",
+        "PDF page width or height exceeds `PdfOptions::max_page_size`.",
     ),
     tag(
         "limit.max_pixels",

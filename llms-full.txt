@@ -1,8 +1,8 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting & diagram library: render 32 chart types plus `MultiChart` composition (33 default type names, 41 total when all 8 optional diagram languages are enabled: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), plus 10 deterministic source-format transpilers (`sources` feature), to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting & diagram library: render 32 chart types plus `MultiChart` composition (33 default type names, 41 total when all 8 optional diagram languages are enabled: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), plus 10 deterministic source-format transpilers (`sources` feature), to SVG or vector PDF — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
-`charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
+`charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.92+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
 ## Installation & Feature Flags
 
@@ -22,6 +22,9 @@ charts-rs = { version = "2", features = ["sources"] }
 
 # Add per-format raster export (uses resvg + image; pick only what you need)
 charts-rs = { version = "2", features = ["mermaid", "png"] }
+
+# Add pure-Rust vector PDF export (uses krilla + krilla-svg; independent of raster/image)
+charts-rs = { version = "2", features = ["pdf"] }
 ```
 
 - `default` (none): 32 core chart types + `multi` composition (33 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), unified `DiagramLanguage` API (`list_diagram_languages`, `validate_diagram`, `render_diagram`), & unified dispatch APIs.
@@ -37,7 +40,8 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 - `raster`: Zero-`image`-dependency SVG rasterization via `resvg` (`svg_to_rgba`, `svg_to_rgba_with`, `RasterOptions`, `DEFAULT_MAX_RASTER_PIXELS`).
 - `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_png_with`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
-- `cli`: Enables all 8 diagram languages + `sources` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, `--source-format`, JSON, and Markdown documents (or validating with `--check`).
+- `pdf`: Pure-Rust vector PDF export (`svg_to_pdf`, `svg_to_pdf_with_size`, `svg_to_pdf_with`, `PdfOptions`, `DEFAULT_MAX_PDF_PAGE_SIZE`) via `krilla` + `krilla-svg`, independent of `raster`/`image`.
+- `cli`: Enables all 8 diagram languages + `sources` + `image-encoder` + `pdf` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, `--source-format`, JSON, and Markdown documents to SVG/PDF/PNG/JPEG/WebP/AVIF (or validating with `--check`).
 
 ## Quickstart
 
@@ -282,7 +286,7 @@ All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Error Format & Self-Correction Loop
 
-- `Error::code(&self)` returns a stable category string (`error_codes()` / `feature_tags()` expose the full semver-governed `CodeInfo` / `FeatureTagInfo` registries at runtime): `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), `"feature_disabled"` / `"language_mismatch"` / `"syntax_error"` / `"unsupported_syntax"` / `"unsafe_include"` / `"unsafe_import"` / `"limit_exceeded"` (diagram backends & `sources`), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature).
+- `Error::code(&self)` returns a stable category string (`error_codes()` / `feature_tags()` expose the full semver-governed `CodeInfo` / `FeatureTagInfo` registries at runtime): `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), `"feature_disabled"` / `"language_mismatch"` / `"syntax_error"` / `"unsupported_syntax"` / `"unsafe_include"` / `"unsafe_import"` / `"limit_exceeded"` (diagram backends & `sources`), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature), and `"pdf_encode"` (`pdf` feature).
 - `validate_chart_json` / `validate_chart_json_with_limits` collect up to 50 `ValidationIssue` entries in one pass (`serde::Serialize`):
   - `code`: `"unknown_field"` | `"invalid_type"` | `"invalid_enum"` | `"out_of_range"` | `"invalid_color"` | `"unknown_theme"` | `"unknown_map"` | `"missing_required"` | `"limit_exceeded"` | `"mermaid_syntax"` | `"dot_syntax"` | `"dbml_syntax"` | `"wavedrom_syntax"` | `"svgbob_syntax"` | `"plantuml_syntax"` | `"c4_syntax"` | `"d2_syntax"`
   - `feature` (optional): machine-readable `<domain>.<construct>` telemetry tag matching `feature_tags()` (e.g. `"limit.max_nodes"`, `"mermaid.zenuml"`)
@@ -295,7 +299,7 @@ All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Server Deployment & Output Formats
 
-- **Output format (`svg` vs `png` / `rgba`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)` or bounded `svg_to_png_with(&svg, &RasterOptions::default())`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource. Enable `raster` alone for `svg_to_rgba(&svg, width, height)` / `svg_to_rgba_with(&svg, &RasterOptions)` returning straight 8-bit `(width, height, Vec<u8>)` pixels without pulling in `image` (`RasterOptions` defaults: `scale: 1.0` in `(0.0, 4.0]`, `width: None`, `height: None`, `max_pixels: DEFAULT_MAX_RASTER_PIXELS` (`16_777_216`), `background: None`).
+- **Output format (`svg` vs `pdf` / `png` / `rgba`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)` or bounded `svg_to_png_with(&svg, &RasterOptions::default())`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource. Enable `raster` alone for `svg_to_rgba(&svg, width, height)` / `svg_to_rgba_with(&svg, &RasterOptions)` returning straight 8-bit `(width, height, Vec<u8>)` pixels without pulling in `image` (`RasterOptions` defaults: `scale: 1.0` in `(0.0, 4.0]`, `width: None`, `height: None`, `max_pixels: DEFAULT_MAX_RASTER_PIXELS` (`16_777_216`), `background: None`). Enable `pdf` for pure-vector PDF output via `svg_to_pdf(&svg)`, `svg_to_pdf_with_size(&svg, width, height)`, or `svg_to_pdf_with(&svg, &PdfOptions::default())` (`PdfOptions` defaults: `width: None`, `height: None`, `scale: 1.0`, `max_page_size: DEFAULT_MAX_PDF_PAGE_SIZE` (`14_400.0` pt -> `limit.max_page_size`), `background: None`, `embed_text: true`, `filter_scale: 4.0`, `compress: true`), sharing registered fonts zero-copy without pulling in `raster`/`image`.
 - **Cache keys (`render_fingerprint()`)**: returns `"<crate_version>-<16_hex_chars>"` combining the crate version and digests of loaded fonts, registered themes, and GeoJSON maps (never written into SVGs; unaffected by request-scoped inline themes) for HTTP `ETag` and cache invalidation.
 - **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` (or `render_diagram_with_limits`) with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source`, `max_dot_source`, `max_wavedrom_source`, `max_svgbob_source`, `max_c4_source`, `max_dbml_source`, `max_plantuml_source`, `max_d2_source`, `max_diagram_source`: 64 KiB each, `max_nodes: 2_000`, `max_edges: 8_000`, `max_nesting_depth: 64`, `max_layout_work: 2_000_000`, `max_svg_bytes: 16 MiB`).
 - **Fonts & CJK**: unregistered `font_family` names are NOT rejected — they remain in the SVG while text width measurement silently falls back to `"Roboto"`. Load CJK fonts at server startup with `add_fonts(&[...])`, `add_font_files(...)`, or `add_font_buffers(...)`, expose `get_font_families()` via `charts://fonts`, and optionally patch `properties.font_family.enum` in returned schemas.
@@ -615,6 +619,49 @@ unbounded on `max_pixels` for backward compatibility):
 | `height` | `None` | Optional base height in pixels before `scale` (preserves aspect if `width` is `None`) |
 | `max_pixels` | `16_777_216` (`DEFAULT_MAX_RASTER_PIXELS`) | Pre-allocation `out_width * out_height` ceiling (`limit_exceeded` / `limit.max_pixels`) |
 | `background` | `None` | Optional [`Color`](https://docs.rs/charts-rs) painted behind the SVG before rasterizing |
+
+### Vector PDF
+
+Enable the `pdf` feature (independent of `raster` and `image-encoder`) to convert any chart or diagram SVG into a pure-vector PDF document via `krilla` + `krilla-svg`:
+
+```toml
+[dependencies]
+charts-rs = { version = "2", features = ["pdf"] }
+```
+
+```rust
+# #[cfg(feature = "pdf")]
+# {
+use charts_rs::{BarChart, PdfOptions, svg_to_pdf, svg_to_pdf_with};
+
+let chart = BarChart::from_json(
+    r###"{"series_list": [{"name": "Email", "data": [120, 132, 101]}], "x_axis_data": ["Mon", "Tue", "Wed"]}"###,
+)
+.unwrap();
+let svg = chart.svg().unwrap();
+
+let pdf = svg_to_pdf(&svg).unwrap();
+assert!(pdf.starts_with(b"%PDF-1."));
+
+let mut opts = PdfOptions::default();
+opts.scale = 0.75;
+let scaled = svg_to_pdf_with(&svg, &opts).unwrap();
+assert!(scaled.starts_with(b"%PDF-1."));
+# }
+```
+
+`svg_to_pdf_with_size(&svg, width, height)` scales by integer point dimensions while preserving aspect ratio if only one side is given, and `svg_to_pdf_with(&svg, &PdfOptions)` exposes full page and serialization controls:
+
+| `PdfOptions` field | Default | Meaning |
+|---|---|---|
+| `width` | `None` | Optional base page width in points before `scale` (preserves aspect if `height` is `None`) |
+| `height` | `None` | Optional base page height in points before `scale` (preserves aspect if `width` is `None`) |
+| `scale` | `1.0` | Positive finite scale multiplier applied after resolving `width`/`height` |
+| `max_page_size` | `14_400.0` (`DEFAULT_MAX_PDF_PAGE_SIZE`) | Maximum allowed page width or height in points (`limit_exceeded` / `limit.max_page_size`) |
+| `background` | `None` | Optional [`Color`](https://docs.rs/charts-rs) painted across the page before drawing the SVG |
+| `embed_text` | `true` | Embed text as selectable PDF fonts (`true`) or outline glyphs as vector paths (`false`) |
+| `filter_scale` | `4.0` | Bitmap scale multiplier used when SVG filters require rasterization |
+| `compress` | `true` | Deflate-compress PDF content streams |
 
 ### Compact SVG
 
@@ -2069,10 +2116,10 @@ charts-rs --check docs/*.mmd
 
 Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--language`, `--source-format`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-languages`, `--list-themes`).
 
-- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.wavedrom` as WaveDrom; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom `.json` files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
+- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.wavedrom` as WaveDrom; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom `.json` files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.pdf`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
 - **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as all 8 diagram languages.
 - **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
-- **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
+- **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, and `-p` puppeteer config are not included. Passing `-o out.pdf` or `-e pdf` exports vector PDF (`-s` scales the PDF page dimensions), and Markdown mode supports `-e pdf` for external PDF assets.
 
 ### Markdown documents
 
@@ -2135,7 +2182,7 @@ in: `"font_family": "PingFang SC"` and `"苹方-简"` are the same font. Every
 face of a collection (`.ttc`) is registered, and text is measured with the
 regular face of a family. `get_font_families()` lists the names. Duplicate font
 buffers are deduplicated by content so repeated calls do not keep extra copies
-in memory, and the raster pipeline (`raster` feature / `svg_to_rgba`) shares
+in memory, and both the raster (`raster` feature / `svg_to_rgba`) and PDF (`pdf` feature / `svg_to_pdf`) pipelines share
 the same underlying font bytes via `Arc`.
 
 A `font_family` that is not registered is still written to the SVG (the
@@ -2153,7 +2200,7 @@ spacing) and raster export (`png`, etc.) may render missing glyphs.
 
 ## Resource limits
 
-When rendering untrusted JSON, diagram DSLs, or structured source inputs in a multi-tenant service or MCP server, pass a [`RenderLimits`](https://docs.rs/charts-rs) to the bounded APIs (`validate_chart_json_with_limits`, `render_chart_from_json_with_limits`, `render_chart_from_value_with_limits`, `validate_diagram_with_limits`, `render_diagram_with_limits`, `convert_source_with_limits`, and `convert_and_render_source_with_limits`) and [`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_*_with`.
+When rendering untrusted JSON, diagram DSLs, or structured source inputs in a multi-tenant service or MCP server, pass a [`RenderLimits`](https://docs.rs/charts-rs) to the bounded APIs (`validate_chart_json_with_limits`, `render_chart_from_json_with_limits`, `render_chart_from_value_with_limits`, `validate_diagram_with_limits`, `render_diagram_with_limits`, `convert_source_with_limits`, and `convert_and_render_source_with_limits`), [`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_*_with`, and [`PdfOptions`](https://docs.rs/charts-rs) to `svg_to_pdf_with`.
 
 Un-limited entry points (`render_chart_from_json`, `render_diagram`, `convert_source`, `<Chart>::svg`, and `svg_to_png`) intentionally retain each backend's legacy bounds so existing callers are never tightened.
 
@@ -2299,6 +2346,7 @@ assert_eq!(issues[0].code, "out_of_range");
 | `out_of_range` | validation | Numeric JSON field is outside its valid bounds. |
 | `params` | core | Invalid chart parameter, unknown chart type, or JSON limit error. |
 | `parse_font` | core | Font binary failed `ttf-parser` header/table parsing. |
+| `pdf_encode` | pdf | Vector PDF export (`svg_to_pdf*`) failed while parsing SVG or serializing PDF. |
 | `plantuml_syntax` | validation | PlantUML `source` failed syntax validation inside chart JSON validation. |
 | `svg_parse` | raster | SVG markup failed `usvg` parsing prior to rasterization. |
 | `svgbob_syntax` | validation | svgbob `source` failed syntax validation inside chart JSON validation. |
@@ -2349,6 +2397,7 @@ assert_eq!(issues[0].code, "out_of_range");
 | `limit.max_layout_work` | limit | Constructive layout or density computation exceeds `RenderLimits::max_layout_work`. |
 | `limit.max_nesting_depth` | limit | Input or container nesting depth exceeds `RenderLimits::max_nesting_depth`. |
 | `limit.max_nodes` | limit | Diagram or chart node/item count exceeds `RenderLimits::max_nodes`. |
+| `limit.max_page_size` | limit | PDF page width or height exceeds `PdfOptions::max_page_size`. |
 | `limit.max_pixels` | limit | Raster pixel output exceeds `RasterOptions::max_pixels`. |
 | `limit.max_source_bytes` | limit | Diagram source byte length exceeds `RenderLimits::max_*_source`. |
 | `limit.max_svg_bytes` | limit | Rendered SVG byte size exceeds `RenderLimits::max_svg_bytes`. |

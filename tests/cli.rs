@@ -1705,3 +1705,121 @@ fn cli_all_ten_source_formats_transpile_check_and_render() {
         );
     }
 }
+
+#[test]
+fn cli_pdf_export_and_feature_gate() {
+    let dir = tmp("pdf_cli");
+    let json_path = write_file(&dir.0, "bar.json", &bar_json(true));
+    let pdf_out = dir.0.join("chart.pdf");
+    let md_path = write_file(
+        &dir.0,
+        "doc.md",
+        "# PDF Export\n\n```mermaid\nflowchart LR\n  A --> B\n```\n",
+    );
+    let md_out = dir.0.join("out").join("doc.md");
+
+    let help = bin().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert_eq!(help_text.contains("pdf"), cfg!(feature = "pdf"));
+
+    if cfg!(feature = "pdf") {
+        let out = bin()
+            .args([
+                "-i",
+                json_path.to_str().unwrap(),
+                "-o",
+                pdf_out.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bytes = fs::read(&pdf_out).unwrap();
+        assert!(bytes.starts_with(b"%PDF-1."));
+        assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox[0 0 600 400]"));
+
+        let stdout_pdf = bin()
+            .args([
+                "-i",
+                json_path.to_str().unwrap(),
+                "-e",
+                "pdf",
+                "-s",
+                "0.75",
+                "-o",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            stdout_pdf.status.success(),
+            "{}",
+            String::from_utf8_lossy(&stdout_pdf.stderr)
+        );
+        assert!(stdout_pdf.stdout.starts_with(b"%PDF-1."));
+        assert!(
+            String::from_utf8_lossy(&stdout_pdf.stdout).contains("/MediaBox[0 0 450 300]"),
+            "expected scaled 450x300 MediaBox"
+        );
+
+        let md_res = bin()
+            .args([
+                "-i",
+                md_path.to_str().unwrap(),
+                "-o",
+                md_out.to_str().unwrap(),
+                "-e",
+                "pdf",
+                "-a",
+                "assets",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            md_res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&md_res.stderr)
+        );
+        let rewritten = fs::read_to_string(&md_out).unwrap();
+        assert!(rewritten.contains("assets/mermaid-"));
+        assert!(rewritten.contains(".pdf)"));
+        let asset_pdfs: Vec<_> = fs::read_dir(dir.0.join("out").join("assets"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(asset_pdfs.len(), 1);
+        assert_eq!(
+            asset_pdfs[0].extension().and_then(|e| e.to_str()),
+            Some("pdf")
+        );
+        assert!(fs::read(&asset_pdfs[0]).unwrap().starts_with(b"%PDF-1."));
+    } else {
+        for args in [
+            vec![
+                "-i",
+                json_path.to_str().unwrap(),
+                "-o",
+                pdf_out.to_str().unwrap(),
+            ],
+            vec!["-i", json_path.to_str().unwrap(), "-e", "pdf", "-o", "-"],
+            vec![
+                "-i",
+                md_path.to_str().unwrap(),
+                "-o",
+                md_out.to_str().unwrap(),
+                "-e",
+                "pdf",
+            ],
+        ] {
+            let res = bin().args(&args).output().unwrap();
+            assert_eq!(res.status.code(), Some(2), "args={args:?}");
+            let err = String::from_utf8_lossy(&res.stderr);
+            assert!(err.contains("--features pdf"), "stderr={err}");
+        }
+        assert!(!md_out.exists());
+    }
+}

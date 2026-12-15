@@ -28,8 +28,8 @@ pub static DEFAULT_FONT_FAMILY: &str = "Roboto";
 /// Raw TTF data of the embedded default font.
 pub static DEFAULT_FONT_DATA: &[u8] = include_bytes!("../Roboto.ttf");
 
-/// Raw font bytes shared between the registry and the raster `fontdb`
-/// (image-encoder), so each font is held in memory once.
+/// Raw font bytes shared between the registry and the raster / PDF `fontdb`s
+/// (`raster` / `pdf` features), so each font is held in memory once.
 pub(crate) type FontData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 /// A registered font: its bytes, and the numbers every measurement starts
@@ -793,9 +793,12 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         hashes,
     }));
     FONT_GENERATION.fetch_add(1, Ordering::Release);
-    #[cfg(feature = "raster")]
+    #[cfg(any(feature = "raster", feature = "pdf"))]
     if datas_changed {
+        #[cfg(feature = "raster")]
         super::encoder::rebuild_fontdb(&cell.load().datas);
+        #[cfg(feature = "pdf")]
+        super::pdf::rebuild_fontdb(&cell.load().datas);
     }
     Ok(())
 }
@@ -876,7 +879,7 @@ pub fn add_font_files<P: AsRef<std::path::Path>>(paths: impl IntoIterator<Item =
     add_font_buffers(buffers)
 }
 
-#[cfg(feature = "raster")]
+#[cfg(any(feature = "raster", feature = "pdf"))]
 pub(crate) fn registered_font_datas() -> Vec<FontData> {
     global_fonts()
         .map(|cell| cell.load().datas.clone())

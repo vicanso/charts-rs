@@ -75,8 +75,8 @@ pub enum Error {
         /// The underlying SVG parse error.
         source: resvg::usvg::Error,
     },
-    /// A resource or rasterization limit (such as [`RenderLimits::max_nodes`](crate::RenderLimits::max_nodes),
-    /// `RenderLimits::max_svg_bytes`, or `RasterOptions::max_pixels`) was exceeded.
+    /// A resource, rasterization, or PDF export limit (such as [`RenderLimits::max_nodes`](crate::RenderLimits::max_nodes),
+    /// `RenderLimits::max_svg_bytes`, `RasterOptions::max_pixels`, or `PdfOptions::max_page_size`) was exceeded.
     LimitExceeded {
         /// Name of the exceeded limit (e.g. `"max_nodes"`, `"max_pixels"`).
         limit: &'static str,
@@ -88,6 +88,12 @@ pub enum Error {
     Image {
         /// The underlying encoding error.
         source: image::ImageError,
+    },
+    /// Vector PDF export failed while parsing SVG or serializing PDF.
+    #[cfg(feature = "pdf")]
+    Pdf {
+        /// Human-readable description of the SVG parse or PDF serialization failure.
+        message: String,
     },
 
     /// Light and dark passes produced incompatible geometry or SVG element
@@ -154,6 +160,8 @@ impl fmt::Display for Error {
             }
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { source } => write!(f, "Encode fail: {source}"),
+            #[cfg(feature = "pdf")]
+            Error::Pdf { message } => write!(f, "PDF encode fail: {message}"),
             #[cfg(feature = "mermaid")]
             Error::Mermaid { line, message } => match line {
                 Some(line) => write!(f, "Mermaid error at line {line}: {message}"),
@@ -217,6 +225,8 @@ impl Error {
             Error::DarkThemeIncompatible { .. } => "dark_theme_incompatible",
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { .. } => "image_encode",
+            #[cfg(feature = "pdf")]
+            Error::Pdf { .. } => "pdf_encode",
             #[cfg(feature = "mermaid")]
             Error::Mermaid { .. } => "mermaid",
             #[cfg(feature = "dot")]

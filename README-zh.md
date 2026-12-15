@@ -2,7 +2,7 @@
 
 [English](./README.md) · [图表一览](./docs/gallery.md) · [在线试用](https://charts.vicanso.dev/)
 
-**不依赖浏览器的 Rust 图表与图语言渲染库。** 几行 Rust 代码或一份 JSON，就能生成 32 种图表、`MultiChart` 组合图与 8 种图语言（`mermaid`、`dot`、`dbml`、`wavedrom`、`svgbob`、`plantuml`、`c4`、`d2` — 全部启用共 41 种类型名称）的 SVG，或导出 PNG、JPEG、WebP、AVIF，并内置 10 种源格式确定性转译器（`sources` feature）。
+**不依赖浏览器的 Rust 图表与图语言渲染库。** 几行 Rust 代码或一份 JSON，就能生成 32 种图表、`MultiChart` 组合图与 8 种图语言（`mermaid`、`dot`、`dbml`、`wavedrom`、`svgbob`、`plantuml`、`c4`、`d2` — 全部启用共 41 种类型名称）的 SVG，或导出 PDF、PNG、JPEG、WebP、AVIF，并内置 10 种源格式确定性转译器（`sources` feature）。
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -93,7 +93,7 @@ let chart = BarChart::from_json(
 let svg = chart.svg().unwrap();
 ```
 
-导出图片需要开启 `png` feature（`jpeg`、`webp`、`avif` 各有对应的 feature）：
+导出图片需要开启 `png` feature（`jpeg`、`webp`、`avif` 以及矢量 `pdf` 各有对应的 feature）：
 
 ```toml
 [dependencies]
@@ -149,8 +149,8 @@ let svg = mermaid_to_svg(src).unwrap();
 - **系列**：堆叠与百分比堆叠、柱线混合、双 y 轴、平滑线与阶梯线、面积、区间带与误差线、标记线 / 标记点 / 标记区域、回归曲线、边际直方图、密度等高线、空值。
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。
 - **外观**：主题、渐变填充、图例可放在任意一侧、数据标签自动避让、SVG 动画、悬停提示，以及可放在任意位置的版权声明与水印。
-- **输出**：SVG（可选精简输出，体积小 20–30%），以及任意尺寸的 PNG、JPEG、WebP、AVIF。
-- **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数、`--language`、`--source-format` 与 `--check` 校验，可将 `.mmd`、`.dot`/`.gv`、`.dbml`、`.wavedrom`、`.puml`/`.plantuml`/`.iuml`、`.dsl`/`.c4`、`.d2`、`.bob`/`.svgbob`、JSON 图表以及 Markdown 文档中的 `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` 代码块（亦可通过 Rust API `render_markdown` 批量重写为内联 SVG 或外置缓存图片）渲染为 SVG/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
+- **输出**：SVG（可选精简输出，体积小 20–30%）、矢量 PDF（`pdf` feature），以及任意尺寸的 PNG、JPEG、WebP、AVIF。
+- **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数、`--language`、`--source-format` 与 `--check` 校验，可将 `.mmd`、`.dot`/`.gv`、`.dbml`、`.wavedrom`、`.puml`/`.plantuml`/`.iuml`、`.dsl`/`.c4`、`.d2`、`.bob`/`.svgbob`、JSON 图表以及 Markdown 文档中的 `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` 代码块（亦可通过 Rust API `render_markdown` 批量重写为内联 SVG 或外置缓存图片）渲染为 SVG/PDF/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
 
 ## 文档
 
@@ -189,7 +189,7 @@ let svg = mermaid_to_svg(src).unwrap();
 
 ## 最低 Rust 版本
 
-charts-rs 2.x 需要 Rust 1.88 及以上（edition 2024）。
+charts-rs 2.x 需要 Rust 1.92 及以上（edition 2024）。
 
 ## 开源协议声明
 

@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts &amp; Diagrams for Rust, without a browser.** `charts-rs` renders 32 chart types, `MultiChart` compositions, and 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2` — 41 total type names when all features are enabled) as SVG, PNG, JPEG, WebP, or AVIF, plus 10 source-format transpilers (`sources` feature) — from a few lines of Rust or an ECharts-style JSON document.
+**Charts &amp; Diagrams for Rust, without a browser.** `charts-rs` renders 32 chart types, `MultiChart` compositions, and 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2` — 41 total type names when all features are enabled) as SVG, PDF, PNG, JPEG, WebP, or AVIF, plus 10 source-format transpilers (`sources` feature) — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -111,7 +111,7 @@ let chart = BarChart::from_json(
 let svg = chart.svg().unwrap();
 ```
 
-As an image, with the `png` feature (`jpeg`, `webp` and `avif` are features
+As an image, with the `png` feature (`jpeg`, `webp`, `avif`, and vector `pdf` are features
 of their own):
 
 ```toml
@@ -196,9 +196,9 @@ assert!(svg.starts_with("<svg"));
 - **Looks**: themes, gradients, a legend on any side, labels that keep out
   of each other's way, SVG animation, hover tooltips, a copyright line or a
   watermark anywhere on the chart.
-- **Output**: SVG — compact on request, 20–30% smaller — and PNG, JPEG, WebP
-  or AVIF at any size.
-- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
+- **Output**: SVG — compact on request, 20–30% smaller — vector PDF (`pdf` feature),
+  and PNG, JPEG, WebP or AVIF at any size.
+- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PDF/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 
@@ -242,7 +242,7 @@ These are the numbers of `cargo bench --features "mermaid,dot,d2,png"`
 
 ## Minimum supported Rust version
 
-charts-rs 2.x builds with Rust 1.88 or newer (edition 2024). The MSRV may
+charts-rs 2.x builds with Rust 1.92 or newer (edition 2024). The MSRV may
 rise in a minor release; the change is noted in the changelog.
 
 ## License

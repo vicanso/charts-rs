@@ -70,7 +70,7 @@
 //! It supports ten built-in themes (plus request-scoped inline themes via
 //! [`resolve_theme_value`], adaptive light/dark SVGs via `dark_theme` and
 //! [`resolve_dark_theme_value`], and self-contained glyph-outline SVGs via
-//! `text_as_paths`), and exports to svg, png, jpeg, webp, or avif.
+//! `text_as_paths`), and exports to svg, pdf, png, jpeg, webp, or avif.
 //! The chart can be new from json, which sets default value if the field is undefined.
 //!
 //! # New a bar chart from json, the other charts also support the function.
