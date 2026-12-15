@@ -152,7 +152,13 @@ impl ParallelChart {
         };
 
         // Value of a record on a dimension; `None` marks a missing point.
-        let val = |s: &Series, j: usize| -> Option<f32> { s.data.get(j).copied().flatten() };
+        let val = |s: &Series, j: usize| -> Option<f32> {
+            s.data
+                .get(j)
+                .copied()
+                .flatten()
+                .filter(|v| v.is_finite() && *v != NIL_VALUE)
+        };
 
         // Independent min/max per dimension.
         let mut mins = vec![f32::MAX; n];

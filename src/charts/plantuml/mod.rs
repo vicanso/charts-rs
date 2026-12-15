@@ -540,7 +540,7 @@ fn render_preprocessed(
                 font_family: &font_family,
                 allow_links: chart.allow_links,
             };
-            super::diagram::c4::render(&ctx, &parsed)
+            super::diagram::c4::render(&ctx, &parsed).map_err(retag_c4_err_as_plantuml)
         }
     }
 }

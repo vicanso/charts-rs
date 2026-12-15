@@ -165,13 +165,13 @@ const LINK_SEGMENTS: usize = 24;
 
 impl SankeyChart {
     fn fill_default(&mut self) {
-        if self.node_width <= 0.0 {
+        if !self.node_width.is_finite() || self.node_width <= 0.0 {
             self.node_width = 16.0;
         }
-        if self.node_gap <= 0.0 {
+        if !self.node_gap.is_finite() || self.node_gap <= 0.0 {
             self.node_gap = 8.0;
         }
-        if self.link_opacity <= 0.0 {
+        if !self.link_opacity.is_finite() || self.link_opacity <= 0.0 {
             self.link_opacity = 0.45;
         }
         self.link_opacity = self.link_opacity.min(1.0);
@@ -289,7 +289,7 @@ impl SankeyChart {
 
         let mut links: Vec<LayoutLink> = vec![];
         for link in &self.links {
-            if link.value <= 0.0 {
+            if !link.value.is_finite() || link.value <= 0.0 {
                 continue;
             }
             for name in [&link.source, &link.target] {
@@ -419,11 +419,12 @@ impl SankeyChart {
         }
 
         // Column x positions.
+        let horiz_span = (cw - self.node_width).max(0.0);
         for node in nodes.iter_mut() {
             node.x = if layer_count <= 1 {
                 0.0
             } else {
-                node.layer as f32 / (layer_count - 1) as f32 * (cw - self.node_width)
+                node.layer as f32 / (layer_count - 1) as f32 * horiz_span
             };
         }
 

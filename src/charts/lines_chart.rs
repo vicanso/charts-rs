@@ -32,7 +32,8 @@ pub struct FlowLine {
     /// The size of the flow. It is mapped from the smallest value to
     /// `min_width` and from the largest to `max_width`.
     pub value: f32,
-    /// Name of the flow, written as the tooltip when tooltips are on.
+    /// Name of the flow, written as an arrowhead `<title>` tooltip when arrows
+    /// are drawn and in hover tooltips when `tooltip.show` is enabled.
     pub name: String,
 }
 
@@ -266,6 +267,7 @@ impl LinesChart {
             0.0
         };
         let color = get_color(&self.series.colors, 0).with_alpha(176);
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
         let anim_class = self.animation.as_ref().map(|_| "lines-anim".to_string());
         for (idx, line) in self.lines.iter().enumerate() {
             if !line.from.0.is_finite()
@@ -286,8 +288,17 @@ impl LinesChart {
             let tip = *points.last().unwrap();
             let before = points[points.len() - 2];
             let direction = (tip.x - before.x, tip.y - before.y);
-            let title = (!line.name.is_empty())
-                .then(|| format!("{}: {}", line.name, format_float(line.value)));
+            let val_text = if line.value.is_finite() {
+                format_float(line.value)
+            } else {
+                "0".to_string()
+            };
+            let arrow_title =
+                (!line.name.is_empty()).then(|| format!("{}: {}", line.name, val_text));
+            let tip_text = self
+                .tooltip
+                .show
+                .then(|| arrow_title.clone().unwrap_or_else(|| val_text.clone()));
             if self.arrow {
                 // Stop the stroke short of the tip, under the arrow.
                 let size = (width * 2.4).max(7.0);
@@ -295,31 +306,63 @@ impl LinesChart {
                 content.polygon(Polygon {
                     fill: Some(color),
                     points: arrowhead(tip, direction, size),
-                    title: title.clone(),
+                    title: arrow_title,
                     class: anim_class.clone(),
                     style: anim_style.clone(),
                     ..Default::default()
                 });
             }
+            let mid_pt = points[points.len() / 2];
+            let line_class = match (anim_class.as_deref(), show_css_tip && tip_text.is_some()) {
+                (Some(a), true) => Some(format!("{a} ct-trigger")),
+                (Some(a), false) => Some(a.to_string()),
+                (None, true) => Some("ct-trigger".to_string()),
+                (None, false) => None,
+            };
             content.polyline(Polyline {
                 color: Some(color),
                 stroke_width: width,
                 points,
-                class: anim_class.clone(),
+                class: line_class,
                 style: anim_style,
+                title: tip_text.clone(),
                 ..Default::default()
             });
+            if show_css_tip && let Some(text) = tip_text {
+                content.text_unmeasured(Text {
+                    text,
+                    class: Some("ct-tip".to_string()),
+                    font_weight: self.tooltip.font.weight.clone(),
+                    font_family: Some(self.font_family.clone()),
+                    font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                    font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                    x: Some(mid_pt.x),
+                    y: Some(mid_pt.y),
+                    dy: Some(-6.0),
+                    text_anchor: Some("middle".to_string()),
+                    ..Default::default()
+                });
+            }
         }
+        let mut css = String::new();
         if let Some(ref anim) = self.animation {
-            let css = format!(
+            css.push_str(&format!(
                 "@keyframes lines-in{{from{{opacity:0}}to{{opacity:1}}}} \
                  .lines-anim{{animation:lines-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
                 anim.duration,
                 anim.safe_easing(),
-            );
-            Ok(c.with_style(&css))
-        } else {
+            ));
+        }
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

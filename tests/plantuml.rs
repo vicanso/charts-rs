@@ -830,4 +830,15 @@ Rel(u, s, "Triggers")
         }
         other => panic!("expected Error::Diagram, got {other:?}"),
     }
+
+    // Empty C4 errors from diagram::c4::render must also be retagged as `plantuml`.
+    let empty_c4 = "@startuml\n!include <C4/C4_Context>\n@enduml";
+    let empty_err = plantuml_to_svg(empty_c4).unwrap_err();
+    match empty_err {
+        Error::Diagram { language, code, .. } => {
+            assert_eq!(language, "plantuml");
+            assert!(!code.is_empty());
+        }
+        other => panic!("expected Error::Diagram, got {other:?}"),
+    }
 }

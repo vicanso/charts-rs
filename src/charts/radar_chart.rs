@@ -499,11 +499,14 @@ impl RadarChart {
 /// value, a range that does not open upwards, or a value below `min` sits at
 /// the center; a value above `max` sits on the rim.
 fn indicator_radius(min: f32, max: f32, value: f32, radius: f32) -> f32 {
-    let span = max - min;
-    if span <= 0.0 || value == NIL_VALUE {
+    if !min.is_finite() || !max.is_finite() || !value.is_finite() || value == NIL_VALUE {
+        return 0.0;
+    }
+    let span = f64::from(max) - f64::from(min);
+    if !span.is_finite() || span <= 0.0 {
         0.0
     } else {
-        ((value - min) / span).clamp(0.0, 1.0) * radius
+        (((f64::from(value) - f64::from(min)) / span).clamp(0.0, 1.0) as f32) * radius
     }
 }
 

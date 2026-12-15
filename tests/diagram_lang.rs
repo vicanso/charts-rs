@@ -1437,3 +1437,139 @@ fn custom_theme_applies_across_all_diagram_languages_without_registry_mutation()
     assert_eq!(themes_before, list_theme_name());
     assert_eq!(fp_before, render_fingerprint());
 }
+
+#[test]
+fn repair_diagram_and_with_limits_respect_feature_gates_and_limits() {
+    use charts_rs::{repair_diagram, repair_diagram_with_limits};
+
+    let sample_for = |lang: DiagramLanguage| -> &'static str {
+        match lang {
+            DiagramLanguage::Mermaid => "\u{feff}```mermaid\r\nflowchart LR\r\n  A --> B\r\n```",
+            DiagramLanguage::Dot => "\u{feff}```dot\r\ndigraph G {\r\n  A -> B;\r\n}\r\n```",
+            DiagramLanguage::Dbml => "\u{feff}```dbml\r\nTable u {\r\n  id int [pk]\r\n}\r\n```",
+            DiagramLanguage::WaveDrom => {
+                "\u{feff}```json\r\n{\"signal\": [{\"name\": \"clk\", \"wave\": \"p..\"}]}\r\n```"
+            }
+            DiagramLanguage::Svgbob => "\u{feff}```bob\r\n+---+\r\n| A |\r\n+---+\r\n```",
+            DiagramLanguage::PlantUml => {
+                "\u{feff}```puml\r\n@startuml\r\nA -> B: hi\r\n@enduml\r\n```"
+            }
+            DiagramLanguage::C4 => {
+                "\u{feff}```structurizr\r\nworkspace {\r\n  model {\r\n    u = person \"User\"\r\n  }\r\n}\r\n```"
+            }
+            DiagramLanguage::D2 => "\u{feff}```d2\r\nA -> B\r\n```",
+            _ => unreachable!("unhandled DiagramLanguage {lang}"),
+        }
+    };
+
+    let languages = [
+        (DiagramLanguage::Mermaid, cfg!(feature = "mermaid")),
+        (DiagramLanguage::Dot, cfg!(feature = "dot")),
+        (DiagramLanguage::Dbml, cfg!(feature = "dbml")),
+        (DiagramLanguage::WaveDrom, cfg!(feature = "wavedrom")),
+        (DiagramLanguage::Svgbob, cfg!(feature = "svgbob")),
+        (DiagramLanguage::PlantUml, cfg!(feature = "plantuml")),
+        (DiagramLanguage::C4, cfg!(feature = "c4")),
+        (DiagramLanguage::D2, cfg!(feature = "d2")),
+    ];
+
+    for (lang, enabled) in languages {
+        let raw = sample_for(lang);
+        let outcome = repair_diagram(lang, raw);
+        let outcome_limits = repair_diagram_with_limits(lang, raw, &RenderLimits::default());
+        assert_eq!(outcome.source, outcome_limits.source);
+        assert_eq!(outcome.applied_fixes, outcome_limits.applied_fixes);
+
+        if enabled {
+            assert!(
+                outcome.applied_fixes.iter().any(|f| f.code == "strip_bom")
+                    && outcome
+                        .applied_fixes
+                        .iter()
+                        .any(|f| f.code == "normalize_crlf")
+                    && outcome
+                        .applied_fixes
+                        .iter()
+                        .any(|f| f.code == "strip_markdown_fence"),
+                "{lang}: expected BOM/CRLF/fence repairs, got {:?}",
+                outcome.applied_fixes
+            );
+            assert!(
+                outcome
+                    .remaining
+                    .iter()
+                    .all(|d| d.severity != DiagramSeverity::Error),
+                "{lang}: unexpected remaining errors: {:?}",
+                outcome.remaining
+            );
+            // Repaired source should be idempotent and render cleanly.
+            let second = repair_diagram(lang, &outcome.source);
+            assert!(
+                second.applied_fixes.is_empty(),
+                "{lang}: repair was not idempotent: {:?}",
+                second.applied_fixes
+            );
+            assert!(
+                charts_rs::render_diagram(lang, &outcome.source, &DiagramRenderOptions::default(),)
+                    .is_ok()
+            );
+
+            let mut tiny_limits = RenderLimits::default();
+            tiny_limits.max_diagram_source = 4;
+            let limited = repair_diagram_with_limits(lang, raw, &tiny_limits);
+            assert!(
+                limited
+                    .remaining
+                    .iter()
+                    .any(|d| d.code == "limit_exceeded" || d.code == "input_too_large"),
+                "{lang}: expected limit diagnostic, got {:?}",
+                limited.remaining
+            );
+        } else {
+            assert!(
+                outcome
+                    .remaining
+                    .iter()
+                    .any(|d| d.code == "feature_disabled"),
+                "{lang}: expected feature_disabled diagnostic, got {:?}",
+                outcome.remaining
+            );
+        }
+    }
+
+    // PlantUML C4 stdlib should succeed via `DiagramLanguage::PlantUml` when
+    // `c4` is enabled and return `feature_disabled` when `c4` is disabled.
+    #[cfg(feature = "plantuml")]
+    {
+        let puml_c4 = "@startuml\n!include <C4/C4_Context>\nPerson(u, \"User\")\n@enduml";
+        #[cfg(feature = "c4")]
+        {
+            assert!(validate_diagram(DiagramLanguage::PlantUml, puml_c4).valid);
+            let svg = render_diagram(
+                DiagramLanguage::PlantUml,
+                puml_c4,
+                &DiagramRenderOptions::default(),
+            )
+            .unwrap();
+            assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
+        }
+        #[cfg(not(feature = "c4"))]
+        {
+            let v = validate_diagram(DiagramLanguage::PlantUml, puml_c4);
+            assert!(!v.valid);
+            assert!(
+                v.issues.iter().any(|d| d.code == "feature_disabled"),
+                "{:?}",
+                v.issues
+            );
+            let err = render_diagram(
+                DiagramLanguage::PlantUml,
+                puml_c4,
+                &DiagramRenderOptions::default(),
+            )
+            .unwrap_err();
+            assert_eq!(err.code(), "feature_disabled");
+            assert!(err.to_string().contains("plantuml"));
+        }
+    }
+}

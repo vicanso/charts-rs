@@ -125,7 +125,7 @@ const FORCE_ITERATIONS: usize = 300;
 
 impl GraphChart {
     fn fill_default(&mut self) {
-        if self.symbol_size <= 0.0 {
+        if !self.symbol_size.is_finite() || self.symbol_size <= 0.0 {
             self.symbol_size = 10.0;
         }
     }
@@ -271,7 +271,11 @@ impl GraphChart {
             name_index.insert(n.name.clone(), names.len());
             names.push(n.name.clone());
             colors.push(color);
-            values.push(n.value.max(0.0));
+            values.push(if n.value.is_finite() && n.value > 0.0 {
+                n.value
+            } else {
+                0.0
+            });
         }
 
         let mut edges: Vec<(usize, usize)> = vec![];
@@ -295,7 +299,11 @@ impl GraphChart {
             };
             if a != b {
                 edges.push((a, b));
-                edge_values.push(link.value.max(0.0));
+                edge_values.push(if link.value.is_finite() && link.value > 0.0 {
+                    link.value
+                } else {
+                    0.0
+                });
             }
         }
         super::limits::charge_nodes(names.len())?;

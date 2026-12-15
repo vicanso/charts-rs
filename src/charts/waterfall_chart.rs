@@ -117,8 +117,10 @@ impl WaterfallChart {
         if self.legend.show.is_none() {
             self.legend.show = Some(false);
         }
-        if self.bar_width_ratio <= 0.0 {
+        if !self.bar_width_ratio.is_finite() || self.bar_width_ratio <= 0.0 {
             self.bar_width_ratio = 0.6;
+        } else {
+            self.bar_width_ratio = self.bar_width_ratio.min(1.0);
         }
         if self.increase_color.is_zero() {
             self.increase_color = get_color(&self.series.colors, 0);
@@ -229,16 +231,21 @@ impl WaterfallChart {
         let mut result = Vec::with_capacity(self.data.len());
 
         for item in &self.data {
+            let val = if item.value.is_finite() && item.value != NIL_VALUE {
+                item.value
+            } else {
+                0.0
+            };
             if item.is_total {
                 // Total bar: visual range is [0, cumulative_sum].
                 // If the user set an explicit value, use it; otherwise auto-compute.
-                let display = if item.value != 0.0 { item.value } else { cum };
+                let display = if val != 0.0 { val } else { cum };
                 result.push((0.0_f32, display));
                 // Totals reset-accumulate to match the display value for subsequent deltas
                 cum = display;
             } else {
                 let bottom = cum;
-                let top = cum + item.value;
+                let top = cum + val;
                 result.push((bottom, top));
                 cum = top;
             }
@@ -336,6 +343,9 @@ impl WaterfallChart {
 
         let axis_height = c.height() - x_axis_height - axis_top;
         let axis_width = c.width() - y_axis_width - right;
+        if axis_width <= 0.0 || axis_height <= 0.0 {
+            return Ok(c);
+        }
         self.render_axis_titles(
             &titles,
             &self.y_axis_configs,
@@ -418,24 +428,26 @@ impl WaterfallChart {
 
             let y_high = y_axis_values.get_offset_height(high_val, max_height);
             let y_low = y_axis_values.get_offset_height(low_val, max_height);
-            let bar_h = (y_low - y_high).max(1.0);
+            let (y_top, y_bot) = (y_high.min(y_low), y_high.max(y_low));
+            let bar_h = (y_bot - y_top).max(1.0);
 
             let x_left = i as f32 * unit_w + bar_margin;
 
+            let val = if item.value.is_finite() && item.value != NIL_VALUE {
+                item.value
+            } else {
+                0.0
+            };
             let color = if item.is_total {
                 self.total_color
-            } else if item.value >= 0.0 {
+            } else if val >= 0.0 {
                 self.increase_color
             } else {
                 self.decrease_color
             };
 
             let category = self.x_axis.data.get(i).cloned().unwrap_or_default();
-            let shown_value = if item.is_total {
-                bar_top_val
-            } else {
-                item.value
-            };
+            let shown_value = if item.is_total { bar_top_val } else { val };
             let tooltip_text = self
                 .tooltip
                 .show
@@ -463,7 +475,7 @@ impl WaterfallChart {
                 color: Some(color),
                 fill: Some(color.into()),
                 left: x_left,
-                top: y_high,
+                top: y_top,
                 width: bar_w,
                 height: bar_h,
                 rx: Some(2.0),
@@ -487,7 +499,7 @@ impl WaterfallChart {
                     font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
                     font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
                     x: Some(x_left + bar_w / 2.0),
-                    y: Some(y_high),
+                    y: Some(y_top),
                     dy: Some(-6.0),
                     text_anchor: Some("middle".to_string()),
                     ..Default::default()
@@ -501,7 +513,7 @@ impl WaterfallChart {
                 let label_value = if item.is_total {
                     bar_top_val
                 } else {
-                    item.value.abs()
+                    val.abs()
                 };
                 let label_opt = LabelOption {
                     value: label_value,
@@ -509,10 +521,11 @@ impl WaterfallChart {
                     ..Default::default()
                 };
                 let label_text = label_opt.format();
-                let label_y = if item.value >= 0.0 || item.is_total {
-                    y_high - 4.0 // above bar
+                let goes_up = (val >= 0.0 || item.is_total) != y_axis_values.inverse;
+                let label_y = if goes_up {
+                    y_top - 4.0 // above bar
                 } else {
-                    y_low + self.series.label.font.size + 2.0 // below bar
+                    y_bot + self.series.label.font.size + 2.0 // below bar
                 };
                 let mut label_x = x_left + bar_w / 2.0;
                 if let Ok(b) = measure_text_width_family(

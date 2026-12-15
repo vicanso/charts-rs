@@ -74,11 +74,84 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-fn extract_quoted_after(slice: &str) -> Option<&str> {
-    let rest = slice.trim_start();
-    let inner = rest.strip_prefix('"')?;
-    let end = inner.find('"')?;
-    Some(&inner[..end])
+fn split_call_args(slice: &str) -> Vec<&str> {
+    let mut args = Vec::new();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    for (idx, ch) in slice.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_str {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                if depth == 0 {
+                    args.push(slice[start..idx].trim());
+                    return args;
+                }
+                depth -= 1;
+            }
+            ',' if depth == 0 => {
+                args.push(slice[start..idx].trim());
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    args
+}
+
+fn unquote_literal(raw: &str) -> Option<&str> {
+    let inner = raw.trim().strip_prefix('"')?.strip_suffix('"')?;
+    Some(inner)
+}
+
+fn collect_helper_code_arg(
+    prod: &str,
+    needle: &str,
+    arg_index: usize,
+    require_dot: bool,
+    out: &mut BTreeSet<String>,
+) {
+    let mut offset = 0usize;
+    while let Some(rel) = prod[offset..].find(needle) {
+        let pos = offset + rel;
+        let open_end = pos + needle.len();
+        offset = open_end;
+        let before = &prod[..pos];
+        if before.trim_end().ends_with("fn") {
+            continue;
+        }
+        if require_dot {
+            if !before.ends_with('.') {
+                continue;
+            }
+        } else if before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let args = split_call_args(&prod[open_end..]);
+        if let Some(arg) = args.get(arg_index)
+            && let Some(lit) = unquote_literal(arg)
+        {
+            assert!(
+                is_lower_snake(lit),
+                "helper `{needle}` emitted non-snake-case code literal: {lit:?}"
+            );
+            out.insert(lit.to_string());
+        }
+    }
 }
 
 #[test]
@@ -152,52 +225,67 @@ fn all_source_emitted_error_codes_are_registered() {
         let text = fs::read_to_string(&path).unwrap();
         // Skip unit test blocks inside source files.
         let prod = text.split("#[cfg(test)]").next().unwrap_or(&text);
-        let is_error_rs = path.file_name().and_then(|n| n.to_str()) == Some("error.rs");
+        let file_name = path.file_name().and_then(|n| n.to_str());
+        let is_error_rs = file_name == Some("error.rs");
+        let is_error_codes_rs = file_name == Some("error_codes.rs");
+        let is_sources = path.components().any(|c| c.as_os_str() == "sources");
+        let is_d2_parser =
+            file_name == Some("parser.rs") && path.components().any(|c| c.as_os_str() == "d2");
+        let is_wavedrom_parser = file_name == Some("parser.rs")
+            && path.components().any(|c| c.as_os_str() == "wavedrom");
 
-        for line in prod.lines() {
-            if let Some(idx) = line.find("code:")
-                && let Some(lit) = extract_quoted_after(&line[idx + "code:".len()..])
-            {
-                found.insert(lit.to_string());
-            }
-            if is_error_rs
-                && let Some(idx) = line.find("=>")
-                && let Some(lit) = extract_quoted_after(&line[idx + "=>".len()..])
-            {
-                found.insert(lit.to_string());
-            }
-            for pat in [
-                "push_expect(",
-                "push_diagram_validation_issue(",
-                "c4_err(",
-                "dbml_error(",
-                "diagram_err(",
-            ] {
-                if let Some(idx) = line.find(pat) {
-                    let after = &line[idx + pat.len()..];
-                    // Pick string literals that look like error codes (snake_case) before message text.
-                    let mut scan = after;
-                    for _ in 0..3 {
-                        if let Some(q) = scan.find('"') {
-                            let rest = &scan[q + 1..];
-                            if let Some(end) = rest.find('"') {
-                                let cand = &rest[..end];
-                                if is_lower_snake(cand) && reg_codes.contains(cand) {
-                                    found.insert(cand.to_string());
-                                }
-                                scan = &rest[end + 1..];
-                                continue;
-                            }
-                        }
-                        break;
+        if !is_error_codes_rs {
+            let mut offset = 0usize;
+            while let Some(rel) = prod[offset..].find("code:") {
+                let pos = offset + rel + "code:".len();
+                offset = pos;
+                let rest = prod[pos..].trim_start();
+                if let Some(inner) = rest.strip_prefix('"')
+                    && let Some(end) = inner.find('"')
+                {
+                    let lit = &inner[..end];
+                    if is_lower_snake(lit) {
+                        found.insert(lit.to_string());
                     }
                 }
             }
+        }
+        if is_error_rs {
+            for line in prod.lines() {
+                if let Some(idx) = line.find("=>") {
+                    let rest = line[idx + "=>".len()..].trim_start();
+                    if let Some(inner) = rest.strip_prefix('"')
+                        && let Some(end) = inner.find('"')
+                    {
+                        let lit = &inner[..end];
+                        if is_lower_snake(lit) {
+                            found.insert(lit.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        collect_helper_code_arg(prod, "push_expect(", 0, true, &mut found);
+        collect_helper_code_arg(prod, "push_diagram_validation_issue(", 1, false, &mut found);
+        collect_helper_code_arg(prod, "c4_err(", 1, false, &mut found);
+        collect_helper_code_arg(prod, "dbml_error(", 1, false, &mut found);
+        collect_helper_code_arg(
+            prod,
+            "diagram_err(",
+            if is_sources { 2 } else { 1 },
+            false,
+            &mut found,
+        );
+        if is_d2_parser {
+            collect_helper_code_arg(prod, "err(", 1, true, &mut found);
+        } else if is_wavedrom_parser {
+            collect_helper_code_arg(prod, "err(", 1, false, &mut found);
         }
     }
 
     assert!(found.contains("limit_exceeded"));
     assert!(found.contains("unknown_field"));
+    assert!(found.contains("invalid_json"));
     for code in &found {
         assert!(
             reg_codes.contains(code.as_str()),

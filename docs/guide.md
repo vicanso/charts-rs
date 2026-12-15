@@ -145,7 +145,7 @@ svg_to_png(&bar_chart.svg().unwrap()).unwrap();
 
 ### Options in Rust and in JSON
 
-The options are the same on both paths, and this README names them by their
+The options are the same on both paths, and this guide names them by their
 JSON key. In Rust the shared ones are grouped by what they belong to —
 `title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip` — and a
 JSON key is the path of the field joined with `_`:
@@ -220,6 +220,20 @@ let png = svg_to_png_with_size(&svg, Some(800), None).unwrap();
 // Or get straight (width, height, rgba8) pixels for a custom encoder
 let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 ```
+
+For multi-tenant services or bounded exports (`raster` feature), pass
+[`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_rgba_with`,
+`svg_to_png_with`, `svg_to_jpeg_with`, `svg_to_webp_with`, or `svg_to_avif_with`
+(the legacy `svg_to_rgba` / `svg_to_*` / `svg_to_*_with_size` helpers stay
+unbounded on `max_pixels` for backward compatibility):
+
+| `RasterOptions` field | Default | Meaning |
+|---|---|---|
+| `scale` | `1.0` | HiDPI multiplier applied after resolving `width`/`height` (`(0.0, 4.0]`) |
+| `width` | `None` | Optional base width in pixels before `scale` (preserves aspect if `height` is `None`) |
+| `height` | `None` | Optional base height in pixels before `scale` (preserves aspect if `width` is `None`) |
+| `max_pixels` | `16_777_216` (`DEFAULT_MAX_RASTER_PIXELS`) | Pre-allocation `out_width * out_height` ceiling (`limit_exceeded` / `limit.max_pixels`) |
+| `background` | `None` | Optional [`Color`](https://docs.rs/charts-rs) painted behind the SVG before rasterizing |
 
 ### Compact SVG
 
@@ -311,7 +325,7 @@ assert!(svg.contains("@media (prefers-color-scheme: dark)"));
 
 Set `"tooltip_show": true` in JSON (or `chart.tooltip.show = true` / `DiagramRenderOptions.tooltip_show = true`) to attach native `<title>` metadata across every chart and diagram:
 
-- On all **32 core chart types**, `"tooltip_show": true` emits pure-CSS hover triggers (`.ct-trigger`), native `<title>` accessibility elements, and adjacent `.ct-tip` readout labels without requiring JavaScript. Style the hover readout with `tooltip_font_size`, `tooltip_font_color`, and `tooltip_font_weight`.
+- On 30 of the **32 core chart types** (including `lines`), `"tooltip_show": true` emits pure-CSS hover triggers (`.ct-trigger`), native `<title>` accessibility elements, and adjacent `.ct-tip` readout labels without requiring JavaScript (style the hover readout with `tooltip_font_size`, `tooltip_font_color`, and `tooltip_font_weight`; named `lines` flows also retain arrowhead `<title>` metadata when `tooltip_show` is `false`). Among the remaining two core charts, `stat` emits native `<title>` elements on cards when `tooltip_show` is `true` (no `.ct-tip`), and `table` does not support `tooltip_show`.
 - Across all **8 diagram languages** (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), `"tooltip_show": true` emits native `<title>` tags on nodes, containers, and labeled edges (without floating `.ct-tip` text overlays and deduplicated against `<a href>` link tooltips).
 
 ### Entrance animations (`animation`)
@@ -1243,12 +1257,14 @@ assert!(svg.starts_with("<svg"));
 
 ### Mermaid diagrams
 
-Enable the optional `mermaid` feature in `Cargo.toml` to render Mermaid diagrams
-(`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`,
+Enable the optional `mermaid` feature in `Cargo.toml` to render all 21 canonical Mermaid diagram types
+(`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram-v2` / `stateDiagram`,
 `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`,
-`pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`,
-`treemap-beta` / `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`,
-`gitGraph`, `block-beta` / `block`, and `architecture-beta` / `architecture`) to pure SVG without a browser:
+`pie`, `gantt`, `sankey-beta` / `sankey`, `xychart-beta` / `xychart`,
+`radar-beta` / `radar`, `treemap-beta` / `treemap`, `timeline`,
+`packet-beta` / `packet`, `kanban`, `gitGraph`, `block-beta` / `block`,
+`architecture-beta` / `architecture`, `journey`, and `requirementDiagram` — plus
+`C4Context`..`C4Deployment` when the `c4` feature is also enabled) to pure SVG without a browser:
 
 ```toml
 [dependencies]
@@ -1672,7 +1688,7 @@ charts-rs --check docs/*.mmd
 
 Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--language`, `--source-format`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-languages`, `--list-themes`).
 
-- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom JSON files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
+- **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.wavedrom` as WaveDrom; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom `.json` files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
 - **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as all 8 diagram languages.
 - **Exit status**: `0` on success, `1` on invalid input, validation failure, render error or IO error, and `2` on CLI usage errors.
 - **Differences from `mmdc`**: `-t`/`--theme` selects `charts-rs` themes (`--list-themes`), with `default` mapped to `light`; `-c` merges `charts-rs` JSON chart options rather than Mermaid JS config (use YAML frontmatter or `%%{init}%%` inside `.mmd` files for Mermaid settings); `--watch`, prebuilt binaries / Homebrew / Docker, `-C` CSS, `-p` puppeteer config, and PDF output are not included.
@@ -1813,7 +1829,7 @@ Backend-specific resource mappings:
 |---|---|---|---|---|
 | **Data charts & `MultiChart`** | `graph` / `sankey` / `chord` nodes, `tree` / `treemap` / `sunburst` (`series_data` & `folded` lines/trie nodes), `word_cloud` valid words, `venn` entries/sets, `histogram` bins (summed across `multi` children; measurement passes do not double-count) | `graph` / `sankey` / `chord` links (summed across `multi`) | Recursive JSON, `series_data` tree & `folded` stack depth | Iterative force (`graph`) / relaxation (`sankey`, `venn`) / spiral (`word_cloud`) stop early and render; constructive `scatter` 2D KDE, `box_plot` violin/ridgeline 1D KDE, and `chord` abort with `limit_exceeded` |
 | **`sources` (10 formats)** | Unique packages / tables / types / classes / modules / outline items / JSON values (`cargo_metadata`, `package_lock`, `go_mod_graph`, `sql_ddl`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `markdown_outline`, `json`) | Deduplicated FKs / dependencies / associations / outline links | JSON depth, bracketed types, nested Protobuf messages, outline hierarchy | Deterministic O(V + E) transpilation |
-| **`mermaid` (19 types)** | Nodes, participants, boxes, states, classes, entities, commits (`gitGraph` capped at `min(max_nodes, 2000)`), blocks, services/groups, points, slices, tasks | Edges, messages, transitions, relations, links, `after` dependencies | `subgraph`, frame (`alt`/`loop`/etc.), composite state, `namespace`, nested `block`, `architecture` group chain, `mindmap` / `treemap` depth | Sugiyama (`flowchart`/`state`/`class`/`er`) & port/Hanan routers (`architecture`/`block`) stop early and render cleanly with deterministic L/Z fallbacks |
+| **`mermaid` (21 types)** | Nodes, participants, boxes, states, classes, entities, commits (`gitGraph` capped at `min(max_nodes, 2000)`), blocks, services/groups, points, slices, tasks, journey steps/actors, requirements/elements | Edges, messages, transitions, relations, links, `after` dependencies, requirement relationships | `subgraph`, frame (`alt`/`loop`/etc.), composite state, `namespace`, nested `block`, `architecture` group chain, `mindmap` / `treemap` depth, `journey` sections, `requirementDiagram` elements | Sugiyama (`flowchart`/`state`/`class`/`er`/`requirementDiagram`) & port/Hanan routers (`architecture`/`block`) stop early and render cleanly with deterministic L/Z fallbacks |
 | **`dot`** | Declared/referenced graph nodes | Directed/undirected edges | Nested `subgraph` scope depth & HTML `<...>` label nesting | Sugiyama (`digraph`) & force boxes (`graph` / `neato`) stop optimization early and render deterministically |
 | **`plantuml`** | Participants, boxes, classes, notes, namespaces, states, activity/component nodes, mindmap/WBS nodes, Gantt tasks | Messages, relations, transitions, activity edges, mindmap links, Gantt dependencies | Frames (`alt`/`loop`/box), packages/namespaces, composite states, activity control blocks (`if`/`while`/`repeat`/`fork`), mindmap depth | Sugiyama & deterministic layout passes stop optimization early and render |
 | **`dbml`** | `Table`, `Enum`, `TableGroup`, top-level `Note`, plus undeclared stub tables | Table columns + inline `[ref: ...]` and standalone `Ref` relationships | `{ ... }` block depth (`Table`/`indexes`/`Note`) and type/setting delimiters | Sugiyama ER layout stops optimization early and renders |
@@ -1874,6 +1890,7 @@ assert_eq!(issues[0].code, "out_of_range");
 | `invalid_edge` | diagram | WaveDrom `edge` specification has an invalid operator or node label. |
 | `invalid_enum` | validation | JSON string value is outside the allowed enumeration for that field. |
 | `invalid_group` | diagram | WaveDrom signal group nesting or array structure is invalid. |
+| `invalid_json` | source | JSON-based source-format input failed `serde_json` parsing. |
 | `invalid_openapi` | source | OpenAPI JSON document is missing expected version or schema objects. |
 | `invalid_option` | diagram | Diagram render option (such as `width` or `height`) is non-finite or negative. |
 | `invalid_package_lock` | source | npm `package-lock.json` is malformed or missing dependency metadata. |

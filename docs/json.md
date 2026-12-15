@@ -54,7 +54,7 @@ Disambiguation rules when several chart or diagram types seem to fit the same da
 <!-- disambiguation: Hierarchies -->
 
 - chart_types: `treemap`, `sunburst`, `tree`
-- rule: Use `treemap` for area-proportional leaf comparisons; `sunburst` when ring depth matters; `tree` for parent-child link structure without quantitative areas.
+- rule: Use `treemap` for area-proportional leaf comparisons; `sunburst` when ring depth (`layout: "sunburst"`), rectangular icicle levels (`layout: "icicle"`), or bottom-up flame graphs (`icicle_orient: "bottom_up"` + `folded`) matter; `tree` for parent-child link structure without quantitative areas.
 
 ### Flows & networks
 
@@ -68,7 +68,7 @@ Disambiguation rules when several chart or diagram types seem to fit the same da
 <!-- disambiguation: Distributions -->
 
 - chart_types: `histogram`, `box_plot`, `scatter`
-- rule: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (or `box_style: "violin"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
+- rule: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (including `box_style: "violin"` or `"ridgeline"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
 
 ### Bars
 
@@ -135,7 +135,7 @@ These keys are accepted by every chart except the table and the multi chart. A c
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `legend_show` | boolean |  | Shows or hides the legend. It is shown by default, except in pie, theme river and waterfall charts. |
+| `legend_show` | boolean |  | Shows or hides the legend. It is shown by default, except in pie, theme river, venn and waterfall charts. |
 | `legend_position` | `"top"` / `"bottom"` / `"left"` / `"right"` | `"top"` | Where the legend goes: at the top (the default), at the bottom, or stacked vertically on the left or right of the plot. At the top it shares the row of the title where there is room for both — a title on the left and a legend on the right, say — and goes below the title and the sub-title where it would be written over them. |
 | `legend_align` | `"left"` / `"center"` / `"right"` | `"center"` | Horizontal alignment of the legend. |
 | `legend_category` | `"normal"` / `"rect"` / `"round_rect"` / `"circle"` | `"normal"` | Shape of the legend markers: a line with a dot (`normal`), a rectangle, a rounded rectangle or a circle. |
@@ -1944,7 +1944,7 @@ The names are written in the font of the x axis, and the scale below each row in
 - alternatives: `map`, `sankey`, `chord`, `graph`
 - primary_keys: `lines`, `geo_json`
 - key_options: `lines`, `geo_json`, `curveness`, `projection`
-- note: Supports optional registered map names (`register_geo_json` / `registered_geo_json_names`) or inline GeoJSON as `geo_json` underlay.
+- note: Supports optional registered map names (`register_geo_json` / `list_geo_json`) or inline GeoJSON as `geo_json` underlay.
 
 <!-- keys: lines -->
 
@@ -1996,7 +1996,7 @@ The names are written in the font of the x axis, and the scale below each row in
 - alternatives: `lines`, `bar`, `horizontal_bar`
 - primary_keys: `geo_json`, `data`, `points`
 - key_options: `geo_json`, `data`, `points`, `point_label_show`, `thresholds`, `projection`
-- note: Pass a registered map name (`registered_geo_json_names`) or inline GeoJSON as `geo_json`; `points` overlays proportional geo scatter/bubbles.
+- note: Pass a registered map name (`list_geo_json`) or inline GeoJSON as `geo_json`; `points` overlays proportional geo scatter/bubbles.
 
 <!-- keys: map -->
 
@@ -2147,7 +2147,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `stroke_width` | number ≥ 0 | `2` | Stroke width of circle outlines in pixels. |
 | `value_formatter` | string | `""` | Formatter for region values supporting `{c}` (value) and `{t}` (thousands-grouped); empty uses default formatting. |
 
-### `data[]` (`venn`) {#data-venn}
+### `data[]` (`venn`)
 
 <!-- keys: venn.data -->
 

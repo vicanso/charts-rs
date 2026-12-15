@@ -1498,6 +1498,15 @@ fn end_to_end_transpile_and_render_to_valid_svg() {
             "fixture `{name}` did not produce valid SVG:\nsrc:\n{src}\nsvg:\n{svg}"
         );
         assert!(!svg.contains("NaN"), "fixture `{name}` SVG contains NaN");
+        assert!(
+            !svg.contains("=\"inf")
+                && !svg.contains("=\"-inf")
+                && !svg.contains(" inf ")
+                && !svg.contains(" -inf")
+                && !svg.contains(",inf")
+                && !svg.contains("Infinity"),
+            "fixture `{name}` SVG contains non-finite coordinate: {svg}"
+        );
     }
 
     // Verify all 10 minimal examples render cleanly end-to-end.
@@ -1578,6 +1587,16 @@ fn convert_and_render_source_renders_all_formats_with_options() {
         assert!(svg.ends_with("</svg>"), "{}: {svg}", info.slug);
         assert!(!svg.contains("NaN"), "{}: NaN in SVG", info.slug);
         assert!(
+            !svg.contains("=\"inf")
+                && !svg.contains("=\"-inf")
+                && !svg.contains(" inf ")
+                && !svg.contains(" -inf")
+                && !svg.contains(",inf")
+                && !svg.contains("Infinity"),
+            "{}: non-finite coordinate in SVG: {svg}",
+            info.slug
+        );
+        assert!(
             svg.to_ascii_lowercase().contains("#0b1120"),
             "{}: custom bg missing",
             info.slug
@@ -1623,10 +1642,9 @@ fn convert_and_render_source_respects_disabled_target_language() {
 
 #[test]
 fn convert_source_with_limits_enforces_nodes_edges_nesting_and_no_double_count() {
-    use charts_rs::{
-        DiagramRenderOptions, RenderLimits, convert_and_render_source_with_limits,
-        convert_source_with_limits,
-    };
+    #[cfg(any(feature = "dot", feature = "mermaid"))]
+    use charts_rs::{DiagramRenderOptions, convert_and_render_source_with_limits};
+    use charts_rs::{RenderLimits, convert_source_with_limits};
 
     // Helper: assert exact compliant input succeeds while +1 triggers `limit_exceeded`.
     fn assert_node_boundary(
@@ -1858,5 +1876,24 @@ fn all_asset_source_fixtures_transpile_and_render() {
             svg, on_disk,
             "{rel_svg} drifted from current renderer output"
         );
+    }
+}
+
+#[test]
+fn package_lock_link_only_or_non_object_entries_return_no_packages() {
+    use charts_rs::Error;
+
+    for raw in [
+        r#"{"lockfileVersion": 3, "packages": {"node_modules/a": {"link": true}}}"#,
+        r#"{"lockfileVersion": 1, "dependencies": {"a": "not-an-object"}}"#,
+    ] {
+        let err = charts_rs::convert_source(SourceFormat::PackageLock, raw).unwrap_err();
+        match err {
+            Error::Diagram { language, code, .. } => {
+                assert_eq!(language, "package_lock");
+                assert_eq!(code, "no_packages");
+            }
+            other => panic!("expected Error::Diagram, got {other:?}"),
+        }
     }
 }

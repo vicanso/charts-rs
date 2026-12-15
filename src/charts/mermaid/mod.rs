@@ -945,8 +945,9 @@ pub fn mermaid_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MermaidCapabilities {
-    /// Canonical diagram header keywords for the 19 implemented Mermaid
-    /// diagram types.
+    /// Canonical diagram header keywords for the 21 implemented Mermaid
+    /// diagram types (plus 5 Mermaid C4 diagram types when the `c4` feature is
+    /// enabled).
     pub supported_diagrams: &'static [&'static str],
     /// Supported alias -> canonical diagram header keyword pairs.
     pub diagram_aliases: &'static [(&'static str, &'static str)],

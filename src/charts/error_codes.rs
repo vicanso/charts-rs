@@ -229,6 +229,11 @@ static ERROR_CODES: &[CodeInfo] = &[
         "WaveDrom signal group nesting or array structure is invalid.",
     ),
     code(
+        "invalid_json",
+        "source",
+        "JSON-based source-format input failed `serde_json` parsing.",
+    ),
+    code(
         "invalid_openapi",
         "source",
         "OpenAPI JSON document is missing expected version or schema objects.",

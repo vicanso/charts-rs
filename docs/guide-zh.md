@@ -21,7 +21,7 @@
 
 ```rust
 use charts_rs::{
-    BarChart, Box, SeriesCategory, THEME_GRAFANA
+    BarChart, Box, SeriesCategory, THEME_GRAFANA, svg_to_png,
 };
 let mut bar_chart = BarChart::new_with_theme(
     vec![
@@ -160,7 +160,9 @@ charts-rs = { version = "2", features = ["png"] }
 
 ```rust
 use charts_rs::{BarChart, svg_to_png_with_size, svg_to_rgba};
-let chart = BarChart::from_json(r###"{ ... }"###).unwrap();
+let chart = BarChart::from_json(
+    r###"{"series_list": [{"name": "Email", "data": [120, 132, 101]}], "x_axis_data": ["Mon", "Tue", "Wed"]}"###,
+).unwrap();
 let svg = chart.svg().unwrap();
 
 // 缩放到指定的 800×400
@@ -172,6 +174,16 @@ let png = svg_to_png_with_size(&svg, Some(800), None).unwrap();
 // 或直接获取 (width, height, rgba8) 交由外部编码器压缩
 let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 ```
+
+在多租户服务中，开启 `raster` feature 后可向 `svg_to_rgba_with`、`svg_to_png_with`、`svg_to_jpeg_with`、`svg_to_webp_with` 或 `svg_to_avif_with` 传入 [`RasterOptions`](https://docs.rs/charts-rs)（不带 `_with` 的旧入口保持 `max_pixels` 无上限以兼容现有调用方）：
+
+| `RasterOptions` 字段 | 默认值 | 说明 |
+|---|---|---|
+| `scale` | `1.0` | 在确定 `width`/`height` 后的高分屏缩放倍率（有效范围 `(0.0, 4.0]`） |
+| `width` | `None` | 缩放前可选基准像素宽度（`height` 为 `None` 时按比例缩放） |
+| `height` | `None` | 缩放前可选基准像素高度（`width` 为 `None` 时按比例缩放） |
+| `max_pixels` | `16_777_216`（`DEFAULT_MAX_RASTER_PIXELS`） | 分配像素缓冲前检查的最大 `out_width * out_height` 上限（超限报 `limit_exceeded` / `limit.max_pixels`） |
+| `background` | `None` | 光栅化前填充在 SVG 底层的可选 [`Color`](https://docs.rs/charts-rs) 背景色 |
 
 ### 精简 SVG
 
@@ -224,7 +236,7 @@ if cfg!(feature = "dot") {
 
 在 JSON 中设置 `"tooltip_show": true`（或在 Rust 中设置 `chart.tooltip.show = true` / `DiagramRenderOptions.tooltip_show = true`），即可在零脚本情况下输出悬停与无障碍提示：
 
-- 全部 **32 种核心数据图表**都会生成纯 CSS 触发器（`.ct-trigger`）、无障碍 `<title>` 与相邻 `.ct-tip` 悬停文本标签，并支持 `tooltip_font_size`、`tooltip_font_color`、`tooltip_font_weight` 样式配置。
+- 32 种核心数据图表中，30 种（含 `lines`）会在 `"tooltip_show": true` 时生成纯 CSS 触发器（`.ct-trigger`）、无障碍 `<title>` 与相邻 `.ct-tip` 悬停文本标签（支持 `tooltip_font_size`、`tooltip_font_color`、`tooltip_font_weight` 样式配置；`lines` 中非空 `name` 的流向箭头在关闭 `tooltip_show` 时仍保留 `<title>`）。其余两种中，`stat` 在开启 `tooltip_show` 时仅为卡片矩形写入原生 `<title>`（无 `.ct-tip`），`table` 不支持 `tooltip_show`。
 - 全部 **8 种图语言**（`mermaid`、`dot`、`dbml`、`wavedrom`、`svgbob`、`plantuml`、`c4`、`d2`）都会为节点、容器及带标签边写入原生 `<title>` 提示（不渲染浮动 `.ct-tip` 文本框，且开启 `allow_links` 时不会在 `<a>` 内重复写入 `<title>`）。
 
 ### 入场动画（`animation`）
@@ -921,7 +933,7 @@ assert!(svg.starts_with("<svg"));
 
 ### Mermaid 图表
 
-在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染 Mermaid 图表（支持 `flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta` / `radar`、`treemap-beta` / `treemap`、`timeline`、`packet-beta` / `packet`、`kanban`、`gitGraph`、`block-beta` / `block` 与 `architecture-beta` / `architecture`）：
+在 `Cargo.toml` 中开启可选 feature `mermaid`，即可无浏览器纯 Rust 渲染全部 21 类 Mermaid 图种（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram-v2` / `stateDiagram`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta` / `sankey`、`xychart-beta` / `xychart`、`radar-beta` / `radar`、`treemap-beta` / `treemap`、`timeline`、`packet-beta` / `packet`、`kanban`、`gitGraph`、`block-beta` / `block`、`architecture-beta` / `architecture`、`journey` 与 `requirementDiagram`——同时开启 `c4` feature 时还支持 `C4Context`..`C4Deployment`）：
 
 ```toml
 [dependencies]
@@ -1254,7 +1266,7 @@ charts-rs --check docs/*.mmd
 
 运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--language`、`--source-format`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-languages`、`--list-themes`）。
 
-- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom JSON 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
+- **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.wavedrom` 识别为 WaveDrom，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom `.json` 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
 - **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 8 种图语言。
 - **退出码**：`0` 成功，`1` 输入无效 / 校验失败 / 渲染或读写错误，`2` 参数用法错误。
 - **与 `mmdc` 的差异**：`-t`/`--theme` 使用 `charts-rs` 主题名（`--list-themes` 查看），其中 `default` 会自动映射为 `light`；`-c` 接收 `charts-rs` 图表 JSON 选项而非 Mermaid JS 配置（Mermaid 配置请在源码中使用 YAML frontmatter 或 `%%{init}%%`）；暂不包含 `--watch`、预编译二进制 / Homebrew / Docker、`-C` CSS、`-p` puppeteer 配置与 PDF 输出。
@@ -1302,15 +1314,17 @@ assert!(out.markdown.contains("<svg"));
 ## 字体
 
 ```rust
+use charts_rs::{DEFAULT_FONT_DATA, add_font_buffers, add_font_files, add_fonts};
+
 // 直接从磁盘读取并移交所有权（零额外拷贝）：
 add_font_files(["path/to/Regular.otf", "path/to/Bold.otf"]).unwrap();
 
 // 或把已读出的 Vec<u8> 直接移交：
-let buf = fs::read(file).unwrap();
+let buf = std::fs::read("path/to/font.ttf").unwrap();
 add_font_buffers([buf]).unwrap();
 
 // 也支持传入切片借用（例如静态嵌入的字节）：
-add_fonts(&[&bytes]).unwrap();
+add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 ```
 
 字体按其字体族名称注册，并且包含各种语言的名称：`"font_family": "PingFang SC"` 与 `"苹方-简"` 是同一个字体。字体集合（`.ttc`）中的每个字体都会注册，文字宽度按该字体族的常规体测量。`get_font_families()` 可列出全部名称。字体注册内部按字节内容幂等去重，重复传入相同字体不会多占内存，且光栅化（`raster` feature / `svg_to_rgba`）通过 `Arc` 共享同一份底层字节。
@@ -1346,7 +1360,7 @@ add_fonts(&[&bytes]).unwrap();
 
 - **数据图与 `MultiChart`**：`graph`/`sankey`/`chord`/`tree`/`treemap`/`sunburst`（含 `series_data` 与 `folded` 栈行数/合并节点数）/`word_cloud`/`venn`/`histogram` 按结构元素计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`force`、`sankey` / `venn` 松弛与词云螺旋碰撞在耗尽 `max_layout_work` 时确定性提前停止并出图；`scatter` 二维 KDE、`box_plot` 一维小提琴与岭线 KDE 及 `chord` 布局超限返回 `limit_exceeded`（`limit.max_layout_work`）。`MultiChart` 的测量预跑会自动回滚节点/边计数只保留工作量消耗，并跨子图累计总结构预算。
 - **10 种 `sources` 转译器**：按实际包/表/类型/模块/大纲节点/JSON 节点计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`convert_and_render_source_with_limits` 在“转译阶段”与“图渲染阶段”使用独立计数范围，不重复扣减同一张图。
-- **8 种图语言**：`mermaid`（含全部 21 种图型与 C4）、`dot`、`plantuml`（全 7 个子解析器与 C4）、`dbml`、`c4`、`d2`、`wavedrom`（`signal` 通道与 `reg` 位域，且要求 `lanes * cycles <= max_nodes * 16`）、`svgbob`（图形与非边框连线，`rows * cols <= max_nodes * 40` 且栅格扫描/提取受 `max_layout_work` 构造预算保护）。`sugiyama`、`force`、`architecture` 端口布线与 `block` Hanan 绕障均在 `max_layout_work` 耗尽后确定性退化出图，不报错且两次输出逐字节一致。
+- **8 种图语言**：`mermaid`（含全部 21 类图种与 C4）、`dot`、`plantuml`（全 7 个子解析器与 C4）、`dbml`、`c4`、`d2`、`wavedrom`（`signal` 通道与 `reg` 位域，且要求 `lanes * cycles <= max_nodes * 16`）、`svgbob`（图形与非边框连线，`rows * cols <= max_nodes * 40` 且栅格扫描/提取受 `max_layout_work` 构造预算保护）。`sugiyama`、`force`、`architecture` 端口布线与 `block` Hanan 绕障均在 `max_layout_work` 耗尽后确定性退化出图，不报错且两次输出逐字节一致。
 
 ## 错误码与 feature 标签
 
@@ -1358,8 +1372,8 @@ add_fonts(&[&bytes]).unwrap();
 
 通过 `error_codes()` 与 `feature_tags()` 可在运行时获取完整登记表，全量条目与英文文档 [guide.md](./guide.md#error-codes-and-feature-tags) 一致：
 
-- **错误码分类**：`core`（`params`、`json`、`font_not_found`、`parse_font`、`io`、`dark_theme_incompatible`）、`validation`（JSON Schema 校验与各图语言 `*_syntax`、`limit_exceeded` 等）、`diagram`（`feature_disabled`、`language_mismatch`、`syntax_error`、`unsupported_syntax`、`legacy_activity_unsupported`、`unsafe_include`、`unsafe_import`、`nesting_limit`、`grid_too_large` 等）、`raster`（`image_size`、`image_raw`、`svg_parse`、`image_encode`）与 `source`（`yaml_unsupported`、`invalid_openapi`、`no_tables` 等共 75 个）。
-- **首批 `feature` 标签域**：`limit.*`（`max_json_bytes`、`max_canvas_side`、`max_data_points`、`max_source_bytes`、`max_nodes`、`max_edges`、`max_nesting_depth`、`max_layout_work`、`max_svg_bytes`、`max_pixels`）、`chart.*`（`unknown_type`、`feature_disabled`）、`mermaid.*`（`journey`、`requirement_diagram`、`zenuml`、`c4_disabled`、`unsupported_syntax`）、`plantuml.*`（`legacy_activity`、`timing`、`salt`、`nwdiag`、`archimate`、`ditaa_dot`、`ebnf_regex`、`json_yaml`、`preprocessor_define`、`unsafe_include`、`ignored_skinparam`、`unsupported_syntax`）、`d2.*`、`c4.*`、`dbml.*`、`wavedrom.*`、`dot.*`、`svgbob.*` 与 `sources`（`open_api.yaml_input`、`sql_ddl.unsupported_syntax`、`graphql_sdl.unsupported_syntax`、`protobuf.unsupported_syntax`）。
+- **错误码分类**：`core`（`params`、`json`、`font_not_found`、`parse_font`、`io`、`dark_theme_incompatible`）、`validation`（JSON Schema 校验与各图语言 `*_syntax`、`limit_exceeded` 等）、`diagram`（`feature_disabled`、`language_mismatch`、`syntax_error`、`unsupported_syntax`、`legacy_activity_unsupported`、`unsafe_include`、`unsafe_import`、`nesting_limit`、`grid_too_large` 等）、`raster`（`image_size`、`image_raw`、`svg_parse`、`image_encode`）与 `source`（`invalid_json`、`yaml_unsupported`、`invalid_openapi`、`no_tables` 等共 76 个）。
+- **已登记的 `feature` 标签域**：`limit.*`（`max_json_bytes`、`max_canvas_side`、`max_data_points`、`max_source_bytes`、`max_nodes`、`max_edges`、`max_nesting_depth`、`max_layout_work`、`max_svg_bytes`、`max_pixels`）、`chart.*`（`unknown_type`、`feature_disabled`）、`mermaid.*`（`zenuml`、`c4_disabled`、`unsupported_syntax`，另含已随 v2.8.0 实现保留的历史标签 `journey` 与 `requirement_diagram`）、`plantuml.*`（`legacy_activity`、`timing`、`salt`、`nwdiag`、`archimate`、`ditaa_dot`、`ebnf_regex`、`json_yaml`、`preprocessor_define`、`unsafe_include`、`ignored_skinparam`、`unsupported_syntax`）、`d2.*`、`c4.*`、`dbml.*`、`wavedrom.*`、`dot.*`、`svgbob.*`，以及源格式域 `open_api.*`（`yaml_input`）、`sql_ddl.*`（`unsupported_syntax`）、`graphql_sdl.*`（`unsupported_syntax`）、`protobuf.*`（`unsupported_syntax`）。
 
 完整条目明细见英文指南 [Error codes and feature tags](./guide.md#error-codes-and-feature-tags)。
 

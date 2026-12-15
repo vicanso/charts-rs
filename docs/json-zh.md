@@ -54,7 +54,7 @@
 <!-- disambiguation: Hierarchies -->
 
 - 涉及图表：`treemap`、`sunburst`、`tree`
-- 规则：关注叶子节点面积占比对比选 `treemap`；需要强调父子嵌套的同心环层级深度选 `sunburst`；只需展示父子连接拓扑而无数值权重时选 `tree`。
+- 规则：关注叶子节点面积占比对比选 `treemap`；需要强调同心环层级深度（`layout: "sunburst"`）、矩形冰柱分层（`layout: "icicle"`）或火焰图（`icicle_orient: "bottom_up"` + `folded`）时选 `sunburst`；只需展示父子连接拓扑而无数值权重时选 `tree`。
 
 ### 流向与关系网络
 
@@ -68,7 +68,7 @@
 <!-- disambiguation: Distributions -->
 
 - 涉及图表：`histogram`、`box_plot`、`scatter`
-- 规则：查看连续原始样本的分箱频次与整体形态选 `histogram`；多类目并排对比中位数、四分位与异常值（或配置 `box_style: "violin"` 看核密度小提琴）选 `box_plot`；观察两个连续变量的相关性（配合 `regression`、`marginal`、`contour`）选 `scatter`。
+- 规则：查看连续原始样本的分箱频次与整体形态选 `histogram`；多类目并排对比中位数、四分位与异常值（或配置 `box_style: "violin"` 看核密度小提琴、`"ridgeline"` 看岭线堆叠分布）选 `box_plot`；观察两个连续变量的相关性（配合 `regression`、`marginal`、`contour`）选 `scatter`。
 
 ### 柱状与条形图家族
 
@@ -135,7 +135,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `legend_show` | 布尔 |  | 是否显示图例。默认显示，饼图、主题河流图和瀑布图默认隐藏。 |
+| `legend_show` | 布尔 |  | 是否显示图例。默认显示，饼图、主题河流图、韦恩图和瀑布图默认隐藏。 |
 | `legend_position` | `"top"` / `"bottom"` / `"left"` / `"right"` | `"top"` | 图例位置：顶部（默认）、底部，或在绘图区左侧 / 右侧纵向排列。位于顶部时，若与标题互不遮挡（例如标题居左、图例居右）则与标题同一行；若会压在标题或副标题上，则自动排到它们下方。 |
 | `legend_align` | `"left"` / `"center"` / `"right"` | `"center"` | 图例的水平对齐方式。 |
 | `legend_category` | `"normal"` / `"rect"` / `"round_rect"` / `"circle"` | `"normal"` | 图例标记的形状：带圆点的线段（`normal`）、矩形、圆角矩形或圆形。 |
@@ -1996,7 +1996,7 @@
 - 替代方案：`lines`、`bar`、`horizontal_bar`
 - 核心数据键：`geo_json`、`data`、`points`
 - 关键配置项：`geo_json`、`data`、`points`、`point_label_show`、`thresholds`、`projection`
-- 说明：`geo_json` 可传 `registered_geo_json_names` 中已注册的地图名或内联 GeoJSON；`points` 在区域底图上方叠加比例气泡点。
+- 说明：`geo_json` 可传 `list_geo_json` 中已注册的地图名或内联 GeoJSON；`points` 在区域底图上方叠加比例气泡点。
 
 <!-- keys: map -->
 
@@ -2147,7 +2147,7 @@
 | `stroke_width` | ≥ 0 | `2` | 集合圆描边宽度（像素）。 |
 | `value_formatter` | 字符串 | `""` | 区域数值格式化模板（支持 `{c}` 数值与 `{t}` 千分位）；留空采用默认格式。 |
 
-### `data[]` (`venn`) {#data-venn}
+### `data[]` (`venn`)
 
 <!-- keys: venn.data -->
 
@@ -2361,7 +2361,7 @@
 
 - 类别：diagram
 - 适用场景：把已有 ASCII 或 Unicode 盒线箭头草图（`+--+`、`--->`、菱形、圆柱、交叉过桥线）直接无损转绘为干净矢量 SVG。
-- 改选其他图：从零编写新架构图而非保留既有 ASCII 文本布局时，改用结构化 DSL（`mermaid`、`d2`、`dot`）。
+- 改选其他图：从零编写新架构图而非保留既有 ASCII 文本布局时，改用结构化图语言（`mermaid`、`d2`、`dot`）。
 - 替代方案：`mermaid`、`d2`、`dot`
 - 核心数据键：`source`
 - 关键配置项：`source`、`theme`、`font_family`、`sketch`

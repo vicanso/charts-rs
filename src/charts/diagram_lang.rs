@@ -160,7 +160,7 @@ pub struct DiagramIssue {
     pub message: String,
     /// Actionable fix or alternative suggestion for callers and LLMs.
     pub suggestion: Option<String>,
-    /// Stable machine-readable construct or limit tag (e.g. `"mermaid.journey"`,
+    /// Stable machine-readable construct or limit tag (e.g. `"mermaid.zenuml"`,
     /// `"plantuml.legacy_activity"`, `"limit.max_nodes"`), when applicable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<&'static str>,

@@ -98,6 +98,9 @@ impl HeatmapSeries {
         }
     }
     fn get_color(&self, value: f32) -> Color {
+        if !value.is_finite() || value == NIL_VALUE {
+            return self.min_color;
+        }
         if self.is_custom_scale() {
             return self.scale_color(value);
         }
@@ -107,7 +110,11 @@ impl HeatmapSeries {
         if value > self.max {
             return self.max_color;
         }
-        let percent = (value - self.min) / (self.max - self.min);
+        let span = f64::from(self.max) - f64::from(self.min);
+        if !span.is_finite() || span <= 0.0 {
+            return self.max_color;
+        }
+        let percent = ((f64::from(value) - f64::from(self.min)) / span).clamp(0.0, 1.0) as f32;
         let get_value = |max: u8, min: u8| {
             let offset = max.abs_diff(min);
             let offset = (offset as f32 * percent) as u8;
@@ -184,10 +191,16 @@ impl HeatmapChart {
         if self.heatmap_series.max_font_color.is_zero() {
             self.heatmap_series.max_font_color = (238, 238, 238).into();
         }
+        if !self.heatmap_series.min.is_finite() {
+            self.heatmap_series.min = 0.0;
+        }
+        if !self.heatmap_series.max.is_finite() {
+            self.heatmap_series.max = 0.0;
+        }
         if self.heatmap_series.max == 0.0 {
             let mut max = 0.0;
             for item in self.heatmap_series.data.iter() {
-                if item.value > max {
+                if item.value.is_finite() && item.value != NIL_VALUE && item.value > max {
                     max = item.value
                 }
             }
@@ -399,9 +412,16 @@ impl HeatmapChart {
         }
         let mut data = vec![None; self.x_axis.data.len() * self.y_axis_data.len()];
         for item in self.heatmap_series.data.iter() {
-            if item.index < data.len() {
+            if item.index < data.len() && item.value.is_finite() && item.value != NIL_VALUE {
                 data[item.index] = Some(item.value);
             }
+        }
+        if self.x_axis.data.is_empty()
+            || self.y_axis_data.is_empty()
+            || axis_width <= 1.0
+            || axis_height <= 1.0
+        {
+            return Ok(c);
         }
 
         let x_unit = (axis_width - 1.0) / self.x_axis.data.len() as f32;
@@ -435,8 +455,13 @@ impl HeatmapChart {
                 let mut text = "".to_string();
                 let mut font_color = self.heatmap_series.min_font_color;
                 let color = if let Some(value) = data[index] {
-                    let percent = (value - self.heatmap_series.min)
-                        / (self.heatmap_series.max - self.heatmap_series.min);
+                    let span =
+                        f64::from(self.heatmap_series.max) - f64::from(self.heatmap_series.min);
+                    let percent = if span.is_finite() && span > 0.0 {
+                        ((f64::from(value) - f64::from(self.heatmap_series.min)) / span) as f32
+                    } else {
+                        1.0
+                    };
                     // The light font on the high values of a plain scale; on
                     // a scale of one's own, wherever the cell is dark.
                     let dark_cell = if self.heatmap_series.is_custom_scale() {
@@ -463,13 +488,13 @@ impl HeatmapChart {
                     let mut color = self.background_color;
                     let offset = 20;
                     if color.is_light() {
-                        color.r -= offset;
-                        color.g -= offset;
-                        color.b -= offset;
+                        color.r = color.r.saturating_sub(offset);
+                        color.g = color.g.saturating_sub(offset);
+                        color.b = color.b.saturating_sub(offset);
                     } else {
-                        color.r += offset;
-                        color.g += offset;
-                        color.b += offset;
+                        color.r = color.r.saturating_add(offset);
+                        color.g = color.g.saturating_add(offset);
+                        color.b = color.b.saturating_add(offset);
                     }
                     if color_index % 2 != 0 {
                         color = color.with_alpha(100);
@@ -510,9 +535,11 @@ impl HeatmapChart {
                     let Some(value) = data[index] else {
                         continue;
                     };
-                    let range = self.heatmap_series.max - self.heatmap_series.min;
-                    let share = if range > 0.0 {
-                        ((value - self.heatmap_series.min) / range).clamp(0.0, 1.0)
+                    let span =
+                        f64::from(self.heatmap_series.max) - f64::from(self.heatmap_series.min);
+                    let share = if span.is_finite() && span > 0.0 {
+                        ((f64::from(value) - f64::from(self.heatmap_series.min)) / span)
+                            .clamp(0.0, 1.0) as f32
                     } else {
                         1.0
                     };

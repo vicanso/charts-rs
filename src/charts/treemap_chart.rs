@@ -77,9 +77,18 @@ impl TmNode {
         let value = if children.is_empty() {
             data.value
         } else {
-            children.iter().map(|c| c.value).sum()
+            let sum: f32 = children.iter().map(|c| c.value).sum();
+            if sum.is_finite() {
+                sum
+            } else {
+                children
+                    .iter()
+                    .map(|c| f64::from(c.value))
+                    .sum::<f64>()
+                    .min(f64::from(f32::MAX)) as f32
+            }
         };
-        if value <= 0.0 {
+        if !value.is_finite() || value <= 0.0 {
             return None;
         }
         Some(TmNode {
@@ -104,7 +113,11 @@ fn worst_ratio(areas: &[f32], short: f32) -> f32 {
     let min = areas.iter().cloned().fold(f32::INFINITY, f32::min);
     let s2 = s * s;
     let w2 = short * short;
-    (max * w2 / s2).max(s2 / (min * w2))
+    let denom = min * w2;
+    if !s2.is_finite() || !w2.is_finite() || !denom.is_finite() || denom <= 0.0 {
+        return f32::MAX;
+    }
+    (max * w2 / s2).max(s2 / denom)
 }
 
 fn squarify(items: &[TmItem], x: f32, y: f32, w: f32, h: f32, out: &mut Vec<TmRect>) {
@@ -352,7 +365,16 @@ impl TreemapChart {
         if nodes.is_empty() {
             return Ok(c);
         }
-        let grand_total: f32 = nodes.iter().map(|n| n.value).sum();
+        let grand_sum: f32 = nodes.iter().map(|n| n.value).sum();
+        let grand_total = if grand_sum.is_finite() {
+            grand_sum
+        } else {
+            nodes
+                .iter()
+                .map(|n| f64::from(n.value))
+                .sum::<f64>()
+                .min(f64::from(f32::MAX)) as f32
+        };
         let formatter = &self.series.label.formatter;
         let value_label = |name: &str, value: f32| -> String {
             if formatter.is_empty() {
@@ -362,7 +384,11 @@ impl TreemapChart {
                     series_name: name.to_string(),
                     category_name: name.to_string(),
                     value,
-                    percentage: value / grand_total,
+                    percentage: if grand_total > 0.0 {
+                        (f64::from(value) / f64::from(grand_total)) as f32
+                    } else {
+                        0.0
+                    },
                     formatter: formatter.clone(),
                 }
                 .format()
@@ -400,13 +426,24 @@ impl TreemapChart {
                     .partial_cmp(&a.area)
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
-            let total: f32 = items.iter().map(|it| it.area).sum();
-            if total <= 0.0 {
+            let total_f32: f32 = items.iter().map(|it| it.area).sum();
+            if total_f32 <= 0.0 || total_f32.is_nan() {
                 return;
             }
-            let area = w * h;
-            for it in &mut items {
-                it.area = it.area / total * area;
+            let area_f32 = w * h;
+            if total_f32.is_finite() && area_f32.is_finite() {
+                for it in &mut items {
+                    it.area = it.area / total_f32 * area_f32;
+                }
+            } else {
+                let total: f64 = items.iter().map(|it| f64::from(it.area)).sum();
+                if !total.is_finite() || total <= 0.0 {
+                    return;
+                }
+                let area = f64::from(w) * f64::from(h);
+                for it in &mut items {
+                    it.area = (f64::from(it.area) / total * area) as f32;
+                }
             }
             let mut rects: Vec<TmRect> = vec![];
             squarify(&items, x, y, w, h, &mut rects);

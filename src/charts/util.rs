@@ -426,6 +426,7 @@ pub struct AxisValues {
 }
 
 impl AxisValues {
+    #[cfg(test)]
     pub(crate) fn get_offset(&self) -> f32 {
         self.max - self.min
     }
@@ -433,31 +434,43 @@ impl AxisValues {
         // Where a value lies along the axis, as a share of its length; an
         // inverse axis counts it from the other end.
         let place = |percent: f32| {
+            let pct = if percent.is_finite() { percent } else { 0.0 };
             if self.inverse {
-                percent * max_height
+                pct * max_height
             } else {
-                max_height - percent * max_height
+                max_height - pct * max_height
             }
         };
+        if !value.is_finite()
+            || !self.min.is_finite()
+            || !self.max.is_finite()
+            || !max_height.is_finite()
+        {
+            return place(0.0);
+        }
         match &self.scale {
             AxisScale::Linear => {
-                let offset = self.get_offset();
-                if offset == 0.0 {
+                let offset = f64::from(self.max) - f64::from(self.min);
+                if offset == 0.0 || !offset.is_finite() {
                     return place(0.0);
                 }
-                let percent = (value - self.min) / offset;
+                let percent = ((f64::from(value) - f64::from(self.min)) / offset) as f32;
                 place(percent)
             }
             AxisScale::Log(base) => {
-                let safe = value.max(f32::MIN_POSITIVE);
-                let log_val = safe.log(*base);
-                let log_min = self.min.max(f32::MIN_POSITIVE).log(*base);
-                let log_max = self.max.max(f32::MIN_POSITIVE).log(*base);
-                let log_range = log_max - log_min;
-                if log_range == 0.0 {
+                if !base.is_finite() || *base <= 1.0 {
                     return place(0.0);
                 }
-                let percent = (log_val - log_min) / log_range;
+                let b = f64::from(*base);
+                let min_pos = f64::from(f32::MIN_POSITIVE);
+                let log_val = f64::from(value).max(min_pos).log(b);
+                let log_min = f64::from(self.min).max(min_pos).log(b);
+                let log_max = f64::from(self.max).max(min_pos).log(b);
+                let log_range = log_max - log_min;
+                if log_range == 0.0 || !log_range.is_finite() || !log_val.is_finite() {
+                    return place(0.0);
+                }
+                let percent = ((log_val - log_min) / log_range) as f32;
                 place(percent)
             }
         }
@@ -510,6 +523,9 @@ fn format_axis_value(value: f32, precision: Option<usize>) -> String {
 }
 
 fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
+    if !base.is_finite() || base <= 1.0 {
+        return AxisValues::default();
+    }
     let split_number = if params.split_number == 0 {
         6
     } else {
@@ -519,7 +535,7 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
     let mut min_val = f32::MAX;
     let mut max_val = f32::MIN_POSITIVE;
     for &v in &params.data_list {
-        if v != NIL_VALUE && v > 0.0 {
+        if v != NIL_VALUE && v.is_finite() && v > 0.0 {
             if v < min_val {
                 min_val = v;
             }
@@ -529,28 +545,38 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
         }
     }
     if let Some(m) = params.min
+        && m.is_finite()
         && m > 0.0
         && m < min_val
     {
         min_val = m;
     }
     if let Some(m) = params.max
+        && m.is_finite()
         && m > 0.0
         && m > max_val
     {
         max_val = m;
     }
 
-    if min_val == f32::MAX || max_val <= 0.0 {
+    if min_val == f32::MAX || max_val <= 0.0 || !min_val.is_finite() || !max_val.is_finite() {
         return AxisValues::default();
     }
 
-    let exp_min = min_val.log(base).floor() as i32;
-    let exp_max = max_val.log(base).ceil() as i32;
+    let b = f64::from(base);
+    let exp_min_f = f64::from(min_val).log(b).floor();
+    let exp_max_f = f64::from(max_val).log(b).ceil();
+    if !exp_min_f.is_finite() || !exp_max_f.is_finite() {
+        return AxisValues::default();
+    }
+    let max_safe_exp = f64::from(f32::MAX).log(b).floor();
+    let min_safe_exp = f64::from(f32::MIN_POSITIVE).log(b).ceil();
+    let exp_min = exp_min_f.clamp(min_safe_exp, max_safe_exp) as i32;
+    let exp_max = (exp_max_f.clamp(min_safe_exp, max_safe_exp) as i32).max(exp_min);
 
     // Choose a step so we generate at most split_number+1 ticks.
-    let num_powers = (exp_max - exp_min).max(1) as usize;
-    let step = ((num_powers as f32 / split_number as f32).ceil() as i32).max(1);
+    let num_powers = (exp_max as i64 - exp_min as i64).max(1) as f64;
+    let step = ((num_powers / split_number as f64).ceil() as i32).max(1);
 
     let mut data = vec![];
     let mut exp = exp_min;
@@ -559,7 +585,7 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
         if exp >= exp_max {
             break;
         }
-        exp = (exp + step).min(exp_max);
+        exp = exp.saturating_add(step).min(exp_max);
     }
 
     // The labels follow the values: the other way round on an inverse axis.
@@ -567,10 +593,20 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
         data.reverse();
     }
 
+    let min_bound = base.powi(exp_min);
+    let max_bound = base.powi(exp_max);
     AxisValues {
         data,
-        min: base.powi(exp_min),
-        max: base.powi(exp_max),
+        min: if min_bound.is_finite() {
+            min_bound
+        } else {
+            f32::MIN_POSITIVE
+        },
+        max: if max_bound.is_finite() {
+            max_bound
+        } else {
+            f32::MAX
+        },
         scale: AxisScale::Log(base),
         inverse: params.inverse,
     }

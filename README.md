@@ -160,10 +160,11 @@ assert!(svg.starts_with("<svg"));
 
 - **Charts**: bar, horizontal bar, line, pie, radar, scatter and bubble,
   candlestick, table (with sparklines in its cells), heatmap, funnel,
-  waterfall, calendar, gauge, treemap, box and violin plot, sunburst, sankey, tree,
-  graph, parallel, theme river, histogram, polar bar, chord, gantt, map,
-  lines, bullet, stat (KPI cards), timeline, word cloud — and `MultiChart`, which puts several on one canvas, their
-  plots lined up one above the other.
+  waterfall, calendar, gauge, treemap, box, violin and ridgeline plot,
+  sunburst (with icicle and flame), sankey, tree, graph, parallel, theme river,
+  histogram, polar bar, chord, gantt, map, lines, bullet, stat (KPI cards),
+  timeline, venn, word cloud — and `MultiChart`, which puts several on one
+  canvas, their plots lined up one above the other.
 - **Mermaid** (optional `mermaid` feature): pure-Rust, zero-extra-dependency
   SVG rendering and syntax validation (`mermaid_validate`) for 21 diagram types
   (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`,
@@ -197,7 +198,7 @@ assert!(svg.starts_with("<svg"));
   watermark anywhere on the chart.
 - **Output**: SVG — compact on request, 20–30% smaller — and PNG, JPEG, WebP
   or AVIF at any size.
-- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
+- **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 

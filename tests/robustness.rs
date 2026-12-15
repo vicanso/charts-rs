@@ -396,3 +396,661 @@ fn log_axis_without_values_does_not_panic() {
         }
     }
 }
+
+#[test]
+fn all_core_charts_survive_empty_zero_negative_single_extreme_and_tiny_inputs() {
+    use charts_rs::{
+        AxisScale, BoxPlotChart, BoxPlotSeries, BoxPlotStyle, Bullet, BulletChart, CalendarChart,
+        ChildChart, ChordChart, ChordLink, ChordNode, FlowLine, FunnelChart, GanttChart, GanttTask,
+        GraphChart, GraphLink, GraphNode, HeatmapChart, LinesChart, MapChart, MapRegion,
+        ParallelChart, PolarBarChart, RadarChart, RadarIndicator, SankeyLink, SankeyNode,
+        ScatterChart, StatChart, StatItem, SunburstData, SunburstLayout, ThemeRiverChart,
+        TimelineChart, TimelinePeriod, TreeChart, TreeData, VennChart, VennData, WaterfallChart,
+        WaterfallData, WordCloudChart, WordCloudItem,
+    };
+
+    let tiny = |base: &mut charts_rs::ChartBase| {
+        base.width = 12.0;
+        base.height = 12.0;
+    };
+
+    // Exercise all 32 core chart constructors + MultiChart under degenerate, extreme, and tiny inputs.
+    let stress_svgs: Vec<(&str, Vec<String>)> = vec![
+        (
+            "bar",
+            vec![
+                BarChart::new(vec![], vec![]).svg().unwrap(),
+                BarChart::new(vec![("S", vec![0.0]).into()], vec!["a".into()])
+                    .svg()
+                    .unwrap(),
+                {
+                    let mut c = BarChart::new(
+                        vec![
+                            ("Neg", vec![-f32::MAX, f32::NAN, f32::INFINITY, NIL_VALUE]).into(),
+                            ("Pos", vec![f32::MAX, -1e-38, 0.0]).into(),
+                        ],
+                        vec!["a".into(), "b".into(), "c".into(), "d".into()],
+                    );
+                    c.y_axis_configs[0].inverse = true;
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "horizontal_bar",
+            vec![HorizontalBarChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = HorizontalBarChart::new(
+                    vec![
+                        ("A", vec![-5.0, 0.0, f32::NAN, f32::MAX]).into(),
+                        ("B", vec![f32::MAX, NIL_VALUE]).into(),
+                    ],
+                    vec!["x".into(), "y".into()],
+                );
+                c.y_axis_configs[0].inverse = true;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "line",
+            vec![LineChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = LineChart::new(
+                    vec![("S", vec![f32::NAN, -10.0, 0.0, f32::INFINITY]).into()],
+                    vec!["a".into()],
+                );
+                c.y_axis_configs[0].inverse = true;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "pie",
+            vec![
+                PieChart::new(vec![]).svg().unwrap(),
+                PieChart::new(vec![
+                    ("Zero", vec![0.0]).into(),
+                    ("Neg", vec![-10.0]).into(),
+                ])
+                .svg()
+                .unwrap(),
+                {
+                    let mut c = PieChart::new(vec![
+                        ("Missing", vec![f32::NAN]).into(),
+                        ("Overflow", vec![f32::INFINITY]).into(),
+                        ("Ok", vec![5.0]).into(),
+                    ]);
+                    c.start_angle = f32::NAN;
+                    c.radius = f32::NAN;
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "radar",
+            vec![
+                {
+                    assert!(RadarChart::new(vec![], vec![]).svg().is_err());
+                    assert!(
+                        RadarChart::new(
+                            vec![("S", vec![-5.0]).into()],
+                            vec![RadarIndicator {
+                                name: "Single".into(),
+                                min: 10.0,
+                                max: 10.0,
+                            }],
+                        )
+                        .svg()
+                        .is_err()
+                    );
+                    RadarChart::new(
+                        vec![],
+                        vec![
+                            RadarIndicator {
+                                name: "A".into(),
+                                min: 0.0,
+                                max: 100.0,
+                            },
+                            RadarIndicator {
+                                name: "B".into(),
+                                min: 0.0,
+                                max: 100.0,
+                            },
+                            RadarIndicator {
+                                name: "C".into(),
+                                min: 0.0,
+                                max: 100.0,
+                            },
+                        ],
+                    )
+                    .svg()
+                    .unwrap()
+                },
+                {
+                    let mut c = RadarChart::new(
+                        vec![("S", vec![-5.0, f32::NAN, f32::INFINITY]).into()],
+                        vec![
+                            RadarIndicator {
+                                name: "Extreme".into(),
+                                min: 10.0,
+                                max: 10.0,
+                            },
+                            RadarIndicator {
+                                name: "Flat".into(),
+                                min: 0.0,
+                                max: 0.0,
+                            },
+                            RadarIndicator {
+                                name: "Normal".into(),
+                                min: -10.0,
+                                max: 10.0,
+                            },
+                        ],
+                    );
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "scatter",
+            vec![ScatterChart::new(vec![]).svg().unwrap(), {
+                let mut c = ScatterChart::new(vec![
+                    ("S", vec![-f32::MAX, f32::MAX, 10.0, f32::MAX, -5.0, 2.0]).into(),
+                ]);
+                c.bubble = true;
+                c.series_symbol_sizes = vec![f32::NAN];
+                c.bubble_min_size = f32::NAN;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "candlestick",
+            vec![CandlestickChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = CandlestickChart::new(
+                    vec![("K", vec![-5.0, -2.0, -8.0, 1.0, f32::NAN, 1.0, 0.0, 2.0]).into()],
+                    vec!["d1".into(), "d2".into()],
+                );
+                c.y_axis_configs[0].inverse = true;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "table",
+            vec![
+                {
+                    assert!(TableChart::new(vec![]).svg().is_err());
+                    assert!(TableChart::new(vec![vec![]]).svg().is_err());
+                    assert!(
+                        TableChart::new(vec![vec!["A".into()], vec!["1".into(), "2".into()]])
+                            .svg()
+                            .is_err()
+                    );
+                    TableChart::new(vec![vec!["Only".into()]]).svg().unwrap()
+                },
+                {
+                    let mut c = TableChart::new(vec![vec!["H".into()], vec!["10".into()]]);
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "heatmap",
+            vec![
+                {
+                    assert!(HeatmapChart::new(vec![], vec![], vec![]).svg().is_err());
+                    let mut c = HeatmapChart::new(
+                        vec![(0, 5.0), (2, f32::NAN), (3, f32::INFINITY)],
+                        vec!["x1".into(), "x2".into()],
+                        vec!["y1".into(), "y2".into()],
+                    );
+                    c.background_color = Color::from("#ffff00"); // bright light yellow -> b=0 underflow regression
+                    c.heatmap_series.min = 5.0;
+                    c.heatmap_series.max = 5.0; // min == max regression
+                    c.svg().unwrap()
+                },
+                {
+                    let mut c =
+                        HeatmapChart::new(vec![(0, -10.0)], vec!["x".into()], vec!["y".into()]);
+                    c.background_color = Color::from("#0000ff"); // dark saturated blue -> b=255 overflow regression
+                    c.svg().unwrap()
+                },
+                {
+                    let mut c =
+                        HeatmapChart::new(vec![(0, 1.0)], vec!["x".into()], vec!["y".into()]);
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "funnel",
+            vec![
+                FunnelChart::new(vec![("Z", vec![0.0]).into(), ("Neg", vec![-1.0]).into()])
+                    .svg()
+                    .unwrap(),
+                {
+                    let mut c = FunnelChart::new(vec![
+                        ("A", vec![100.0]).into(),
+                        ("B", vec![NIL_VALUE]).into(),
+                    ]);
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "waterfall",
+            vec![
+                {
+                    let c = WaterfallChart::from_json(
+                        r#"{"y_axis_configs":[{"axis_inverse":true}],"x_axis_data":["Zero"],"data":[[0,true]]}"#,
+                    )
+                    .unwrap();
+                    c.svg().unwrap()
+                },
+                {
+                    let mut c = WaterfallChart::new(
+                        vec![
+                            WaterfallData {
+                                value: -20.0,
+                                is_total: false,
+                            },
+                            WaterfallData {
+                                value: f32::INFINITY,
+                                is_total: false,
+                            },
+                        ],
+                        vec!["A".into(), "B".into()],
+                    );
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "calendar",
+            vec![
+                CalendarChart::new(vec![], 2024).svg().unwrap(),
+                CalendarChart::new(
+                    vec![
+                        ("2024-01-01".into(), -f32::MAX),
+                        ("2024-01-02".into(), f32::MAX),
+                        ("2024-01-03".into(), f32::NAN),
+                    ],
+                    2024,
+                )
+                .svg()
+                .unwrap(),
+            ],
+        ),
+        (
+            "gauge",
+            vec![
+                GaugeChart::new(vec![]).svg().unwrap(),
+                {
+                    // Many rings on tiny canvas -> negative arc_r regression
+                    let mut c = GaugeChart::new(
+                        (0..20)
+                            .map(|i| Series::new(format!("R{i}"), vec![(i as f32) * 5.0]))
+                            .collect(),
+                    );
+                    c.multi_ring = true;
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+                {
+                    let mut c = GaugeChart::new(vec![("BadVal", vec![f32::NAN]).into()]);
+                    c.start_angle = f32::NAN;
+                    c.sweep_angle = f32::NAN;
+                    c.arc_width = 500.0;
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "treemap",
+            vec![TreemapChart::new(vec![]).svg().unwrap(), {
+                let mut c = TreemapChart::new(vec![
+                    ("Zero", vec![0.0]).into(),
+                    ("Neg", vec![-5.0]).into(),
+                    ("Single", vec![1.0]).into(),
+                ]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "box_plot",
+            vec![
+                BoxPlotChart::new(vec![], vec![]).svg().unwrap(),
+                {
+                    let mut c = BoxPlotChart::new(
+                        vec![BoxPlotSeries {
+                            name: "B".into(),
+                            data: vec![[-10.0, -5.0, 0.0, 5.0, 10.0]],
+                            index: None,
+                        }],
+                        vec!["A".into()],
+                    );
+                    c.box_style = BoxPlotStyle::Violin;
+                    tiny(&mut c);
+                    c.svg().unwrap()
+                },
+                {
+                    let mut c = BoxPlotChart::new(
+                        vec![BoxPlotSeries {
+                            name: "B".into(),
+                            data: vec![[5.0, 5.0, 5.0, 5.0, 5.0]],
+                            index: None,
+                        }],
+                        vec!["Flat".into()],
+                    );
+                    c.box_style = BoxPlotStyle::Ridgeline;
+                    c.svg().unwrap()
+                },
+            ],
+        ),
+        (
+            "sunburst",
+            vec![SunburstChart::new(vec![]).svg().unwrap(), {
+                let mut c = SunburstChart::new(vec![SunburstData {
+                    name: "Zero".into(),
+                    value: 0.0,
+                    children: vec![],
+                    color: None,
+                }]);
+                c.layout = SunburstLayout::Icicle;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "sankey",
+            vec![SankeyChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = SankeyChart::new(
+                    vec![SankeyNode::from("A"), SankeyNode::from("B")],
+                    vec![
+                        SankeyLink::from(("A", "B", f32::INFINITY)),
+                        SankeyLink::from(("A", "B", 10.0)),
+                        SankeyLink::from(("A", "B", -5.0)),
+                    ],
+                );
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "tree",
+            vec![TreeChart::new(vec![]).svg().unwrap(), {
+                let mut c = TreeChart::new(vec![TreeData {
+                    name: "Single".into(),
+                    value: -1.0,
+                    children: vec![],
+                    color: None,
+                }]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "graph",
+            vec![GraphChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = GraphChart::new(
+                    vec![GraphNode {
+                        name: "N".into(),
+                        value: -3.0,
+                        color: None,
+                        category: None,
+                    }],
+                    vec![GraphLink::from(("N", "M", f32::NAN))],
+                );
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "parallel",
+            vec![
+                ParallelChart::new(vec![], vec![]).svg().unwrap(),
+                ParallelChart::new(
+                    vec![("S", vec![f32::NAN, -10.0, f32::INFINITY]).into()],
+                    vec!["D1".into(), "D2".into(), "D3".into()],
+                )
+                .svg()
+                .unwrap(),
+            ],
+        ),
+        (
+            "theme_river",
+            vec![
+                ThemeRiverChart::new(vec![], vec![]).svg().unwrap(),
+                ThemeRiverChart::new(
+                    vec![("S", vec![-5.0, f32::INFINITY, 10.0]).into()],
+                    vec!["T1".into()],
+                )
+                .svg()
+                .unwrap(),
+            ],
+        ),
+        (
+            "histogram",
+            vec![HistogramChart::new(vec![]).svg().unwrap(), {
+                let mut c =
+                    HistogramChart::new(vec![("Single", vec![-5.0, -5.0, f32::NAN]).into()]);
+                c.y_axis_configs[0].inverse = true;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "polar_bar",
+            vec![PolarBarChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = PolarBarChart::new(
+                    vec![("S", vec![-10.0, f32::NAN, f32::INFINITY]).into()],
+                    vec!["A".into()],
+                );
+                c.start_angle = f32::NAN;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "chord",
+            vec![ChordChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = ChordChart::new(
+                    vec![ChordNode::from("A"), ChordNode::from("B")],
+                    vec![ChordLink::from(("A", "B", f32::NAN))],
+                );
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "gantt",
+            vec![GanttChart::new(vec![]).svg().unwrap(), {
+                let mut c = GanttChart::new(vec![GanttTask::from(("M", 10.0, 10.0))]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "map",
+            vec![MapChart::new(vec![], vec![]).svg().unwrap(), {
+                let mut c = MapChart::new(
+                    vec![MapRegion {
+                        name: "R".into(),
+                        polygons: vec![vec![vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]]],
+                    }],
+                    vec![("R".into(), f32::NAN)],
+                );
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "lines",
+            vec![LinesChart::new(vec![]).svg().unwrap(), {
+                let mut c = LinesChart::new(vec![FlowLine {
+                    from: (0.0, 0.0),
+                    to: (10.0, 5.0),
+                    value: f32::NAN,
+                    name: "Flow".into(),
+                }]);
+                c.tooltip.show = true;
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "bullet",
+            vec![BulletChart::new(vec![]).svg().unwrap(), {
+                let mut c = BulletChart::new(vec![Bullet::from(("B", -5.0, 10.0))]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "stat",
+            vec![StatChart::new(vec![]).svg().unwrap(), {
+                let mut c = StatChart::new(vec![StatItem::from(("KPI", f32::NAN))]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "timeline",
+            vec![TimelineChart::new(vec![]).svg().unwrap(), {
+                let mut c = TimelineChart::new(vec![TimelinePeriod::from(("2025", vec!["Evt"]))]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "venn",
+            vec![VennChart::new(vec![]).svg().unwrap(), {
+                let mut c = VennChart::new(vec![
+                    VennData::new(vec!["A".into()], 0.0),
+                    VennData::new(vec!["B".into()], 20.0),
+                    VennData::new(vec!["A".into(), "B".into()], 0.0),
+                ]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "word_cloud",
+            vec![WordCloudChart::new(vec![]).svg().unwrap(), {
+                let mut c = WordCloudChart::new(vec![WordCloudItem::new("Hi", 0.0)]);
+                tiny(&mut c);
+                c.svg().unwrap()
+            }],
+        ),
+        (
+            "multi",
+            vec![MultiChart::new().svg().unwrap(), {
+                let mut m = MultiChart::new();
+                m.columns = 2;
+                m.width = Some(24.0);
+                m.add(ChildChart::Bar(
+                    BarChart::new(vec![("A", vec![-1.0, 2.0]).into()], vec!["x".into()]),
+                    None,
+                ));
+                m.svg().unwrap()
+            }],
+        ),
+    ];
+
+    assert_eq!(
+        33,
+        stress_svgs.len(),
+        "cover all 32 core charts + MultiChart"
+    );
+    for (name, svgs) in stress_svgs {
+        for (i, svg) in svgs.into_iter().enumerate() {
+            assert!(svg.starts_with("<svg"), "{name}[{i}] missing <svg>");
+            for bad in ["NaN", "inf", "width=\"-", "height=\"-", " r=\"-"] {
+                assert!(
+                    !svg.contains(bad),
+                    "{name}[{i}] svg contains {bad:?}: {svg}"
+                );
+            }
+        }
+    }
+
+    // Logarithmic axis edge cases: <= 0 values, INFINITY, f32::MAX, single point, and invalid bases.
+    for scale in [
+        AxisScale::Log(10.0),
+        AxisScale::Log(0.0),
+        AxisScale::Log(1.0),
+        AxisScale::Log(-2.0),
+        AxisScale::Log(f32::NAN),
+        AxisScale::Log(f32::INFINITY),
+    ] {
+        for values in [
+            vec![],
+            vec![0.0, -5.0, -100.0],
+            vec![100.0],
+            vec![1.0, f32::MAX, f32::INFINITY, 0.0, -3.0],
+        ] {
+            let mut bar = BarChart::new(vec![("S", values.clone()).into()], vec!["A".into()]);
+            bar.y_axis_configs[0].scale = scale.clone();
+            assert_valid_numbers(&bar.svg().unwrap());
+
+            let mut line = LineChart::new(vec![("S", values).into()], vec!["A".into()]);
+            line.y_axis_configs[0].scale = scale.clone();
+            assert_valid_numbers(&line.svg().unwrap());
+        }
+    }
+}
+
+#[test]
+fn lines_chart_tooltips_preserve_default_and_emit_hover_when_enabled() {
+    use charts_rs::{FlowLine, LinesChart};
+
+    let off = LinesChart::from_json(
+        r#"{"lines": [{"from": [0, 0], "to": [10, 10], "value": 4, "name": "Edge"}]}"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    // Backward compatibility: arrowheads still keep `<title>` and no `.ct-tip` when tooltip_show is off.
+    assert!(off.contains("<title>Edge: 4</title>"), "{off}");
+    assert!(!off.contains("ct-tip") && !off.contains("ct-trigger"));
+
+    let mut on_chart = LinesChart::new(vec![FlowLine {
+        from: (0.0, 0.0),
+        to: (10.0, 10.0),
+        value: 4.0,
+        name: "Edge".into(),
+    }]);
+    on_chart.tooltip.show = true;
+    let on = on_chart.svg().unwrap();
+    assert!(on.contains("ct-trigger"), "{on}");
+    assert!(on.contains("<text") && on.contains("ct-tip"), "{on}");
+    assert!(on.contains(".ct-trigger:hover+.ct-tip"), "{on}");
+}
+
+#[test]
+fn inline_theme_dark_theme_and_custom_font_combine_cleanly() {
+    let json = r##"{
+        "theme": {"extends": "light", "series_colors": ["#0f766e", "#f59e0b"], "title_font_color": "#111827"},
+        "dark_theme": {"extends": "dark", "series_colors": ["#2dd4bf", "#fbbf24"], "background_color": "#0b1120"},
+        "x_axis_data": ["Jan", "Feb", "Mar"],
+        "series_list": [{"name": "Revenue", "data": [10, 20, 30]}],
+        "tooltip_show": true,
+        "animation": true,
+        "compact": true,
+        "texts": [{"text": "Draft", "bottom": 4, "right": 8}]
+    }"##;
+    let svg = BarChart::from_json(json).unwrap().svg().unwrap();
+    assert_valid_numbers(&svg);
+    assert!(svg.contains("@media (prefers-color-scheme: dark)"));
+    assert!(svg.contains("#0b1120") || svg.contains("#0B1120"));
+    assert!(svg.contains("Draft"));
+    assert!(svg.contains("ct-trigger") && svg.contains("ct-tip"));
+}

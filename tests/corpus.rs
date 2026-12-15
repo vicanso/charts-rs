@@ -541,8 +541,17 @@ fn llm_corpus_meets_regression_gate_and_contract() {
         );
 
         let input_path = find_sibling_input(&expect_path);
-        let input = fs::read_to_string(&input_path)
+        let mut input = fs::read_to_string(&input_path)
             .unwrap_or_else(|e| panic!("read {}: {e}", input_path.display()));
+        if spec
+            .repair
+            .as_ref()
+            .is_some_and(|r| r.fix_codes.iter().any(|c| c == "normalize_crlf"))
+            && !input.contains('\r')
+        {
+            // `.gitattributes` normalizes checked-in text fixtures to LF; restore CRLF when verifying CRLF repair.
+            input = input.replace('\n', "\r\n");
+        }
 
         let mut parts = expect_path.strip_prefix(root).unwrap().components();
         let top = parts

@@ -1953,3 +1953,39 @@ fn inline_theme_object_applies_across_core_multi_and_diagrams_without_mutating_r
     assert_eq!(themes_before, list_theme_name());
     assert_eq!(fp_before, render_fingerprint());
 }
+
+#[test]
+fn venn_stroke_width_allows_zero_and_schema_uses_minimum_zero() {
+    use charts_rs::{SchemaLevel, chart_json_schema_with, validate_chart_json};
+
+    let full = chart_json_schema_with("venn", SchemaLevel::Full).unwrap();
+    let sw_schema = &full["properties"]["stroke_width"];
+    assert_eq!(sw_schema["type"], "number");
+    assert_eq!(sw_schema["minimum"], 0);
+    assert!(sw_schema.get("exclusiveMinimum").is_none());
+
+    let valid_zero = serde_json::json!({
+        "data": [
+            {"sets": ["A"], "value": 10},
+            {"sets": ["B"], "value": 10},
+            {"sets": ["A", "B"], "value": 3}
+        ],
+        "stroke_width": 0
+    });
+    assert!(
+        validate_chart_json("venn", &valid_zero).unwrap().is_empty(),
+        "venn.stroke_width = 0 should be accepted"
+    );
+    let svg = charts_rs::render_chart_from_value("venn", &valid_zero).unwrap();
+    assert!(svg.starts_with("<svg"));
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+
+    let invalid_neg = serde_json::json!({
+        "data": [{"sets": ["A"], "value": 10}],
+        "stroke_width": -0.5
+    });
+    let issues = validate_chart_json("venn", &invalid_neg).unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].path, "stroke_width");
+    assert_eq!(issues[0].code, "out_of_range");
+}

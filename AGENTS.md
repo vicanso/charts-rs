@@ -76,8 +76,14 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/markdown.rs` | `render_markdown`: rewrites `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` fenced blocks into inline SVG or hash-named image links (no IO; used by the CLI for `.md` input) |
 | `src/charts/color.rs` | `Color` type with hex parsing (`"#345"`, `"#ffcc00"`) and opacity |
 | `src/charts/font.rs` | Font registry and text measurement via `ttf-parser` (glyphs are read lazily from the font bytes); custom TTF/OTF loading; default: embedded `Roboto.ttf` |
-| `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (gated on `image-encoder` feature) |
-| `src/charts/diagram/` | Shared language-agnostic diagram IR & rendering engines (`flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `block`, `architecture`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
+| `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (`raster` / `png` / `jpeg` / `webp` / `avif` / `image-encoder` features; `RasterOptions`, `DEFAULT_MAX_RASTER_PIXELS`) |
+| `src/charts/adaptive.rs` | Dual-pass rendering and CSS `@media (prefers-color-scheme: dark)` extraction for adaptive light/dark SVGs (`dark_theme`) |
+| `src/charts/compact.rs` | Compact SVG post-processor (`compact_svg`) stripping defaults/whitespace and merging shared path attributes |
+| `src/charts/limits.rs` | Thread-local resource limit and layout work-budget guard (`LimitsGuard`, `RenderLimits`) |
+| `src/charts/error.rs` & `error_codes.rs` | Structured `Error` variants plus semver-governed `error_codes()` (`CodeInfo`) and `feature_tags()` (`FeatureTagInfo`) registries |
+| `src/charts/fingerprint.rs` | Deterministic `render_fingerprint()` combining crate version with font, theme, and GeoJSON registry digests |
+| `src/charts/layout/` | Shared internal graph layout primitives (`force`, `sugiyama`) decoupled from diagram language features |
+| `src/charts/diagram/` | Shared language-agnostic diagram IR & rendering engines (`flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `journey`, `block`, `architecture`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
 | `src/charts/diagram_lang.rs` | Always-compiled unified diagram API (`DiagramLanguage`, `list_diagram_languages()`, `validate_diagram()`, `render_diagram()`, `diagram_to_svg()`) |
 | `src/charts/mermaid/` | `MermaidChart`, preprocessor, and front-end adapters lowering into `diagram::*` (21 diagram types), gated on `mermaid` feature |
 | `src/charts/dot/` | `DotChart`, DOT lexer/parser, and pure-SVG Graphviz DOT renderer (Sugiyama `digraph` + force/circular `graph`), gated on `dot` feature |

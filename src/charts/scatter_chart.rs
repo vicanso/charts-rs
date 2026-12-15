@@ -1029,10 +1029,10 @@ impl ScatterChart {
             self.x_axis_config.title = None;
         }
         self.x_axis.boundary_gap = Some(false);
-        if self.bubble_min_size <= 0.0 {
+        if !self.bubble_min_size.is_finite() || self.bubble_min_size <= 0.0 {
             self.bubble_min_size = 4.0;
         }
-        if self.bubble_max_size < self.bubble_min_size {
+        if !self.bubble_max_size.is_finite() || self.bubble_max_size < self.bubble_min_size {
             self.bubble_max_size = self.bubble_min_size.max(30.0);
         }
         if self.regression_order == 0 {
@@ -1368,8 +1368,9 @@ impl ScatterChart {
         }
         // A bubble's area follows its size, so the radius follows the root.
         let bubble_radius = |size: f32| -> f32 {
-            if size_max > size_min {
-                let ratio = ((size - size_min) / (size_max - size_min)).clamp(0.0, 1.0);
+            let span = f64::from(size_max) - f64::from(size_min);
+            if span.is_finite() && span > 0.0 && size.is_finite() {
+                let ratio = ((f64::from(size) - f64::from(size_min)) / span).clamp(0.0, 1.0) as f32;
                 self.bubble_min_size + (self.bubble_max_size - self.bubble_min_size) * ratio.sqrt()
             } else {
                 (self.bubble_min_size + self.bubble_max_size) / 2.0
@@ -1403,8 +1404,11 @@ impl ScatterChart {
         // Further in, where the plot is to line up with others: the plot
         // without the histogram to the right of it, which stays against it.
         let (y_axis_width, right) = self.fit_plot(&c, y_axis_width, marginal_size);
-        let axis_height = c.height() - x_axis_height - axis_top - marginal_size;
-        let axis_width = c.width() - y_axis_width - right;
+        let axis_height = (c.height() - x_axis_height - axis_top - marginal_size).max(0.0);
+        let axis_width = (c.width() - y_axis_width - right).max(0.0);
+        if axis_width <= 0.0 || axis_height <= 0.0 {
+            return Ok(c);
+        }
         self.render_axis_titles(
             &titles,
             &self.y_axis_configs,
@@ -1535,10 +1539,12 @@ impl ScatterChart {
         for (index, series) in self.series_list.iter().enumerate() {
             let series_idx = series.index.unwrap_or(index);
             let mut color = get_color(&self.series.colors, series_idx);
-            let size = *self
+            let size = self
                 .series_symbol_sizes
                 .get(series_idx)
-                .unwrap_or(&default_symbol_size);
+                .copied()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(default_symbol_size);
             color = color.with_alpha(210);
 
             // Resolve which symbol to use for this series.

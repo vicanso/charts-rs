@@ -54,7 +54,7 @@ fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
     let day: u32 = parts.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
         return None;
     }
     Some((year, month, day))
@@ -204,16 +204,16 @@ impl std::ops::DerefMut for CalendarChart {
 
 impl CalendarChart {
     fn fill_default(&mut self) {
-        if self.cell_size <= 0.0 {
+        if !self.cell_size.is_finite() || self.cell_size <= 0.0 {
             self.cell_size = 13.0;
         }
-        if self.cell_gap <= 0.0 {
+        if !self.cell_gap.is_finite() || self.cell_gap <= 0.0 {
             self.cell_gap = 3.0;
         }
-        if self.month_label_height <= 0.0 {
+        if !self.month_label_height.is_finite() || self.month_label_height <= 0.0 {
             self.month_label_height = 20.0;
         }
-        if self.week_label_width <= 0.0 {
+        if !self.week_label_width.is_finite() || self.week_label_width <= 0.0 {
             self.week_label_width = 30.0;
         }
         if self.show_dow_labels.is_empty() {
@@ -236,10 +236,19 @@ impl CalendarChart {
             self.empty_color = c;
         }
         // auto min / max from data when not explicitly set
+        if !self.min.is_finite() {
+            self.min = 0.0;
+        }
+        if !self.max.is_finite() {
+            self.max = 0.0;
+        }
         if self.min == 0.0 && self.max == 0.0 && !self.data.is_empty() {
             let mut lo = f32::MAX;
             let mut hi = f32::MIN;
             for (_, v) in &self.data {
+                if !v.is_finite() || *v == NIL_VALUE {
+                    continue;
+                }
                 if *v < lo {
                     lo = *v;
                 }
@@ -247,8 +256,10 @@ impl CalendarChart {
                     hi = *v;
                 }
             }
-            self.min = lo.min(0.0);
-            self.max = hi.max(0.0);
+            if lo <= hi {
+                self.min = lo.min(0.0);
+                self.max = hi.max(0.0);
+            }
         }
         // default date range: current year
         let current_year = current_year();
@@ -262,6 +273,9 @@ impl CalendarChart {
 
     /// Interpolate between min_color and max_color.
     fn cell_color(&self, value: f32) -> Color {
+        if !value.is_finite() || value == NIL_VALUE {
+            return self.empty_color;
+        }
         // A scale of several colors, or of classes.
         if self.colors.len() >= 2 || self.steps >= 2 || !self.thresholds.is_empty() {
             let position =
@@ -273,11 +287,11 @@ impl CalendarChart {
             };
         }
         let value = value.clamp(self.min, self.max);
-        let range = self.max - self.min;
-        if range <= 0.0 {
+        let range = f64::from(self.max) - f64::from(self.min);
+        if !range.is_finite() || range <= 0.0 {
             return self.max_color;
         }
-        let t = (value - self.min) / range;
+        let t = ((f64::from(value) - f64::from(self.min)) / range).clamp(0.0, 1.0) as f32;
         let lerp = |a: u8, b: u8| -> u8 {
             let diff = (b as f32 - a as f32) * t;
             (a as f32 + diff).round() as u8

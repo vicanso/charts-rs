@@ -1,16 +1,9 @@
 #[cfg(feature = "d2")]
 use charts_rs::DiagramSeverity;
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "svgbob",
-    feature = "d2"
-))]
-use charts_rs::render_diagram;
 use charts_rs::{
-    DiagramLanguage, RenderLimits, RepairOptions, render_chart_from_value, repair_chart_json,
-    repair_chart_json_with_limits, repair_chart_json_with_options, repair_diagram,
-    repair_diagram_with_limits,
+    DiagramLanguage, RenderLimits, RepairOptions, render_chart_from_value, render_diagram,
+    repair_chart_json, repair_chart_json_with_limits, repair_chart_json_with_options,
+    repair_diagram, repair_diagram_with_limits,
 };
 use serde_json::json;
 
@@ -361,4 +354,52 @@ fn repair_diagram_handles_bom_crlf_fences_and_safety_guards() {
         assert!(!no_src.repair_diagram_source);
         assert_eq!(diag_out.remaining[0].code, "feature_disabled");
     }
+}
+
+#[test]
+fn repair_is_deterministic_idempotent_and_render_never_auto_repairs() {
+    use charts_rs::{render_chart_from_json, validate_chart_json};
+
+    // 1. Auto-repair never runs inside default render APIs.
+    let repairable_json = r#"{"widht":"500","theme":"Dark","x_axis_data":["A","B"],"series_list":[{"name":"S","data":[1,2]}]}"#;
+    assert!(render_chart_from_json("bar", repairable_json).is_err());
+    let repairable_val: serde_json::Value = serde_json::from_str(repairable_json).unwrap();
+    assert!(render_chart_from_value("bar", &repairable_val).is_err());
+    assert!(
+        render_diagram(
+            DiagramLanguage::Mermaid,
+            "\u{feff}```mermaid\r\nflowchart LR\r\n  A --> B\r\n```",
+            &Default::default()
+        )
+        .is_err()
+    );
+
+    // 2. repair_chart_json* is deterministic & idempotent, including NonNegative ("0") fields.
+    let limits = RenderLimits::default();
+    let venn_str_zero = json!({
+        "widht": "400",
+        "stroke_width": "0",
+        "data": [{"sets": ["A"], "value": 10}, {"sets": ["B"], "value": 8}]
+    });
+    let r1 = repair_chart_json_with_limits("venn", &venn_str_zero, &limits).unwrap();
+    let r2 = repair_chart_json_with_limits("venn", &venn_str_zero, &limits).unwrap();
+    assert_eq!(r1, r2);
+    assert_eq!(r1.value["width"], 400);
+    assert_eq!(r1.value["stroke_width"], 0);
+    assert!(r1.remaining.is_empty(), "{:?}", r1.remaining);
+    assert!(validate_chart_json("venn", &r1.value).unwrap().is_empty());
+
+    let r_idem = repair_chart_json_with_limits("venn", &r1.value, &limits).unwrap();
+    assert!(r_idem.applied_fixes.is_empty());
+    assert_eq!(r_idem.value, r1.value);
+
+    // 3. repair_diagram* is deterministic & idempotent across languages regardless of enabled features.
+    let raw_diag = "\u{feff}```mermaid\r\nflowchart LR\r\n  A --> B\r\n```\r\n";
+    let d1 = repair_diagram_with_limits(DiagramLanguage::Mermaid, raw_diag, &limits);
+    let d2 = repair_diagram_with_limits(DiagramLanguage::Mermaid, raw_diag, &limits);
+    assert_eq!(d1, d2);
+    assert_eq!(d1.source, "flowchart LR\n  A --> B");
+    let d_idem = repair_diagram_with_limits(DiagramLanguage::Mermaid, &d1.source, &limits);
+    assert!(d_idem.applied_fixes.is_empty());
+    assert_eq!(d_idem.source, d1.source);
 }

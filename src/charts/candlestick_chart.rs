@@ -189,6 +189,9 @@ impl CandlestickChart {
         let left_y_axis_values = &layout.left;
         let axis_width = layout.axis_width;
         let axis_height = layout.axis_height;
+        if axis_width <= 0.0 || axis_height <= 0.0 {
+            return Ok(c);
+        }
         let x_axis_height = if self.x_axis.hidden {
             0.0
         } else {

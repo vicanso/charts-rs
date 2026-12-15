@@ -63,6 +63,8 @@ pub(crate) enum Kind {
     Number,
     /// A finite number greater than 0 (widths, heights, radii).
     Size,
+    /// A finite non-negative number (`>= 0`).
+    NonNegative,
     /// A non-negative integer.
     Uint,
     /// A non-negative integer up to [`MAX_COUNT`].
@@ -1057,7 +1059,7 @@ pub(crate) static VENN_FIELDS: &[Field] = &[
     f("proportional", Kind::Bool),
     f("label_show", Kind::Bool),
     f("fill_opacity", Kind::NumberRange(0.0, 1.0)),
-    f("stroke_width", Kind::Size),
+    f("stroke_width", Kind::NonNegative),
     f("value_formatter", Kind::String),
 ];
 
@@ -1532,6 +1534,18 @@ fn collect_value<'a>(
                 },
                 path,
                 || "a positive number".to_string(),
+            ),
+        },
+        Kind::NonNegative => match v.as_f64() {
+            Some(n) if n.is_finite() && n >= 0.0 => {}
+            _ => sink.push_expect(
+                if v.is_number() {
+                    "out_of_range"
+                } else {
+                    "invalid_type"
+                },
+                path,
+                || "a non-negative number".to_string(),
             ),
         },
         Kind::Uint => {
@@ -2969,6 +2983,7 @@ impl SchemaBuilder<'_> {
         match kind {
             Kind::Number => serde_json::json!({"type": "number"}),
             Kind::Size => serde_json::json!({"type": "number", "exclusiveMinimum": 0}),
+            Kind::NonNegative => serde_json::json!({"type": "number", "minimum": 0}),
             Kind::Uint => serde_json::json!({"type": "integer", "minimum": 0}),
             Kind::Count => {
                 serde_json::json!({"type": "integer", "minimum": 0, "maximum": MAX_COUNT})
@@ -5168,6 +5183,28 @@ fn repair_value<'a>(
                 }
             }
         }
+        Kind::NonNegative => {
+            if let Some(s) = value.as_str()
+                && let Some(num) = parse_strict_number(s)
+                && num.as_f64().is_some_and(|x| x.is_finite() && x >= 0.0)
+            {
+                let new_val = serde_json::Value::Number(num);
+                if push_json_fix(
+                    fixes,
+                    opts.max_fixes,
+                    "number_from_string",
+                    path,
+                    value,
+                    &new_val,
+                    format!(
+                        "converted non-negative numeric string `{}` to number",
+                        format_path(path)
+                    ),
+                ) {
+                    *value = new_val;
+                }
+            }
+        }
         Kind::Uint => {
             if let Some(s) = value.as_str()
                 && let Some(n) = parse_strict_uint(s)
@@ -5566,6 +5603,7 @@ fn repair_value<'a>(
                         Kind::Bool
                             | Kind::Number
                             | Kind::Size
+                            | Kind::NonNegative
                             | Kind::Uint
                             | Kind::Count
                             | Kind::Index
@@ -6072,6 +6110,7 @@ mod tests {
         match kind {
             Kind::Number => vec![json!(7.25), json!(0.75)],
             Kind::Size => vec![json!(123.5), json!(77.5)],
+            Kind::NonNegative => vec![json!(0.0), json!(2.5)],
             Kind::Uint | Kind::Count | Kind::Index => vec![json!(3), json!(7)],
             Kind::IntRange(min, max) => vec![json!(min), json!(max)],
             Kind::NumberRange(min, max) => vec![json!(min), json!(max)],
@@ -6696,7 +6735,7 @@ mod tests {
     }
 
     #[test]
-    fn guides_and_disambiguation_cover_all_40_charts_and_valid_keys() {
+    fn guides_and_disambiguation_cover_all_41_charts_and_valid_keys() {
         const ALL_CHART_TABLES: &[(&str, &[&[Field]])] = &[
             ("bar", &[BASE_FIELDS, BAR_FIELDS]),
             ("box_plot", &[BASE_FIELDS, BOX_PLOT_FIELDS]),

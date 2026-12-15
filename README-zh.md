@@ -142,7 +142,7 @@ let svg = mermaid_to_svg(src).unwrap();
 
 ## 功能一览
 
-- **图表**：柱状图、条形图、折线图、饼图、雷达图、散点图与气泡图、蜡烛图、表格（单元格可内嵌迷你图）、热力图、漏斗图、瀑布图、日历图、仪表盘、矩形树图、箱线图与小提琴图、旭日图、桑基图、树图、关系图、平行坐标图、主题河流图、直方图、极坐标柱状图、和弦图、甘特图、地图、流向线、子弹图、指标卡、时间轴、词云图，以及把多个图表拼在同一画布上、绘图区上下对齐的 `MultiChart`。
+- **图表**：柱状图、条形图、折线图、饼图、雷达图、散点图与气泡图、蜡烛图、表格（单元格可内嵌迷你图）、热力图、漏斗图、瀑布图、日历图、仪表盘、矩形树图、箱线图 / 小提琴图与岭线图、旭日图（含冰柱图与火焰图）、桑基图、树图、关系图、平行坐标图、主题河流图、直方图、极坐标柱状图、和弦图、甘特图、地图、流向线、子弹图、指标卡、时间轴、韦恩图、词云图，以及把多个图表拼在同一画布上、绘图区上下对齐的 `MultiChart`。
 - **Mermaid**（可选 `mermaid` feature）：零额外依赖、纯 Rust SVG 渲染与语法校验（`mermaid_validate`），覆盖 21 种 Mermaid 图表（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey`、`xychart`、`radar`、`treemap`、`timeline`、`packet`、`kanban`、`gitGraph`、`block`、`architecture`、`journey`、`requirementDiagram`）。自动继承当前主题并可嵌入 `MultiChart`，支持圆角正交路由与子图独立 `direction`、frontmatter / `%%{init}%%` 配置透传、`accTitle` / `accDescr`、v11 节点形状与多行 Markdown 标签（[使用指南](./docs/guide-zh.md#mermaid-图表)、[架构设计](./docs/mermaid-design.md)）。
 - **Graphviz DOT、DBML、WaveDrom、svgbob、PlantUML、C4 与 D2**（可选零额外依赖 feature：`dot`、`dbml`、`wavedrom`、`svgbob`、`plantuml`、`c4`、`d2`）：纯 Rust SVG 渲染与带行号校验，覆盖有向/无向 DOT 图、DBML 数据库 ER 图、WaveDrom 时序波形与寄存器位域、svgbob ASCII/Unicode 框图、PlantUML 子集（开启 `c4` 后自动路由 PlantUML C4）、C4 架构图（Structurizr DSL / Mermaid C4 / PlantUML C4）以及 D2 声明式架构图（[使用指南](./docs/guide-zh.md#统一图语言-api)）。
 - **统一图语言 API 与源格式转译**：始终编译的 `DiagramLanguage` / `validate_diagram` / `render_diagram` / `list_diagram_languages` 能力自省与统一渲染入口，以及可选 `sources` feature（`SourceFormat` / `convert_source` / `list_source_formats`），支持 SQL DDL、Markdown 大纲、JSON、OpenAPI、JSON Schema、GraphQL SDL、Protobuf、`cargo metadata`、`go mod graph` 与 `package-lock.json` 确定性转译（[使用指南](./docs/guide-zh.md#源格式转译器)）。
@@ -150,7 +150,7 @@ let svg = mermaid_to_svg(src).unwrap();
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。
 - **外观**：主题、渐变填充、图例可放在任意一侧、数据标签自动避让、SVG 动画、悬停提示，以及可放在任意位置的版权声明与水印。
 - **输出**：SVG（可选精简输出，体积小 20–30%），以及任意尺寸的 PNG、JPEG、WebP、AVIF。
-- **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数、`--language`、`--source-format` 与 `--check` 校验，可将 `.mmd`、`.dot`/`.gv`、`.dbml`、`.puml`/`.plantuml`/`.iuml`、`.dsl`/`.c4`、`.d2`、`.bob`/`.svgbob`、JSON 图表以及 Markdown 文档中的 `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` 代码块（亦可通过 Rust API `render_markdown` 批量重写为内联 SVG 或外置缓存图片）渲染为 SVG/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
+- **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数、`--language`、`--source-format` 与 `--check` 校验，可将 `.mmd`、`.dot`/`.gv`、`.dbml`、`.wavedrom`、`.puml`/`.plantuml`/`.iuml`、`.dsl`/`.c4`、`.d2`、`.bob`/`.svgbob`、JSON 图表以及 Markdown 文档中的 `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` 代码块（亦可通过 Rust API `render_markdown` 批量重写为内联 SVG 或外置缓存图片）渲染为 SVG/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
 
 ## 文档
 
@@ -161,7 +161,7 @@ let svg = mermaid_to_svg(src).unwrap();
 | [llms.txt](./llms.txt) | 面向 LLM 与 MCP 的精简索引（API、JSON Schema、图表与图语言目录） |
 | [llms-full.txt](./llms-full.txt) | 完整 LLM 汇总文档（`llms.txt` + 使用指南 + JSON 参考，用 `make llms` 生成） |
 | [图表一览](./docs/gallery.md) | 所有图表类型及其变体 |
-| [Mermaid 架构设计](./docs/mermaid-design.md) | 纯 Rust Mermaid 引擎的架构方案、19 类图表支持范围与分期设计 |
+| [Mermaid 架构设计](./docs/mermaid-design.md) | Mermaid 图语言前端与共享图引擎的架构方案、21 类图种支持范围与演进设计 |
 | [主题](./theme.md) | 十种内置主题 |
 | [中国地图数据](./asset/geo/china/README.md) | 全国各省及各省下属市的 GeoJSON，可直接用于 `MapChart`；仅在仓库中，不随 crate 发布 |
 | [示例](./examples) | `cargo run --example bar`、`cargo run --example mermaid --features mermaid`、`cargo run --example showcase --features "mermaid,png"` 等可运行示例 |
@@ -171,9 +171,9 @@ let svg = mermaid_to_svg(src).unwrap();
 
 ## 性能
 
-生成一张图表或示意图的 SVG 通常只需几十微秒；转成 PNG 约需 1–2.5 毫秒，耗时主要花在解析 SVG、光栅化和编码上。以下为默认 600 × 400 像素图表（及自适应尺寸示意图）在 Apple M4 Pro 单线程、Rust 1.100 下的实测数据：
+生成一张图表或图语言图形的 SVG 通常只需几十微秒；转成 PNG 约需 1–2.5 毫秒，耗时主要花在解析 SVG、光栅化和编码上。以下为默认 600 × 400 像素图表（及自适应尺寸图语言输出）在 Apple M4 Pro 单线程、Rust 1.100 下的实测数据：
 
-| 图表 / 示意图 | SVG | PNG（由该 SVG 生成） |
+| 图表 / 图语言 | SVG | PNG（由该 SVG 生成） |
 |---------------|----:|--------------------:|
 | 柱状图：4 个系列各 7 个值，其中一个系列为折线，带数据标签 | 12.9 µs | 1.3 ms |
 | 折线图：2 个系列各 100 个点，平滑并填充 | 33.8 µs | 2.5 ms |

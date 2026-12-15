@@ -342,12 +342,16 @@ impl PolarBarChart {
         let split = ticks.len().saturating_sub(1).max(1);
 
         let on_angle = self.category_axis == PolarAxis::Angle;
-        let start = self.start_angle;
+        let start = if self.start_angle.is_finite() {
+            self.start_angle
+        } else {
+            0.0
+        };
         let span = if on_angle {
             360.0
         } else {
             match self.end_angle {
-                Some(end) if end > start => (end - start).min(360.0),
+                Some(end) if end.is_finite() && end > start => (end - start).min(360.0),
                 _ => DEFAULT_SPAN,
             }
         };

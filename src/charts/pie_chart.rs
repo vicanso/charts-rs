@@ -156,10 +156,13 @@ impl PieChart {
     /// The angle the slices share: a full turn, or what an `end_angle`
     /// after the start angle leaves of it.
     fn span(&self) -> f32 {
+        let start = if self.start_angle.is_finite() {
+            self.start_angle
+        } else {
+            0.0
+        };
         match self.end_angle {
-            Some(end) if end.is_finite() && end > self.start_angle => {
-                (end - self.start_angle).min(360.0)
-            }
+            Some(end) if end.is_finite() && end > start => (end - start).min(360.0),
             _ => 360.0,
         }
     }
@@ -215,13 +218,22 @@ impl PieChart {
                 ..Default::default()
             });
         }
+        if c.width() <= 0.0 || c.height() <= 0.0 {
+            return Ok(c);
+        }
 
-        // Missing points contribute nothing; summing the `NIL_VALUE` sentinel
-        // would push the total to -inf and every angle to NaN.
+        // Missing or negative points contribute nothing; summing `NIL_VALUE`
+        // or non-finite floats would push the total to +-inf/NaN.
         let values: Vec<f32> = self
             .series_list
             .iter()
-            .map(|item| item.data.iter().flatten().sum())
+            .map(|item| {
+                item.iter_values()
+                    .filter(|&v| v != NIL_VALUE && v > 0.0)
+                    .map(f64::from)
+                    .fold(0.0_f64, |acc, v| acc + v)
+                    .min(f64::from(f32::MAX)) as f32
+            })
             .collect();
         // The rings of nested pies: the series of a ring share a circle of
         // their own, the lowest ring innermost. Usually there is just one.
@@ -257,8 +269,18 @@ impl PieChart {
             }
         }
         let span = self.span();
+        let start_angle0 = if self.start_angle.is_finite() {
+            self.start_angle
+        } else {
+            0.0
+        };
+        let cfg_radius = if self.radius.is_finite() && self.radius > 0.0 {
+            self.radius
+        } else {
+            150.0
+        };
         // Where the next slice of each ring starts.
-        let mut starts = vec![self.start_angle; ring_count];
+        let mut starts = vec![start_angle0; ring_count];
         let mut radius_double = c.height();
 
         if c.width() < radius_double {
@@ -266,8 +288,8 @@ impl PieChart {
         }
         radius_double *= 0.8;
         let mut r = radius_double / 2.0;
-        if r > self.radius {
-            r = self.radius;
+        if r > cfg_radius {
+            r = cfg_radius;
         }
 
         let mut cx = (c.width() - radius_double) / 2.0 + r;
@@ -277,13 +299,13 @@ impl PieChart {
         if span < 360.0 {
             // How large the hole is depends on the radius, which depends on
             // the room the part takes: twice round settles it.
-            r = self.radius.max(1.0);
+            r = cfg_radius.max(1.0);
             for _ in 0..2 {
                 let hole = (self.inner_radius / r).clamp(0.0, 1.0);
-                let (left, top, right, bottom) = Self::extent(self.start_angle, span, hole);
+                let (left, top, right, bottom) = Self::extent(start_angle0, span, hole);
                 let fit = (c.width() * 0.8 / (right - left).max(0.1))
                     .min(c.height() * 0.8 / (bottom - top).max(0.1));
-                r = fit.min(self.radius).max(1.0);
+                r = fit.min(cfg_radius).max(1.0);
                 cx = c.width() / 2.0 - (left + right) / 2.0 * r;
                 cy = c.height() / 2.0 - (top + bottom) / 2.0 * r;
             }

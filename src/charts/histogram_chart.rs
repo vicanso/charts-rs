@@ -359,8 +359,10 @@ impl HistogramChart {
                 let bin_width = scale.px(bins.edge(i + 1)) - bin_left;
                 // Narrow bins give up their gap before their bar.
                 let gap = self.bar_gap.unwrap_or(1.0).clamp(0.0, bin_width / 4.0);
-                let top = y_axis_values.get_offset_height(base + value, max_height);
-                let bottom = y_axis_values.get_offset_height(base, max_height);
+                let y_end = y_axis_values.get_offset_height(base + value, max_height);
+                let y_base = y_axis_values.get_offset_height(base, max_height);
+                let top = y_end.min(y_base);
+                let height = (y_base - y_end).abs();
 
                 let tooltip_text = self.tooltip.show.then(|| {
                     format!(
@@ -379,13 +381,16 @@ impl HistogramChart {
                     classes.push("ct-trigger");
                 }
                 let left = bin_left + gap / 2.0;
-                let width = bin_width - gap;
+                let width = (bin_width - gap).max(0.0);
+                if width <= 0.0 || height <= 0.0 {
+                    continue;
+                }
                 plot.rect(Rect {
                     fill: Some(color.into()),
                     left,
                     top,
                     width,
-                    height: bottom - top,
+                    height,
                     class: (!classes.is_empty()).then(|| classes.join(" ")),
                     style: self.animation.as_ref().map(|a| a.delay_style(i)),
                     title: tooltip_text.clone(),

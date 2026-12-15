@@ -53,7 +53,7 @@ impl std::ops::DerefMut for ThemeRiverChart {
 
 impl ThemeRiverChart {
     fn fill_default(&mut self) {
-        if self.stream_opacity <= 0.0 {
+        if !self.stream_opacity.is_finite() || self.stream_opacity <= 0.0 {
             self.stream_opacity = 0.85;
         }
         self.stream_opacity = self.stream_opacity.min(1.0);
@@ -155,7 +155,12 @@ impl ThemeRiverChart {
 
         // Value of a stream at a time step; missing points count as 0.
         let val = |s: &Series, t: usize| -> f32 {
-            s.data.get(t).and_then(|v| *v).unwrap_or(0.0).max(0.0)
+            s.data
+                .get(t)
+                .and_then(|v| *v)
+                .filter(|v| v.is_finite() && *v != NIL_VALUE)
+                .unwrap_or(0.0)
+                .max(0.0)
         };
 
         // Per-step totals and stacked prefix sums (`belows[i][t]` = sum of
@@ -163,14 +168,16 @@ impl ThemeRiverChart {
         // band would be O(series² × steps).
         let mut totals = vec![0.0_f32; t_count];
         for (t, total) in totals.iter_mut().enumerate() {
-            *total = self.series_list.iter().map(|s| val(s, t)).sum();
+            let sum: f64 = self.series_list.iter().map(|s| f64::from(val(s, t))).sum();
+            *total = sum.min(f64::from(f32::MAX)) as f32;
         }
         let mut belows: Vec<Vec<f32>> = Vec::with_capacity(self.series_list.len());
         let mut acc = vec![0.0_f32; t_count];
         for s in self.series_list.iter() {
             belows.push(acc.clone());
             for (t, a) in acc.iter_mut().enumerate() {
-                *a += val(s, t);
+                let next = f64::from(*a) + f64::from(val(s, t));
+                *a = next.min(f64::from(f32::MAX)) as f32;
             }
         }
 
@@ -179,7 +186,7 @@ impl ThemeRiverChart {
         for &total in totals.iter() {
             max_total = max_total.max(total);
         }
-        if max_total <= 0.0 {
+        if !max_total.is_finite() || max_total <= 0.0 {
             return Ok(c);
         }
         // Leave a small vertical margin so the widest point does not touch edges.

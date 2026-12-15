@@ -572,6 +572,9 @@ pub(crate) fn scale_position(
     steps: usize,
     thresholds: &[f32],
 ) -> f32 {
+    if !value.is_finite() {
+        return 0.0;
+    }
     let mut limits: Vec<f32> = thresholds
         .iter()
         .copied()
@@ -582,9 +585,9 @@ pub(crate) fn scale_position(
         let class = limits.iter().filter(|limit| value >= **limit).count();
         return class as f32 / limits.len() as f32;
     }
-    let range = max - min;
-    let share = if range > 0.0 {
-        ((value - min) / range).clamp(0.0, 1.0)
+    let range = f64::from(max) - f64::from(min);
+    let share = if range.is_finite() && range > 0.0 {
+        ((f64::from(value) - f64::from(min)) / range).clamp(0.0, 1.0) as f32
     } else {
         1.0
     };

@@ -296,6 +296,12 @@ fn resolve_v1_dep(
 
 fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> Result<LockGraph> {
     let mut graph = LockGraph::default();
+    let mut v1_nodes = Vec::new();
+    let top_map = collect_v1_tree(deps, None, &mut v1_nodes, 0)?;
+    if v1_nodes.is_empty() {
+        return Ok(graph);
+    }
+
     let root_name = root.get("name").and_then(Value::as_str).unwrap_or("root");
     let root_ver = root.get("version").and_then(Value::as_str).unwrap_or("");
     let root_key = NpmNodeKey {
@@ -304,8 +310,6 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> Result<Lock
     };
     graph.add_node(root_key.clone(), true, false)?;
 
-    let mut v1_nodes = Vec::new();
-    let top_map = collect_v1_tree(deps, None, &mut v1_nodes, 0)?;
     for n in &v1_nodes {
         graph.add_node(n.key.clone(), false, false)?;
     }
@@ -433,6 +437,16 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Include at least one package entry in `packages` or `dependencies`.",
         ));
     };
+
+    if graph.nodes.is_empty() {
+        return Err(diagram_err(
+            SourceFormat::PackageLock,
+            Some(1),
+            "no_packages",
+            "`package-lock.json` contains no non-link package entries",
+            "Include at least one non-link package entry in `packages` or `dependencies`.",
+        ));
+    }
 
     if !crate::charts::limits::is_active() && graph.nodes.len() > MAX_NPM_NODES {
         return Err(diagram_err(

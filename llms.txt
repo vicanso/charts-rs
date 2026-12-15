@@ -34,9 +34,10 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 - `c4`: Pure-Rust C4 architecture diagram renderer (Structurizr DSL, Mermaid C4, PlantUML C4; zero extra dependencies).
 - `d2`: Pure-Rust D2 declarative diagram renderer (`sql_table`, `class`, containers, 21 shapes; zero extra dependencies).
 - `sources`: Deterministic source-format transpilers (`SourceFormat`, `convert_source`, `list_source_formats`) converting 10 structured inputs (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) to Mermaid or DOT text (zero extra dependencies).
-- `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
+- `raster`: Zero-`image`-dependency SVG rasterization via `resvg` (`svg_to_rgba`, `svg_to_rgba_with`, `RasterOptions`, `DEFAULT_MAX_RASTER_PIXELS`).
+- `png`, `jpeg`, `webp`, `avif`: Per-format raster encoders (`svg_to_png`, `svg_to_png_with`, `svg_to_jpeg`, `svg_to_webp`, `svg_to_avif`); `avif` pulls in `rav1e`.
 - `image-encoder`: Umbrella feature enabling `png`, `jpeg`, `webp`, and `avif`.
-- `cli`: Enables all 8 diagram languages + `sources` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, `.dbml`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, `--source-format`, JSON, and Markdown documents (or validating with `--check`).
+- `cli`: Enables all 8 diagram languages + `sources` + `image-encoder` to build the `charts-rs` CLI binary (`cargo install charts-rs --features cli`) for rendering `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, `--source-format`, JSON, and Markdown documents (or validating with `--check`).
 
 ## Quickstart
 
@@ -57,12 +58,14 @@ let svg: String = chart.svg()?;
 
 ```rust
 use charts_rs::{
-    AppliedFix, ChartInfo, DisambiguationRule, DiagramRepairOutcome, RenderLimits,
-    RepairOptions, RepairOutcome, SchemaLevel, chart_catalog, chart_disambiguation_rules,
-    chart_example, chart_json_schema, chart_json_schema_with, get_font_families,
-    list_chart_types, list_geo_json, list_themes, register_geo_json, render_chart_from_json,
-    render_chart_from_value_with_limits, render_markdown, repair_chart_json, repair_diagram,
-    resolve_dark_theme_value, resolve_theme_value, validate_chart_json, validate_chart_json_with_limits,
+    AppliedFix, ChartInfo, CodeInfo, DiagramRepairOutcome, DisambiguationRule, FeatureTagInfo,
+    RenderLimits, RepairOptions, RepairOutcome, SchemaLevel, chart_catalog,
+    chart_disambiguation_rules, chart_example, chart_json_schema, chart_json_schema_with,
+    error_codes, feature_tags, get_font_families, list_chart_types, list_geo_json, list_themes,
+    register_geo_json, render_chart_from_json, render_chart_from_value_with_limits,
+    render_fingerprint, render_markdown, repair_chart_json, repair_diagram,
+    resolve_dark_theme_value, resolve_theme_value, validate_chart_json,
+    validate_chart_json_with_limits,
 };
 
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
@@ -279,9 +282,10 @@ All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Error Format & Self-Correction Loop
 
-- `Error::code(&self)` returns a stable category string: `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), `"feature_disabled"` / `"language_mismatch"` / `"syntax_error"` / `"unsupported_syntax"` / `"unsafe_include"` / `"unsafe_import"` / `"limit_exceeded"` (diagram backends & `sources`), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature).
+- `Error::code(&self)` returns a stable category string (`error_codes()` / `feature_tags()` expose the full semver-governed `CodeInfo` / `FeatureTagInfo` registries at runtime): `"params"`, `"json"`, `"font_not_found"`, `"parse_font"`, `"mermaid"` (`mermaid` feature), `"dot"` (`dot` feature), `"feature_disabled"` / `"language_mismatch"` / `"syntax_error"` / `"unsupported_syntax"` / `"unsafe_include"` / `"unsafe_import"` / `"limit_exceeded"` (diagram backends & `sources`), and `"image_size"` / `"image_raw"` / `"svg_parse"` / `"image_encode"` (`raster` feature).
 - `validate_chart_json` / `validate_chart_json_with_limits` collect up to 50 `ValidationIssue` entries in one pass (`serde::Serialize`):
   - `code`: `"unknown_field"` | `"invalid_type"` | `"invalid_enum"` | `"out_of_range"` | `"invalid_color"` | `"unknown_theme"` | `"unknown_map"` | `"missing_required"` | `"limit_exceeded"` | `"mermaid_syntax"` | `"dot_syntax"` | `"dbml_syntax"` | `"wavedrom_syntax"` | `"svgbob_syntax"` | `"plantuml_syntax"` | `"c4_syntax"` | `"d2_syntax"`
+  - `feature` (optional): machine-readable `<domain>.<construct>` telemetry tag matching `feature_tags()` (e.g. `"limit.max_nodes"`, `"mermaid.zenuml"`)
   - `path`: dotted/indexed path (e.g. `"series_list[0].lable_show"`, `"child_charts[1].width"`, or `""` for root)
   - `message`: human-readable message (identical to `Error::Params`)
   - `expected` (optional): allowed values, type, or bound
@@ -291,9 +295,10 @@ All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Server Deployment & Output Formats
 
-- **Output format (`svg` vs `png`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource.
-- **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` (or `render_diagram_with_limits`) with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source`, `max_dot_source`, `max_wavedrom_source`, `max_svgbob_source`, `max_c4_source`, `max_dbml_source`, `max_plantuml_source`, `max_d2_source`, `max_diagram_source`: 64 KiB each).
-- **Fonts & CJK**: unregistered `font_family` names are NOT rejected — they remain in the SVG while text width measurement silently falls back to `"Roboto"`. Load CJK fonts at server startup with `add_fonts(&[...])`, expose `get_font_families()` via `charts://fonts`, and optionally patch `properties.font_family.enum` in returned schemas.
+- **Output format (`svg` vs `png` / `rgba`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)` or bounded `svg_to_png_with(&svg, &RasterOptions::default())`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource. Enable `raster` alone for `svg_to_rgba(&svg, width, height)` / `svg_to_rgba_with(&svg, &RasterOptions)` returning straight 8-bit `(width, height, Vec<u8>)` pixels without pulling in `image` (`RasterOptions` defaults: `scale: 1.0` in `(0.0, 4.0]`, `width: None`, `height: None`, `max_pixels: DEFAULT_MAX_RASTER_PIXELS` (`16_777_216`), `background: None`).
+- **Cache keys (`render_fingerprint()`)**: returns `"<crate_version>-<16_hex_chars>"` combining the crate version and digests of loaded fonts, registered themes, and GeoJSON maps (never written into SVGs; unaffected by request-scoped inline themes) for HTTP `ETag` and cache invalidation.
+- **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` (or `render_diagram_with_limits`) with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source`, `max_dot_source`, `max_wavedrom_source`, `max_svgbob_source`, `max_c4_source`, `max_dbml_source`, `max_plantuml_source`, `max_d2_source`, `max_diagram_source`: 64 KiB each, `max_nodes: 2_000`, `max_edges: 8_000`, `max_nesting_depth: 64`, `max_layout_work: 2_000_000`, `max_svg_bytes: 16 MiB`).
+- **Fonts & CJK**: unregistered `font_family` names are NOT rejected — they remain in the SVG while text width measurement silently falls back to `"Roboto"`. Load CJK fonts at server startup with `add_fonts(&[...])`, `add_font_files(...)`, or `add_font_buffers(...)`, expose `get_font_families()` via `charts://fonts`, and optionally patch `properties.font_family.enum` in returned schemas.
 - **Named GeoJSON maps**: preload maps once at startup with `register_geo_json(name, geojson)` so models pass `"geo_json": "<name>"` instead of giant polygons (China province/city GeoJSON files live under `asset/geo/china/` in the repository, excluded from the published crate).
 - **Async HTTP isolation**: chart rendering and PNG rasterization are synchronous CPU tasks; run them inside `tokio::task::spawn_blocking` with a request timeout, and keep `allow_links = false` (the default) on untrusted diagram inputs.
 
@@ -323,7 +328,7 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ### 10 Built-in Themes (`list_themes()`)
 
-`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`). Hover tooltips (`"tooltip_show": true` / `DiagramRenderOptions.tooltip_show`) emit pure-CSS `.ct-trigger` + `<title>` + `.ct-tip` across all 32 core charts and native `<title>` metadata on nodes and labeled edges across all 8 diagram languages. Pure-CSS `@keyframes` entrance animations (`"animation": true | {"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}` / `DiagramRenderOptions.animation`, inherited across `MultiChart` children) support staggered motion capped at `1200` ms, auto-inject `@media (prefers-reduced-motion:reduce)`, and keep 0-pixel equivalence when rasterized with `svg_to_png`.
+`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`). Hover tooltips (`"tooltip_show": true` / `DiagramRenderOptions.tooltip_show`) emit pure-CSS `.ct-trigger` + `<title>` + `.ct-tip` across 30 core charts (including `lines`, whose named arrowheads also keep `<title>` when `false`), `<title>`-only on `stat` cards when `tooltip_show` is `true`, no tooltips on `table`, and native `<title>` metadata on nodes and labeled edges across all 8 diagram languages. Pure-CSS `@keyframes` entrance animations (`"animation": true | {"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}` / `DiagramRenderOptions.animation`, inherited across `MultiChart` children) support staggered motion capped at `1200` ms, auto-inject `@media (prefers-reduced-motion:reduce)`, and keep 0-pixel equivalence when rasterized with `svg_to_png`.
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 

@@ -1,4 +1,4 @@
-//! charts-rs command line: renders Mermaid, Graphviz DOT diagrams and JSON charts to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
+//! charts-rs command line: renders diagrams across up to 8 languages (Mermaid, Graphviz DOT, WaveDrom, svgbob, C4, DBML, PlantUML, D2), JSON charts, Markdown fenced blocks, and structured source formats to SVG, PNG, JPEG, WebP or AVIF without Node.js or a browser.
 
 use std::env;
 use std::fs;
@@ -49,6 +49,9 @@ fn usage() -> &'static str {
         if cfg!(feature = "dot") {
             inputs.push("DOT (.dot/.gv)");
         }
+        if cfg!(feature = "wavedrom") {
+            inputs.push("WaveDrom (.wavedrom)");
+        }
         if cfg!(feature = "svgbob") {
             inputs.push("svgbob (.bob/.svgbob)");
         }
@@ -68,7 +71,7 @@ fn usage() -> &'static str {
         let inputs = inputs.join(", ");
 
         let source_format_line = if cfg!(feature = "sources") {
-            "      --source-format <fmt>   Transpile structured input (sql_ddl, openapi, protobuf, ...)\n"
+            "      --source-format <fmt>   Transpile structured input (sql_ddl, open_api, protobuf, ...)\n"
         } else {
             ""
         };
@@ -202,6 +205,7 @@ impl Failure {
 enum InputKind {
     Mermaid,
     Dot,
+    WaveDrom,
     Svgbob,
     C4,
     Dbml,
@@ -1026,6 +1030,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         match ext.as_deref() {
             Some("mmd" | "mermaid") => InputKind::Mermaid,
             Some("dot" | "gv") => InputKind::Dot,
+            Some("wavedrom") => InputKind::WaveDrom,
             Some("bob" | "svgbob") => InputKind::Svgbob,
             Some("dsl" | "c4") => InputKind::C4,
             Some("dbml") => InputKind::Dbml,
@@ -1054,6 +1059,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
         InputKind::Mermaid
         | InputKind::Auto
         | InputKind::Dot
+        | InputKind::WaveDrom
         | InputKind::Svgbob
         | InputKind::C4
         | InputKind::Dbml
@@ -1062,6 +1068,7 @@ fn build_job(path: &str, args: &Args, config: &Map<String, Value>) -> Result<Job
             let (slug, display_name, enabled) = match resolved {
                 InputKind::Mermaid | InputKind::Auto => ("mermaid", "Mermaid", true),
                 InputKind::Dot => ("dot", "DOT", cfg!(feature = "dot")),
+                InputKind::WaveDrom => ("wavedrom", "WaveDrom", cfg!(feature = "wavedrom")),
                 InputKind::Svgbob => ("svgbob", "svgbob", cfg!(feature = "svgbob")),
                 InputKind::C4 => ("c4", "C4", cfg!(feature = "c4")),
                 InputKind::Dbml => ("dbml", "DBML", cfg!(feature = "dbml")),

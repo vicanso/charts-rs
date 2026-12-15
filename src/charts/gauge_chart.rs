@@ -35,6 +35,9 @@ fn push_gauge_arc(
     title: Option<String>,
 ) -> bool {
     let sweep = end_deg - start_deg;
+    if !arc_r.is_finite() || arc_r <= 0.5 || !stroke_width.is_finite() || stroke_width <= 0.0 {
+        return false;
+    }
     if sweep.abs() >= 359.95 {
         body.circle(Circle {
             cx,
@@ -170,18 +173,43 @@ impl std::ops::DerefMut for GaugeChart {
 }
 
 impl GaugeChart {
+    fn geometry_params(&self) -> (f32, f32, f32) {
+        let start = if self.start_angle.is_finite() {
+            self.start_angle
+        } else {
+            225.0
+        };
+        let sweep = if self.sweep_angle.is_finite() && self.sweep_angle > 0.0 {
+            self.sweep_angle
+        } else {
+            270.0
+        };
+        let arc_width = if self.arc_width.is_finite() && self.arc_width > 0.0 {
+            self.arc_width
+        } else {
+            15.0
+        };
+        (start, sweep, arc_width)
+    }
+
     fn fill_default(&mut self) {
-        if self.max <= self.min {
+        if !self.min.is_finite() {
+            self.min = 0.0;
+        }
+        if !self.max.is_finite() || self.max <= self.min {
             self.max = self.min + 100.0;
         }
-        if self.start_angle == 0.0 {
+        if !self.start_angle.is_finite() || self.start_angle == 0.0 {
             self.start_angle = 225.0;
         }
-        if self.sweep_angle <= 0.0 {
+        if !self.sweep_angle.is_finite() || self.sweep_angle <= 0.0 {
             self.sweep_angle = 270.0;
         }
-        if self.arc_width <= 0.0 {
+        if !self.arc_width.is_finite() || self.arc_width <= 0.0 {
             self.arc_width = 15.0;
+        }
+        if !self.radius.is_finite() || self.radius < 0.0 {
+            self.radius = 0.0;
         }
         if self.background_arc_color.is_zero() {
             self.background_arc_color = (230, 230, 230).into();
@@ -373,11 +401,10 @@ impl GaugeChart {
     /// first series; their values are listed in the middle.
     fn render_rings(&self, body: &mut canvas::Canvas, (cx, cy): (f32, f32), r: f32) {
         let values = self.values();
-        let (start, sweep) = (self.start_angle, self.sweep_angle);
+        let (start, sweep, base_arc_width) = self.geometry_params();
         // Thin the rings where they would not all fit around the list.
         let count = values.len().max(1) as f32;
-        let arc_width = self
-            .arc_width
+        let arc_width = base_arc_width
             .min((r * 0.6 - RING_GAP * (count - 1.0)) / count)
             .max(1.0);
         for (ring, (index, series, value)) in values.iter().enumerate() {
@@ -499,11 +526,13 @@ impl GaugeChart {
         let avail_w = body.width();
         let avail_h = body.height();
 
+        let (start, sweep, arc_width) = self.geometry_params();
+
         // ── Gauge geometry ────────────────────────────────────────────────────
-        let r = if self.radius > 0.0 {
+        let r = if self.radius.is_finite() && self.radius > 0.0 {
             self.radius
         } else {
-            (avail_w.min(avail_h) * 0.5 - self.arc_width).max(10.0)
+            (avail_w.min(avail_h) * 0.5 - arc_width).max(10.0)
         };
 
         let cx = avail_w / 2.0;
@@ -514,8 +543,6 @@ impl GaugeChart {
             return self.finish_canvas(c);
         }
 
-        let start = self.start_angle;
-        let sweep = self.sweep_angle;
         let end = start + sweep;
 
         // ── Value extraction ──────────────────────────────────────────────────
@@ -537,7 +564,7 @@ impl GaugeChart {
         let value_angle = start + ratio * sweep;
 
         // arc center radius (middle of the stroke)
-        let arc_r = r - self.arc_width / 2.0;
+        let arc_r = r - arc_width / 2.0;
 
         // ── Background arc ───────────────────────────────────────────────────
         // Where a value lies along the scale, from 0 to 1.
@@ -573,7 +600,7 @@ impl GaugeChart {
                 start,
                 end,
                 self.background_arc_color,
-                self.arc_width,
+                arc_width,
                 Self::gauge_class(false, trigger_on_bg),
                 None,
                 if trigger_on_bg {
@@ -601,7 +628,7 @@ impl GaugeChart {
                     a,
                     b,
                     self.segment_color(index),
-                    self.arc_width,
+                    arc_width,
                     None,
                     None,
                     None,
@@ -631,7 +658,7 @@ impl GaugeChart {
                 start,
                 value_angle,
                 progress_color,
-                self.arc_width,
+                arc_width,
                 Self::gauge_class(self.animation.is_some(), trigger_on_fg),
                 self.animation.as_ref().map(|a| a.delay_style(0)),
                 if trigger_on_fg {
@@ -654,7 +681,7 @@ impl GaugeChart {
         for i in 0..=self.split_number {
             let tick_angle = start + i as f32 * sweep / self.split_number as f32;
             let outer = get_pie_point(cx, cy, r + 2.0, tick_angle);
-            let inner = get_pie_point(cx, cy, r - self.arc_width - 2.0, tick_angle);
+            let inner = get_pie_point(cx, cy, (r - arc_width - 2.0).max(2.0), tick_angle);
             body.line(Line {
                 color: Some(tick_color),
                 stroke_width: 2.0,
@@ -671,7 +698,7 @@ impl GaugeChart {
         if show_label {
             let label_font_size = self.series.label.font.size;
             let label_color = self.series.label.font.color;
-            let label_r = r + self.arc_width + 6.0;
+            let label_r = r + arc_width + 6.0;
 
             let min_pt = get_pie_point(cx, cy, label_r, start);
             let max_pt = get_pie_point(cx, cy, label_r, end);
@@ -725,7 +752,7 @@ impl GaugeChart {
 
         // ── Pointer / needle ──────────────────────────────────────────────────
         if show_ptr {
-            let needle_len = r - self.arc_width - 8.0;
+            let needle_len = (r - arc_width - 8.0).max(4.0);
             let base_offset = 6.0;
 
             let tip = get_pie_point(cx, cy, needle_len, value_angle);

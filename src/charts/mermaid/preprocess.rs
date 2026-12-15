@@ -74,14 +74,15 @@ fn leading_indent(s: &str) -> usize {
 }
 
 /// Edge routing curve style for flowcharts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EdgeCurve {
-    /// Smooth Catmull-Rom cubic Bézier curve (default).
-    #[default]
+    /// Smooth Catmull-Rom cubic Bézier curve (`basis`, `smooth`, `cardinal`,
+    /// `monotoneX`, `monotoneY`).
     Smooth,
     /// Straight polyline segments through waypoints.
     Linear,
-    /// Orthogonal step segments between waypoints.
+    /// Orthogonal step segments between waypoints (default flowchart routing
+    /// when `flowchart.curve` is unset or `step`).
     Step,
 }
 

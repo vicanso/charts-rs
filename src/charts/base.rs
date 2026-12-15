@@ -484,8 +484,8 @@ impl ChartBase {
             ));
         }
     }
-    /// Applies color/polarity differences between `light` and `dark` to fields
-    /// that have not been customized away from `light` defaults.
+    /// Returns the chart's light theme (its `applied_theme`, or the current
+    /// default theme).
     pub(crate) fn resolved_light_theme(&self) -> Arc<Theme> {
         self.applied_theme
             .clone()
@@ -926,7 +926,7 @@ impl ChartBase {
             // from JSON must not allocate a vector that long. Positive and
             // negative values stack separately (each side grows away from 0),
             // so the axis has to cover both partial sums.
-            let mut sums: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+            let mut sums: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
             for series in self.series_list.iter() {
                 if series.y_axis_index == y_axis_index
                     && series.stack.as_deref() == Some(stack_key.as_str())
@@ -938,17 +938,17 @@ impl ChartBase {
                         let actual_i = i.saturating_add(series.start_index);
                         let entry = sums.entry(actual_i).or_insert((0.0, 0.0));
                         if v >= 0.0 {
-                            entry.0 += v;
+                            entry.0 += f64::from(v);
                         } else {
-                            entry.1 += v;
+                            entry.1 += f64::from(v);
                         }
                     }
                 }
             }
             for (pos, neg) in sums.into_values() {
-                data_list.push(pos);
+                data_list.push(pos.min(f64::from(f32::MAX)) as f32);
                 if neg < 0.0 {
-                    data_list.push(neg);
+                    data_list.push(neg.max(f64::from(f32::MIN)) as f32);
                 }
             }
         }
@@ -1682,7 +1682,7 @@ impl ChartBase {
         for stack in stacks.iter() {
             // What the values of the stack add up to at every category;
             // a negative value takes its share too, on the other side of 0.
-            let mut totals: Vec<f32> = vec![];
+            let mut totals: Vec<f64> = vec![];
             for series in self
                 .series_list
                 .iter()
@@ -1696,7 +1696,7 @@ impl ChartBase {
                     if totals.len() <= index {
                         totals.resize(index + 1, 0.0);
                     }
-                    totals[index] += value.abs();
+                    totals[index] += f64::from(value).abs();
                     has_negative |= value < 0.0;
                 }
             }
@@ -1710,7 +1710,11 @@ impl ChartBase {
                     let total = totals.get(i.saturating_add(start_index)).copied();
                     let known = value.filter(|v| v.is_finite() && *v != NIL_VALUE);
                     if let (Some(v), Some(total)) = (known, total) {
-                        *value = Some(if total > 0.0 { v / total * 100.0 } else { 0.0 });
+                        *value = Some(if total > 0.0 && total.is_finite() {
+                            (f64::from(v) / total * 100.0) as f32
+                        } else {
+                            0.0
+                        });
                     }
                 }
             }
