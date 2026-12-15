@@ -19,11 +19,11 @@ use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::util::{Box as MarginBox, Point, format_float};
-use super::DiagramRenderContext;
 use super::style::{
     EDGE_STROKE_WIDTH, NODE_RADIUS, NODE_STROKE_WIDTH, ensure_readable_text, mix_color,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::{DiagramRenderContext, plain_formatted_text};
 
 const PARTICIPANT_PAD_X: f32 = 16.0;
 const PARTICIPANT_MIN_W: f32 = 84.0;
@@ -151,6 +151,7 @@ struct ActivationSpan {
     level: usize,
     start_y: f32,
     end_y: f32,
+    start_step: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +167,7 @@ struct LaidOutBlock {
     top: f32,
     bottom: f32,
     dividers: Vec<(f32, String)>,
+    start_step: usize,
 }
 
 enum PositionedEvent {
@@ -176,6 +178,7 @@ enum PositionedEvent {
         y: f32,
         text: FormattedText,
         created_target: Option<usize>,
+        step: usize,
     },
     Note {
         pos: NotePos,
@@ -184,10 +187,12 @@ enum PositionedEvent {
         top_y: f32,
         height: f32,
         text: FormattedText,
+        step: usize,
     },
     Destroy {
         participant: usize,
         y: f32,
+        step: usize,
     },
 }
 
@@ -545,7 +550,7 @@ pub(crate) fn render(
     let lifeline_top = top_participant_y + participant_slot_h;
     let mut y = lifeline_top + 22.0;
 
-    let mut act_stacks: Vec<Vec<f32>> = vec![Vec::new(); n];
+    let mut act_stacks: Vec<Vec<(f32, usize)>> = vec![Vec::new(); n];
     let mut act_spans: Vec<ActivationSpan> = Vec::new();
     // Horizontal spans of participant `box` groups (as drawn below), used to
     // keep combined-fragment frames from cutting through a box border.
@@ -571,10 +576,12 @@ pub(crate) fn render(
     let mut finished_blocks: Vec<LaidOutBlock> = Vec::new();
     let mut positioned_events: Vec<PositionedEvent> = Vec::new();
     let mut created_box_top: Vec<Option<f32>> = vec![None; n];
+    let mut created_step: Vec<Option<usize>> = vec![None; n];
     let mut lifeline_start: Vec<f32> = vec![lifeline_top; n];
     let mut destroyed_y: Vec<Option<f32>> = vec![None; n];
     let mut pending_create: Option<usize> = None;
     let mut pending_destroy: Option<usize> = None;
+    let mut event_step = 1usize;
 
     let participant_h_of = |p_idx: usize| -> f32 {
         if seq.participants[p_idx].kind == ParticipantKind::Actor {
@@ -584,20 +591,23 @@ pub(crate) fn render(
         }
     };
 
-    let start_act = |p: usize, start_y: f32, stacks: &mut Vec<Vec<f32>>| {
-        stacks[p].push(start_y);
+    let start_act = |p: usize, start_y: f32, step: usize, stacks: &mut Vec<Vec<(f32, usize)>>| {
+        stacks[p].push((start_y, step));
     };
-    let end_act =
-        |p: usize, end_y: f32, stacks: &mut Vec<Vec<f32>>, spans: &mut Vec<ActivationSpan>| {
-            if let Some(start_y) = stacks[p].pop() {
-                spans.push(ActivationSpan {
-                    participant: p,
-                    level: stacks[p].len(),
-                    start_y,
-                    end_y: end_y.max(start_y + 10.0),
-                });
-            }
-        };
+    let end_act = |p: usize,
+                   end_y: f32,
+                   stacks: &mut Vec<Vec<(f32, usize)>>,
+                   spans: &mut Vec<ActivationSpan>| {
+        if let Some((start_y, start_step)) = stacks[p].pop() {
+            spans.push(ActivationSpan {
+                participant: p,
+                level: stacks[p].len(),
+                start_y,
+                end_y: end_y.max(start_y + 10.0),
+                start_step,
+            });
+        }
+    };
 
     let expand_blocks = |blocks: &mut [LaidOutBlock], x_lo: f32, x_hi: f32| {
         for b in blocks.iter_mut() {
@@ -629,6 +639,7 @@ pub(crate) fn render(
                     top: y,
                     bottom: y,
                     dividers: Vec::new(),
+                    start_step: event_step,
                 });
                 y += if *kind == BlockKind::Rect {
                     12.0
@@ -722,7 +733,7 @@ pub(crate) fn render(
             }
             SeqEvent::Activate(p) => {
                 expand_blocks(&mut active_blocks, col_x[*p] - 12.0, col_x[*p] + 12.0);
-                start_act(*p, y, &mut act_stacks);
+                start_act(*p, y, event_step, &mut act_stacks);
             }
             SeqEvent::Deactivate(p) => {
                 expand_blocks(&mut active_blocks, col_x[*p] - 12.0, col_x[*p] + 12.0);
@@ -737,6 +748,7 @@ pub(crate) fn render(
                 if let Some(prev) = pending_create.replace(*p) {
                     let ph = participant_h_of(prev);
                     created_box_top[prev] = Some(y);
+                    created_step[prev] = Some(event_step);
                     lifeline_start[prev] = y + ph;
                     y += ph + 14.0;
                 }
@@ -749,7 +761,9 @@ pub(crate) fn render(
                     positioned_events.push(PositionedEvent::Destroy {
                         participant: prev,
                         y: dy,
+                        step: event_step,
                     });
+                    event_step += 1;
                     y += 14.0;
                 }
             }
@@ -780,12 +794,15 @@ pub(crate) fn render(
                     }
                     expand_blocks(&mut active_blocks, x_lo, x_hi);
                 }
+                let msg_step = event_step;
+                event_step += 1;
                 if from == to {
                     let msg_y = if let Some(cp) = creating {
                         let cp_h = participant_h_of(cp);
                         let my = (y + 8.0).max(y + cp_h * 0.5);
                         let btop = my - cp_h * 0.5;
                         created_box_top[cp] = Some(btop);
+                        created_step[cp] = Some(msg_step);
                         lifeline_start[cp] = btop + cp_h;
                         my
                     } else {
@@ -793,7 +810,7 @@ pub(crate) fn render(
                     };
                     let loop_h = (ft.height + 10.0).max(SELF_LOOP_H);
                     if *activate_to {
-                        start_act(*to, msg_y, &mut act_stacks);
+                        start_act(*to, msg_y, msg_step, &mut act_stacks);
                     }
                     if *deactivate_from {
                         end_act(*from, msg_y + loop_h, &mut act_stacks, &mut act_spans);
@@ -805,6 +822,7 @@ pub(crate) fn render(
                         y: msg_y,
                         text: ft,
                         created_target: None,
+                        step: msg_step,
                     });
                     if let Some(dp) = pending_destroy.take() {
                         let dy = msg_y + loop_h;
@@ -812,6 +830,7 @@ pub(crate) fn render(
                         positioned_events.push(PositionedEvent::Destroy {
                             participant: dp,
                             y: dy,
+                            step: msg_step,
                         });
                     }
                     let mut next_y = msg_y + loop_h + 18.0;
@@ -832,13 +851,14 @@ pub(crate) fn render(
                         let my = (y + text_h + 6.0).max(y + cp_h * 0.5);
                         let btop = my - cp_h * 0.5;
                         created_box_top[cp] = Some(btop);
+                        created_step[cp] = Some(msg_step);
                         lifeline_start[cp] = btop + cp_h;
                         my
                     } else {
                         y + text_h + 6.0
                     };
                     if *activate_to {
-                        start_act(*to, msg_y, &mut act_stacks);
+                        start_act(*to, msg_y, msg_step, &mut act_stacks);
                     }
                     if *deactivate_from {
                         end_act(*from, msg_y, &mut act_stacks, &mut act_spans);
@@ -850,12 +870,14 @@ pub(crate) fn render(
                         y: msg_y,
                         text: ft,
                         created_target,
+                        step: msg_step,
                     });
                     if let Some(dp) = pending_destroy.take() {
                         destroyed_y[dp] = Some(msg_y);
                         positioned_events.push(PositionedEvent::Destroy {
                             participant: dp,
                             y: msg_y,
+                            step: msg_step,
                         });
                     }
                     let mut next_y = msg_y + 18.0;
@@ -888,6 +910,8 @@ pub(crate) fn render(
                 };
                 expand_blocks(&mut active_blocks, nx_lo, nx_hi);
                 let note_h = (ft.height + 14.0).max(30.0);
+                let note_step = event_step;
+                event_step += 1;
                 positioned_events.push(PositionedEvent::Note {
                     pos: *pos,
                     from: *from,
@@ -895,6 +919,7 @@ pub(crate) fn render(
                     top_y: y,
                     height: note_h,
                     text: ft,
+                    step: note_step,
                 });
                 y += note_h + 16.0;
             }
@@ -905,6 +930,7 @@ pub(crate) fn render(
     if let Some(cp) = pending_create.take() {
         let ph = participant_h_of(cp);
         created_box_top[cp] = Some(y);
+        created_step[cp] = Some(event_step);
         lifeline_start[cp] = y + ph;
         y += ph + 14.0;
     }
@@ -914,6 +940,7 @@ pub(crate) fn render(
         positioned_events.push(PositionedEvent::Destroy {
             participant: dp,
             y: dy,
+            step: event_step,
         });
         y += 14.0;
     }
@@ -965,6 +992,8 @@ pub(crate) fn render(
         let by = top_participant_y - box_header_pad;
         let bh = lifeline_bottom + footer_slot_h + 6.0 - by;
         let fill = b.color.unwrap_or_else(|| palette.box_fill());
+        let box_tip = (!b.title.trim().is_empty()).then_some(b.title.as_str());
+        let box_group = ctx.open_group(&mut content_canvas, Some(0), box_tip);
         content_canvas.rect(Rect {
             left: bx,
             top: by,
@@ -991,6 +1020,7 @@ pub(crate) fn render(
                 true,
             );
         }
+        ctx.close_group(&mut content_canvas, box_group);
     }
 
     // 2. `rect` highlight blocks behind lifelines.
@@ -1001,6 +1031,7 @@ pub(crate) fn render(
         let fill = b
             .rect_color
             .unwrap_or_else(|| palette.subgraph_fill(b.depth));
+        let rect_group = ctx.open_group(&mut content_canvas, Some(b.start_step), None);
         content_canvas.rect(Rect {
             left: b.left,
             top: b.top,
@@ -1010,6 +1041,7 @@ pub(crate) fn render(
             color: None,
             ..Default::default()
         });
+        ctx.close_group(&mut content_canvas, rect_group);
     }
 
     // 3. Dashed lifelines.
@@ -1018,6 +1050,8 @@ pub(crate) fn render(
         let start_y = lifeline_start[i];
         let end_y = destroyed_y[i].unwrap_or(lifeline_bottom);
         if end_y > start_y {
+            let ll_step = created_step[i].unwrap_or(0);
+            let ll_group = ctx.open_group(&mut content_canvas, Some(ll_step), None);
             content_canvas.line(Line {
                 color: Some(lifeline_color),
                 stroke_width: 1.0,
@@ -1026,7 +1060,9 @@ pub(crate) fn render(
                 right: col_x[i],
                 bottom: end_y,
                 stroke_dash_array: Some("5,4".to_string()),
+                ..Default::default()
             });
+            ctx.close_group(&mut content_canvas, ll_group);
         }
     }
 
@@ -1039,6 +1075,7 @@ pub(crate) fn render(
         .unwrap_or(palette.node_stroke);
     for span in &act_spans {
         let cx = col_x[span.participant] + span.level as f32 * ACT_OFFSET;
+        let act_group = ctx.open_group(&mut content_canvas, Some(span.start_step), None);
         content_canvas.rect(Rect {
             left: cx - ACT_WIDTH * 0.5,
             top: span.start_y,
@@ -1051,6 +1088,7 @@ pub(crate) fn render(
             stroke_width: Some(1.0),
             ..Default::default()
         });
+        ctx.close_group(&mut content_canvas, act_group);
     }
 
     // 5. Control-flow frames (`alt`, `opt`, `loop`, `par`, `critical`, `break`).
@@ -1059,6 +1097,7 @@ pub(crate) fn render(
         if b.kind == BlockKind::Rect {
             continue;
         }
+        let frame_group = ctx.open_group(&mut content_canvas, Some(b.start_step), None);
         let w = (b.right - b.left).max(20.0);
         let h = (b.bottom - b.top).max(20.0);
         content_canvas.rect(Rect {
@@ -1142,6 +1181,7 @@ pub(crate) fn render(
                 right: b.right,
                 bottom: *div_y,
                 stroke_dash_array: Some("5,4".to_string()),
+                ..Default::default()
             });
             if !div_label.is_empty() {
                 let cond = format!("[{div_label}]");
@@ -1173,14 +1213,20 @@ pub(crate) fn render(
                 );
             }
         }
+        ctx.close_group(&mut content_canvas, frame_group);
     }
 
     // 6. Messages and destroy markers.
     for pe in &positioned_events {
         match pe {
-            PositionedEvent::Destroy { participant, y } => {
+            PositionedEvent::Destroy {
+                participant,
+                y,
+                step,
+            } => {
                 let cx = col_x[*participant];
                 let r = 8.0;
+                let dest_group = ctx.open_group(&mut content_canvas, Some(*step), None);
                 for (dx, dy) in [(-r, -r), (-r, r)] {
                     content_canvas.line(Line {
                         color: Some(palette.node_stroke),
@@ -1192,6 +1238,7 @@ pub(crate) fn render(
                         ..Default::default()
                     });
                 }
+                ctx.close_group(&mut content_canvas, dest_group);
             }
             PositionedEvent::Message {
                 from,
@@ -1200,8 +1247,15 @@ pub(crate) fn render(
                 y,
                 text,
                 created_target,
+                step,
             } => {
                 let dash = arrow.dashed.then(|| "5,4".to_string());
+                let msg_tip = plain_formatted_text(text);
+                let msg_group = ctx.open_group(
+                    &mut content_canvas,
+                    Some(*step),
+                    (!msg_tip.is_empty()).then_some(msg_tip.as_str()),
+                );
                 if from == to {
                     let x = col_x[*from];
                     let loop_h = (text.height + 10.0).max(SELF_LOOP_H);
@@ -1253,6 +1307,7 @@ pub(crate) fn render(
                         right: x2,
                         bottom: *y,
                         stroke_dash_array: dash,
+                        ..Default::default()
                     });
                     draw_seq_arrow_head(
                         &mut content_canvas,
@@ -1285,6 +1340,7 @@ pub(crate) fn render(
                         false,
                     );
                 }
+                ctx.close_group(&mut content_canvas, msg_group);
             }
             PositionedEvent::Note { .. } => {}
         }
@@ -1306,6 +1362,14 @@ pub(crate) fn render(
     let actor_colors = (actor_fill, actor_stroke, participant_text, actor_label_text);
     for (i, p) in seq.participants.iter().enumerate() {
         let header_y = created_box_top[i].unwrap_or(top_participant_y);
+        let p_step = created_step[i].unwrap_or(0);
+        let p_tip_str = plain_formatted_text(&p_labels[i]);
+        let p_tip = if p_tip_str.is_empty() {
+            p.label.as_str()
+        } else {
+            p_tip_str.as_str()
+        };
+        let top_group = ctx.open_group(&mut content_canvas, Some(p_step), Some(p_tip));
         draw_participant_box(
             &mut content_canvas,
             p,
@@ -1315,7 +1379,9 @@ pub(crate) fn render(
             actor_colors,
             (font_family, font_size),
         );
+        ctx.close_group(&mut content_canvas, top_group);
         if mirror_actors && destroyed_y[i].is_none() {
+            let bot_group = ctx.open_group(&mut content_canvas, Some(p_step), Some(p_tip));
             draw_participant_box(
                 &mut content_canvas,
                 p,
@@ -1325,6 +1391,7 @@ pub(crate) fn render(
                 actor_colors,
                 (font_family, font_size),
             );
+            ctx.close_group(&mut content_canvas, bot_group);
         }
     }
 
@@ -1337,8 +1404,15 @@ pub(crate) fn render(
             top_y,
             height,
             text,
+            step,
         } = pe
         {
+            let note_tip = plain_formatted_text(text);
+            let note_group = ctx.open_group(
+                &mut content_canvas,
+                Some(*step),
+                (!note_tip.is_empty()).then_some(note_tip.as_str()),
+            );
             let natural_w = (text.width + 24.0).max(60.0);
             let (nx, nw) = match pos {
                 NotePos::LeftOf => (col_x[*from] - 12.0 - natural_w, natural_w),
@@ -1399,8 +1473,9 @@ pub(crate) fn render(
                 "middle",
                 false,
             );
+            ctx.close_group(&mut content_canvas, note_group);
         }
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
 }

@@ -219,6 +219,7 @@ impl MermaidChart {
             chart.base.sketch = sketch;
             chart.explicit_sketch = true;
         }
+        chart.base.apply_diagram_interaction_json(&value);
         if let Some(tv) = value.get("theme_variables").and_then(|v| v.as_object()) {
             for (k, v) in tv {
                 let val = match v {

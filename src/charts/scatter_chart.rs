@@ -841,11 +841,18 @@ fn render_scatter_symbol(
     color: Color,
     tip: Option<Text>,
     dataset: Vec<(String, String)>,
+    anim: Option<(&str, String)>,
 ) {
     // When a tooltip is present the symbol is the hover trigger; a hidden
     // `.ct-tip` label is drawn right after it (adjacent-sibling reveal).
     let title = tip.as_ref().map(|tip| tip.text.clone());
-    let class = title.as_ref().map(|_| "ct-trigger".to_string());
+    let class = match (anim.as_ref().map(|(c, _)| *c), title.is_some()) {
+        (Some(a), true) => Some(format!("{a} ct-trigger")),
+        (Some(a), false) => Some(a.to_string()),
+        (None, true) => Some("ct-trigger".to_string()),
+        (None, false) => None,
+    };
+    let style = anim.map(|(_, s)| s);
     match symbol {
         Symbol::Circle(_, fill_override) => {
             canvas.circle(Circle {
@@ -856,6 +863,7 @@ fn render_scatter_symbol(
                 title: title.clone(),
                 dataset: dataset.clone(),
                 class,
+                style,
                 ..Default::default()
             });
         }
@@ -869,6 +877,7 @@ fn render_scatter_symbol(
                 title: title.clone(),
                 dataset: dataset.clone(),
                 class,
+                style,
                 ..Default::default()
             });
         }
@@ -883,6 +892,7 @@ fn render_scatter_symbol(
                 title: title.clone(),
                 dataset: dataset.clone(),
                 class,
+                style,
                 ..Default::default()
             });
         }
@@ -898,6 +908,7 @@ fn render_scatter_symbol(
                 title: title.clone(),
                 dataset: dataset.clone(),
                 class,
+                style,
                 ..Default::default()
             });
         }
@@ -1126,6 +1137,9 @@ impl ScatterChart {
                     .show
                     .then(|| format!("{}: {from_text} – {to_text}: {count}", series.name));
                 let mut classes = vec!["ct-marginal"];
+                if self.animation.is_some() {
+                    classes.push("scatter-anim");
+                }
                 if tooltip_text.is_some() {
                     classes.push("ct-trigger");
                 }
@@ -1136,6 +1150,7 @@ impl ScatterChart {
                     width,
                     height,
                     class: Some(classes.join(" ")),
+                    style: self.animation.as_ref().map(|a| a.delay_style(i)),
                     title: tooltip_text.clone(),
                     dataset: vec![
                         ("series".to_string(), series.name.clone()),
@@ -1211,13 +1226,19 @@ impl ScatterChart {
                         (px, py).into()
                     })
                     .collect();
+                let contour_class = if self.animation.is_some() {
+                    format!("ct-contour l{} scatter-anim", line.level)
+                } else {
+                    format!("ct-contour l{}", line.level)
+                };
                 canvas.straight_line(StraightLine {
                     color: Some(color),
                     points,
                     stroke_width: CONTOUR_STROKE,
                     symbol: None,
                     close: line.closed,
-                    class: Some(format!("ct-contour l{}", line.level)),
+                    class: Some(contour_class),
+                    style: self.animation.as_ref().map(|a| a.delay_style(index)),
                     ..Default::default()
                 });
             }
@@ -1510,7 +1531,7 @@ impl ScatterChart {
         // Where the formulas of the fitted curves are written.
         let mut formula_boxes = LabelBoxes::new(true);
         let mut all_curve_runs: Vec<Vec<Point>> = Vec::new();
-        let mut pending_formulas: Vec<(Point, String)> = Vec::new();
+        let mut pending_formulas: Vec<(usize, Point, String)> = Vec::new();
         for (index, series) in self.series_list.iter().enumerate() {
             let series_idx = series.index.unwrap_or(index);
             let mut color = get_color(&self.series.colors, series_idx);
@@ -1585,10 +1606,11 @@ impl ScatterChart {
                 let fit = Fit::new(kind, self.regression_order, &pairs)?;
                 (from < to).then_some((fit, from, to))
             });
-            for (x_value, y_value, bubble_size, error) in points {
+            for (pt_idx, (x_value, y_value, bubble_size, error)) in points.into_iter().enumerate() {
                 let cx = content_width - x_axis_values.get_offset_height(x_value, content_width);
                 let cy = y_axis_values.get_offset_height(y_value, content_height);
                 let radius = bubble_size.map(bubble_radius).unwrap_or(size);
+                let step = index + pt_idx;
                 // The error bar of the point, under its symbol.
                 if let Some((lower, upper)) = error {
                     let ends = (
@@ -1599,7 +1621,17 @@ impl ScatterChart {
                         color,
                         SeriesBand::error_bar_width(series.error_bar.as_ref()),
                     );
+                    if let Some(ref anim) = self.animation {
+                        content_canvas.push_group_open(
+                            Some("scatter-anim".to_string()),
+                            Some(anim.delay_style(step)),
+                            None,
+                        );
+                    }
                     render_error_bar(&mut content_canvas, cx, ends, 4.0, stroke);
+                    if self.animation.is_some() {
+                        content_canvas.push_group_close();
+                    }
                 }
                 // Written as the tooltips of the other charts are: in the
                 // font of the chart, as large as the labels and in their
@@ -1647,6 +1679,9 @@ impl ScatterChart {
                     color,
                     tip,
                     dataset,
+                    self.animation
+                        .as_ref()
+                        .map(|a| ("scatter-anim", a.delay_style(step))),
                 );
             }
 
@@ -1693,6 +1728,12 @@ impl ScatterChart {
             }
             let line_color = get_color(&self.series.colors, series_idx);
             let mut end = None;
+            let reg_class = if self.animation.is_some() {
+                "ct-regression scatter-anim"
+            } else {
+                "ct-regression"
+            };
+            let reg_style = self.animation.as_ref().map(|a| a.delay_style(index));
             for run in runs.into_iter().filter(|run| run.len() > 1) {
                 end = run.last().copied();
                 all_curve_runs.push(run.clone());
@@ -1701,20 +1742,21 @@ impl ScatterChart {
                     points: run,
                     stroke_width: self.series.stroke_width,
                     symbol: None,
-                    class: Some("ct-regression".to_string()),
+                    class: Some(reg_class.to_string()),
+                    style: reg_style.clone(),
                     ..Default::default()
                 });
             }
             if self.regression_label_show
                 && let Some(end) = end
             {
-                pending_formulas.push((end, fit.formula()));
+                pending_formulas.push((index, end, fit.formula()));
             }
         }
 
         // Place regression formulas after all curves are collected so labels
         // avoid intersecting any curve in addition to each other.
-        for (end, text) in pending_formulas {
+        for (series_pos, end, text) in pending_formulas {
             let font_size = self.series.label.font.size;
             let width = measure_text_width_family(&self.font_family, font_size, &text)
                 .map(|b| b.width())
@@ -1762,6 +1804,8 @@ impl ScatterChart {
                     font_weight: self.series.label.font.weight.clone(),
                     x: Some(left),
                     y: Some(baseline),
+                    class: self.animation.as_ref().map(|_| "scatter-anim".to_string()),
+                    style: self.animation.as_ref().map(|a| a.delay_style(series_pos)),
                     ..Default::default()
                 });
             }
@@ -1801,10 +1845,25 @@ impl ScatterChart {
             }
         }
 
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes scatter-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .scatter-anim{{animation:scatter-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            ));
+        }
         if self.tooltip.show {
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

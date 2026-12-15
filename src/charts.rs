@@ -120,6 +120,7 @@ mod timeline_chart;
 mod tree_chart;
 mod treemap_chart;
 mod util;
+mod venn_chart;
 mod waterfall_chart;
 #[cfg(feature = "wavedrom")]
 mod wavedrom;
@@ -134,10 +135,10 @@ pub use canvas::Canvas;
 pub use color::Color;
 pub use common::{
     Align, AnimationConfig, AxisLabelOverflow, AxisScale, AxisType, BarStyle, BoxPlotStyle,
-    EndLabelPosition, Fill, FontConfig, GridConfig, LegendConfig, LineStep, MarkArea, MarkLine,
-    MarkLineCategory, MarkPoint, MarkPointCategory, Position, Series, SeriesBand, SeriesCategory,
-    SeriesConfig, SeriesLabel, SeriesLabelConfig, SketchConfig, Symbol, TextConfig, TitleConfig,
-    TooltipConfig, XAxisConfig, YAxisConfig,
+    EndLabelPosition, Fill, FontConfig, GridConfig, IcicleOrient, LegendConfig, LineStep, MarkArea,
+    MarkLine, MarkLineCategory, MarkPoint, MarkPointCategory, Position, Series, SeriesBand,
+    SeriesCategory, SeriesConfig, SeriesLabel, SeriesLabelConfig, SketchConfig, SunburstLayout,
+    Symbol, TextConfig, TitleConfig, TooltipConfig, XAxisConfig, YAxisConfig,
 };
 pub use compact::compact_svg;
 pub use component::{
@@ -242,6 +243,7 @@ pub use treemap_chart::TreemapChart;
 #[doc(hidden)]
 pub use util::{AxisValues, convert_to_points, get_quadrant};
 pub use util::{Box, Margin, NIL_VALUE, Point, format_string};
+pub use venn_chart::{VennChart, VennData};
 pub use waterfall_chart::{WaterfallChart, WaterfallData};
 #[cfg(feature = "wavedrom")]
 pub use wavedrom::{WaveDromChart, wavedrom_to_svg, wavedrom_to_svg_with_theme, wavedrom_validate};
@@ -303,6 +305,7 @@ impl_chart!(
     TimelineChart,
     TreeChart,
     TreemapChart,
+    VennChart,
     WaterfallChart,
     WordCloudChart,
 );

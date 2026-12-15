@@ -1,0 +1,9 @@
+{
+  "data": [
+    {"sets": ["A"], "value": 10},
+    {"sets": ["B"], "value": 12},
+    {"sets": ["C"], "value": 8},
+    {"sets": ["D"], "value": 6},
+    {"sets": ["A", "B"], "value": 3}
+  ]
+}

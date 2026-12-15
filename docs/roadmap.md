@@ -134,12 +134,12 @@
 | [R-40](#r-40-请求级内联主题) | v2.8（托管） | 主题 | 请求级内联主题（`theme: {"extends": ..., ...}`，覆盖数据图与 8 种图语言） | M | — | 已完成 |
 | [R-41](#r-41-自适应深浅色-svg) | v2.8（托管） | 主题 / 渲染 | 自适应深浅色 SVG（`dark_theme` 双色渲染抽取 CSS 变量与 `@media`） | M–L | R-40 | 已完成 |
 | [R-42](#r-42-mermaid-journey-与-requirementdiagram) | v2.8（托管） | Mermaid | Mermaid `journey`（新引擎）与 `requirementDiagram`（降级 `class` 引擎） | M | R-34 | 已完成 |
-| [R-43](#r-43-vennchart-韦恩图) | v2.9（托管） | 数据图 | `VennChart` 韦恩图（1–3 集合，比例面积二分/三角定位或经典布局） | M | — | 待开始 |
-| [R-44](#r-44-boxplotchart-岭线图变体) | v2.9（托管） | 数据图（变体） | `BoxPlotChart` 岭线图变体（`box_style: "ridgeline"`，横向单侧重叠 KDE） | S–M | — | 待开始 |
-| [R-45](#r-45-sunburstchart-冰柱与火焰图变体) | v2.9（托管） | 数据图（变体） | `SunburstChart` 冰柱 / 火焰图变体（`layout: "icicle"` + `folded` 原生栈文本） | M | R-30 | 待开始 |
-| [R-46](#r-46-悬停提示补齐) | v2.9（托管） | 交互 / 可访问性 | 悬停提示补齐（`calendar`/`gauge`/`parallel`/`radar`/`theme_river` + 图语言 `<title>`） | S–M | — | 待开始 |
+| [R-43](#r-43-vennchart-韦恩图) | v2.9（托管） | 数据图 | `VennChart` 韦恩图（1–3 集合，比例面积二分/三角定位或经典布局） | M | — | 已完成 |
+| [R-44](#r-44-boxplotchart-岭线图变体) | v2.9（托管） | 数据图（变体） | `BoxPlotChart` 岭线图变体（`box_style: "ridgeline"`，横向单侧重叠 KDE） | S–M | — | 已完成 |
+| [R-45](#r-45-sunburstchart-冰柱与火焰图变体) | v2.9（托管） | 数据图（变体） | `SunburstChart` 冰柱 / 火焰图变体（`layout: "icicle"` + `folded` 原生栈文本） | M | R-30 | 已完成 |
+| [R-46](#r-46-悬停提示补齐) | v2.9（托管） | 交互 / 可访问性 | 悬停提示补齐（`calendar`/`gauge`/`parallel`/`radar`/`theme_river` + 图语言 `<title>`） | S–M | — | 已完成 |
 | [R-47](#r-47-pdf-矢量输出) | v2.9（托管） | 输出格式 | PDF 矢量输出（`pdf` feature + `svg_to_pdf`，共享 `fontdb`） | S–M | — | 待开始 |
-| [R-48](#r-48-入场动画-svg) | v2.9（托管） | 输出格式 | 入场动画 SVG（纯 CSS `@keyframes`，末帧静态属性保持光栅一致性） | M | — | 待开始 |
+| [R-48](#r-48-入场动画-svg) | v2.9（托管） | 输出格式 | 入场动画 SVG（纯 CSS `@keyframes`，末帧静态属性保持光栅一致性） | M | — | 已完成 |
 
 ---
 

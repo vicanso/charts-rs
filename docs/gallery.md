@@ -4,7 +4,7 @@ Every chart type of `charts-rs`, with its variants. The JSON these pictures
 are made of is under [`asset/`](../asset) and in [`tests/image.rs`](../tests/image.rs);
 every option is described in the [JSON reference](./json.md).
 
-[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [DBML](#dbml) · [WaveDrom](#wavedrom) · [PlantUML](#plantuml) · [C4](#c4) · [svgbob](#svgbob) · [D2](#d2) · [Source formats](#source-formats) · [Themes](#themes)
+[Bar](#bar) · [Horizontal bar](#horizontal-bar) · [Line](#line) · [Pie](#pie) · [Radar](#radar) · [Scatter](#scatter) · [Candlestick](#candlestick) · [Table](#table) · [Heatmap](#heatmap) · [Funnel](#funnel) · [Waterfall](#waterfall) · [Calendar](#calendar) · [Gauge](#gauge) · [Bullet](#bullet) · [Stat](#stat) · [Timeline](#timeline) · [Treemap](#treemap) · [Box plot](#box-plot) · [Sunburst](#sunburst) · [Multi chart](#multi-chart) · [Sankey](#sankey) · [Tree](#tree) · [Graph](#graph) · [Parallel](#parallel) · [Theme River](#theme-river) · [Histogram](#histogram) · [Polar bar](#polar-bar) · [Chord](#chord) · [Gantt](#gantt) · [Map](#map) · [Lines](#lines) · [Venn](#venn) · [Word cloud](#word-cloud) · [Mermaid](#mermaid) · [Graphviz DOT](#graphviz-dot) · [DBML](#dbml) · [WaveDrom](#wavedrom) · [PlantUML](#plantuml) · [C4](#c4) · [svgbob](#svgbob) · [D2](#d2) · [Source formats](#source-formats) · [Themes](#themes)
 
 ## Bar
 
@@ -156,14 +156,17 @@ every option is described in the [JSON reference](./json.md).
 ## Box plot
 
 <p align="center">
-  <img src="../asset/image/box-plot.png" width="49%" alt="Box plot">
-  <img src="../asset/image/box-plot-violin.png" width="49%" alt="Violin plot">
+  <img src="../asset/image/box-plot.png" width="32%" alt="Box plot">
+  <img src="../asset/image/box-plot-violin.png" width="32%" alt="Violin plot">
+  <img src="../asset/image/box-plot-ridgeline.png" width="32%" alt="Ridgeline plot">
 </p>
 
 ## Sunburst
 
 <p align="center">
-  <img src="../asset/image/sunburst.png" width="49%" alt="Sunburst">
+  <img src="../asset/image/sunburst.png" width="32%" alt="Sunburst">
+  <img src="../asset/image/sunburst-icicle.png" width="32%" alt="Icicle chart">
+  <img src="../asset/image/sunburst-flame.png" width="32%" alt="Flame graph">
 </p>
 
 ## Multi chart
@@ -245,6 +248,12 @@ every option is described in the [JSON reference](./json.md).
 
 <p align="center">
   <img src="../asset/image/lines.png" width="49%" alt="Lines">
+</p>
+
+## Venn
+
+<p align="center">
+  <img src="../asset/image/venn.png" width="49%" alt="Venn diagram">
 </p>
 
 ## Word cloud

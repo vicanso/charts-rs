@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect, Text};
+use super::super::diagram::{close_diagram_group, finish_diagram_svg, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::limits::charge_nodes_diagram;
 use super::super::util::format_float;
@@ -509,6 +510,7 @@ pub(crate) fn render(
         color: Some(axis_stroke),
         stroke_width: 1.0,
         stroke_dash_array: Some("4,4".to_string()),
+        ..Default::default()
     });
     cc.line(Line {
         left: plot_left,
@@ -518,6 +520,7 @@ pub(crate) fn render(
         color: Some(axis_stroke),
         stroke_width: 1.0,
         stroke_dash_array: Some("4,4".to_string()),
+        ..Default::default()
     });
 
     // Outer frame must explicitly specify transparent fill to avoid SVG default black fill.
@@ -674,6 +677,9 @@ pub(crate) fn render(
     }
 
     for (pi, rp) in resolved.iter().enumerate() {
+        let pt_src = &q.points[pi];
+        let pt_tip = format!("{}: ({:.2}, {:.2})", rp.label, pt_src.x, pt_src.y);
+        let pt_group = open_diagram_group(&mut cc, &chart.base, Some(pi), Some(&pt_tip));
         cc.circle(Circle {
             cx: rp.px,
             cy: rp.py,
@@ -784,9 +790,10 @@ pub(crate) fn render(
             anchor,
             false,
         );
+        close_diagram_group(&mut cc, pt_group);
     }
 
-    let svg = canvas.svg()?;
+    let svg = finish_diagram_svg(&chart.base, &canvas)?;
     Ok((svg, out_w, out_h))
 }
 

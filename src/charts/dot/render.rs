@@ -13,7 +13,7 @@
 //! Pure-Rust Graphviz DOT renderer backed by the shared Sugiyama layered
 //! engine and Fruchterman–Reingold / circular force layout.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
 use super::super::base::{
@@ -22,7 +22,7 @@ use super::super::base::{
 };
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text, mix_color, parse_css_color};
-use super::super::common::{Align, Fill};
+use super::super::common::{Align, AnimationConfig, Fill};
 use super::super::component::{Circle, Line, RawPath, Rect, Text, TextSpan};
 use super::super::error::Result;
 use super::super::font::{measure_text_advance_family, measure_text_width_family};
@@ -1738,12 +1738,13 @@ pub(crate) fn render(
         .unwrap_or_default();
     let is_circular = !is_layered && matches!(layout_attr.as_str(), "circo" | "circular");
 
-    let (mut diagram_w, mut diagram_h, cluster_boxes, routed_by_edge_idx) =
+    let (mut diagram_w, mut diagram_h, cluster_boxes, routed_by_edge_idx, node_steps) =
         if graph.nodes.is_empty() {
             (
                 160.0_f32,
                 96.0_f32,
                 vec![SubgraphBox::default(); graph.clusters.len()],
+                Vec::new(),
                 Vec::new(),
             )
         } else if is_layered {
@@ -1758,14 +1759,42 @@ pub(crate) fn render(
                 &font_family,
             )
         } else {
-            apply_layout_force(
+            let (w, h, cb, routed) = apply_layout_force(
                 graph,
                 &mut visuals,
                 &node_cluster,
                 node_sep_extra,
                 &font_family,
-            )
+            );
+            let steps = compute_undirected_bfs_steps(graph.nodes.len(), &graph.edges);
+            (w, h, cb, routed, steps)
         };
+
+    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
+    let tooltip_show = chart.base.tooltip.show;
+
+    let mut cluster_steps = vec![usize::MAX; graph.clusters.len()];
+    if anim.is_some() {
+        for cid in (0..graph.clusters.len()).rev() {
+            let mut min_step = cluster_steps[cid];
+            for &ni in &graph.clusters[cid].node_indices {
+                if let Some(&s) = node_steps.get(ni) {
+                    min_step = min_step.min(s);
+                }
+            }
+            cluster_steps[cid] = min_step;
+            if let Some(pid) = graph.clusters[cid].parent
+                && pid < cluster_steps.len()
+            {
+                cluster_steps[pid] = cluster_steps[pid].min(min_step);
+            }
+        }
+        for s in &mut cluster_steps {
+            if *s == usize::MAX {
+                *s = 0;
+            }
+        }
+    }
 
     let prepared_edges = if !hide_edges && !graph.nodes.is_empty() {
         prepare_edges(
@@ -1779,6 +1808,7 @@ pub(crate) fn render(
             is_circular,
             &palette,
             &font_family,
+            tooltip_show,
         )
     } else {
         Vec::new()
@@ -1888,6 +1918,9 @@ pub(crate) fn render(
 
     let (mut canvas, out_w, out_h) =
         create_scaled_diagram_canvas(&chart.base, content_w, content_h);
+    if let Some(a) = anim {
+        canvas = canvas.with_style(&a.diagram_fade_css());
+    }
     let canvas_bg = if chart.has_custom_background() {
         chart.base.background_color
     } else if let Some(bg) = dot_bg {
@@ -1943,11 +1976,14 @@ pub(crate) fn render(
         &mut canvas,
         &graph.clusters,
         &cluster_boxes,
+        &cluster_steps,
         offset_x,
         offset_y,
         &palette,
         &font_family,
         chart.allow_links,
+        tooltip_show,
+        anim,
     );
 
     // 2. Draw edges behind nodes
@@ -1955,19 +1991,31 @@ pub(crate) fn render(
         draw_prepared_edges(
             &mut canvas,
             &prepared_edges,
+            &node_steps,
             offset_x,
             offset_y,
             &palette,
             chart.allow_links,
+            anim,
         );
     }
 
     // 3. Draw nodes on top
-    for v in &visuals {
+    for (ni, v) in visuals.iter().enumerate() {
         if v.style.invis {
             continue;
         }
-        draw_node(&mut canvas, v, &palette, chart.allow_links);
+        let step = node_steps.get(ni).copied().unwrap_or(0);
+        draw_node(
+            &mut canvas,
+            &graph.nodes[ni].id,
+            v,
+            &palette,
+            chart.allow_links,
+            tooltip_show,
+            anim,
+            step,
+        );
     }
 
     // 4. Draw interior record / HTML table port stubs over cell borders
@@ -1975,13 +2023,92 @@ pub(crate) fn render(
         draw_prepared_edge_stubs(
             &mut canvas,
             &prepared_edges,
+            &node_steps,
             offset_x,
             offset_y,
             chart.allow_links,
+            anim,
         );
     }
 
     Ok((canvas.svg()?, out_w, out_h))
+}
+
+fn compute_undirected_bfs_steps(node_count: usize, edges: &[DotEdge]) -> Vec<usize> {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    for e in edges {
+        if e.from < node_count && e.to < node_count && e.from != e.to {
+            adj[e.from].push(e.to);
+            adj[e.to].push(e.from);
+        }
+    }
+    let mut steps = vec![usize::MAX; node_count];
+    let mut queue = VecDeque::new();
+    for start in 0..node_count {
+        if steps[start] != usize::MAX {
+            continue;
+        }
+        steps[start] = 0;
+        queue.push_back(start);
+        while let Some(u) = queue.pop_front() {
+            let next_step = steps[u] + 1;
+            for &v in &adj[u] {
+                if steps[v] == usize::MAX {
+                    steps[v] = next_step;
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    steps
+}
+
+fn text_lines_plain(lines: &[TextLine]) -> String {
+    lines
+        .iter()
+        .map(|line| {
+            line.runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn record_cell_plain(cell: &RecordCell, out: &mut Vec<String>) {
+    let txt = text_lines_plain(&cell.lines);
+    if !txt.is_empty() {
+        out.push(txt);
+    }
+    for child in &cell.children {
+        record_cell_plain(child, out);
+    }
+}
+
+fn node_fallback_label(node_id: &str, content: &LabelContent) -> String {
+    let txt = match content {
+        LabelContent::Plain(lines) => text_lines_plain(lines),
+        LabelContent::Record(root) => {
+            let mut parts = Vec::new();
+            record_cell_plain(root, &mut parts);
+            parts.join(" | ")
+        }
+        LabelContent::HtmlTable(tbl) => tbl
+            .cells
+            .iter()
+            .map(|c| text_lines_plain(&c.lines))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | "),
+    };
+    if txt.is_empty() {
+        node_id.to_string()
+    } else {
+        txt
+    }
 }
 
 fn graph_label_w(lines: &[TextLine], font_family: &str, fs: f32) -> f32 {
@@ -2102,6 +2229,14 @@ fn compute_dag_ranks(n: usize, edges: &[LayeredEdgeInput]) -> DagRankInfo {
     }
 }
 
+type SugiyamaLayoutResult = (
+    f32,
+    f32,
+    Vec<SubgraphBox>,
+    Vec<Option<Vec<Point>>>,
+    Vec<usize>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn apply_layout_sugiyama(
     graph: &DotGraph,
@@ -2112,7 +2247,7 @@ fn apply_layout_sugiyama(
     node_sep_extra: f32,
     splines_attr: &str,
     font_family: &str,
-) -> (f32, f32, Vec<SubgraphBox>, Vec<Option<Vec<Point>>>) {
+) -> SugiyamaLayoutResult {
     let routing = match splines_attr {
         "ortho" => EdgeRouting::Orthogonal,
         "polyline" | "line" | "false" | "none" => EdgeRouting::Polyline,
@@ -2413,6 +2548,7 @@ fn apply_layout_sugiyama(
         layout.height,
         layout.subgraphs,
         routed_by_edge_idx,
+        layout.ranks,
     )
 }
 
@@ -2755,11 +2891,14 @@ fn draw_clusters(
     canvas: &mut Canvas,
     clusters: &[DotCluster],
     boxes: &[SubgraphBox],
+    cluster_steps: &[usize],
     offset_x: f32,
     offset_y: f32,
     palette: &DotPalette,
     base_font_family: &str,
     allow_links: bool,
+    tooltip_show: bool,
+    anim: Option<&AnimationConfig>,
 ) {
     for (cid, cluster) in clusters.iter().enumerate() {
         let Some(b) = boxes.get(cid).copied() else {
@@ -2800,10 +2939,37 @@ fn draw_clusters(
             .or_else(|| attr_plain(&cluster.attrs, "href"))
             .map(|s| s.trim().to_string())
             .filter(|s| allow_links && is_safe_link_url(s));
+        let explicit_tooltip =
+            attr_plain(&cluster.attrs, "tooltip").filter(|s| !s.trim().is_empty());
+        let eff_tooltip = explicit_tooltip.or_else(|| {
+            if !tooltip_show {
+                return None;
+            }
+            let lbl = cluster
+                .attrs
+                .get("label")
+                .map(|v| parse_plain_lines(v, None, None))
+                .map(|lines| text_lines_plain(&lines))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| cluster.id.clone());
+            (!lbl.is_empty()).then_some(lbl)
+        });
+        let step = cluster_steps.get(cid).copied().unwrap_or(0);
+        let wrap_group = anim.is_some() || (link_url.is_none() && eff_tooltip.is_some());
+        if wrap_group {
+            canvas.push_group_open(
+                anim.map(|_| "diag-anim".to_string()),
+                anim.map(|a| a.delay_style(step)),
+                if link_url.is_none() {
+                    eff_tooltip.clone()
+                } else {
+                    None
+                },
+            );
+        }
         if let Some(url) = &link_url {
             let target = attr_plain(&cluster.attrs, "target").filter(|s| !s.trim().is_empty());
-            let tooltip = attr_plain(&cluster.attrs, "tooltip").filter(|s| !s.trim().is_empty());
-            canvas.push_link_open(url.clone(), target, tooltip);
+            canvas.push_link_open(url.clone(), target, eff_tooltip);
         }
 
         if style.rounded {
@@ -2857,6 +3023,9 @@ fn draw_clusters(
         if link_url.is_some() {
             canvas.push_link_close();
         }
+        if wrap_group {
+            canvas.push_group_close();
+        }
     }
 }
 
@@ -2886,6 +3055,8 @@ struct PreparedPill {
 
 #[derive(Clone, Debug)]
 struct PreparedEdge {
+    from: usize,
+    to: usize,
     pts: Vec<Point>,
     curved: bool,
     stroke: Color,
@@ -3490,6 +3661,7 @@ fn prepare_edges(
     is_circular: bool,
     palette: &DotPalette,
     base_font_family: &str,
+    tooltip_show: bool,
 ) -> Vec<PreparedEdge> {
     let is_ortho = splines_attr == "ortho";
     let force_straight = matches!(splines_attr, "false" | "line");
@@ -4262,9 +4434,29 @@ fn prepare_edges(
             .map(|s| s.trim().to_string())
             .filter(|s| is_safe_link_url(s));
         let link_target = attr_plain(&edge.attrs, "target").filter(|s| !s.trim().is_empty());
-        let tooltip = attr_plain(&edge.attrs, "tooltip").filter(|s| !s.trim().is_empty());
+        let explicit_tooltip = attr_plain(&edge.attrs, "tooltip").filter(|s| !s.trim().is_empty());
+        let pill_labels: Vec<String> = [&main_pill, &head_pill, &tail_pill]
+            .into_iter()
+            .flatten()
+            .map(|p| text_lines_plain(&p.lines))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let tooltip = explicit_tooltip.or_else(|| {
+            if !tooltip_show || pill_labels.is_empty() {
+                return None;
+            }
+            let from_name =
+                node_fallback_label(&graph.nodes[edge.from].id, &visuals[edge.from].content);
+            let to_name = node_fallback_label(&graph.nodes[edge.to].id, &visuals[edge.to].content);
+            Some(format!(
+                "{from_name} -> {to_name}: {}",
+                pill_labels.join(" ")
+            ))
+        });
 
         prepared.push(PreparedEdge {
+            from: edge.from,
+            to: edge.to,
             pts,
             curved,
             stroke,
@@ -4379,13 +4571,16 @@ fn prepared_edges_bounds(edges: &[PreparedEdge]) -> (f32, f32, f32, f32) {
     (b.min_x, b.min_y, b.max_x, b.max_y)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_prepared_edges(
     canvas: &mut Canvas,
     edges: &[PreparedEdge],
+    node_steps: &[usize],
     offset_x: f32,
     offset_y: f32,
     palette: &DotPalette,
     allow_links: bool,
+    anim: Option<&AnimationConfig>,
 ) {
     for e in edges {
         let pts: Vec<Point> = e
@@ -4398,7 +4593,24 @@ fn draw_prepared_edges(
             .collect();
         let d = build_edge_svg_path(&pts, e.curved);
 
+        let edge_step = node_steps
+            .get(e.from)
+            .copied()
+            .unwrap_or(0)
+            .max(node_steps.get(e.to).copied().unwrap_or(0));
         let link_url = allow_links.then_some(e.link_url.as_deref()).flatten();
+        let wrap_group = anim.is_some() || (link_url.is_none() && e.tooltip.is_some());
+        if wrap_group {
+            canvas.push_group_open(
+                anim.map(|_| "diag-anim".to_string()),
+                anim.map(|a| a.delay_style(edge_step)),
+                if link_url.is_none() {
+                    e.tooltip.clone()
+                } else {
+                    None
+                },
+            );
+        }
         if let Some(url) = link_url {
             canvas.push_link_open(url.to_string(), e.link_target.clone(), e.tooltip.clone());
         }
@@ -4412,6 +4624,7 @@ fn draw_prepared_edges(
             stroke_linecap: Some("round"),
             stroke_linejoin: Some("round"),
             offset: (0.0, 0.0),
+            ..Default::default()
         });
 
         if pts.len() >= 2 {
@@ -4455,19 +4668,36 @@ fn draw_prepared_edges(
         if link_url.is_some() {
             canvas.push_link_close();
         }
+        if wrap_group {
+            canvas.push_group_close();
+        }
     }
 }
 
 fn draw_prepared_edge_stubs(
     canvas: &mut Canvas,
     edges: &[PreparedEdge],
+    node_steps: &[usize],
     offset_x: f32,
     offset_y: f32,
     allow_links: bool,
+    anim: Option<&AnimationConfig>,
 ) {
     for e in edges {
         if e.interior_stubs.is_empty() {
             continue;
+        }
+        let edge_step = node_steps
+            .get(e.from)
+            .copied()
+            .unwrap_or(0)
+            .max(node_steps.get(e.to).copied().unwrap_or(0));
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(edge_step)),
+                None,
+            );
         }
         let link_url = allow_links.then_some(e.link_url.as_deref()).flatten();
         if let Some(url) = link_url {
@@ -4494,10 +4724,14 @@ fn draw_prepared_edge_stubs(
                 stroke_linecap: Some("round"),
                 stroke_linejoin: Some("round"),
                 offset: (0.0, 0.0),
+                ..Default::default()
             });
         }
         if link_url.is_some() {
             canvas.push_link_close();
+        }
+        if anim.is_some() {
+            canvas.push_group_close();
         }
     }
 }
@@ -4975,6 +5209,7 @@ fn draw_arrowhead(
                 stroke_linecap: Some("round"),
                 stroke_linejoin: Some("round"),
                 offset: (0.0, 0.0),
+                ..Default::default()
             });
         }
         "empty" | "onormal" => {
@@ -5208,13 +5443,39 @@ fn draw_lines_centered(
     }
 }
 
-fn draw_node(canvas: &mut Canvas, v: &NodeVisual, palette: &DotPalette, allow_links: bool) {
+#[allow(clippy::too_many_arguments)]
+fn draw_node(
+    canvas: &mut Canvas,
+    node_id: &str,
+    v: &NodeVisual,
+    palette: &DotPalette,
+    allow_links: bool,
+    tooltip_show: bool,
+    anim: Option<&AnimationConfig>,
+    step: usize,
+) {
+    let eff_tooltip = v
+        .tooltip
+        .clone()
+        .or_else(|| tooltip_show.then(|| node_fallback_label(node_id, &v.content)));
     let link_url = v
         .link_url
         .as_deref()
         .filter(|url| allow_links && is_safe_link_url(url));
+    let wrap_group = anim.is_some() || (link_url.is_none() && eff_tooltip.is_some());
+    if wrap_group {
+        canvas.push_group_open(
+            anim.map(|_| "diag-anim".to_string()),
+            anim.map(|a| a.delay_style(step)),
+            if link_url.is_none() {
+                eff_tooltip.clone()
+            } else {
+                None
+            },
+        );
+    }
     if let Some(url) = link_url {
-        canvas.push_link_open(url.to_string(), v.link_target.clone(), v.tooltip.clone());
+        canvas.push_link_open(url.to_string(), v.link_target.clone(), eff_tooltip);
     }
 
     let x = v.cx - v.width * 0.5;
@@ -5256,6 +5517,9 @@ fn draw_node(canvas: &mut Canvas, v: &NodeVisual, palette: &DotPalette, allow_li
     if link_url.is_some() {
         canvas.push_link_close();
     }
+    if wrap_group {
+        canvas.push_group_close();
+    }
 }
 
 fn draw_polygon_path(
@@ -5290,6 +5554,7 @@ fn draw_polygon_path(
         stroke_linecap: None,
         stroke_linejoin: Some("round"),
         offset: (0.0, 0.0),
+        ..Default::default()
     });
 }
 
@@ -5383,6 +5648,7 @@ fn draw_ellipse_path(
         stroke_linecap: None,
         stroke_linejoin: sketch.then_some("round"),
         offset: (0.0, 0.0),
+        ..Default::default()
     });
 }
 
@@ -5812,6 +6078,7 @@ fn draw_node_shape(
                     stroke_linecap: None,
                     stroke_linejoin: Some("round"),
                     offset: (0.0, 0.0),
+                    ..Default::default()
                 });
             } else {
                 let mut d = String::new();
@@ -5849,6 +6116,7 @@ fn draw_node_shape(
                     stroke_linecap: None,
                     stroke_linejoin: None,
                     offset: (0.0, 0.0),
+                    ..Default::default()
                 });
                 // Lower curve of top lid
                 let mut lid = String::new();
@@ -5873,6 +6141,7 @@ fn draw_node_shape(
                     stroke_linecap: None,
                     stroke_linejoin: None,
                     offset: (0.0, 0.0),
+                    ..Default::default()
                 });
             }
         }

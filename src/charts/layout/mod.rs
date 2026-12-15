@@ -157,4 +157,6 @@ pub(crate) struct LayeredLayout {
     pub(crate) nodes: Vec<PositionedNode>,
     pub(crate) edges: Vec<RoutedEdge>,
     pub(crate) subgraphs: Vec<SubgraphBox>,
+    /// Compressed dense topological rank (`0..=max`) for each node index.
+    pub(crate) ranks: Vec<usize>,
 }

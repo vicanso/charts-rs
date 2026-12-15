@@ -15,8 +15,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::base::is_safe_link_url;
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text, mix_color};
+use super::super::common::AnimationConfig;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect, TextSpan};
 use super::super::diagram::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, clip_point_to_rect,
@@ -851,6 +853,7 @@ fn draw_single_shape_geometry(
                         right: lx2,
                         bottom: ly2,
                         stroke_dash_array: dash.clone(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1321,6 +1324,7 @@ fn draw_d2_node(
     palette: &DiagramPalette,
     enclosing_bg: Color,
     font_family: &str,
+    tooltip: Option<&str>,
 ) {
     let w = measured.width;
     let h = measured.height;
@@ -1362,7 +1366,7 @@ fn draw_d2_node(
         stroke,
         stroke_w,
         &node.style,
-        node.tooltip.as_deref(),
+        tooltip,
     );
 
     match &measured.body {
@@ -2248,6 +2252,11 @@ pub(crate) fn render(
         (total_diagram_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
 
     let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
+    let anim: Option<&AnimationConfig> = ctx.base.animation.as_ref();
+    let tooltip_show = ctx.base.tooltip.show;
+    if let Some(a) = anim {
+        canvas = canvas.with_style(&a.diagram_fade_css());
+    }
     ctx.paint_background(&mut canvas, content_w, content_h);
     ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
 
@@ -2262,6 +2271,36 @@ pub(crate) fn render(
     });
 
     if let Some(ref layout) = layout {
+        let mut container_steps = vec![usize::MAX; graph.containers.len()];
+        if anim.is_some() {
+            let mut update_chain = |mut cur: Option<usize>, rank: usize| {
+                let mut guard = 0usize;
+                while let Some(c_idx) = cur {
+                    container_steps[c_idx] = container_steps[c_idx].min(rank);
+                    cur = graph.containers.get(c_idx).and_then(|c| c.parent);
+                    guard += 1;
+                    if guard > graph.containers.len() {
+                        break;
+                    }
+                }
+            };
+            for (idx, n) in graph.nodes.iter().enumerate() {
+                if let Some(l_idx) = d2_to_layout[idx] {
+                    let rank = layout.ranks.get(l_idx).copied().unwrap_or(0);
+                    update_chain(n.container, rank);
+                }
+            }
+            for (&c_idx, &l_idx) in &sg_anchor_layout {
+                let rank = layout.ranks.get(l_idx).copied().unwrap_or(0);
+                update_chain(Some(c_idx), rank);
+            }
+            for s in &mut container_steps {
+                if *s == usize::MAX {
+                    *s = 0;
+                }
+            }
+        }
+
         // 1. Containers (outer-to-inner).
         let mut c_depths: Vec<(usize, usize)> = (0..graph.containers.len())
             .map(|i| {
@@ -2293,12 +2332,34 @@ pub(crate) fn render(
                 opacity,
             );
 
+            let eff_tooltip = container_effective_tooltip(c, tooltip_show);
             let link = c.link.as_ref().map(|href| ClickLink {
                 href: href.clone(),
-                tooltip: c.tooltip.clone(),
+                tooltip: eff_tooltip.clone(),
                 target: None,
             });
+            let will_link =
+                ctx.allow_links && link.as_ref().is_some_and(|l| is_safe_link_url(&l.href));
+            let c_step = container_steps[c_idx];
+            let wrap_group =
+                anim.is_some() || (!will_link && tooltip_show && eff_tooltip.is_some());
+            if wrap_group {
+                content_canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(c_step)),
+                    if !will_link {
+                        eff_tooltip.clone()
+                    } else {
+                        None
+                    },
+                );
+            }
             let linked = ctx.maybe_open_link(&mut content_canvas, link.as_ref());
+            let shape_tip = if linked || wrap_group {
+                None
+            } else {
+                eff_tooltip.as_deref()
+            };
 
             let box_style = D2Style {
                 border_radius: Some(c.style.border_radius.unwrap_or(SUBGRAPH_RADIUS)),
@@ -2315,7 +2376,7 @@ pub(crate) fn render(
                 stroke,
                 stroke_w,
                 &box_style,
-                c.tooltip.as_deref(),
+                shape_tip,
             );
 
             let (ref title_ft, c_fs) = container_labels[c_idx];
@@ -2362,6 +2423,9 @@ pub(crate) fn render(
             if linked {
                 content_canvas.push_link_close();
             }
+            if wrap_group {
+                content_canvas.push_group_close();
+            }
         }
 
         // 2. Edges (paths & markers first, then labels on top).
@@ -2371,6 +2435,7 @@ pub(crate) fn render(
             font_size: f32,
             color: Color,
             cardinality: Vec<(Point, (f32, f32), String, Color)>,
+            step: usize,
         }
         let mut deferred_labels: Vec<DeferredLabel> = Vec::new();
         let mut placed_label_centers: Vec<Point> = Vec::new();
@@ -2479,6 +2544,27 @@ pub(crate) fn render(
 
             let (d, mut mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
 
+            let edge_step = if anim.is_some() {
+                let s1 = resolve_layout_node(&e.from)
+                    .and_then(|l| layout.ranks.get(l).copied())
+                    .unwrap_or(0);
+                let s2 = resolve_layout_node(&e.to)
+                    .and_then(|l| layout.ranks.get(l).copied())
+                    .unwrap_or(0);
+                s1.max(s2)
+            } else {
+                0
+            };
+            let edge_tip = edge_effective_tooltip(graph, e, tooltip_show);
+            let wrap_edge = anim.is_some() || edge_tip.is_some();
+            if wrap_edge {
+                content_canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(edge_step)),
+                    edge_tip,
+                );
+            }
+
             content_canvas.raw_path(RawPath {
                 d,
                 fill: None,
@@ -2517,6 +2603,9 @@ pub(crate) fn render(
                 palette.opaque_bg,
                 stroke_width,
             );
+            if wrap_edge {
+                content_canvas.push_group_close();
+            }
 
             let mut card = Vec::new();
             let card_color =
@@ -2547,6 +2636,7 @@ pub(crate) fn render(
                     font_size: e_fs,
                     color: card_color,
                     cardinality: card,
+                    step: edge_step,
                 });
             } else if !card.is_empty() {
                 deferred_labels.push(DeferredLabel {
@@ -2560,11 +2650,19 @@ pub(crate) fn render(
                     font_size: EDGE_FONT_SIZE,
                     color: card_color,
                     cardinality: card,
+                    step: edge_step,
                 });
             }
         }
 
         for dl in deferred_labels {
+            if let Some(a) = anim {
+                content_canvas.push_group_open(
+                    Some("diag-anim".to_string()),
+                    Some(a.delay_style(dl.step)),
+                    None,
+                );
+            }
             if !dl.ft.lines.is_empty() {
                 draw_edge_label(
                     &mut content_canvas,
@@ -2588,6 +2686,9 @@ pub(crate) fn render(
                     11.0,
                 );
             }
+            if anim.is_some() {
+                content_canvas.push_group_close();
+            }
         }
 
         // 3. Nodes.
@@ -2602,12 +2703,34 @@ pub(crate) fn render(
                 .and_then(|c| graph.containers[c].style.fill)
                 .unwrap_or(palette.opaque_bg);
 
+            let eff_tooltip = node_effective_tooltip(n, tooltip_show);
             let link = n.link.as_ref().map(|href| ClickLink {
                 href: href.clone(),
-                tooltip: n.tooltip.clone(),
+                tooltip: eff_tooltip.clone(),
                 target: None,
             });
+            let will_link =
+                ctx.allow_links && link.as_ref().is_some_and(|l| is_safe_link_url(&l.href));
+            let n_step = layout.ranks.get(l_idx).copied().unwrap_or(0);
+            let wrap_group =
+                anim.is_some() || (!will_link && tooltip_show && eff_tooltip.is_some());
+            if wrap_group {
+                content_canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(n_step)),
+                    if !will_link {
+                        eff_tooltip.clone()
+                    } else {
+                        None
+                    },
+                );
+            }
             let linked = ctx.maybe_open_link(&mut content_canvas, link.as_ref());
+            let shape_tip = if linked || wrap_group {
+                None
+            } else {
+                eff_tooltip.as_deref()
+            };
             draw_d2_node(
                 &mut content_canvas,
                 n,
@@ -2617,9 +2740,13 @@ pub(crate) fn render(
                 &palette,
                 enclosing_bg,
                 &font_family,
+                shape_tip,
             );
             if linked {
                 content_canvas.push_link_close();
+            }
+            if wrap_group {
+                content_canvas.push_group_close();
             }
         }
     }
@@ -2660,12 +2787,33 @@ pub(crate) fn render(
                     total_diagram_h * 0.5,
                 ),
             };
+            let eff_tooltip = node_effective_tooltip(n, tooltip_show);
             let link = n.link.as_ref().map(|href| ClickLink {
                 href: href.clone(),
-                tooltip: n.tooltip.clone(),
+                tooltip: eff_tooltip.clone(),
                 target: None,
             });
+            let will_link =
+                ctx.allow_links && link.as_ref().is_some_and(|l| is_safe_link_url(&l.href));
+            let wrap_group =
+                anim.is_some() || (!will_link && tooltip_show && eff_tooltip.is_some());
+            if wrap_group {
+                banner_canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(0)),
+                    if !will_link {
+                        eff_tooltip.clone()
+                    } else {
+                        None
+                    },
+                );
+            }
             let linked = ctx.maybe_open_link(&mut banner_canvas, link.as_ref());
+            let shape_tip = if linked || wrap_group {
+                None
+            } else {
+                eff_tooltip.as_deref()
+            };
             draw_d2_node(
                 &mut banner_canvas,
                 n,
@@ -2675,12 +2823,90 @@ pub(crate) fn render(
                 &palette,
                 palette.opaque_bg,
                 &font_family,
+                shape_tip,
             );
             if linked {
                 banner_canvas.push_link_close();
+            }
+            if wrap_group {
+                banner_canvas.push_group_close();
             }
         }
     }
 
     Ok((canvas.svg()?, out_w, out_h))
+}
+
+fn node_effective_tooltip(n: &D2Node, tooltip_show: bool) -> Option<String> {
+    if let Some(ref tt) = n.tooltip {
+        return Some(tt.clone());
+    }
+    if !tooltip_show {
+        return None;
+    }
+    let lbl = n
+        .label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&n.id);
+    (!lbl.is_empty()).then(|| lbl.to_string())
+}
+
+fn container_effective_tooltip(
+    c: &super::parser::D2Container,
+    tooltip_show: bool,
+) -> Option<String> {
+    if let Some(ref tt) = c.tooltip {
+        return Some(tt.clone());
+    }
+    if !tooltip_show {
+        return None;
+    }
+    let lbl = c
+        .label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&c.id);
+    (!lbl.is_empty()).then(|| lbl.to_string())
+}
+
+fn endpoint_display_name<'a>(graph: &'a D2Graph, ep: &D2Endpoint) -> &'a str {
+    match *ep {
+        D2Endpoint::Node { index, .. } => {
+            let n = &graph.nodes[index];
+            n.label
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&n.id)
+        }
+        D2Endpoint::Container(c_idx) => {
+            let c = &graph.containers[c_idx];
+            c.label
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&c.id)
+        }
+    }
+}
+
+fn edge_effective_tooltip(
+    graph: &D2Graph,
+    e: &super::parser::D2Edge,
+    tooltip_show: bool,
+) -> Option<String> {
+    if !tooltip_show {
+        return None;
+    }
+    let lbl = e
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let from = endpoint_display_name(graph, &e.from);
+    let to = endpoint_display_name(graph, &e.to);
+    if from.is_empty() && to.is_empty() {
+        Some(lbl.to_string())
+    } else {
+        Some(format!("{from} -> {to}: {lbl}"))
+    }
 }

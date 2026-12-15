@@ -760,6 +760,41 @@ pub enum Component {
     },
     /// Closes an SVG `</a>` hyperlink wrapper.
     LinkClose,
+    /// Opens an SVG `<g>` wrapper with optional `class`, `style`, and `<title>`.
+    GroupOpen {
+        /// Optional CSS class attribute.
+        class: Option<String>,
+        /// Optional inline style attribute.
+        style: Option<String>,
+        /// Optional `<title>...</title>` child element.
+        title: Option<String>,
+    },
+    /// Closes an SVG `</g>` wrapper opened by [`Component::GroupOpen`].
+    GroupClose,
+}
+
+#[allow(dead_code)]
+pub(crate) fn write_group_open_svg(
+    out: &mut String,
+    class: Option<&str>,
+    style: Option<&str>,
+    title: Option<&str>,
+) {
+    let mut w = TagWriter::open(out, TAG_GROUP);
+    if let Some(c) = class.filter(|s| !s.is_empty()) {
+        w.text(ATTR_CLASS, c);
+    }
+    if let Some(s) = style.filter(|s| !s.is_empty()) {
+        w.text(ATTR_STYLE, s);
+    }
+    w.open_group();
+    if let Some(tip) = title
+        && !tip.is_empty()
+    {
+        out.push_str("<title>");
+        write_escaped_text(out, tip);
+        out.push_str("</title>");
+    }
 }
 
 #[allow(dead_code)]
@@ -807,6 +842,14 @@ pub struct RawPath {
     pub stroke_linejoin: Option<&'static str>,
     /// Translation applied to the path data.
     pub offset: (f32, f32),
+    /// CSS class attribute of the SVG element.
+    pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
+    /// Optional native `<title>` child (hover tooltip / accessible name).
+    pub title: Option<String>,
+    /// `data-*` attributes, see [`Rect::dataset`].
+    pub dataset: Vec<(String, String)>,
 }
 
 #[allow(dead_code)]
@@ -848,7 +891,10 @@ impl RawPath {
                 w.raw("stroke-linejoin", join);
             }
         }
-        w.close();
+        w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
 }
 #[derive(Clone, PartialEq, Debug)]
@@ -870,6 +916,14 @@ pub struct Line {
     // dash array
     /// SVG stroke dash array.
     pub stroke_dash_array: Option<String>,
+    /// CSS class attribute of the SVG element.
+    pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
+    /// Optional native `<title>` child (hover tooltip / accessible name).
+    pub title: Option<String>,
+    /// `data-*` attributes, see [`Rect::dataset`].
+    pub dataset: Vec<(String, String)>,
 }
 
 impl Default for Line {
@@ -882,11 +936,23 @@ impl Default for Line {
             right: 0.0,
             bottom: 0.0,
             stroke_dash_array: None,
+            class: None,
+            style: None,
+            title: None,
+            dataset: vec![],
         }
     }
 }
 
 impl Line {
+    /// Returns `true` when this line carries no metadata beyond its stroke paint.
+    #[inline]
+    pub(crate) fn is_bare(&self) -> bool {
+        self.class.is_none()
+            && self.style.is_none()
+            && self.title.is_none()
+            && self.dataset.is_empty()
+    }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
         let mut out = String::new();
@@ -901,8 +967,11 @@ impl Line {
         w.stroke_width(self.stroke_width, false);
         self.write_coordinates(&mut w);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
-            .opt_text(ATTR_STROKE_DASH_ARRAY, self.stroke_dash_array.as_ref());
-        w.close();
+            .opt_text(ATTR_STROKE_DASH_ARRAY, self.stroke_dash_array.as_ref())
+            .opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
     /// Writes only the end points, for lines inside a `<g>` that carries the
     /// stroke attributes.
@@ -1028,6 +1097,14 @@ pub struct Polyline {
     pub stroke_width: f32,
     /// The points of the line.
     pub points: Vec<Point>,
+    /// CSS class attribute of the SVG element.
+    pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
+    /// Optional native `<title>` child (hover tooltip / accessible name).
+    pub title: Option<String>,
+    /// `data-*` attributes, see [`Rect::dataset`].
+    pub dataset: Vec<(String, String)>,
 }
 
 impl Default for Polyline {
@@ -1036,6 +1113,10 @@ impl Default for Polyline {
             color: None,
             stroke_width: 1.0,
             points: vec![],
+            class: None,
+            style: None,
+            title: None,
+            dataset: vec![],
         }
     }
 }
@@ -1057,8 +1138,11 @@ impl Polyline {
         if !self.points.is_empty() {
             w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
         }
-        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
-        w.close();
+        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
+            .opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
+            .dataset(&self.dataset);
+        w.close_with_title(&self.title);
     }
 }
 
@@ -1084,6 +1168,8 @@ pub struct Circle {
     pub title: Option<String>,
     /// Optional CSS class (used for the hover-tooltip trigger).
     pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
     /// `data-*` attributes, see [`Rect::dataset`].
     pub dataset: Vec<(String, String)>,
 }
@@ -1100,6 +1186,7 @@ impl Default for Circle {
             r: 3.0,
             title: None,
             class: None,
+            style: None,
             dataset: vec![],
         }
     }
@@ -1142,6 +1229,7 @@ impl Circle {
             }
         }
         w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
@@ -1151,6 +1239,7 @@ impl Circle {
         let mut w = TagWriter::open(out, TAG_CIRCLE);
         self.write_geometry(&mut w);
         w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
@@ -1225,6 +1314,7 @@ impl Arrow {
             close: true,
             stroke_dash_array: None,
             class: None,
+            style: None,
             path_length: None,
         }
         .write_svg(out);
@@ -1448,6 +1538,8 @@ pub struct Text {
     pub alignment_baseline: Option<String>,
     /// CSS class attribute of the SVG element.
     pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
     /// Optional inline styled spans; when non-empty, rendered as `<tspan>`
     /// children instead of `text`.
     pub spans: Vec<TextSpan>,
@@ -1512,7 +1604,8 @@ impl Text {
                     .filter(|ff| Some(ff.as_str()) != default_font),
             )
             .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color)
-            .opt_text(ATTR_CLASS, self.class.as_ref());
+            .opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref());
         self.write_content(w);
     }
     pub(crate) fn plain_label(&self) -> Cow<'_, str> {
@@ -1572,7 +1665,8 @@ impl Text {
         if emit_fill {
             w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
         }
-        w.opt_text(ATTR_CLASS, self.class.as_ref());
+        w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref());
         if path_d.is_empty() {
             w.close();
         } else {
@@ -1612,7 +1706,8 @@ impl Text {
                 self.text_anchor.as_ref().filter(|v| v.as_str() != "start"),
             );
         }
-        w.opt_text(ATTR_CLASS, self.class.as_ref());
+        w.opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref());
         self.write_content(w);
     }
     fn write_content(&self, w: TagWriter<'_>) {
@@ -2261,6 +2356,7 @@ struct BaseLine<'a> {
     pub close: bool,
     pub stroke_dash_array: Option<String>,
     pub class: Option<String>,
+    pub style: Option<String>,
     pub path_length: Option<f32>,
 }
 
@@ -2329,6 +2425,11 @@ impl<'a> BaseLine<'a> {
         let outer_has_fill_none = draw_symbol && self.fill.is_none() && symbol_fill == Some(None);
         let group_has_sw =
             draw_symbol && (is_circle_symbol || is_unit_stroke_width(self.stroke_width));
+        let is_line_draw = self
+            .class
+            .as_deref()
+            .is_some_and(|c| c.starts_with("line-anim"));
+        let class_on_group = draw_symbol && !is_line_draw;
 
         if draw_symbol {
             let mut gw = TagWriter::open(out, TAG_GROUP);
@@ -2338,6 +2439,10 @@ impl<'a> BaseLine<'a> {
             gw.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
             if outer_has_fill_none {
                 gw.raw(ATTR_FILL, "none");
+            }
+            if class_on_group {
+                gw.opt_text(ATTR_CLASS, self.class.as_ref())
+                    .opt_text(ATTR_STYLE, self.style.as_ref());
             }
             out.push('>');
         }
@@ -2402,8 +2507,13 @@ impl<'a> BaseLine<'a> {
             write_float(out, pl);
             out.push('"');
         }
-        if let Some(class) = &self.class {
-            push_attr(out, ATTR_CLASS, class);
+        if !class_on_group {
+            if let Some(class) = &self.class {
+                push_attr(out, ATTR_CLASS, class);
+            }
+            if let Some(style) = &self.style {
+                push_attr(out, ATTR_STYLE, style);
+            }
         }
         out.push_str("/>");
         if draw_symbol {
@@ -2442,6 +2552,8 @@ pub struct SmoothLine {
     pub stroke_dash_array: Option<String>,
     /// CSS class attribute of the SVG element.
     pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
     /// SVG pathLength attribute (used by animations).
     pub path_length: Option<f32>,
 }
@@ -2455,6 +2567,7 @@ impl Default for SmoothLine {
             symbol: Some(Symbol::Circle(2.0, None)),
             stroke_dash_array: None,
             class: None,
+            style: None,
             path_length: None,
         }
     }
@@ -2486,6 +2599,7 @@ impl SmoothLine {
             close: false,
             stroke_dash_array: self.stroke_dash_array.clone(),
             class: self.class.clone(),
+            style: self.style.clone(),
             path_length: self.path_length,
         }
         .write_svg(out);
@@ -2577,6 +2691,8 @@ pub struct SmoothBand {
     pub fill: Option<Color>,
     /// CSS class attribute of the SVG element.
     pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
     /// Optional native `<title>` child (hover tooltip / accessible name).
     pub title: Option<String>,
     /// `data-*` attributes, see [`Rect::dataset`].
@@ -2616,6 +2732,7 @@ impl SmoothBand {
         });
         w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill)
             .opt_text(ATTR_CLASS, self.class.as_ref())
+            .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
@@ -2640,6 +2757,8 @@ pub struct StraightLine {
     pub stroke_dash_array: Option<String>,
     /// CSS class attribute of the SVG element.
     pub class: Option<String>,
+    /// Inline style attribute of the SVG element.
+    pub style: Option<String>,
     /// SVG pathLength attribute (used by animations).
     pub path_length: Option<f32>,
     /// Draws the line as steps between its points; the markers stay on the
@@ -2658,6 +2777,7 @@ impl Default for StraightLine {
             close: false,
             stroke_dash_array: None,
             class: None,
+            style: None,
             path_length: None,
             step: None,
         }
@@ -2684,6 +2804,7 @@ impl StraightLine {
             close: self.close,
             stroke_dash_array: self.stroke_dash_array.clone(),
             class: self.class.clone(),
+            style: self.style.clone(),
             path_length: self.path_length,
         }
         .write_svg(out);
@@ -3820,6 +3941,7 @@ mod tests {
                 right: 300.0,
                 bottom: 10.0,
                 stroke_dash_array: Some("4,2".to_string()),
+                ..Default::default()
             }
             .svg()
         );
@@ -3947,7 +4069,8 @@ mod tests {
                     (10.0, 30.0).into(),
                     (20.0, 60.0).into(),
                     (30.0, 120.0).into(),
-                ]
+                ],
+                ..Default::default()
             }
             .svg()
         );
@@ -3962,7 +4085,8 @@ mod tests {
                     (10.0, 30.0).into(),
                     (20.0, 60.0).into(),
                     (30.0, 120.0).into(),
-                ]
+                ],
+                ..Default::default()
             }
             .svg()
         );
@@ -3977,7 +4101,8 @@ mod tests {
                     (10.0, 30.0).into(),
                     (20.0, 60.0).into(),
                     (30.0, 120.0).into(),
-                ]
+                ],
+                ..Default::default()
             }
             .svg()
         );
@@ -4518,6 +4643,7 @@ mod tests {
             class: Some("band".to_string()),
             title: Some("A & B".to_string()),
             dataset: vec![("k".to_string(), "v".to_string())],
+            ..Default::default()
         };
         let mut streamed_band = String::new();
         band.write_svg(&mut streamed_band);

@@ -1,0 +1,36 @@
+{
+  "width": 680,
+  "height": 380,
+  "theme": "ant",
+  "title_text": "Cloud Service Hierarchy (Icicle)",
+  "layout": "icicle",
+  "icicle_orient": "top_down",
+  "series_data": [
+    {
+      "name": "Platform",
+      "children": [
+        {
+          "name": "Compute",
+          "children": [
+            {"name": "API Pods", "value": 45},
+            {"name": "Workers", "value": 30}
+          ]
+        },
+        {
+          "name": "Storage",
+          "children": [
+            {"name": "Object Store", "value": 35},
+            {"name": "Snapshots", "value": 15}
+          ]
+        },
+        {
+          "name": "Network",
+          "children": [
+            {"name": "Egress", "value": 20},
+            {"name": "Load Balancers", "value": 10}
+          ]
+        }
+      ]
+    }
+  ]
+}

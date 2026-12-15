@@ -119,7 +119,7 @@ def check_corpus() -> int:
     for lang in DIAGRAM_EXTS:
         if counts[lang]["total"] < 50:
             errors.append(f"diagram language `{lang}` has {counts[lang]['total']} < 50 samples")
-    if len(chart_types) < 32 or counts["chart_json"]["total"] < 64:
+    if len(chart_types) < 33 or counts["chart_json"]["total"] < 67:
         errors.append(
             f"chart_json coverage too low: {len(chart_types)} chart types, "
             f"{counts['chart_json']['total']} samples"
@@ -139,7 +139,7 @@ def check_corpus() -> int:
         )
     print(f"Models: {dict(sorted(models.items()))}")
     print(f"Repair fix_codes: {dict(sorted(fix_codes.items()))}")
-    print(f"Core chart types covered: {len(chart_types)}/32; Source formats: {len(source_formats)}/10")
+    print(f"Core chart types covered: {len(chart_types)}/33; Source formats: {len(source_formats)}/10")
 
     if errors:
         print("\nErrors:", file=sys.stderr)

@@ -28,13 +28,13 @@ use super::SvgbobChart;
 use super::WaveDromChart;
 use super::base::{overlay_texts, reserved_margin, with_plot_edges};
 use super::canvas;
-use super::common::{SketchConfig, TextConfig};
+use super::common::{AnimationConfig, SketchConfig, TextConfig};
 use super::component::Rect;
 use super::component::generate_svg;
 use super::font::DEFAULT_FONT_FAMILY;
 use super::params::{
-    get_bool_from_value, get_color_from_value, get_f32_from_value, get_margin_from_value,
-    get_sketch_from_value, get_texts_from_value, get_usize_from_value,
+    get_animation_from_value, get_bool_from_value, get_color_from_value, get_f32_from_value,
+    get_margin_from_value, get_sketch_from_value, get_texts_from_value, get_usize_from_value,
 };
 use super::theme::{get_default_theme_name, get_theme};
 use super::{
@@ -42,7 +42,7 @@ use super::{
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, ParallelChart, PieChart, PolarBarChart, RadarChart,
     SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
-    TimelineChart, TreeChart, TreemapChart, WaterfallChart, WordCloudChart,
+    TimelineChart, TreeChart, TreemapChart, VennChart, WaterfallChart, WordCloudChart,
 };
 use super::{Box, Color};
 
@@ -79,6 +79,8 @@ pub enum ChildChart {
     Gauge(GaugeChart, Option<(f32, f32)>),
     /// A treemap chart child.
     Treemap(TreemapChart, Option<(f32, f32)>),
+    /// A Venn diagram child.
+    Venn(VennChart, Option<(f32, f32)>),
     /// A box plot chart child.
     BoxPlot(BoxPlotChart, Option<(f32, f32)>),
     /// A sunburst chart child.
@@ -164,6 +166,9 @@ pub struct MultiChart {
     /// Optional hand-drawn sketch configuration inherited by child charts
     /// that do not explicitly set or disable `sketch`.
     pub sketch: Option<SketchConfig>,
+    /// Optional entrance animation configuration inherited by child charts
+    /// that do not explicitly set or disable `animation`.
+    pub animation: Option<AnimationConfig>,
     /// Texts written over the composed chart: a copyright line, a
     /// watermark. A child chart has `texts` of its own, over itself.
     /// The room a text reserves is around the margin: the composition is
@@ -217,6 +222,7 @@ macro_rules! with_child_base {
             ChildChart::Calendar($ident, _) => $body,
             ChildChart::Gauge($ident, _) => $body,
             ChildChart::Treemap($ident, _) => $body,
+            ChildChart::Venn($ident, _) => $body,
             ChildChart::BoxPlot($ident, _) => $body,
             ChildChart::Sunburst($ident, _) => $body,
             ChildChart::Sankey($ident, _) => $body,
@@ -271,6 +277,7 @@ impl ChildChart {
             | ChildChart::Calendar(_, pos)
             | ChildChart::Gauge(_, pos)
             | ChildChart::Treemap(_, pos)
+            | ChildChart::Venn(_, pos)
             | ChildChart::BoxPlot(_, pos)
             | ChildChart::Sunburst(_, pos)
             | ChildChart::Sankey(_, pos)
@@ -325,7 +332,7 @@ impl ChildChart {
                 feature = "d2"
             ))]
             {
-                let item = self.with_inherited_options(sketch, false);
+                let item = self.with_inherited_options(sketch, &None, false);
                 match item.as_ref() {
                     #[cfg(feature = "mermaid")]
                     ChildChart::Mermaid(c, _) => {
@@ -378,12 +385,15 @@ impl ChildChart {
     fn with_inherited_options<'a>(
         &'a self,
         sketch: &Option<SketchConfig>,
+        animation: &Option<AnimationConfig>,
         text_as_paths: bool,
     ) -> std::borrow::Cow<'a, Self> {
         let needs_sketch =
             sketch.is_some() && with_child_base!(self, c, !c.explicit_sketch && c.sketch.is_none());
+        let needs_animation = animation.is_some()
+            && with_child_base!(self, c, !c.explicit_animation && c.animation.is_none());
         let needs_paths = text_as_paths && with_child_base!(self, c, !c.text_as_paths);
-        if needs_sketch || needs_paths {
+        if needs_sketch || needs_animation || needs_paths {
             let mut cloned = self.clone();
             if let Some(sk) = sketch
                 && needs_sketch
@@ -391,6 +401,15 @@ impl ChildChart {
                 with_child_base!(&mut cloned, c, {
                     if !c.explicit_sketch && c.sketch.is_none() {
                         c.sketch = Some(sk.clone());
+                    }
+                });
+            }
+            if let Some(anim) = animation
+                && needs_animation
+            {
+                with_child_base!(&mut cloned, c, {
+                    if !c.explicit_animation && c.animation.is_none() {
+                        c.animation = Some(anim.clone());
                     }
                 });
             }
@@ -456,6 +475,7 @@ impl ChildChart {
             ChildChart::Calendar(c, pos) => map_dark_child!(Calendar, c, pos),
             ChildChart::Gauge(c, pos) => map_dark_child!(Gauge, c, pos),
             ChildChart::Treemap(c, pos) => map_dark_child!(Treemap, c, pos),
+            ChildChart::Venn(c, pos) => map_dark_child!(Venn, c, pos),
             ChildChart::BoxPlot(c, pos) => map_dark_child!(BoxPlot, c, pos),
             ChildChart::Sunburst(c, pos) => map_dark_child!(Sunburst, c, pos),
             ChildChart::Sankey(c, pos) => map_dark_child!(Sankey, c, pos),
@@ -502,7 +522,7 @@ impl ChildChart {
         text_as_paths: bool,
     ) -> canvas::Result<f32> {
         super::limits::with_measurement_pass(|| {
-            let item = self.with_inherited_options(sketch, text_as_paths);
+            let item = self.with_inherited_options(sketch, &None, text_as_paths);
             match item.as_ref() {
                 ChildChart::Timeline(c, _) => {
                     if (c.height - c.natural_height()).abs() < 0.5 {
@@ -586,9 +606,10 @@ impl ChildChart {
         y: f32,
         width: Option<f32>,
         sketch: &Option<SketchConfig>,
+        animation: &Option<AnimationConfig>,
         text_as_paths: bool,
     ) -> canvas::Result<ChildChartResult> {
-        let item = self.with_inherited_options(sketch, text_as_paths);
+        let item = self.with_inherited_options(sketch, animation, text_as_paths);
         macro_rules! render_regular {
             ($c:expr) => {{
                 let mut c = $c.clone();
@@ -618,6 +639,7 @@ impl ChildChart {
             ChildChart::Calendar(c, _) => render_regular!(c),
             ChildChart::Gauge(c, _) => render_regular!(c),
             ChildChart::Treemap(c, _) => render_regular!(c),
+            ChildChart::Venn(c, _) => render_regular!(c),
             ChildChart::BoxPlot(c, _) => render_regular!(c),
             ChildChart::Sunburst(c, _) => render_regular!(c),
             ChildChart::Sankey(c, _) => render_regular!(c),
@@ -797,10 +819,14 @@ impl MultiChart {
         // The top-level theme and sketch are inherited by children that do not set theirs.
         let theme = value.get("theme").cloned();
         let sketch_val = value.get("sketch").filter(|v| !v.is_null()).cloned();
+        let animation_val = value.get("animation").filter(|v| !v.is_null()).cloned();
         let text_as_paths_val = value.get("text_as_paths").filter(|v| !v.is_null()).cloned();
         let mut multi_chart = MultiChart::new();
         if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
             multi_chart.sketch = sketch;
+        }
+        if let Some(anim) = get_animation_from_value(&value, "animation") {
+            multi_chart.animation = anim;
         }
         if let Some(margin) = get_margin_from_value(&value, "margin") {
             multi_chart.margin = margin;
@@ -907,6 +933,11 @@ impl MultiChart {
                     {
                         obj.insert("sketch".to_string(), sk.clone());
                     }
+                    if let Some(anim) = &animation_val
+                        && !obj.contains_key("animation")
+                    {
+                        obj.insert("animation".to_string(), anim.clone());
+                    }
                     if let Some(tap) = &text_as_paths_val
                         && !obj.contains_key("text_as_paths")
                     {
@@ -941,6 +972,7 @@ impl MultiChart {
                     "calendar" => child!(CalendarChart, Calendar),
                     "gauge" => child!(GaugeChart, Gauge),
                     "treemap" => child!(TreemapChart, Treemap),
+                    "venn" => child!(VennChart, Venn),
                     "box_plot" => child!(BoxPlotChart, BoxPlot),
                     "sunburst" => child!(SunburstChart, Sunburst),
                     "sankey" => child!(SankeyChart, Sankey),
@@ -1132,12 +1164,26 @@ impl MultiChart {
         let mut max_bottom = 0.0_f32;
         for (idx, item) in self.charts.iter().enumerate() {
             let result = if let Some((px, py)) = item.position() {
-                item.render_at(px, py, None, &self.sketch, self.text_as_paths)?
+                item.render_at(
+                    px,
+                    py,
+                    None,
+                    &self.sketch,
+                    &self.animation,
+                    self.text_as_paths,
+                )?
             } else if let Some(ref p) = placements[idx] {
                 let cx = margin_left + p.col as f32 * (cell_w + cg);
                 let cy = row_ys[p.row];
                 let cw = cell_w * p.col_span as f32 + cg * (p.col_span - 1) as f32;
-                item.render_at(cx, cy, Some(cw), &self.sketch, self.text_as_paths)?
+                item.render_at(
+                    cx,
+                    cy,
+                    Some(cw),
+                    &self.sketch,
+                    &self.animation,
+                    self.text_as_paths,
+                )?
             } else {
                 continue;
             };
@@ -1311,6 +1357,12 @@ impl MultiChart {
                     {
                         c.sketch = Some(sk.clone());
                     }
+                    if !c.explicit_animation
+                        && c.animation.is_none()
+                        && let Some(ref anim) = self.animation
+                    {
+                        c.animation = Some(anim.clone());
+                    }
                     if self.text_as_paths {
                         c.text_as_paths = true;
                     }
@@ -1349,6 +1401,7 @@ impl MultiChart {
                     ChildChart::Calendar(c, position) => render!(c, position),
                     ChildChart::Gauge(c, position) => render!(c, position),
                     ChildChart::Treemap(c, position) => render!(c, position),
+                    ChildChart::Venn(c, position) => render!(c, position),
                     ChildChart::BoxPlot(c, position) => render!(c, position),
                     ChildChart::Sunburst(c, position) => render!(c, position),
                     ChildChart::Sankey(c, position) => render!(c, position),

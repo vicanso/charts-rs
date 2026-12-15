@@ -17,7 +17,7 @@ use super::super::base::{
 };
 use super::super::canvas::Canvas;
 use super::super::color::Color;
-use super::super::common::Fill;
+use super::super::common::{AnimationConfig, Fill};
 use super::super::component::{RawPath, Rect, Text};
 use super::super::error::Result;
 use super::super::theme::Theme;
@@ -36,6 +36,9 @@ const SIDE_PAD: f32 = 16.0;
 struct LaneSegment<'a> {
     lo_bit: usize,
     hi_bit: usize,
+    field_lo: usize,
+    field_hi: usize,
+    field_idx: usize,
     entry: &'a BitfieldEntry,
     is_reserved: bool,
 }
@@ -93,7 +96,7 @@ pub(crate) fn render(
     // Slice fields into lane-level segments.
     let mut per_lane: Vec<Vec<LaneSegment<'_>>> = (0..lanes).map(|_| Vec::new()).collect();
     let mut bit_cursor = 0usize;
-    for (entry, is_reserved) in &all_entries {
+    for (field_idx, (entry, is_reserved)) in all_entries.iter().enumerate() {
         let f_lo = bit_cursor;
         let f_hi = bit_cursor + entry.bits - 1;
         bit_cursor += entry.bits;
@@ -113,6 +116,9 @@ pub(crate) fn render(
             lane_segs.push(LaneSegment {
                 lo_bit: seg_lo,
                 hi_bit: seg_hi,
+                field_lo: f_lo,
+                field_hi: f_hi,
+                field_idx,
                 entry,
                 is_reserved: *is_reserved,
             });
@@ -221,6 +227,11 @@ pub(crate) fn render(
 
     let (mut canvas, out_w, out_h) =
         create_scaled_diagram_canvas(&chart.base, content_w, content_h);
+    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
+    let tooltip_show = chart.base.tooltip.show;
+    if let Some(a) = anim {
+        canvas = canvas.with_style(&a.diagram_fade_css());
+    }
     if !palette.bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
         canvas.rect(Rect {
             fill: Some(Fill::Solid(palette.bg)),
@@ -287,6 +298,16 @@ pub(crate) fn render(
             let cell_x = grid_x0 + col_start as f32 * bit_w;
             let cell_bits = col_end - col_start + 1;
             let cell_w = cell_bits as f32 * bit_w;
+
+            let seg_tip = tooltip_show.then(|| bitfield_tooltip(seg));
+            let wrap_seg = anim.is_some() || seg_tip.is_some();
+            if wrap_seg {
+                canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(seg.field_idx)),
+                    seg_tip,
+                );
+            }
 
             let fill = palette.bitfield_fill(seg.entry.color, seg.is_reserved);
             canvas.rect(Rect {
@@ -477,11 +498,40 @@ pub(crate) fn render(
                     }
                 }
             }
+
+            if wrap_seg {
+                canvas.push_group_close();
+            }
         }
     }
 
     let svg = canvas.svg()?;
     Ok((svg, out_w, out_h))
+}
+
+fn bitfield_tooltip(seg: &LaneSegment<'_>) -> String {
+    let bits_part = if seg.field_hi == seg.field_lo {
+        format!("[{}]", seg.field_lo)
+    } else {
+        format!("[{}:{}]", seg.field_hi, seg.field_lo)
+    };
+    let mut tip = match seg.entry.name.as_deref().filter(|s| !s.is_empty()) {
+        Some(name) => format!("{name} {bits_part}"),
+        None => format!("reserved {bits_part}"),
+    };
+    let attrs: Vec<&str> = seg
+        .entry
+        .attr
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !attrs.is_empty() {
+        tip.push_str(" (");
+        tip.push_str(&attrs.join(", "));
+        tip.push(')');
+    }
+    tip
 }
 
 #[allow(clippy::too_many_arguments)]

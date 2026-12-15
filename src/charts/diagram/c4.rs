@@ -36,7 +36,7 @@ use super::layout::{
 };
 use super::style::DiagramPalette;
 use super::text::{FormattedLine, FormattedText, draw_multiline_text_styled, format_and_measure};
-use super::{ClickLink, DiagramRenderContext};
+use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
 
 const CARD_MIN_W: f32 = 138.0;
 const CARD_MAX_TEXT_W: f32 = 220.0;
@@ -1604,6 +1604,13 @@ pub(crate) fn render(
     });
 
     // 1. Draw boundaries outer-to-inner.
+    let b_parents: Vec<Option<usize>> = diagram.boundaries.iter().map(|b| b.parent).collect();
+    let b_steps = compute_subgraph_steps(
+        diagram.boundaries.len(),
+        &layout.ranks,
+        elements.iter().map(|e| e.boundary),
+        &b_parents,
+    );
     let mut b_depths: Vec<(usize, usize)> = (0..diagram.boundaries.len())
         .map(|i| {
             let mut d = 0usize;
@@ -1644,7 +1651,17 @@ pub(crate) fn render(
             .stroke_width
             .unwrap_or(if dashed { 1.15 } else { 1.3 });
 
-        let linked = ctx.maybe_open_link(&mut content_canvas, b.link.as_ref());
+        let b_tip = if b.label.trim().is_empty() {
+            (!b.id.is_empty()).then(|| b.id.clone())
+        } else {
+            Some(b.label.clone())
+        };
+        let item = ctx.begin_linked_item(
+            &mut content_canvas,
+            b.link.as_ref(),
+            Some(b_steps[b_idx]),
+            b_tip.as_deref(),
+        );
         content_canvas.rect(Rect {
             left: b_box.x,
             top: b_box.y,
@@ -1727,9 +1744,7 @@ pub(crate) fn render(
                 false,
             );
         }
-        if linked {
-            content_canvas.push_link_close();
-        }
+        ctx.end_linked_item(&mut content_canvas, item);
     }
 
     // 2. Draw edge paths & arrowheads (collecting label pills for top pass).
@@ -1742,6 +1757,17 @@ pub(crate) fn render(
         if routed.waypoints.len() < 2 {
             continue;
         }
+        let rel_step = layout
+            .ranks
+            .get(resolve_ep(pr.from_ep))
+            .copied()
+            .unwrap_or(0)
+            .max(layout.ranks.get(resolve_ep(pr.to_ep)).copied().unwrap_or(0));
+        let rel_tip = pr
+            .label_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
 
         let mut pts = routed.waypoints.clone();
         if !routed.self_loop {
@@ -1782,6 +1808,7 @@ pub(crate) fn render(
         let dash = pr.dashed.then(|| "6,4".to_string());
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
 
+        let rel_group = ctx.open_group(&mut content_canvas, Some(rel_step), rel_tip.as_deref());
         content_canvas.raw_path(RawPath {
             d,
             fill: None,
@@ -1811,13 +1838,14 @@ pub(crate) fn render(
             palette.opaque_bg,
             pr.stroke_width,
         );
+        ctx.close_group(&mut content_canvas, rel_group);
 
         if let Some(ref ft) = pr.label_ft {
             let txt_color = pr
                 .text_color
                 .map(|c| ensure_readable_text(palette.edge_label_bg, c))
                 .unwrap_or(c4_pal.edge_text);
-            deferred_labels.push((mid, ft.clone(), txt_color));
+            deferred_labels.push((mid, ft.clone(), txt_color, rel_step, rel_tip));
         }
     }
 
@@ -1843,7 +1871,28 @@ pub(crate) fn render(
             .map(|c| ensure_readable_text(fill, mix_color(fill, c, 0.78)))
             .unwrap_or_else(|| ensure_readable_text(fill, mix_color(fill, title_color, 0.78)));
 
-        let linked = ctx.maybe_open_link(&mut content_canvas, el.link.as_ref());
+        let step = layout.ranks.get(u).copied().unwrap_or(0);
+        let mut el_tip = if el.label.trim().is_empty() {
+            el.id.clone()
+        } else {
+            plain_formatted_text(&card.title_ft)
+        };
+        if let Some(ref tech) = el.technology
+            && !tech.trim().is_empty()
+        {
+            el_tip.push_str(&format!(" [{}]", tech.trim()));
+        }
+        if let Some(ref desc) = el.description
+            && !desc.trim().is_empty()
+        {
+            el_tip.push_str(&format!(": {}", desc.trim()));
+        }
+        let item = ctx.begin_linked_item(
+            &mut content_canvas,
+            el.link.as_ref(),
+            Some(step),
+            Some(&el_tip),
+        );
         draw_c4_card(
             &mut content_canvas,
             card,
@@ -1858,13 +1907,12 @@ pub(crate) fn render(
             sub_color,
             font_family,
         );
-        if linked {
-            content_canvas.push_link_close();
-        }
+        ctx.end_linked_item(&mut content_canvas, item);
     }
 
     // 4. Draw pill-backed edge labels on top so labels stay clear and legible.
-    for (mid, ft, txt_color) in deferred_labels {
+    for (mid, ft, txt_color, rel_step, rel_tip) in deferred_labels {
+        let lbl_group = ctx.open_group(&mut content_canvas, Some(rel_step), rel_tip.as_deref());
         draw_edge_label(
             &mut content_canvas,
             mid,
@@ -1874,10 +1922,13 @@ pub(crate) fn render(
             font_family,
             EDGE_FONT_SIZE,
         );
+        ctx.close_group(&mut content_canvas, lbl_group);
     }
 
     // 5. Optional legend at bottom.
     if !legend_rows.is_empty() {
+        let max_rank = layout.ranks.iter().copied().max().unwrap_or(0);
+        let leg_group = ctx.open_group(&mut content_canvas, Some(max_rank), None);
         let lx = ((layout.width - legend_w) * 0.5).max(0.0);
         let ly = layout.height + legend_gap - 12.0;
         draw_legend_box(
@@ -1891,7 +1942,8 @@ pub(crate) fn render(
             palette,
             font_family,
         );
+        ctx.close_group(&mut content_canvas, leg_group);
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
 }

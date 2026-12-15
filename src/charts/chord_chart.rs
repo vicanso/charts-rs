@@ -466,21 +466,18 @@ impl ChordChart {
         };
         let alpha = (opacity * 255.0).round() as u8;
 
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
         let classes = |tooltip: bool| -> Option<String> {
             let mut classes: Vec<&str> = vec![];
             if self.animation.is_some() {
                 classes.push("chord-anim");
             }
-            if tooltip {
+            if tooltip && show_css_tip {
                 classes.push("ct-trigger");
             }
             (!classes.is_empty()).then(|| classes.join(" "))
         };
-        let delay = |index: usize| {
-            self.animation
-                .as_ref()
-                .map(|a| format!("animation-delay:{}ms", index as u32 * a.delay))
-        };
+        let delay = |index: usize| self.animation.as_ref().map(|a| a.delay_style(index));
         let tip = |content: &mut canvas::Canvas, text: String, point: Point| {
             content.text_unmeasured(Text {
                 text,
@@ -539,7 +536,7 @@ impl ChordChart {
                     ("value".to_string(), format_float(link.value)),
                 ],
             });
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 // Half way along the ribbon, which bends towards the center.
                 let point = if link.source == link.target {
                     get_pie_point(cx, cy, ribbon_r / 2.0, middle(link.source_arc))
@@ -579,7 +576,7 @@ impl ChordChart {
                     ("value".to_string(), format_float(node.value)),
                 ],
             });
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 let middle = (node.start + node.end) / 2.0;
                 tip(
                     &mut content,
@@ -592,7 +589,7 @@ impl ChordChart {
         // ── Node labels ───────────────────────────────────────────────────────
         // Around the ring; one that would run into its neighbour is left out.
         let mut boxes = LabelBoxes::new(true);
-        for (node, (text, width, height)) in nodes.iter().zip(labels) {
+        for (index, (node, (text, width, height))) in nodes.iter().zip(labels).enumerate() {
             if text.is_empty() {
                 continue;
             }
@@ -617,6 +614,7 @@ impl ChordChart {
                 text_anchor: Some(at.anchor.to_string()),
                 dominant_baseline: Some("central".to_string()),
                 class: self.animation.as_ref().map(|_| "chord-fade".to_string()),
+                style: delay(index),
                 ..Default::default()
             });
         }
@@ -627,16 +625,20 @@ impl ChordChart {
                 "@keyframes chord-grow{{from{{transform:scale(0)}}to{{transform:scale(1)}}}} \
                  @keyframes chord-fade{{from{{opacity:0}}to{{opacity:1}}}} \
                  .chord-anim{{transform-origin:{}px {}px;animation:chord-grow {}ms {} both}} \
-                 .chord-fade{{animation:chord-fade {}ms {} both}} ",
+                 .chord-fade{{animation:chord-fade {}ms {} both}} {}",
                 format_float(cx + content.margin.left),
                 format_float(cy + content.margin.top),
                 anim.duration,
                 anim.safe_easing(),
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

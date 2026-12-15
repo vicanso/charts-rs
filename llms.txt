@@ -1,6 +1,6 @@
 # charts-rs
 
-> Pure-Rust, zero-browser charting & diagram library: render 31 chart types plus `MultiChart` composition (32 default type names, 40 total when all 8 optional diagram languages are enabled: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), plus 10 deterministic source-format transpilers (`sources` feature), to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
+> Pure-Rust, zero-browser charting & diagram library: render 32 chart types plus `MultiChart` composition (33 default type names, 41 total when all 8 optional diagram languages are enabled: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), plus 10 deterministic source-format transpilers (`sources` feature), to SVG — and optionally PNG, JPEG, WebP, or AVIF — from typed Rust APIs or validated JSON documents.
 
 `charts-rs` (`#![forbid(unsafe_code)]`, Rust 1.88+, edition 2024) has no headless browser or Node.js dependency. Core SVG rendering is fast (tens of microseconds per chart) and ships with 10 built-in themes, custom font loading (TTF/OTF/TTC, including CJK), strict JSON schema validation with typo suggestions and structured multi-issue reporting, resource bounds (`RenderLimits`), named GeoJSON map registration, and machine-readable discovery/schema APIs designed for MCP servers and LLM tool calling.
 
@@ -8,7 +8,7 @@
 
 ```toml
 [dependencies]
-# Core pure-Rust SVG rendering (31 chart types + MultiChart, minimal deps)
+# Core pure-Rust SVG rendering (32 chart types + MultiChart, minimal deps)
 charts-rs = "2"
 
 # Add pure-Rust Mermaid rendering (21 diagram types, zero extra dependencies)
@@ -24,7 +24,7 @@ charts-rs = { version = "2", features = ["sources"] }
 charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
-- `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), unified `DiagramLanguage` API (`list_diagram_languages`, `validate_diagram`, `render_diagram`), & unified dispatch APIs.
+- `default` (none): 32 core chart types + `multi` composition (33 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), unified `DiagramLanguage` API (`list_diagram_languages`, `validate_diagram`, `render_diagram`), & unified dispatch APIs.
 - `mermaid`: Pure-Rust Mermaid parser & SVG renderer (21 canonical diagram types + 10 aliases, zero extra dependencies).
 - `dot`: Pure-Rust Graphviz DOT parser & SVG renderer (`digraph` / `graph`, zero extra dependencies).
 - `dbml`: Pure-Rust DBML entity-relationship renderer (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`, zero extra dependencies).
@@ -68,7 +68,7 @@ use charts_rs::{
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
 // render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`dbml`/`wavedrom`/`svgbob`/`bob`/`plantuml`/`puml`/`c4`/`structurizr`/`d2`/`charts-rs`/`chart` fenced blocks.
 
-let types: &'static [&'static str] = list_chart_types(); // 32 default; up to 40 when all 8 diagram features are enabled
+let types: &'static [&'static str] = list_chart_types(); // 33 default; up to 41 when all 8 diagram features are enabled
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, category, best_for, avoid_when, alternatives, primary_keys, key_options, note, example
 let rules: Vec<DisambiguationRule> = chart_disambiguation_rules(); // cross-chart selection rules from docs/json.md
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
@@ -170,7 +170,7 @@ let (_conv, svg) = convert_and_render_source(
 
 Pick the narrowest chart type whose visual encoding matches the user's question and data shape. Do not default to `bar` or `line` when a specialized chart (`waterfall`, `bullet`, `sankey`, `box_plot`, `gantt`, `stat`, etc.) fits directly.
 
-### Core Data Charts & Composition (32 types)
+### Core Data Charts & Composition (33 types)
 
 | Type | Best used for (use cases) | Prefer alternatives when | Primary data key(s) |
 |---|---|---|---|
@@ -188,7 +188,7 @@ Pick the narrowest chart type whose visual encoding matches the user's question 
 | `candlestick` | Financial OHLC market prices and volatility intervals over trading periods (`[open, close, lowest, highest]` per period). | Use `line` (`band`) for statistical confidence intervals or single-price series. | `x_axis_data`, `series_list` |
 | `scatter` | Correlation between two numeric axes, 3-variable bubble charts (`bubble: true`), linear/polynomial regression fits (`regression`), marginal distributions (`marginal`), and 2D kernel density contours (`contour`). | Use `histogram` or `box_plot` for 1D distributions per category; `heatmap` when points are already aggregated into a regular grid. | `series_list` (flat `[x, y, ...]` pairs or triples) |
 | `histogram` | Frequency or percentage distribution of a continuous raw sample binned automatically or by `bin_width` (latency distribution, age/score spread, overlaid series). | Use `bar` when data are already grouped into labels; `box_plot` to compare quartiles across many categories side by side. | `series_list` (raw numeric samples) |
-| `box_plot` | Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`) or mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`). | Use `histogram` for detailed single-distribution binning; `bar` (`dumbbell`) for simple two-point comparisons. | `x_axis_data`, `box_series` or `violin_series` |
+| `box_plot` | Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`), mirrored violin contours (`violin_series` / `box_style: "violin"`), or stacked ridgeline distributions (`box_style: "ridgeline"`, `ridgeline_overlap`). | Use `histogram` for detailed single-distribution binning; `bar` (`dumbbell`) for simple two-point comparisons. | `x_axis_data`, `box_series` or `violin_series` |
 | `heatmap` | 2D matrix intensity, punch cards, cohort retention tables, correlation matrices, or hour-by-weekday patterns across two categorical axes (`x_axis_data` x `y_axis_data`). | Use `calendar` when one axis is continuous calendar dates; `table` when exact cell text/sparklines matter more than color intensity. | `x_axis_data`, `y_axis_data`, `series.data` |
 | `radar` | Comparing 3–8 bounded multivariate attributes per entity (skill profiles, vendor scorecards, model evals across shared `indicators`). | Use `parallel` for >8 dimensions or vastly different unnormalized units; `horizontal_bar` when precise per-metric length comparison is required. | `indicators`, `series_list` |
 | `parallel` | High-dimensional multi-attribute comparison across independent axis scales (`price`, `weight`, `latency`, `rating` per item). | Use `radar` for compact closed-polygon profiles on normalized axes; `scatter` for two primary numeric variables. | `x_axis_data`, `series_list`, optional `y_axis_configs` |
@@ -197,8 +197,9 @@ Pick the narrowest chart type whose visual encoding matches the user's question 
 | `gauge` | Single-value capacity/SLA attainment dials (`gauge`), multi-segment threshold arcs (`thresholds`), or concentric activity rings (`multi_ring: true`). | Use `bullet` or `stat` when displaying 4+ KPIs cleanly without wasting space. | `series_list`, `min`, `max` |
 | `table` | Structured multi-column reports, financial sheets, styled status cells (`cell_styles`), and inline trend/bar sparklines (`sparklines`). | Use `heatmap` for pure numeric matrices; `stat` for large KPI summary numbers. | `data` (2D rows) |
 | `word_cloud` | Emphasizing relative keyword, topic, or search-term weights via collision-free deterministic spiral text sizing. | Use `horizontal_bar` when exact frequency ranking and numeric values must be read accurately. | `words` (`{name, value}`) |
+| `venn` | Visualizing overlap areas and pairwise or triple intersections across 1 to 3 named sets (channel overlap, shared customers, feature adoption, cohort overlap). | Do not use for 4 or more sets (validation rejects >3 sets with `out_of_range`); switch to `table` or `heatmap` for multi-set intersection matrices, or `chord` / `sankey` for directed flows. | `data` (`{sets, value}`) |
 | `treemap` | Space-filling rectangular comparison of weighted leaf items and nested hierarchical groups (`series_data`), optimizing area readability for budgets, disk usage, or portfolio weights. | Use `sunburst` to emphasize parent-to-child ring depth; `pie` when there is only 1 flat level and `<= 6` slices. | `series_data` (or `series_list`) |
-| `sunburst` | Multi-level hierarchical composition shown as concentric rings (`inner_radius` -> outer leaves), tracing how sub-branches roll up into parent shares. | Use `treemap` when leaf area precision matters more than explicit depth rings; `tree` for topology without numeric weights. | `series_data` |
+| `sunburst` | Multi-level hierarchical composition shown as concentric rings (`layout: "sunburst"`), rectangular icicle bands (`layout: "icicle"`), or `bottom_up` flame graphs from `series_data` or `folded` stacks. | Use `treemap` when flat 2D leaf area comparison matters more than hierarchy level alignment; `tree` for topology without numeric weights. | `series_data` or `folded` |
 | `tree` | Taxonomies, org charts, decision trees, and nested structure topology (`orthogonal` LR/RL/TB/BT or `radial`) without requiring quantitative area sizing. | Use `treemap` / `sunburst` when branch sizes encode quantities; `mermaid` (`mindmap`) for quick text-authored brainstorming maps. | `series_data` |
 | `sankey` | Multi-stage conserved flow volumes (energy grids, budget allocation, user funnel branching, cloud cost attribution) from left to right or top to bottom. | Use `chord` for bidirectional/cyclic flows within one closed set of entities; `funnel` for strict linear conversion stages. | `nodes`, `links` |
 | `chord` | Bidirectional or cyclic interaction volumes among a closed ring of entities (inter-region trade, service-to-service traffic, migration pairs). | Use `sankey` for acyclic multi-stage pipelines; `graph` for sparse general networks without ring proportionality. | `nodes`, `links` |
@@ -224,15 +225,15 @@ Pick the narrowest chart type whose visual encoding matches the user's question 
 
 - **Core JSON charts vs `mermaid` chart adapters**: `mermaid` supports lightweight `pie`, `gantt`, `sankey-beta`, `radar-beta`, `treemap-beta`, `timeline`, and `xychart-beta` syntax for quick Markdown portability. Prefer the dedicated core JSON charts (`pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`, `bar`, `line`) whenever structured JSON validation, dual axes, tooltips, formatters, custom margins, themes, or `MultiChart` alignment are needed.
 - **KPIs**: Use `stat` for executive card grids with deltas + sparklines; `bullet` for compact target + qualitative-band comparisons across many metrics; `gauge` for dial/progress-ring metaphors (1–3 metrics max).
-- **Hierarchies**: Use `treemap` for area-proportional leaf comparisons; `sunburst` when ring depth matters; `tree` for parent-child link structure without quantitative areas.
+- **Hierarchies**: Use `treemap` for area-proportional leaf comparisons; `sunburst` for ring hierarchies, `layout: "icicle"` levels, or `icicle_orient: "bottom_up"` + `folded` flame graphs; `tree` for parent-child link structure without quantitative areas.
 - **Flows & networks**: Use `sankey` for left-to-right acyclic staged volumes; `chord` for bidirectional flows between members of one group; `graph` for general undirected/clustered topology; `lines` for spatial (`from` -> `to`) routes.
-- **Distributions**: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (or `box_style: "violin"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
+- **Distributions**: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (`"box"`, `"violin"`, or `"ridgeline"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
 - **Bars**: Use `horizontal_bar` when category names are long or ranked; `waterfall` when bars represent cumulative running sums; `polar_bar` for radial/cyclical data; `bar` (including `lollipop` / `dumbbell` / `stack_percent`) for standard discrete comparisons.
 - **Diagrams**: Prefer `mermaid` as the default diagram language (widest coverage); switch to `d2` for nested infra/cloud containers with `sql_table`, `c4` for Structurizr/C4 architecture views, `dot` for Graphviz rank/port/undirected layout, `dbml` for DBML database schemas, `plantuml` for existing `@startuml` specs, `wavedrom` for hardware waveforms/registers, and `svgbob` for ASCII-art diagrams.
 
 ## Minimal JSON Examples
 
-All 40 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
+All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and render directly:
 
 - `bar`: `{"title_text":"Visits","radius":3,"x_axis_data":["Mon","Tue","Wed"],"series_list":[{"name":"Email","data":[120,132,101],"label_show":true},{"name":"Search","data":[220,182,191],"category":"line"}]}`
 - `box_plot`: `{"x_axis_data":["Mon","Tue"],"box_series":[{"name":"Latency","data":[[655,850,940,980,1175],[672,800,845,885,1012]]}]}`
@@ -271,6 +272,7 @@ All 40 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 - `timeline`: `{"periods":[{"label":"2024 Q1","events":["Beta"]},{"label":"2024 Q2","events":["GA","1k users"]}]}`
 - `tree`: `{"orient":"TB","series_data":[{"name":"root","children":[{"name":"a","children":[{"name":"a1"},{"name":"a2"}]},{"name":"b"}]}]}`
 - `treemap`: `{"series_data":[{"name":"Docs","children":[{"name":"Guides","value":6},{"name":"API","value":4}]},{"name":"Media","value":5}]}`
+- `venn`: `{"title_text":"Active Users by Platform","data":[{"sets":["Web"],"value":45},{"sets":["Mobile"],"value":36},{"sets":["CLI"],"value":24},{"sets":["Web","Mobile"],"value":14},{"sets":["Web","CLI"],"value":9},{"sets":["Mobile","CLI"],"value":6},{"sets":["Web","Mobile","CLI"],"value":3}]}`
 - `waterfall`: `{"x_axis_data":["Revenue","Cost","Tax","Profit"],"data":[[900,false],[-345,false],[-108,false],[0,true]]}`
 - `wavedrom`: `{"title_text":"AXI Handshake","source":"{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"valid\", \"wave\": \"01.0.\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"PKT\"] }\n  ]\n}"}`
 - `word_cloud`: `{"rotation_angles":[0,0,-90],"words":[{"name":"Rust","value":95},{"name":"SVG","value":76},{"name":"Mermaid","value":64},{"name":"Schema","value":52},{"name":"Themes","value":41}]}`
@@ -311,17 +313,17 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ## Chart Types & Themes
 
-### 40 Type Names (`list_chart_types()`)
+### 41 Type Names (`list_chart_types()`)
 
 - Cartesian & statistical: `bar`, `horizontal_bar`, `line`, `scatter`, `candlestick`, `histogram`, `box_plot`, `waterfall`, `theme_river`, `parallel`.
-- Part-to-whole & radial: `pie`, `polar_bar`, `radar`, `funnel`, `gauge`, `bullet`, `sunburst`, `treemap`.
+- Part-to-whole & radial: `pie`, `polar_bar`, `radar`, `funnel`, `gauge`, `bullet`, `sunburst`, `treemap`, `venn`.
 - Relational, hierarchy & matrix: `sankey`, `chord`, `graph`, `tree`, `heatmap`, `calendar`, `gantt`, `table`, `stat`, `timeline`, `word_cloud`.
 - Geospatial & flow: `map` (GeoJSON choropleth), `lines` (origin-destination flows, optional GeoJSON underlay).
 - Composition & diagrams: `multi` (`MultiChart`, stacks or positions multiple `child_charts` with optional `align_plots`), `mermaid` (`mermaid`), `dot` (`dot`), `dbml` (`dbml`), `wavedrom` (`wavedrom`), `svgbob` (`svgbob`), `plantuml` (`plantuml`), `c4` (`c4`), `d2` (`d2`) when their optional features are enabled.
 
 ### 10 Built-in Themes (`list_themes()`)
 
-`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`).
+`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`). Hover tooltips (`"tooltip_show": true` / `DiagramRenderOptions.tooltip_show`) emit pure-CSS `.ct-trigger` + `<title>` + `.ct-tip` across all 32 core charts and native `<title>` metadata on nodes and labeled edges across all 8 diagram languages. Pure-CSS `@keyframes` entrance animations (`"animation": true | {"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}` / `DiagramRenderOptions.animation`, inherited across `MultiChart` children) support staggered motion capped at `1200` ms, auto-inject `@media (prefers-reduced-motion:reduce)`, and keep 0-pixel equivalence when rasterized with `svg_to_png`.
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 
@@ -356,7 +358,7 @@ Without the `c4` feature enabled, these return `Error::Mermaid`: `C4Context`, `C
 - [User Guide (Chinese)](./docs/guide-zh.md): 使用指南（中文）.
 - [JSON Reference](./docs/json.md): Complete key-by-key reference for every chart type, types, defaults, and examples.
 - [JSON Reference (Chinese)](./docs/json-zh.md): JSON 参数参考（中文）.
-- [Gallery](./docs/gallery.md): Visual catalog of all 31 chart types, `MultiChart`, and all 8 diagram languages.
+- [Gallery](./docs/gallery.md): Visual catalog of all 32 chart types, `MultiChart`, and all 8 diagram languages.
 - [Themes](./theme.md): Preview of all 10 built-in themes.
 - [Mermaid Architecture & Design](./docs/mermaid-design.md): Pure-Rust Mermaid engine architecture, layout engines, and adapter design.
 - [Mermaid Issues & Roadmap](./docs/mermaid-issues.md): Known Mermaid edge cases, resolved issues, and compatibility tracker.

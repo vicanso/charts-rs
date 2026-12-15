@@ -1,0 +1,8 @@
+{
+  "title_text": "Acquisition Channels Overlap",
+  "data": [
+    {"sets": ["Search"], "value": 64},
+    {"sets": ["Social"], "value": 42},
+    {"sets": ["Search", "Social"], "value": 18}
+  ]
+}

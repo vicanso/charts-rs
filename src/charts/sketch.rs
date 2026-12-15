@@ -6,7 +6,8 @@ use super::component::{
     Axis, Circle, Component, Grid, LEGEND_HEIGHT, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend,
     LegendCategory, Line, Pie, Polygon, RawPath, Rect, Ribbon, Sector, Shape, SmoothBand,
     SmoothLineFill, StraightLineFill, TAG_GROUP, TAG_PATH, TagWriter, Text, convert_opacity,
-    fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points, write_link_open_svg,
+    fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points, write_group_open_svg,
+    write_link_open_svg,
 };
 use super::error::Result;
 use super::path::{PathBuilder, SmoothCurve};
@@ -896,6 +897,10 @@ pub(crate) fn write_overlay_text_sketch(
     text_with_sketch_font(t, cfg).write_svg_with_options(out, None, text_as_paths);
 }
 
+fn has_trigger_class(class: Option<&String>) -> bool {
+    class.is_some_and(|c| c.split_whitespace().any(|t| t == "ct-trigger"))
+}
+
 #[derive(Default)]
 struct StrokeStyle<'a> {
     color: Option<Color>,
@@ -904,6 +909,8 @@ struct StrokeStyle<'a> {
     dash: Option<&'a String>,
     class: Option<&'a String>,
     style: Option<&'a String>,
+    title: Option<&'a String>,
+    dataset: Option<&'a [(String, String)]>,
     path_length: Option<f32>,
 }
 
@@ -929,7 +936,15 @@ fn write_stroke_path(out: &mut String, d: &str, opts: &StrokeStyle<'_>) {
         .raw("stroke-linejoin", "round")
         .opt_text(ATTR_CLASS, opts.class)
         .opt_text(ATTR_STYLE, opts.style);
-    w.close();
+    if let Some(ds) = opts.dataset {
+        w.dataset(ds);
+    }
+    if let Some(title) = opts.title {
+        let title_opt = Some(title.clone());
+        w.close_with_title(&title_opt);
+    } else {
+        w.close();
+    }
 }
 
 fn write_sketch_line(out: &mut String, l: &Line, roughness: f32, rng: &mut SketchRng) {
@@ -937,6 +952,10 @@ fn write_sketch_line(out: &mut String, l: &Line, roughness: f32, rng: &mut Sketc
         return;
     }
     if l.color.is_some_and(|c| c.is_transparent()) {
+        return;
+    }
+    if has_trigger_class(l.class.as_ref()) {
+        l.write_svg(out);
         return;
     }
     let dashed = l.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
@@ -948,6 +967,10 @@ fn write_sketch_line(out: &mut String, l: &Line, roughness: f32, rng: &mut Sketc
             color: l.color,
             width: l.stroke_width,
             dash: l.stroke_dash_array.as_ref(),
+            class: l.class.as_ref(),
+            style: l.style.as_ref(),
+            title: l.title.as_ref(),
+            dataset: (!l.dataset.is_empty()).then_some(l.dataset.as_slice()),
             ..Default::default()
         },
     );
@@ -963,7 +986,7 @@ fn write_sketch_rect(
 ) {
     let no_fill = r.fill.as_ref().is_none_or(Fill::is_transparent);
     let no_stroke = r.color.is_none_or(|c| c.is_transparent());
-    let is_trigger = r.class.as_deref() == Some("ct-trigger") || (no_fill && no_stroke);
+    let is_trigger = has_trigger_class(r.class.as_ref()) || (no_fill && no_stroke);
     let is_canvas_bg = r.color.is_none()
         && r.left <= 0.5
         && r.top <= 0.5
@@ -977,7 +1000,7 @@ fn write_sketch_rect(
         && r.height <= 45.0
         && r.rx.is_none()
         && r.ry.is_none()
-        && r.class.is_none()
+        && !has_trigger_class(r.class.as_ref())
         && r.title.is_none()
         && r.dataset.is_empty();
 
@@ -1069,7 +1092,7 @@ fn write_sketch_rect(
 fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut SketchRng) {
     let no_fill = c.fill.is_none_or(|col| col.is_transparent());
     let no_stroke = c.stroke_color.is_none_or(|col| col.is_transparent()) || c.stroke_width <= 0.0;
-    if (no_fill && no_stroke) || c.r <= 0.0 {
+    if has_trigger_class(c.class.as_ref()) || (no_fill && no_stroke) || c.r <= 0.0 {
         c.write_svg(out);
         return;
     }
@@ -1081,6 +1104,7 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
             .raw(ATTR_FILL, &fill.hex())
             .raw(ATTR_FILL_OPACITY, &convert_opacity(&fill))
             .opt_text(ATTR_CLASS, c.class.as_ref())
+            .opt_text(ATTR_STYLE, c.style.as_ref())
             .dataset(&c.dataset);
         w.close_with_title(&c.title);
     }
@@ -1101,6 +1125,7 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
                 .raw("stroke-linecap", "round")
                 .raw("stroke-linejoin", "round")
                 .opt_text(ATTR_CLASS, c.class.as_ref())
+                .opt_text(ATTR_STYLE, c.style.as_ref())
                 .dataset(&c.dataset);
             w.close_with_title(&c.title);
         } else {
@@ -1112,6 +1137,7 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
                     width: c.stroke_width,
                     dash: c.stroke_dash_array.as_ref(),
                     class: c.class.as_ref(),
+                    style: c.style.as_ref(),
                     ..Default::default()
                 },
             );
@@ -1131,6 +1157,7 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
                 width: 1.0,
                 opacity: Some("0.55"),
                 class: c.class.as_ref(),
+                style: c.style.as_ref(),
                 ..Default::default()
             },
         );
@@ -1147,7 +1174,7 @@ fn write_sketch_polygon(
     if p.points.is_empty() {
         return;
     }
-    if p.points.len() < 2 {
+    if p.points.len() < 2 || has_trigger_class(p.class.as_ref()) {
         p.write_svg(out, Some(grad_seen));
         return;
     }
@@ -1325,6 +1352,7 @@ struct BaseSketchLine<'a> {
     close: bool,
     stroke_dash_array: Option<&'a String>,
     class: Option<&'a String>,
+    style: Option<&'a String>,
     path_length: Option<f32>,
 }
 
@@ -1346,8 +1374,17 @@ fn write_sketch_base_line(
                 | Symbol::Diamond(_, _)
         )
     );
+    let is_line_draw = line.class.is_some_and(|c| c.starts_with("line-anim"));
+    let class_on_group = has_symbol && !is_line_draw;
     if has_symbol {
-        out.push_str("<g>");
+        if class_on_group && (line.class.is_some() || line.style.is_some()) {
+            let mut gw = TagWriter::open(out, TAG_GROUP);
+            gw.opt_text(ATTR_CLASS, line.class)
+                .opt_text(ATTR_STYLE, line.style);
+            gw.open_group();
+        } else {
+            out.push_str("<g>");
+        }
     }
 
     let dashed = line.stroke_dash_array.is_some_and(|d| !d.is_empty());
@@ -1378,13 +1415,16 @@ fn write_sketch_base_line(
     };
 
     let d = build_d(double_pass, rng);
+    let path_class = (!class_on_group).then_some(line.class).flatten();
+    let path_style = (!class_on_group).then_some(line.style).flatten();
 
     if has_fill && let Some(fc) = line.fill {
         let mut w = TagWriter::open(out, TAG_PATH);
         w.raw(ATTR_D, &d)
             .raw(ATTR_FILL, &fc.hex())
             .raw(ATTR_FILL_OPACITY, &convert_opacity(&fc))
-            .opt_text(ATTR_CLASS, line.class);
+            .opt_text(ATTR_CLASS, path_class)
+            .opt_text(ATTR_STYLE, path_style);
         w.close();
         if let Some(sc) = line.color
             && !sc.is_transparent()
@@ -1397,7 +1437,8 @@ fn write_sketch_base_line(
                     color: Some(sc),
                     width: line.stroke_width,
                     dash: line.stroke_dash_array,
-                    class: line.class,
+                    class: path_class,
+                    style: path_style,
                     path_length: line.path_length,
                     ..Default::default()
                 },
@@ -1411,7 +1452,8 @@ fn write_sketch_base_line(
                 color: line.color,
                 width: line.stroke_width,
                 dash: line.stroke_dash_array,
-                class: line.class,
+                class: path_class,
+                style: path_style,
                 path_length: line.path_length,
                 ..Default::default()
             },
@@ -1730,6 +1772,10 @@ fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut Ske
     if raw_d.is_empty() {
         return;
     }
+    if has_trigger_class(s.class.as_ref()) {
+        s.write_svg(out);
+        return;
+    }
 
     let no_fill = s.fill.is_none_or(|c| c.is_transparent());
     let no_stroke = s.color.is_none_or(|c| c.is_transparent()) || s.stroke_width <= 0.0;
@@ -1869,6 +1915,7 @@ fn write_sketch_smooth_band(
     w.raw(ATTR_D, &d)
         .color(ATTR_FILL, ATTR_FILL_OPACITY, b.fill)
         .opt_text(ATTR_CLASS, b.class.as_ref())
+        .opt_text(ATTR_STYLE, b.style.as_ref())
         .dataset(&b.dataset);
     w.close_with_title(&b.title);
 }
@@ -1879,6 +1926,10 @@ fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mu
     }
     let has_fill = r.fill.is_some_and(|c| !c.is_transparent());
     let has_stroke = r.stroke.is_some_and(|c| !c.is_transparent()) && r.stroke_width > 0.0;
+    if has_trigger_class(r.class.as_ref()) || (!has_fill && !has_stroke) {
+        r.write_svg(out);
+        return;
+    }
     let dashed = r.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
     let transform = (r.offset != (0.0, 0.0)).then(|| {
         format!(
@@ -1896,8 +1947,11 @@ fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mu
             w.raw(ATTR_TRANSFORM, tf);
         }
         w.raw(ATTR_FILL, &fill.hex())
-            .raw(ATTR_FILL_OPACITY, &convert_opacity(&fill));
-        w.close();
+            .raw(ATTR_FILL_OPACITY, &convert_opacity(&fill))
+            .opt_text(ATTR_CLASS, r.class.as_ref())
+            .opt_text(ATTR_STYLE, r.style.as_ref())
+            .dataset(&r.dataset);
+        w.close_with_title(&r.title);
     }
 
     if has_stroke {
@@ -1915,8 +1969,15 @@ fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mu
                 r.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
             )
             .raw("stroke-linecap", r.stroke_linecap.unwrap_or("round"))
-            .raw("stroke-linejoin", r.stroke_linejoin.unwrap_or("round"));
-        w.close();
+            .raw("stroke-linejoin", r.stroke_linejoin.unwrap_or("round"))
+            .opt_text(ATTR_CLASS, r.class.as_ref())
+            .opt_text(ATTR_STYLE, r.style.as_ref());
+        if !has_fill {
+            w.dataset(&r.dataset);
+            w.close_with_title(&r.title);
+        } else {
+            w.close();
+        }
     }
 }
 
@@ -1942,6 +2003,10 @@ pub(crate) fn write_component_sketch(
             if p.stroke_width <= 0.0 || p.points.len() < 2 {
                 return Ok(());
             }
+            if has_trigger_class(p.class.as_ref()) {
+                p.write_svg(out);
+                return Ok(());
+            }
             let d = sketch_polyline_d(&p.points, false, roughness, true, &mut rng);
             write_stroke_path(
                 out,
@@ -1949,6 +2014,10 @@ pub(crate) fn write_component_sketch(
                 &StrokeStyle {
                     color: p.color,
                     width: p.stroke_width,
+                    class: p.class.as_ref(),
+                    style: p.style.as_ref(),
+                    title: p.title.as_ref(),
+                    dataset: (!p.dataset.is_empty()).then_some(p.dataset.as_slice()),
                     ..Default::default()
                 },
             );
@@ -2022,6 +2091,7 @@ pub(crate) fn write_component_sketch(
                 is_smooth: true,
                 stroke_dash_array: s.stroke_dash_array.as_ref(),
                 class: s.class.as_ref(),
+                style: s.style.as_ref(),
                 path_length: s.path_length,
                 ..Default::default()
             },
@@ -2039,6 +2109,7 @@ pub(crate) fn write_component_sketch(
                 monotone_y: true,
                 stroke_dash_array: s.stroke_dash_array.as_ref(),
                 class: s.class.as_ref(),
+                style: s.style.as_ref(),
                 path_length: s.path_length,
                 ..Default::default()
             },
@@ -2057,6 +2128,7 @@ pub(crate) fn write_component_sketch(
                 close: s.close,
                 stroke_dash_array: s.stroke_dash_array.as_ref(),
                 class: s.class.as_ref(),
+                style: s.style.as_ref(),
                 path_length: s.path_length,
                 ..Default::default()
             },
@@ -2092,6 +2164,12 @@ pub(crate) fn write_component_sketch(
             tooltip,
         } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
         Component::LinkClose => out.push_str("</a>"),
+        Component::GroupOpen {
+            class,
+            style,
+            title,
+        } => write_group_open_svg(out, class.as_deref(), style.as_deref(), title.as_deref()),
+        Component::GroupClose => out.push_str("</g>"),
     }
     Ok(())
 }

@@ -264,19 +264,29 @@ fn compact_node(
     );
 }
 
-/// Splices the children of attribute-less `<g>` children into `element`.
+fn is_collapsible_empty_group(e: &Element<'_>) -> bool {
+    e.name.as_ref() == "g"
+        && e.attrs.is_empty()
+        && !e
+            .children
+            .iter()
+            .any(|c| matches!(c, Node::Element(ce) if ce.name.as_ref() == "title"))
+}
+
+/// Splices the children of attribute-less `<g>` children into `element`,
+/// preserving any group carrying a `<title>` tooltip child.
 fn collapse_groups(element: &mut Element<'_>) {
     if !element
         .children
         .iter()
-        .any(|c| matches!(c, Node::Element(e) if e.name.as_ref() == "g" && e.attrs.is_empty()))
+        .any(|c| matches!(c, Node::Element(e) if is_collapsible_empty_group(e)))
     {
         return;
     }
     let mut children = Vec::with_capacity(element.children.len());
     for child in element.children.drain(..) {
         match child {
-            Node::Element(e) if e.name.as_ref() == "g" && e.attrs.is_empty() => {
+            Node::Element(e) if is_collapsible_empty_group(&e) => {
                 children.extend(e.children);
             }
             other => children.push(other),

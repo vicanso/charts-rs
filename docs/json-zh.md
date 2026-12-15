@@ -15,7 +15,7 @@
 - [值类型](#值类型)
 - [如何选图](#如何选图)
 - [通用参数](#通用参数)
-- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Word cloud](#word-cloud)、[Mermaid](#mermaid)、[Dot](#dot)、[WaveDrom](#wavedrom)、[Svgbob](#svgbob)、[C4](#c4)、[DBML](#dbml)、[PlantUML](#plantuml)、[D2](#d2)、[Multi chart](#multi-chart)
+- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Venn](#venn)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Word cloud](#word-cloud)、[Mermaid](#mermaid)、[Dot](#dot)、[WaveDrom](#wavedrom)、[Svgbob](#svgbob)、[C4](#c4)、[DBML](#dbml)、[PlantUML](#plantuml)、[D2](#d2)、[Multi chart](#multi-chart)
 - [供工具使用的键](#供工具使用的键)
 
 ## 值类型
@@ -208,12 +208,12 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `tooltip_show` | 布尔 | `false` | 为每个数据图形添加悬停提示（纯 CSS 实现，无需脚本），同时写入供辅助工具使用的 `<title>`。日历图、仪表盘、平行坐标图、雷达图和主题河流图不支持。 |
+| `tooltip_show` | 布尔 | `false` | 为每个数据图形添加悬停提示（纯 CSS 实现，无需脚本），同时写入供辅助工具使用的 `<title>`。 |
 | `tooltip_font_size` | 数字 |  | 悬停提示的字号。默认与数据标签相同（`series_label_font_size`）。 |
 | `tooltip_font_color` | 颜色 |  | 悬停提示的字体颜色。默认与数据标签相同（`series_label_font_color`）。 |
 | `tooltip_font_weight` | 字符串 |  | 悬停提示的字重，例如 `"bold"`。默认不设置。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字，位置可以任意指定：版权声明、水印等。见 [`texts[]`](#texts)。主题也可以带文字，这里设置后会取代主题中的。 |
-| `animation` | 对象 |  | 图表出现时的动画；`{}` 表示使用默认值。支持柱状图、条形图、折线图、饼图、漏斗图、旭日图、矩形树图、桑基图、直方图、极坐标柱状图与和弦图。 |
+| `animation` | 布尔 / 对象 | `false` | 图表出现时的入场动画（`true` 或 `{}` 使用默认值：`duration_ms: 600`、`stagger_ms: 30`、`easing: "ease-out"`，总交错上限 `1200` ms），现已覆盖全部 32 种核心图表与 8 种图语言，并自动支持 `prefers-reduced-motion`。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 
 ### `series_list[]`
@@ -386,12 +386,24 @@
 ### `animation`
 
 <!-- keys: base.animation -->
+<!-- keys: table.animation = base.animation -->
+<!-- keys: mermaid.animation = base.animation -->
+<!-- keys: dot.animation = base.animation -->
+<!-- keys: wavedrom.animation = base.animation -->
+<!-- keys: svgbob.animation = base.animation -->
+<!-- keys: c4.animation = base.animation -->
+<!-- keys: dbml.animation = base.animation -->
+<!-- keys: plantuml.animation = base.animation -->
+<!-- keys: d2.animation = base.animation -->
+<!-- keys: multi.animation = base.animation -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `duration` | 非负整数 | `1000` | 动画时长（毫秒）。 |
-| `easing` | 字符串 | `"ease"` | CSS 缓动函数：`ease`、`linear`、`ease-in`、`ease-out`、`ease-in-out`。 |
-| `delay` | 非负整数 | `80` | 相邻元素（柱、系列、扇区、层级）之间的延迟（毫秒）。 |
+| `duration_ms` | 非负整数 | `600` | 单个元素入场动画的时长（毫秒）。 |
+| `stagger_ms` | 非负整数 | `30` | 相邻元素（柱、系列、扇区、层级）之间的延迟步长（毫秒，累计交错上限 `1200` ms）。 |
+| `easing` | 字符串 | `"ease-out"` | CSS 缓动函数：`ease`、`linear`、`ease-in`、`ease-out`、`ease-in-out`。 |
+| `duration` | 非负整数 | `600` | `duration_ms` 的兼容旧键名。 |
+| `delay` | 非负整数 | `30` | `stagger_ms` 的兼容旧键名。 |
 
 ### `sketch`
 
@@ -551,7 +563,7 @@
 |---|---|---|---|
 | `radius` | 数字 |  | 柱的圆角半径。 |
 | `series_label_position` | `"top"` / `"inside"` | `"top"` | 柱的数值标签位置：柱末端上方，或柱的中间（适合堆叠柱，开启 `stack_percent` 时默认使用）。 |
-| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | 柱系列的绘制形态：`lollipop` 为细茎加圆头；`dumbbell` 将同一类目的各系列画成圆点并用线相连，且忽略 `stack`。两者均不执行生长动画。 |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | 柱系列的绘制形态：`lollipop` 为细茎加圆头；`dumbbell` 将同一类目的各系列画成圆点并用线相连，且忽略 `stack`。 |
 
 <!-- example: bar -->
 
@@ -586,7 +598,7 @@
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `series_label_position` | `"left"` / `"right"` / `"top"` / `"bottom"` / `"inside"` | `"right"` | 数值标签的位置；默认在条的右侧。 |
-| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | 条形系列的绘制形态：`lollipop` 为细茎加圆头；`dumbbell` 将同一类目的各系列画成圆点并用线相连，且忽略 `stack`。两者均不执行生长动画。 |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | 条形系列的绘制形态：`lollipop` 为细茎加圆头；`dumbbell` 将同一类目的各系列画成圆点并用线相连，且忽略 `stack`。 |
 
 <!-- example: horizontal_bar -->
 
@@ -898,6 +910,7 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 表格出现时的行与迷你图交错入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制表格（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 
 ### `cell_styles[]`
@@ -1367,18 +1380,19 @@
 - 改选其他图：精细观察单一变量的连续分箱频次改用 `histogram`；仅对比两个端点的简单差异改用 `bar` 哑铃图。
 - 替代方案：`histogram`、`scatter`、`bar`
 - 核心数据键：`x_axis_data`、`box_series`、`violin_series`
-- 关键配置项：`x_axis_data`、`box_series`、`violin_series`、`box_style`
-- 说明：摘要五数 `[min, q1, median, q3, max]` 用 `box_series`，原始采样数组分布用 `violin_series` 或设 `box_style: "violin"`。
+- 关键配置项：`x_axis_data`、`box_series`、`violin_series`、`box_style`、`ridgeline_overlap`
+- 说明：摘要五数 `[min, q1, median, q3, max]` 用 `box_series`，原始采样数组分布用 `violin_series`；设 `box_style: "violin"` 为小提琴图，设 `box_style: "ridgeline"` 则以横轴对齐对比多行重叠密度岭线。
 
 <!-- keys: box_plot -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `box_series` | 对象数组 |  | 箱线系列；代替 `series_list`。 |
-| `violin_series` | 对象数组 |  | 原始样本系列，为每个类目绘制镜像一维核密度小提琴轮廓。 |
-| `box_style` | `"box"` / `"violin"` | `"box"` | `box_series` 的渲染方式：传统箱线图（`"box"`）或由五数拟合的小提琴图（`"violin"`）。 |
-| `inner_box_show` | 布尔 | `true` | 是否在小提琴内部叠加须线、IQR 矩形框与中位数圆点。 |
+| `violin_series` | 对象数组 |  | 原始样本系列，为每个类目绘制镜像一维核密度小提琴轮廓（或当 `box_style: "ridgeline"` 时绘制横向叠山岭线分布）。 |
+| `box_style` | `"box"` / `"violin"` / `"ridgeline"` | `"box"` | `box_series` 的渲染方式：传统箱线图（`"box"`）、小提琴图（`"violin"`）或横向叠山岭线图（`"ridgeline"`）。 |
+| `inner_box_show` | 布尔 | `true` | 是否在小提琴内部叠加须线、IQR 矩形框与中位数圆点，或在岭线图中绘制垂直中位数标记线。 |
 | `bandwidth` | 正数 |  | 固定的一维高斯核密度带宽（坐标轴单位；对数轴为对数指数单位）；省略时使用 Silverman 经验法则。 |
+| `ridgeline_overlap` | 0..=1 | `0.5` | 当 `box_style` 为 `"ridgeline"` 时的峰高交叠比例（`0.0` 不遮挡、`0.5` 半行交叠、`1.0` 强交叠高峰）。 |
 
 ### `box_series[]`
 
@@ -1424,19 +1438,23 @@
 - 适用场景：以同心圆环由内向外（`inner_radius` → 外层叶节点）展示多层级的构成归因与逐层汇总占比。
 - 改选其他图：更看重叶子面积精确对比而非显式环形深度时改用 `treemap`；无数值权重的单纯树状拓扑改用 `tree`。
 - 替代方案：`treemap`、`tree`、`pie`
-- 核心数据键：`series_data`
-- 关键配置项：`series_data`、`inner_radius`
-- 说明：`series_data` 的每一层对应向外扩展的一圈同心圆环。
+- 核心数据键：`series_data`、`folded`
+- 关键配置项：`series_data`、`folded`、`layout`、`icicle_orient`、`inner_radius`
+- 说明：`series_data` 的每一层对应向外扩展的一圈同心圆环；当 `layout` 设为 `"icicle"` 时改为按深度逐行排布矩形，配合 `icicle_orient: "bottom_up"` 与 `folded` 可直接生成标准性能火焰图（`series_data` 与 `folded` 互斥）。
 
 <!-- keys: sunburst -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `series_data` | 对象数组 |  | 层级结构的根节点；多个根节点共享整个圆。 |
+| `series_data` | 对象数组 |  | 层级结构的根节点；多个根节点共享整个圆。与 `folded` 互斥。 |
+| `folded` | 字符串 |  | `perf` / `inferno` 风格的 folded stacks 文本（每行 `frame1;frame2 count`）；按共享前缀归并、同层按字母序排列。与 `series_data` 互斥。 |
+| `layout` | `"sunburst"` / `"icicle"` | `"sunburst"` | 布局几何形态：极坐标旭日环（`"sunburst"`）或矩形分层图（`"icicle"`）。 |
+| `icicle_orient` | `"top_down"` / `"bottom_up"` | `"top_down"` | `layout` 为 `"icicle"` 时的垂直方向：自顶向下（`"top_down"`）或自底向上火焰图（`"bottom_up"`）。 |
+| `min_frame_width` | >= 0 | `0.5` | `layout` 为 `"icicle"` 时绘制帧矩形所需的最小像素宽度（低于该宽度的极窄帧仅占位不绘制）。 |
 | `radius` | 数字 | `0` | 外半径（像素）；`0` 表示自适应绘图区。 |
 | `inner_radius` | 数字 | `0` | 中心空洞的半径。 |
 | `start_angle` | 数字 | `0` | 第一个根节点的起始角度，从 12 点方向顺时针计（度）。 |
-| `level_thickness` | 数字数组 |  | 各层圆环的相对厚度，由内向外；未指定的层按 `1` 计。 |
+| `level_thickness` | 数字数组 |  | 各层圆环（或冰柱行）的相对厚度，由内向外；未指定的层按 `1` 计。 |
 
 ### `series_data[]`
 
@@ -2104,6 +2122,59 @@
 }
 ```
 
+## Venn
+
+`VennChart::from_json` — 采用常见的 `venn.js` `{sets, value}` 数据格式展示 1–3 个集合之间的面积占比或等径对称交叠关系。
+
+<!-- guide: venn -->
+
+- 类别：core
+- 适用场景：展示 1 到 3 个具名集合的总量及两两、三方交集面积比例（如渠道重合度、用户端共现、功能交叉覆盖）。
+- 改选其他图：超过 3 个集合不支持绘制韦恩图（校验阶段返回 `out_of_range`）；请改用 `table` 或 `heatmap` 矩阵展示多元交集，或用 `chord` / `sankey` 展示流向与双向关系。
+- 替代方案：`table`、`heatmap`、`chord`、`sankey`
+- 核心数据键：`data`
+- 关键配置项：`data`、`proportional`、`label_show`、`fill_opacity`、`value_formatter`
+- 说明：遵循 `venn.js` 约定（`{"sets": ["A"], "value": 40}` 与 `{"sets": ["A", "B"], "value": 12}`），仅支持 1 至 3 个不同集合。
+
+<!-- keys: venn -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `data` | 对象数组 |  | 集合与交集条目（总计 1 至 3 个不同集合）。见 [`data[]`](#data-venn)。 |
+| `proportional` | 布尔 | `true` | 为 `true` 时圆面积与交叠面积按 `value` 比例缩放；为 `false` 时绘制等半径对称韦恩图。 |
+| `label_show` | 布尔 | `true` | 是否绘制圆外集合标题与各区域内部数值标签。 |
+| `fill_opacity` | 0..=1 | `0.35` | 集合圆的填充透明度（`0.0` 全透明到 `1.0` 不透明）。 |
+| `stroke_width` | ≥ 0 | `2` | 集合圆描边宽度（像素）。 |
+| `value_formatter` | 字符串 | `""` | 区域数值格式化模板（支持 `{c}` 数值与 `{t}` 千分位）；留空采用默认格式。 |
+
+### `data[]` (`venn`) {#data-venn}
+
+<!-- keys: venn.data -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `sets` | 字符串数组 |  | 该条目所属的 1 至 3 个集合名称（单集合如 `["A"]` 表示总量，多集合如 `["A", "B"]` 表示交集）。 |
+| `value` | 数字 |  | 该集合或交集的非负数值。 |
+| `label` | 字符串 |  | 可选展示文案覆写（单集合条目覆写圆外集合标题，交集条目覆写区域内部标签）。 |
+| `color` | 颜色 |  | 可选填充与描边颜色（主要用于单集合条目）。 |
+
+<!-- example: venn -->
+
+```json
+{
+  "title_text": "多端活跃用户重合度",
+  "data": [
+    {"sets": ["Web"], "value": 45},
+    {"sets": ["Mobile"], "value": 36},
+    {"sets": ["CLI"], "value": 24},
+    {"sets": ["Web", "Mobile"], "value": 14},
+    {"sets": ["Web", "CLI"], "value": 9},
+    {"sets": ["Mobile", "CLI"], "value": 6},
+    {"sets": ["Web", "Mobile", "CLI"], "value": 3}
+  ]
+}
+```
+
 ## Mermaid
 
 `MermaidChart::from_json`（需启用 `mermaid` feature）— 渲染 Mermaid 图表（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta`、`treemap-beta`、`timeline`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`、`journey`、`requirementDiagram`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
@@ -2149,7 +2220,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `true` | 为 `true` 时，安全的 `click` / `link` 指令会将节点包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；渲染不可信输入时可设为 `false` 禁用全部超链接。 |
 | `theme_variables` | 对象 |  | Mermaid `themeVariables` 主题变量覆盖项（支持 `primaryColor`、`primaryTextColor`、`primaryBorderColor`、`secondaryColor`、`tertiaryColor`、`lineColor`、`background`、`textColor`、`clusterBkg`、`pie1`–`pie12`、`git0`–`git7`、`cScale0`–`cScale11` 等），优先级高于源码 frontmatter 或 `%%{init}%%` 中的同名变量。 |
 
@@ -2207,7 +2280,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `URL` / `href` 属性会将节点与子图包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；默认关闭。 |
 
 <!-- example: dot -->
@@ -2264,7 +2339,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 统一图语言超链接开关（WaveDrom 暂不输出超链接）；默认关闭。 |
 
 <!-- example: wavedrom -->
@@ -2321,7 +2398,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，识别到的安全 `http://` 与 `https://` 链接会包裹在 SVG `<a href="...">` 元素中；默认关闭。 |
 
 <!-- example: svgbob -->
@@ -2378,7 +2457,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `$link` / `url` 属性会将元素与边界包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对链接，拒绝 `javascript:` / `data:`）；默认关闭。 |
 
 <!-- example: c4 -->
@@ -2435,7 +2516,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 各图表类型统一的超链接开关，默认关闭。 |
 
 <!-- example: dbml -->
@@ -2492,7 +2575,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时允许安全的超链接包裹元素；默认关闭。 |
 
 <!-- example: plantuml -->
@@ -2549,7 +2634,9 @@
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
 | `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
+| `animation` | 布尔 / 对象 | `false` | 按拓扑层级或树深度交错展示节点与连线的入场动画（`true` 使用默认值，或传入 `duration_ms`、`stagger_ms`、`easing`）。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
+| `tooltip_show` | 布尔 | `false` | 为节点与带标签的边生成原生 SVG `<title>` 悬停提示（不渲染浮动文本框）。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `link` 属性会包裹节点与容器为 SVG `<a href="...">` 元素，默认关闭。 |
 
 <!-- example: d2 -->
@@ -2587,6 +2674,7 @@
 | `compact` | 布尔 | `false` | 组合图及所有子图表都输出精简 SVG。 |
 | `text_as_paths` | 布尔 | `false` | 将组合图及全部子图中的 `<text>` 转为外包 `<g aria-label="...">` 的字形 `<path>`。 |
 | `dark_theme` | 字符串 / 对象 |  | 可选的根级暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)；在组合图根节点执行双遍渲染并合并为共享 `<style>`。 |
+| `animation` | 布尔 / 对象 | `false` | 让未显式设置或关闭 `animation` 的子图表继承此入场动画配置。见 [`animation`](#animation)。 |
 | `sketch` | 布尔 / 对象 | `false` | 让未显式设置或关闭 `sketch` 的子图表以手绘草图风格绘制。见 [`sketch`](#sketch)。 |
 | `texts` | 对象数组 |  | 叠加在整个组合图上的文字：版权声明、水印等。见 [`texts[]`](#texts)。子图表也可以有自己的 `texts`，叠加在该子图表上。文字预留的空间位于 `margin` 之外：子图表从其内侧开始排列，但用 `x`、`y` 指定了位置的子图表保持原位。 |
 | `align_plots` | 布尔 | `false` | 让上下排列的子图表绘图区对齐：都从最靠右的左边缘开始、到最靠左的右边缘结束，不受各自坐标轴宽度的影响——例如蜡烛图和下方的成交量柱按日期上下对齐。通过设置柱状图、折线图、蜡烛图、直方图、散点图、箱线图和瀑布图子图表的 `grid_left`、`grid_right` 实现；用 `x`、`y` 指定了位置的子图表不参与。`columns > 0` 时忽略。 |
@@ -2601,7 +2689,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat`、`timeline`、`word_cloud`、`mermaid`（需启用 `mermaid` feature）、`dot`（需启用 `dot` feature）、`dbml`（需启用 `dbml` feature）、`wavedrom`（需启用 `wavedrom` feature）、`svgbob`（需启用 `svgbob` feature）、`plantuml`（需启用 `plantuml` feature）、`c4`（需启用 `c4` feature）或 `d2`（需启用 `d2` feature）。 |
+| `type` | 字符串 |  | 子图表类型：`bar`（默认）、`line`、`horizontal_bar`、`pie`、`radar`、`table`、`scatter`、`candlestick`、`heatmap`、`funnel`、`waterfall`、`calendar`、`gauge`、`treemap`、`venn`、`box_plot`、`sunburst`、`sankey`、`tree`、`graph`、`parallel`、`theme_river`、`histogram`、`polar_bar`、`chord`、`gantt`、`map`、`lines`、`bullet`、`stat`、`timeline`、`word_cloud`、`mermaid`（需启用 `mermaid` feature）、`dot`（需启用 `dot` feature）、`dbml`（需启用 `dbml` feature）、`wavedrom`（需启用 `wavedrom` feature）、`svgbob`（需启用 `svgbob` feature）、`plantuml`（需启用 `plantuml` feature）、`c4`（需启用 `c4` feature）或 `d2`（需启用 `d2` feature）。 |
 | `x` | 数字 |  | 子图表的水平位置；设置了 `x` 或 `y` 后，子图表放在指定位置而不是排在上一个下方或进入网格。 |
 | `y` | 数字 |  | 子图表的垂直位置。 |
 | `col_span` | ≥ 0 的整数 | `1` | 网格模式下子图表横向跨越的列数（限制在 `1..=columns`）。 |

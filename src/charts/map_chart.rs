@@ -880,7 +880,7 @@ impl MapChart {
         let fill_alpha = self.fill_alpha(204);
         let default_color = get_color(&self.series.colors, if has_values { 3 } else { 0 });
 
-        for &idx in &order {
+        for (step, &idx) in order.iter().enumerate() {
             let point = points[idx];
             let pos = positions[idx];
             let r = radii[idx];
@@ -933,6 +933,12 @@ impl MapChart {
                 (false, None) => None,
             };
             let tooltip_text = tip_text.filter(|_| self.tooltip.show);
+            let point_class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                (true, true) => Some("map-anim ct-trigger".to_string()),
+                (true, false) => Some("map-anim".to_string()),
+                (false, true) => Some("ct-trigger".to_string()),
+                (false, false) => None,
+            };
 
             content.circle(Circle {
                 stroke_color: Some(self.background_color),
@@ -941,7 +947,8 @@ impl MapChart {
                 cx: pos.x,
                 cy: pos.y,
                 r,
-                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                class: point_class,
+                style: self.animation.as_ref().map(|a| a.delay_style(step)),
                 title: tooltip_text.clone(),
                 dataset,
                 ..Default::default()
@@ -980,7 +987,7 @@ impl MapChart {
                 dx * dx + dy * dy < pad_r * pad_r
             })
         };
-        for &idx in &order {
+        for (step, &idx) in order.iter().enumerate() {
             let point = points[idx];
             let finite_value = point.value.filter(|v| v.is_finite());
             let label = if let Some(fmt) = self
@@ -1076,6 +1083,8 @@ impl MapChart {
                     y: Some(ty),
                     text_anchor: Some(anchor.to_string()),
                     dominant_baseline: Some("central".to_string()),
+                    class: self.animation.as_ref().map(|_| "map-anim".to_string()),
+                    style: self.animation.as_ref().map(|a| a.delay_style(step)),
                     ..Default::default()
                 });
             }
@@ -1269,9 +1278,10 @@ impl MapChart {
         };
 
         let colors = self.scale_colors();
-        let mut labels: Vec<(Point, &str, Color)> = vec![];
+        let mut labels: Vec<(usize, Point, &str, Color)> = vec![];
         let track_regions = self.point_label_show && !valid_points.is_empty();
         let mut rendered_regions: Vec<(Vec<Vec<Point>>, Color)> = Vec::new();
+        let mut region_step = 0usize;
         for (region, polygons) in self.regions.iter().zip(projected.iter()) {
             // The outlines of the region on the plot, without the corners
             // that are too close to the one before to show.
@@ -1354,15 +1364,22 @@ impl MapChart {
             if track_regions {
                 rendered_regions.push((rings.clone(), fill));
             }
+            let shape_class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                (true, true) => Some("map-anim ct-trigger".to_string()),
+                (true, false) => Some("map-anim".to_string()),
+                (false, true) => Some("ct-trigger".to_string()),
+                (false, false) => None,
+            };
+            let shape_style = self.animation.as_ref().map(|a| a.delay_style(region_step));
             content.shape(Shape {
                 color: Some(self.border_color),
                 stroke_width: self.border_width.max(0.0),
                 fill: Some(fill),
                 rings,
-                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                class: shape_class,
+                style: shape_style,
                 title: tooltip_text.clone(),
                 dataset,
-                ..Default::default()
             });
             if let Some(text) = tooltip_text {
                 content.text_unmeasured(Text {
@@ -1386,14 +1403,15 @@ impl MapChart {
                 } else {
                     Color::white()
                 };
-                labels.push((center, &region.name, color));
+                labels.push((region_step, center, &region.name, color));
             }
+            region_step += 1;
         }
 
         // The names, over every region.
         let font_size = self.series.label.font.size;
         let mut boxes = LabelBoxes::new(true);
-        for (center, name, color) in labels {
+        for (region_step, center, name, color) in labels {
             let width = measure_text_width_family(&self.font_family, font_size, name)
                 .map(|b| b.width())
                 .unwrap_or_default();
@@ -1415,6 +1433,8 @@ impl MapChart {
                 y: Some(center.y),
                 text_anchor: Some("middle".to_string()),
                 dominant_baseline: Some("central".to_string()),
+                class: self.animation.as_ref().map(|_| "map-anim".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(region_step)),
                 ..Default::default()
             });
         }
@@ -1449,10 +1469,25 @@ impl MapChart {
             }
         }
 
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes map-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .map-anim{{animation:map-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            ));
+        }
         if self.tooltip.show {
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

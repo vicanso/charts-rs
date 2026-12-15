@@ -324,7 +324,9 @@ impl PieChart {
             label_text: String,
             label_color: Color,
             fade_class: Option<String>,
+            fade_style: Option<String>,
         }
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
         let mut deferred_outer_labels: Vec<OuterLabel> = Vec::new();
         let mut prev_quadrant = u8::MAX;
         let mut prev_end_y = f32::MAX;
@@ -346,15 +348,18 @@ impl PieChart {
             if cr - band_inner < 1.0 {
                 cr = band_inner + 1.0;
             }
-            let (anim_class, anim_style, fade_class) = if let Some(ref a) = self.animation {
-                (
-                    Some("pie-anim".to_string()),
-                    Some(format!("animation-delay:{}ms", index as u32 * a.delay)),
-                    Some("pie-fade".to_string()),
-                )
-            } else {
-                (None, None, None)
-            };
+            let (anim_class, anim_style, fade_class, fade_style) =
+                if let Some(ref a) = self.animation {
+                    let delay = Some(a.delay_style(index));
+                    (
+                        Some("pie-anim".to_string()),
+                        delay.clone(),
+                        Some("pie-fade".to_string()),
+                        delay,
+                    )
+                } else {
+                    (None, None, None, None)
+                };
             let mut pie = Pie {
                 fill: color.into(),
                 cx,
@@ -396,11 +401,13 @@ impl PieChart {
             };
             if let Some(ref t) = tooltip_text {
                 pie.title = Some(t.clone());
-                let trigger = match pie.class.take() {
-                    Some(c) => format!("{c} ct-trigger"),
-                    None => "ct-trigger".to_string(),
-                };
-                pie.class = Some(trigger);
+                if show_css_tip {
+                    let trigger = match pie.class.take() {
+                        Some(c) => format!("{c} ct-trigger"),
+                        None => "ct-trigger".to_string(),
+                    };
+                    pie.class = Some(trigger);
+                }
             }
 
             c.pie(pie);
@@ -413,7 +420,7 @@ impl PieChart {
             let angle = start_angle + half_delta;
             // Hidden hover label, drawn immediately after the slice so the
             // adjacent-sibling CSS rule reveals it on hover.
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 let p = get_pie_point(cx, cy, (cr + band_inner) / 2.0, angle);
                 c.text(Text {
                     text,
@@ -503,6 +510,7 @@ impl PieChart {
                     label_text,
                     label_color,
                     fade_class,
+                    fade_style,
                 });
                 continue;
             } else {
@@ -560,6 +568,7 @@ impl PieChart {
                     points,
                     symbol: None,
                     class: fade_class.clone(),
+                    style: fade_style.clone(),
                     ..Default::default()
                 });
                 label_margin
@@ -571,6 +580,7 @@ impl PieChart {
                 font_size: Some(self.series.label.font.size),
                 font_color: Some(label_color),
                 class: fade_class,
+                style: fade_style,
                 ..Default::default()
             });
         }
@@ -647,6 +657,7 @@ impl PieChart {
                         points: vec![lbl.anchor, elbow, tail],
                         symbol: None,
                         class: lbl.fade_class.clone(),
+                        style: lbl.fade_style.clone(),
                         ..Default::default()
                     });
                     let mut label_margin = Box {
@@ -671,6 +682,7 @@ impl PieChart {
                         font_size: Some(self.series.label.font.size),
                         font_color: Some(lbl.label_color),
                         class: lbl.fade_class.clone(),
+                        style: lbl.fade_style.clone(),
                         ..Default::default()
                     });
                 }
@@ -683,16 +695,17 @@ impl PieChart {
                 "@keyframes pie-grow{{from{{transform:scale(0)}}to{{transform:scale(1)}}}} \
                  @keyframes pie-fade{{from{{opacity:0}}to{{opacity:1}}}} \
                  .pie-anim{{transform-origin:{}px {}px;animation:pie-grow {}ms {} both}} \
-                 .pie-fade{{animation:pie-fade {}ms {} both}}",
+                 .pie-fade{{animation:pie-fade {}ms {} both}} {}",
                 format_float(cx + c.margin.left),
                 format_float(cy + c.margin.top),
                 anim.duration,
                 anim.safe_easing(),
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
             if !css.is_empty() {
                 css.push(' ');
             }

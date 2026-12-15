@@ -5,7 +5,7 @@
 ## Directory Layout
 
 - `tests/corpus/{mermaid,dot,dbml,wavedrom,svgbob,plantuml,c4,d2}/<id>.<ext>` + `<id>.expect.json`: 50 samples per diagram language (positive in-subset renders, unsupported/invalid rejection diagnostics with stable `code` + `feature` tags, and repair-linked inputs).
-- `tests/corpus/chart_json/<chart_type>/<id>.json` + `<id>.expect.json`: positive, negative, and deterministic repair coverage across all 32 core chart types.
+- `tests/corpus/chart_json/<chart_type>/<id>.json` + `<id>.expect.json`: positive, negative, and deterministic repair coverage across all 33 core chart types.
 - `tests/corpus/sources/<format>/<id>.<ext>` + `<id>.expect.json`: positive and negative samples across all 10 `SourceFormat` transpilers.
 
 ## Expectation Format (`<id>.expect.json`)

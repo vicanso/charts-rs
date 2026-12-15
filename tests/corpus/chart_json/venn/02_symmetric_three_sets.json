@@ -1,0 +1,13 @@
+{
+  "proportional": false,
+  "tooltip_show": true,
+  "data": [
+    {"sets": ["Rust"], "value": 50},
+    {"sets": ["Wasm"], "value": 32},
+    {"sets": ["Cloud"], "value": 44},
+    {"sets": ["Rust", "Wasm"], "value": 14},
+    {"sets": ["Rust", "Cloud"], "value": 19},
+    {"sets": ["Wasm", "Cloud"], "value": 9},
+    {"sets": ["Rust", "Wasm", "Cloud"], "value": 5}
+  ]
+}

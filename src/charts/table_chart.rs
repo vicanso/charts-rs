@@ -92,7 +92,10 @@ pub(crate) fn draw_sparkline(
     kind: SparklineType,
     color: Color,
     area: Box,
+    anim: Option<(&str, &str)>,
 ) {
+    let anim_class = anim.map(|(cls, _)| cls.to_string());
+    let anim_style = anim.map(|(_, sty)| sty.to_string());
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     let present = |value: &f32| value.is_finite() && *value != NIL_VALUE;
     let (lowest, highest) = values
@@ -137,6 +140,9 @@ pub(crate) fn draw_sparkline(
                     color: Some(color),
                     stroke_width: 1.5,
                     points: points.clone(),
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
+                    ..Default::default()
                 });
             }
             // A dot on the last value, and on a value that stands alone
@@ -158,6 +164,8 @@ pub(crate) fn draw_sparkline(
                     cx: point.x,
                     cy: point.y,
                     r: 2.0,
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -184,6 +192,8 @@ pub(crate) fn draw_sparkline(
                     top: zero.min(y),
                     width: bar,
                     height: (zero - y).abs().max(0.5),
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -452,6 +462,10 @@ impl TableChart {
             self.sketch = sketch;
             self.explicit_sketch = true;
         }
+        if let Some(anim) = get_animation_from_value(&data, "animation") {
+            self.animation = anim;
+            self.explicit_animation = true;
+        }
         Ok(data)
     }
     /// Creates a table chart from json.
@@ -570,11 +584,17 @@ impl TableChart {
         title_height
     }
     /// Draws a sparkline in `area` of `c`.
-    fn render_sparkline(&self, c: &mut Canvas, sparkline: &TableSparkline, area: Box) {
+    fn render_sparkline(
+        &self,
+        c: &mut Canvas,
+        sparkline: &TableSparkline,
+        area: Box,
+        anim: Option<(&str, &str)>,
+    ) {
         let color = self
             .sparkline_color
             .unwrap_or_else(|| get_color(&self.series.colors, 0));
-        draw_sparkline(c, &sparkline.values, self.sparkline_type, color, area);
+        draw_sparkline(c, &sparkline.values, self.sparkline_type, color, area, anim);
     }
     /// Converts table chart to svg. The table sizes itself to its content;
     /// the rendered height is the `height` attribute of the returned svg.
@@ -835,12 +855,16 @@ impl TableChart {
                 }
             }
             let row_height = line_height * count as f32 + padding;
+            let anim_class = self.animation.as_ref().map(|_| "table-anim".to_string());
+            let anim_style = self.animation.as_ref().map(|a| a.delay_style(i));
 
             c.rect(Rect {
                 fill: Some(bg_color.into()),
                 top,
                 width: c.width(),
                 height: row_height,
+                class: anim_class.clone(),
+                style: anim_style.clone(),
                 ..Default::default()
             });
             if !self.border_color.is_transparent() || super::adaptive::in_dual_pass_mode() {
@@ -850,6 +874,8 @@ impl TableChart {
                     top,
                     right: c.width(),
                     bottom: top,
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -875,6 +901,8 @@ impl TableChart {
                             top: top + 1.0,
                             width: span_width,
                             height: row_height - 1.0,
+                            class: anim_class.clone(),
+                            style: anim_style.clone(),
                             ..Default::default()
                         });
                     }
@@ -897,6 +925,7 @@ impl TableChart {
                             right: left + span_width - row_padding.right,
                             bottom: top + line_height * 0.85,
                         },
+                        anim_class.as_deref().zip(anim_style.as_deref()),
                     );
                 }
                 for (index, item) in content_list.iter().enumerate() {
@@ -929,6 +958,8 @@ impl TableChart {
                         dx,
                         x: Some(left),
                         y: Some(top + line_height * index as f32),
+                        class: anim_class.clone(),
+                        style: anim_style.clone(),
                         ..Default::default()
                     });
                 }
@@ -969,7 +1000,17 @@ impl TableChart {
             );
         }
 
-        Ok((c, height))
+        if let Some(ref anim) = self.animation {
+            let css = format!(
+                "@keyframes table-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .table-anim{{animation:table-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            );
+            Ok((c.with_style(&css), height))
+        } else {
+            Ok((c, height))
+        }
     }
 }
 

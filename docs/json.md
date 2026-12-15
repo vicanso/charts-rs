@@ -15,7 +15,7 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 - [Value types](#value-types)
 - [Choosing a chart](#choosing-a-chart)
 - [Common options](#common-options)
-- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Word cloud](#word-cloud), [Mermaid](#mermaid), [Dot](#dot), [WaveDrom](#wavedrom), [Svgbob](#svgbob), [C4](#c4), [DBML](#dbml), [PlantUML](#plantuml), [D2](#d2), [Multi chart](#multi-chart)
+- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Venn](#venn), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Word cloud](#word-cloud), [Mermaid](#mermaid), [Dot](#dot), [WaveDrom](#wavedrom), [Svgbob](#svgbob), [C4](#c4), [DBML](#dbml), [PlantUML](#plantuml), [D2](#d2), [Multi chart](#multi-chart)
 - [Keys for tools](#keys-for-tools)
 
 ## Value types
@@ -208,12 +208,12 @@ These keys are accepted by every chart except the table and the multi chart. A c
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `tooltip_show` | boolean | `false` | Gives every data shape a tooltip that shows on hover (plain CSS, no script), and a `<title>` for assistive tools. Not available in calendar, gauge, parallel, radar and theme river charts. |
+| `tooltip_show` | boolean | `false` | Gives every data shape a tooltip that shows on hover (plain CSS, no script), and a `<title>` for assistive tools. |
 | `tooltip_font_size` | number |  | Font size of the tooltips. Default: that of the data labels (`series_label_font_size`). |
 | `tooltip_font_color` | color |  | Font color of the tooltips. Default: that of the data labels (`series_label_font_color`). |
 | `tooltip_font_weight` | string |  | Font weight of the tooltips, e.g. `"bold"`. None by default. |
 | `texts` | object[] |  | Texts written over the chart, each wherever it is asked for: a copyright line, a watermark. See [`texts[]`](#texts). A theme may have texts as well; these stand in for them. |
-| `animation` | object |  | Animates the chart as it appears; `{}` uses the defaults. Supported by the bar, horizontal bar, line, pie, funnel, sunburst, treemap, sankey, histogram, polar bar and chord charts. |
+| `animation` | boolean / object | `false` | Animates elements as the chart appears (`true` or `{}` uses defaults: `duration_ms: 600`, `stagger_ms: 30`, `easing: "ease-out"`, total stagger capped at `1200` ms) across all 32 core chart types and the 8 diagram languages, with automatic `prefers-reduced-motion` support. See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the chart in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `series_list[]`
@@ -386,12 +386,24 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 ### `animation`
 
 <!-- keys: base.animation -->
+<!-- keys: table.animation = base.animation -->
+<!-- keys: mermaid.animation = base.animation -->
+<!-- keys: dot.animation = base.animation -->
+<!-- keys: wavedrom.animation = base.animation -->
+<!-- keys: svgbob.animation = base.animation -->
+<!-- keys: c4.animation = base.animation -->
+<!-- keys: dbml.animation = base.animation -->
+<!-- keys: plantuml.animation = base.animation -->
+<!-- keys: d2.animation = base.animation -->
+<!-- keys: multi.animation = base.animation -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `duration` | integer ≥ 0 | `1000` | Duration of the animation in milliseconds. |
-| `easing` | string | `"ease"` | CSS easing function: `ease`, `linear`, `ease-in`, `ease-out`, `ease-in-out`. |
-| `delay` | integer ≥ 0 | `80` | Delay in milliseconds between one element and the next (bars, series, slices, levels). |
+| `duration_ms` | integer ≥ 0 | `600` | Duration of the entrance animation per element in milliseconds. |
+| `stagger_ms` | integer ≥ 0 | `30` | Delay step in milliseconds between consecutive elements (total stagger capped at `1200` ms). |
+| `easing` | string | `"ease-out"` | CSS easing function: `ease`, `linear`, `ease-in`, `ease-out`, `ease-in-out`. |
+| `duration` | integer ≥ 0 | `600` | Legacy alias for `duration_ms`. |
+| `delay` | integer ≥ 0 | `30` | Legacy alias for `stagger_ms`. |
 
 ### `sketch`
 
@@ -551,7 +563,7 @@ A color-only override passed as `"dark_theme": "dark"` or `"dark_theme": { ... }
 |---|---|---|---|
 | `radius` | number |  | Corner radius of the bars. |
 | `series_label_position` | `"top"` / `"inside"` | `"top"` | Where the value labels of the bars go: above their end, or in the middle of the bar, which suits stacked bars (and is the default with `stack_percent`). |
-| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. Neither `lollipop` nor `dumbbell` plays a grow animation. |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. |
 
 <!-- example: bar -->
 
@@ -586,7 +598,7 @@ A color-only override passed as `"dark_theme": "dark"` or `"dark_theme": { ... }
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `series_label_position` | `"left"` / `"right"` / `"top"` / `"bottom"` / `"inside"` | `"right"` | Where the value labels go; by default to the right of the bars. |
-| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. Neither `lollipop` nor `dumbbell` plays a grow animation. |
+| `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. |
 
 <!-- example: horizontal_bar -->
 
@@ -898,6 +910,7 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers table rows and sparklines as the table appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the table in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `cell_styles[]`
@@ -1363,22 +1376,23 @@ The names are written in the font of the x axis, and the scale below each row in
 <!-- guide: box_plot -->
 
 - category: core
-- best_for: Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`) or mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`).
+- best_for: Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`), mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`), or stacked ridgeline distributions (`box_style: "ridgeline"`).
 - avoid_when: Use `histogram` for detailed single-distribution binning; `bar` (`dumbbell`) for simple two-point comparisons.
 - alternatives: `histogram`, `scatter`, `bar`
 - primary_keys: `x_axis_data`, `box_series`, `violin_series`
-- key_options: `x_axis_data`, `box_series`, `violin_series`, `box_style`
-- note: Use `box_series` (`[min, q1, median, q3, max]`) or `violin_series` / `box_style: "violin"` for raw distribution samples.
+- key_options: `x_axis_data`, `box_series`, `violin_series`, `box_style`, `ridgeline_overlap`
+- note: Use `box_series` (`[min, q1, median, q3, max]`) or `violin_series` for raw distribution samples; set `box_style: "violin"` for mirrored contours or `box_style: "ridgeline"` for overlapping ridge rows on a shared value axis.
 
 <!-- keys: box_plot -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `box_series` | object[] |  | The series of boxes (`[min, q1, median, q3, max]`); takes the place of `series_list`. |
-| `violin_series` | object[] |  | Raw per-category observation arrays drawn as mirrored 1D kernel-density violin contours. |
-| `box_style` | `"box"` / `"violin"` | `"box"` | Rendering style for `box_series`: classic Tukey boxes (`"box"`) or synthesized violin contours (`"violin"`). |
-| `inner_box_show` | boolean | `true` | Draws the whisker spine, inner IQR rectangle, and median dot inside each violin. |
+| `violin_series` | object[] |  | Raw per-category observation arrays drawn as mirrored 1D kernel-density violin contours (or stacked ridge rows when `box_style: "ridgeline"`). |
+| `box_style` | `"box"` / `"violin"` / `"ridgeline"` | `"box"` | Rendering style: classic Tukey boxes (`"box"`), violin contours (`"violin"`), or horizontal ridgeline curves (`"ridgeline"`). |
+| `inner_box_show` | boolean | `true` | Draws the whisker spine, inner IQR rectangle, and median dot inside each violin, or the vertical median line in ridgeline mode. |
 | `bandwidth` | number > 0 |  | Fixed 1D Gaussian KDE bandwidth in axis units (log exponent units on log axes); omitted uses Silverman's rule of thumb. |
+| `ridgeline_overlap` | 0..=1 | `0.5` | Vertical peak overlap ratio for `box_style: "ridgeline"` (`0.0` = no overlap, `0.5` = half-row overlap, `1.0` = tall overlapping peaks). |
 
 ### `box_series[]`
 
@@ -1424,19 +1438,23 @@ The names are written in the font of the x axis, and the scale below each row in
 - best_for: Multi-level hierarchical composition shown as concentric rings (`inner_radius` -> outer leaves), tracing how sub-branches roll up into parent shares.
 - avoid_when: Use `treemap` when leaf area precision matters more than explicit depth rings; `tree` for topology without numeric weights.
 - alternatives: `treemap`, `tree`, `pie`
-- primary_keys: `series_data`
-- key_options: `series_data`, `inner_radius`
-- note: Each level of `series_data` maps to an outer concentric ring.
+- primary_keys: `series_data`, `folded`
+- key_options: `series_data`, `folded`, `layout`, `icicle_orient`, `inner_radius`
+- note: Each level of `series_data` maps to an outer concentric ring; set `layout: "icicle"` for rectangular level bands (with `icicle_orient: "bottom_up"` and `folded` for `perf` / `inferno` flame graphs). `series_data` and `folded` are mutually exclusive.
 
 <!-- keys: sunburst -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `series_data` | object[] |  | The roots of the hierarchy; several roots share the circle. |
+| `series_data` | object[] |  | The roots of the hierarchy; several roots share the circle. Mutually exclusive with `folded`. |
+| `folded` | string |  | Folded stack lines (`frame1;frame2 count` per line, as emitted by `perf` or `inferno`); merges shared prefixes, sorts siblings alphabetically, and colors frames deterministically by name. Mutually exclusive with `series_data`. |
+| `layout` | `"sunburst"` / `"icicle"` | `"sunburst"` | Layout geometry: polar concentric rings (`"sunburst"`) or rectangular hierarchy bands (`"icicle"`). |
+| `icicle_orient` | `"top_down"` / `"bottom_up"` | `"top_down"` | Growth direction when `layout` is `"icicle"`: root at top growing down (`"top_down"`) or flame graph with root at bottom growing up (`"bottom_up"`). |
+| `min_frame_width` | >= 0 | `0.5` | Minimum rectangle width in pixels required to draw a frame when `layout` is `"icicle"` (narrower frames still reserve horizontal span). |
 | `radius` | number | `0` | Outer radius in pixels; `0` fits the plot. |
 | `inner_radius` | number | `0` | Radius of the hole in the center. |
 | `start_angle` | number | `0` | Angle the first root starts at, in degrees clockwise from 12 o’clock. |
-| `level_thickness` | number[] |  | Relative thickness of each ring, from the center outwards; rings without one count as `1`. |
+| `level_thickness` | number[] |  | Relative thickness of each ring (or icicle row), from the center/root outwards; levels without one count as `1`. |
 
 ### `series_data[]`
 
@@ -2104,6 +2122,59 @@ The names are written in the font of the x axis, and the scale below each row in
 }
 ```
 
+## Venn
+
+`VennChart::from_json` — Best for showing overlap sizes and intersections among 1–3 sets using area-proportional or equal-radius circles in the familiar `venn.js` `{sets, value}` format.
+
+<!-- guide: venn -->
+
+- category: core
+- best_for: Visualizing overlap areas and pairwise or triple intersections across 1 to 3 named sets (channel overlap, shared customers, feature adoption, cohort overlap).
+- avoid_when: Do not use for 4 or more sets (validation rejects >3 sets with `out_of_range`); switch to `table` or `heatmap` for multi-set intersection matrices, or `chord` / `sankey` for directed flows.
+- alternatives: `table`, `heatmap`, `chord`, `sankey`
+- primary_keys: `data`
+- key_options: `data`, `proportional`, `label_show`, `fill_opacity`, `value_formatter`
+- note: Accepts `venn.js` entries (`{"sets": ["A"], "value": 40}` and `{"sets": ["A", "B"], "value": 12}`) across 1 to 3 distinct sets.
+
+<!-- keys: venn -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `data` | object[] |  | Set and intersection entries (`1` to `3` distinct set names total). See [`data[]`](#data-venn). |
+| `proportional` | boolean | `true` | Scales circle areas and overlap geometry proportionally to `value`; `false` draws equal-radius classic circles. |
+| `label_show` | boolean | `true` | Draws outer set titles and interior region value labels. |
+| `fill_opacity` | 0..=1 | `0.35` | Opacity of set circle fills (`0.0` transparent to `1.0` opaque). |
+| `stroke_width` | number ≥ 0 | `2` | Stroke width of circle outlines in pixels. |
+| `value_formatter` | string | `""` | Formatter for region values supporting `{c}` (value) and `{t}` (thousands-grouped); empty uses default formatting. |
+
+### `data[]` (`venn`) {#data-venn}
+
+<!-- keys: venn.data -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `sets` | string[] |  | One to three set names belonging to this region (`["A"]` for total set size, `["A", "B"]` for intersection). |
+| `value` | number |  | Non-negative numeric size of the set or intersection. |
+| `label` | string |  | Optional display override (overrides outer set title on 1-set entries, or interior region label on intersections). |
+| `color` | color |  | Explicit fill/stroke color override (primarily on 1-set entries). |
+
+<!-- example: venn -->
+
+```json
+{
+  "title_text": "Active Users by Platform",
+  "data": [
+    {"sets": ["Web"], "value": 45},
+    {"sets": ["Mobile"], "value": 36},
+    {"sets": ["CLI"], "value": 24},
+    {"sets": ["Web", "Mobile"], "value": 14},
+    {"sets": ["Web", "CLI"], "value": 9},
+    {"sets": ["Mobile", "CLI"], "value": 6},
+    {"sets": ["Web", "Mobile", "CLI"], "value": 3}
+  ]
+}
+```
+
 ## Mermaid
 
 `MermaidChart::from_json` (requires the `mermaid` feature) — Best as the default text-to-diagram DSL for flowcharts, sequence, state, class, ER, mindmap, quadrant, user journey, requirement, gitGraph, block, architecture, packet, and kanban diagrams, plus lightweight Markdown chart adapters (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, `requirementDiagram`). Accepts only `source` and the options below.
@@ -2149,7 +2220,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
 | `theme_variables` | object |  | Mermaid `themeVariables` overrides (`primaryColor`, `primaryTextColor`, `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`, `background`, `textColor`, `clusterBkg`, `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`, etc.), taking precedence over in-source frontmatter or `%%{init}%%` variables. |
 
@@ -2207,7 +2280,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | When `true`, safe `URL` / `href` attributes wrap nodes and clusters in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Defaults to `false`. |
 
 <!-- example: dot -->
@@ -2264,7 +2339,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | Uniform hyperlink opt-in flag across diagram types (WaveDrom diagrams emit no links). Defaults to `false`. |
 
 <!-- example: wavedrom -->
@@ -2321,7 +2398,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | When `true`, safe `http://` and `https://` URLs detected in text labels wrap text in SVG `<a href="...">` elements. Defaults to `false`. |
 
 <!-- example: svgbob -->
@@ -2378,7 +2457,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | When `true`, safe `$link` / `url` attributes wrap elements and boundaries in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Defaults to `false`. |
 
 <!-- example: c4 -->
@@ -2435,7 +2516,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | Uniform hyperlink opt-in flag across diagram types. Defaults to `false`. |
 
 <!-- example: dbml -->
@@ -2492,7 +2575,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | When `true`, safe URL links may wrap elements in SVG `<a href="...">` tags. Defaults to `false`. |
 
 <!-- example: plantuml -->
@@ -2549,7 +2634,9 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
+| `animation` | boolean / object | `false` | Staggers nodes and edges by topological rank or depth as the diagram appears (`true` uses the defaults, or pass `duration_ms`, `stagger_ms`, `easing`). See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
+| `tooltip_show` | boolean | `false` | Emits native SVG `<title>` tooltips on nodes and labeled edges (without floating text overlays). |
 | `allow_links` | boolean | `false` | When `true`, safe `link` attributes wrap nodes and containers in SVG `<a href="...">` elements (blocking unsafe schemes). Defaults to `false`. |
 
 <!-- example: d2 -->
@@ -2587,6 +2674,7 @@ The names are written in the font of the x axis, and the scale below each row in
 | `compact` | boolean | `false` | Emits compact SVG for the composition and every child. |
 | `text_as_paths` | boolean | `false` | Converts every `<text>` element in the composition and child charts into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
 | `dark_theme` | string / object |  | Optional root dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object); runs dual-pass at the composition root and merges CSS rules into one shared `<style>`. |
+| `animation` | boolean / object | `false` | Lets every child chart that does not explicitly set or disable `animation` inherit this entrance animation configuration. See [`animation`](#animation). |
 | `sketch` | boolean / object | `false` | Draws every child chart that does not explicitly set or disable `sketch` in a hand-drawn sketch style. See [`sketch`](#sketch). |
 | `texts` | object[] |  | Texts written over the whole composition: a copyright line, a watermark. See [`texts[]`](#texts). A child has `texts` of its own, over itself. The room a text reserves is around the `margin`: the children start inside of it, but for those placed by `x` and `y`, which stay where they are put. |
 | `align_plots` | boolean | `false` | Lines up the plots of the children one above the other: they start where the one that starts furthest from the left starts and end where the one that ends furthest from the right ends, whatever their axes take — a candlestick chart and the bars of its volume below it share their x positions. It sets `grid_left` and `grid_right` of the bar, line, candlestick, histogram, scatter, box plot and waterfall children that are not placed by `x` and `y`. Ignored when `columns > 0`. |
@@ -2601,7 +2689,7 @@ The names are written in the font of the x axis, and the scale below each row in
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat`, `timeline`, `word_cloud`, `mermaid` (with the `mermaid` feature), `dot` (with the `dot` feature), `dbml` (with the `dbml` feature), `wavedrom` (with the `wavedrom` feature), `svgbob` (with the `svgbob` feature), `plantuml` (with the `plantuml` feature), `c4` (with the `c4` feature) or `d2` (with the `d2` feature). |
+| `type` | string |  | Type of the child: `bar` (the default), `line`, `horizontal_bar`, `pie`, `radar`, `table`, `scatter`, `candlestick`, `heatmap`, `funnel`, `waterfall`, `calendar`, `gauge`, `treemap`, `venn`, `box_plot`, `sunburst`, `sankey`, `tree`, `graph`, `parallel`, `theme_river`, `histogram`, `polar_bar`, `chord`, `gantt`, `map`, `lines`, `bullet`, `stat`, `timeline`, `word_cloud`, `mermaid` (with the `mermaid` feature), `dot` (with the `dot` feature), `dbml` (with the `dbml` feature), `wavedrom` (with the `wavedrom` feature), `svgbob` (with the `svgbob` feature), `plantuml` (with the `plantuml` feature), `c4` (with the `c4` feature) or `d2` (with the `d2` feature). |
 | `x` | number |  | Horizontal position of the child; with `x` or `y` set, the child is placed there instead of below the previous one or into the grid. |
 | `y` | number |  | Vertical position of the child. |
 | `col_span` | integer ≥ 0 | `1` | Number of grid columns the child spans when `columns > 0` (clamped to `1..=columns`). |

@@ -14,6 +14,7 @@
 
 use super::super::color::Color;
 use super::super::component::{RawPath, Rect, Text};
+use super::super::diagram::{close_diagram_group, finish_diagram_svg, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::font::text_ellipsis;
 use super::super::limits::{charge_nodes_diagram, check_nesting_diagram};
@@ -338,6 +339,7 @@ pub(crate) fn render(
     for (i, (col, cards)) in columns.iter().zip(col_layouts.iter()).enumerate() {
         let x = i as f32 * (COL_W + COL_GAP);
         let col_bg = palette.subgraph_fill(0);
+        let col_group = open_diagram_group(&mut cc, &chart.base, Some(i), Some(&col.title));
         cc.rect(Rect {
             left: x,
             top: 0.0,
@@ -369,6 +371,7 @@ pub(crate) fn render(
             dominant_baseline: Some("central".to_string()),
             ..Default::default()
         });
+        close_diagram_group(&mut cc, col_group);
 
         let mut y = COL_HEADER_H + COL_PAD;
         let card_x = x + COL_PAD;
@@ -376,7 +379,24 @@ pub(crate) fn render(
         let text_x = card_x + PRIORITY_W + CARD_PAD_X;
         let assigned_x = x + COL_W - COL_PAD - CARD_PAD_X;
 
-        for cl in cards {
+        for (card_idx, cl) in cards.iter().enumerate() {
+            let mut card_tip = cl.card.label.clone();
+            if let Some(ref ticket) = cl.card.ticket {
+                card_tip.push_str(" [");
+                card_tip.push_str(ticket);
+                card_tip.push(']');
+            }
+            if let Some(ref assigned) = cl.card.assigned {
+                card_tip.push_str(" (@");
+                card_tip.push_str(assigned);
+                card_tip.push(')');
+            }
+            let card_group = open_diagram_group(
+                &mut cc,
+                &chart.base,
+                Some(i + 1 + card_idx),
+                Some(&card_tip),
+            );
             cc.rect(Rect {
                 left: card_x,
                 top: y,
@@ -472,10 +492,11 @@ pub(crate) fn render(
                 });
             }
 
+            close_diagram_group(&mut cc, card_group);
             y += cl.height + CARD_GAP;
         }
     }
 
-    let svg = canvas.svg()?;
+    let svg = finish_diagram_svg(&chart.base, &canvas)?;
     Ok((svg, out_w, out_h))
 }

@@ -465,6 +465,7 @@ impl PolarBarChart {
                 top: from.y,
                 right: to.x,
                 bottom: to.y,
+                ..Default::default()
             });
         };
         if on_angle {
@@ -532,6 +533,7 @@ impl PolarBarChart {
             } else {
                 String::new()
             };
+            let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
             let tooltip_text = self
                 .tooltip
                 .show
@@ -540,7 +542,7 @@ impl PolarBarChart {
             if self.animation.is_some() {
                 classes.push("polar-anim");
             }
-            if tooltip_text.is_some() {
+            if show_css_tip && tooltip_text.is_some() {
                 classes.push("ct-trigger");
             }
             c.sector(Sector {
@@ -553,15 +555,12 @@ impl PolarBarChart {
                 delta,
                 round_cap: self.round_cap && !on_angle,
                 class: (!classes.is_empty()).then(|| classes.join(" ")),
-                style: self
-                    .animation
-                    .as_ref()
-                    .map(|a| format!("animation-delay:{}ms", bar.category as u32 * a.delay)),
+                style: self.animation.as_ref().map(|a| a.delay_style(bar.category)),
                 title: tooltip_text.clone(),
                 dataset: self.point_dataset(series, bar.category, bar.value),
             });
             let middle = get_pie_point(cx, cy, (outer + inner) / 2.0, angle + delta / 2.0);
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 c.text_unmeasured(Text {
                     text,
                     class: Some("ct-tip".to_string()),
@@ -742,14 +741,18 @@ impl PolarBarChart {
         if let Some(ref anim) = self.animation {
             css.push_str(&format!(
                 "@keyframes polar-grow{{from{{transform:scale(0)}}to{{transform:scale(1)}}}} \
-                 .polar-anim{{transform-origin:{}px {}px;animation:polar-grow {}ms {} both}} ",
+                 .polar-anim{{transform-origin:{}px {}px;animation:polar-grow {}ms {} both}} {}",
                 format_float(cx + c.margin.left),
                 format_float(cy + c.margin.top),
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if self.tooltip.show && !self.tooltip.title_only {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

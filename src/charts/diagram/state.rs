@@ -31,7 +31,7 @@ use super::style::{
     ensure_readable_text, resolve_style,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{ClickLink, DiagramRenderContext};
+use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StateKind {
@@ -537,6 +537,14 @@ pub(crate) fn render(
         .collect();
     sg_depths.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+    let sg_parents: Vec<Option<usize>> = st.subgraphs.iter().map(|s| s.parent).collect();
+    let sg_steps = compute_subgraph_steps(
+        st.subgraphs.len(),
+        &layout.ranks,
+        st.nodes.iter().map(|n| n.subgraph),
+        &sg_parents,
+    );
+
     for &(depth, sg_idx) in &sg_depths {
         let sg = &st.subgraphs[sg_idx];
         if sg.concurrent_region {
@@ -546,6 +554,9 @@ pub(crate) fn render(
         if !b.visible {
             continue;
         }
+        let title_ft = &sg_labels[sg_idx];
+        let sg_tip = (!title_ft.lines.is_empty()).then(|| plain_formatted_text(title_ft));
+        let sg_group = ctx.open_group(&mut cc, Some(sg_steps[sg_idx]), sg_tip.as_deref());
         let fill = sg
             .inline_style
             .fill
@@ -629,6 +640,7 @@ pub(crate) fn render(
                         right: b.x + b.width - 2.0,
                         bottom: div_y,
                         stroke_dash_array: Some("5,4".to_string()),
+                        ..Default::default()
                     });
                 } else {
                     let div_x = (rb1.x + rb1.width + rb2.x) * 0.5;
@@ -640,10 +652,12 @@ pub(crate) fn render(
                         right: div_x,
                         bottom: b.y + b.height - 2.0,
                         stroke_dash_array: Some("5,4".to_string()),
+                        ..Default::default()
                     });
                 }
             }
         }
+        ctx.close_group(&mut cc, sg_group);
     }
 
     // 2. Dashed connector lines from attached `note` boxes to their target states.
@@ -693,6 +707,8 @@ pub(crate) fn render(
             None
         };
         if let Some((p0, p1)) = endpoints {
+            let note_step = layout.ranks.get(u).copied().unwrap_or(0);
+            let conn_group = ctx.open_group(&mut cc, Some(note_step), None);
             cc.line(Line {
                 color: Some(palette.note_stroke),
                 stroke_width: 1.2,
@@ -701,17 +717,37 @@ pub(crate) fn render(
                 right: p1.x,
                 bottom: p1.y,
                 stroke_dash_array: Some("4,3".to_string()),
+                ..Default::default()
             });
+            ctx.close_group(&mut cc, conn_group);
         }
     }
 
     // 3. Transitions (pass 1: paths & markers; pass 2: labels).
-    let mut deferred_edge_labels: Vec<(Point, FormattedText)> = Vec::new();
+    let mut deferred_edge_labels: Vec<(Point, FormattedText, usize, Option<String>)> = Vec::new();
     for (edge_idx, e) in st.edges.iter().enumerate() {
-        let routed = &layout.edges[edge_layout_slot[edge_idx]];
+        let slot = edge_layout_slot[edge_idx];
+        let routed = &layout.edges[slot];
         if routed.waypoints.len() < 2 {
             continue;
         }
+        let le = &graph.edges[slot];
+        let edge_step = layout
+            .ranks
+            .get(le.from)
+            .copied()
+            .unwrap_or(0)
+            .max(layout.ranks.get(le.to).copied().unwrap_or(0));
+        let edge_ft = e
+            .label
+            .as_deref()
+            .filter(|lbl| !lbl.is_empty())
+            .map(|lbl| format_and_measure(lbl, font_family, edge_font_size));
+        let edge_tip = edge_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
+
         let mut pts = routed.waypoints.clone();
         if !routed.self_loop {
             let end_of = |ep: &StateEndpoint| -> EdgeEnd {
@@ -747,6 +783,7 @@ pub(crate) fn render(
         }
 
         let (d, mid, _, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
+        let edge_group = ctx.open_group(&mut cc, Some(edge_step), edge_tip.as_deref());
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -766,14 +803,13 @@ pub(crate) fn render(
             palette.opaque_bg,
             EDGE_STROKE_WIDTH,
         );
-        if let Some(ref lbl) = e.label
-            && !lbl.is_empty()
-        {
-            let ft = format_and_measure(lbl, font_family, edge_font_size);
-            deferred_edge_labels.push((mid, ft));
+        ctx.close_group(&mut cc, edge_group);
+        if let Some(ft) = edge_ft {
+            deferred_edge_labels.push((mid, ft, edge_step, edge_tip));
         }
     }
-    for (mid, ft) in deferred_edge_labels {
+    for (mid, ft, edge_step, edge_tip) in deferred_edge_labels {
+        let lbl_group = ctx.open_group(&mut cc, Some(edge_step), edge_tip.as_deref());
         draw_edge_label(
             &mut cc,
             mid,
@@ -783,6 +819,7 @@ pub(crate) fn render(
             font_family,
             edge_font_size,
         );
+        ctx.close_group(&mut cc, lbl_group);
     }
 
     // 4. State nodes, pseudo-states, and note cards.
@@ -802,7 +839,35 @@ pub(crate) fn render(
             palette.node_text_color
         });
 
-        let linked = ctx.maybe_open_link(&mut cc, st.links.get(&n.id));
+        let step = layout.ranks.get(u).copied().unwrap_or(0);
+        let node_tip = match n.kind {
+            StateKind::Start | StateKind::End => "[*]".to_string(),
+            StateKind::Choice | StateKind::Fork | StateKind::Join => n
+                .label
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| n.id.clone()),
+            StateKind::Note => plain_formatted_text(&m.title),
+            StateKind::Regular => {
+                let title_str = plain_formatted_text(&m.title);
+                let base = if title_str.is_empty() {
+                    n.id.clone()
+                } else {
+                    title_str
+                };
+                if let Some(ref desc) = m.desc {
+                    let d = plain_formatted_text(desc);
+                    if d.is_empty() {
+                        base
+                    } else {
+                        format!("{base}: {d}")
+                    }
+                } else {
+                    base
+                }
+            }
+        };
+        let item = ctx.begin_linked_item(&mut cc, st.links.get(&n.id), Some(step), Some(&node_tip));
         match n.kind {
             StateKind::Start => {
                 cc.circle(Circle {
@@ -964,11 +1029,9 @@ pub(crate) fn render(
                 }
             }
         }
-        if linked {
-            cc.push_link_close();
-        }
+        ctx.end_linked_item(&mut cc, item);
     }
 
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }

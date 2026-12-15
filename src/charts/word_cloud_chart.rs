@@ -407,7 +407,8 @@ impl WordCloudChart {
             p.cy += dy;
         }
 
-        for p in &placed {
+        let anim_class = self.animation.as_ref().map(|_| "wc-anim".to_string());
+        for (idx, p) in placed.iter().enumerate() {
             let color = if let Some(col) = p.item.color {
                 col
             } else if !p.item.category.is_empty() {
@@ -438,6 +439,8 @@ impl WordCloudChart {
                 text_anchor: Some("middle".to_string()),
                 dominant_baseline: Some("central".to_string()),
                 transform,
+                class: anim_class.clone(),
+                style: self.animation.as_ref().map(|a| a.delay_style(idx)),
                 ..Default::default()
             });
         }
@@ -475,9 +478,26 @@ impl WordCloudChart {
                     ..Default::default()
                 });
             }
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
+        }
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes wc-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .wc-anim{{animation:wc-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

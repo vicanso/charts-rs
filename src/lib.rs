@@ -14,13 +14,13 @@
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-//! Charts supports thirty-one chart types plus `MultiChart` composition (32
-//! default type names, and 40 total when all 8 optional diagram languages are
+//! Charts supports thirty-two chart types plus `MultiChart` composition (33
+//! default type names, and 41 total when all 8 optional diagram languages are
 //! enabled): bar, horizontal bar, line, lines, pie, radar, scatter,
 //! candlestick, table, heatmap, funnel, waterfall, multi chart, calendar,
-//! gauge, bullet, stat, timeline, treemap, box plot, sunburst, sankey, tree,
-//! graph, parallel, theme river, histogram, polar bar, chord, gantt, map and
-//! word cloud.
+//! gauge, bullet, stat, timeline, treemap, venn, box plot, sunburst, sankey,
+//! tree, graph, parallel, theme river, histogram, polar bar, chord, gantt, map
+//! and word cloud.
 //!
 //! With zero-dependency optional diagram features enabled, it also renders and
 //! validates 8 text-based diagram languages to pure SVG:

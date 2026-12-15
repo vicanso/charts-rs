@@ -101,6 +101,31 @@ pub enum BoxPlotStyle {
     /// Mirrored 1D kernel density contour (violin plot), optionally overlaid
     /// with an inner IQR box and median dot.
     Violin,
+    /// Stacked 1D kernel density ridge curves per series (joyplot / ridgeline),
+    /// plotted on a horizontal continuous value axis.
+    Ridgeline,
+}
+
+/// Layout geometry used by [`crate::SunburstChart`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SunburstLayout {
+    /// Polar concentric rings radiating outward from the center (default).
+    #[default]
+    Sunburst,
+    /// Rectangular space-filling hierarchy rows (icicle or flame graph).
+    Icicle,
+}
+
+/// Vertical growth direction when [`crate::SunburstChart`] uses [`SunburstLayout::Icicle`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum IcicleOrient {
+    /// Root sits along the top edge and deeper frames stack downward (default icicle).
+    #[default]
+    TopDown,
+    /// Root sits along the bottom edge and deeper frames stack upward (classic flame graph).
+    BottomUp,
 }
 
 /// Which line endpoints carry inline series labels on a [`crate::LineChart`].
@@ -387,18 +412,23 @@ pub struct Series {
     pub ring: usize,
 }
 
+/// Global `@media (prefers-reduced-motion: reduce)` CSS guardrail injected
+/// whenever entrance animation CSS is emitted.
+pub(crate) const REDUCED_MOTION_STYLE: &str =
+    "@media (prefers-reduced-motion:reduce){*{animation:none!important}}";
+
 /// Animation configuration for SVG chart animations.
-/// When set, bars grow from the bottom, lines draw progressively, and
-/// pie / sunburst slices expand from the center while labels fade in.
+/// When set, bars grow from the bottom, lines draw progressively,
+/// pie / sunburst slices expand from the center, and elements fade in.
 /// PNG/JPEG export via resvg renders the fully-drawn static state.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct AnimationConfig {
-    /// Total animation duration in milliseconds (default: 1000).
+    /// Total animation duration in milliseconds (default: 600).
     pub duration: u32,
-    /// CSS easing function: "ease", "linear", "ease-in", "ease-out", "ease-in-out" (default: "ease").
+    /// CSS easing function: "ease", "linear", "ease-in", "ease-out", "ease-in-out" (default: "ease-out").
     pub easing: String,
-    /// Stagger delay in milliseconds between each column (bars), series
-    /// (lines), slice (pie), or ring level (sunburst) (default: 80).
+    /// Stagger delay in milliseconds between steps/elements (default: 30;
+    /// total stagger delay per element is capped at 1200ms).
     pub delay: u32,
 }
 
@@ -431,14 +461,39 @@ impl Default for SketchConfig {
 impl Default for AnimationConfig {
     fn default() -> Self {
         AnimationConfig {
-            duration: 1000,
-            easing: "ease".to_string(),
-            delay: 80,
+            duration: 600,
+            easing: "ease-out".to_string(),
+            delay: 30,
         }
     }
 }
 
 impl AnimationConfig {
+    /// Returns the stagger delay in milliseconds for 0-based `step`, capped at
+    /// `1200ms` so large charts/diagrams never stretch beyond ~1.2s total delay.
+    #[inline]
+    pub(crate) fn stagger_delay_ms(&self, step: usize) -> u32 {
+        (step as u32).saturating_mul(self.delay).min(1200)
+    }
+
+    /// Formats the inline `animation-delay:<N>ms` CSS declaration for `step`.
+    #[inline]
+    pub(crate) fn delay_style(&self, step: usize) -> String {
+        format!("animation-delay:{}ms", self.stagger_delay_ms(step))
+    }
+
+    /// Formats the shared `@keyframes diag-in`, `.diag-anim`, and reduced-motion CSS
+    /// block used across the 8 diagram engines and timeline/staggered views.
+    #[allow(dead_code)]
+    pub(crate) fn diagram_fade_css(&self) -> String {
+        format!(
+            "@keyframes diag-in{{from{{opacity:0}}to{{opacity:1}}}}.diag-anim{{animation:diag-in {}ms {} both}}{}",
+            self.duration,
+            self.safe_easing(),
+            REDUCED_MOTION_STYLE,
+        )
+    }
+
     /// Returns the easing value sanitized for safe interpolation into a CSS
     /// `<style>` block. Any value containing characters outside those valid for
     /// a CSS timing-function (ASCII letters/digits and ` .,()%+-`) falls back to
@@ -776,12 +831,15 @@ pub struct TextConfig {
 pub struct TooltipConfig {
     /// When `true`, data shapes get a hover tooltip (`series: value`): a
     /// CSS-revealed label that works in any browser, plus a native `<title>`
-    /// for accessibility. Not available in calendar, gauge, parallel, radar
-    /// and theme river charts. Default: false; output is unchanged when off.
+    /// for accessibility. Default: false; output is unchanged when off.
     pub show: bool,
     /// Font of the tooltips. A size of 0 and a color of nothing are those of
     /// the data labels; without a weight the tooltips have none.
     pub font: FontConfig,
+    /// Internal flag used by diagram chart adapters (e.g. Mermaid data adapters,
+    /// PlantUML Gantt) to emit native `<title>` elements without `.ct-tip` text.
+    #[serde(skip)]
+    pub(crate) title_only: bool,
 }
 
 /// A fill that can be either a solid color or a linear gradient.

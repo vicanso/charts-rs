@@ -36,6 +36,7 @@ fn render(chart: &str, json: &str) -> Result<String> {
         "calendar" => CalendarChart::from_json(json)?.svg(),
         "gauge" => GaugeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
+        "venn" => VennChart::from_json(json)?.svg(),
         "box_plot" => BoxPlotChart::from_json(json)?.svg(),
         "sunburst" => SunburstChart::from_json(json)?.svg(),
         "sankey" => SankeyChart::from_json(json)?.svg(),
@@ -77,11 +78,11 @@ fn reference_examples_render() {
         ("docs/json-zh.md", include_str!("../docs/json-zh.md")),
     ] {
         let examples = examples(page);
-        // One for each of the 40 JSON chart types (31 core + multi + 8 diagram types).
+        // One for each of the 41 JSON chart types (32 core + multi + 8 diagram types).
         let mut charts: Vec<&str> = examples.iter().map(|(chart, _)| *chart).collect();
         charts.sort_unstable();
         charts.dedup();
-        assert_eq!(40, charts.len(), "{name}: {charts:?}");
+        assert_eq!(41, charts.len(), "{name}: {charts:?}");
         for (chart, json) in examples {
             #[cfg(not(feature = "mermaid"))]
             if chart == "mermaid" {

@@ -194,6 +194,7 @@ impl FunnelChart {
             formatter = "{a}: {c}".to_string();
         }
         let anim_class = self.animation.as_ref().map(|_| "funnel-anim".to_string());
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
 
         for (stage_idx, (color_idx, val, name)) in stages.iter().enumerate() {
             let top_w = (val / max_val) * funnel_width;
@@ -231,12 +232,13 @@ impl FunnelChart {
                 .format()
             });
             let mut class = anim_class.clone();
-            if tooltip_text.is_some() {
+            if show_css_tip {
                 class = Some(match class {
                     Some(c) => format!("{c} ct-trigger"),
                     None => "ct-trigger".to_string(),
                 });
             }
+            let anim_style = self.animation.as_ref().map(|a| a.delay_style(stage_idx));
             c.polygon(Polygon {
                 color: Some(color),
                 fill: Some(color),
@@ -247,6 +249,7 @@ impl FunnelChart {
                     (x_left_bot, y_bot).into(),
                 ],
                 class,
+                style: anim_style.clone(),
                 title: tooltip_text.clone(),
                 dataset: vec![
                     ("series".to_string(), name.clone()),
@@ -258,7 +261,7 @@ impl FunnelChart {
 
             let mid_y = (y_top + y_bot) / 2.0;
             // Hidden hover label right after the shape (adjacent-sibling reveal).
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 c.text(Text {
                     text,
                     class: Some("ct-tip".to_string()),
@@ -322,6 +325,7 @@ impl FunnelChart {
                         x: Some(text_x),
                         y: Some(mid_y),
                         class: anim_class.clone(),
+                        style: anim_style,
                         ..Default::default()
                     });
                 }
@@ -343,6 +347,7 @@ impl FunnelChart {
                         x: Some(text_x.max(0.0)),
                         y: Some(mid_y),
                         class: anim_class.clone(),
+                        style: anim_style,
                         ..Default::default()
                     });
                 }
@@ -368,6 +373,7 @@ impl FunnelChart {
                         x: Some(text_x.max(0.0)),
                         y: Some(mid_y),
                         class: anim_class.clone(),
+                        style: anim_style,
                         ..Default::default()
                     });
                 }
@@ -378,12 +384,16 @@ impl FunnelChart {
         if let Some(ref anim) = self.animation {
             css.push_str(&format!(
                 "@keyframes funnel-fade{{from{{opacity:0}}to{{opacity:1}}}} \
-                 .funnel-anim{{animation:funnel-fade {}ms {} both}} ",
+                 .funnel-anim{{animation:funnel-fade {}ms {} both}} {}",
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

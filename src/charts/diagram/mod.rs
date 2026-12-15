@@ -53,6 +53,7 @@ use super::base::{
 use super::canvas::Canvas;
 use super::common::TitleConfig;
 use super::component::Rect;
+use super::error::Result;
 use super::font::measure_text_width_family;
 use super::theme::Theme;
 
@@ -156,18 +157,164 @@ impl<'a> DiagramRenderContext<'a> {
         );
     }
 
-    #[cfg_attr(
-        not(any(
-            feature = "mermaid",
-            feature = "plantuml",
-            feature = "c4",
-            feature = "d2"
-        )),
-        allow(dead_code)
-    )]
+    #[allow(dead_code)]
     pub(crate) fn maybe_open_link(&self, canvas: &mut Canvas, link: Option<&ClickLink>) -> bool {
         maybe_open_link(canvas, self.allow_links, link)
     }
+
+    #[allow(dead_code)]
+    pub(crate) fn open_group(
+        &self,
+        canvas: &mut Canvas,
+        step: Option<usize>,
+        title: Option<&str>,
+    ) -> bool {
+        open_diagram_group(canvas, self.base, step, title)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn close_group(&self, canvas: &mut Canvas, opened: bool) {
+        close_diagram_group(canvas, opened);
+    }
+
+    /// Opens an optional animation/tooltip `<g>` wrapper and an optional
+    /// `<a href="...">` link wrapper for a diagram item, guaranteeing at most
+    /// one `<title>` child even when both `allow_links` and `tooltip.show`
+    /// are active. Returns `(grouped, linked)` to pass to [`end_linked_item`](Self::end_linked_item).
+    #[allow(dead_code)]
+    pub(crate) fn begin_linked_item(
+        &self,
+        canvas: &mut Canvas,
+        link: Option<&ClickLink>,
+        step: Option<usize>,
+        fallback_title: Option<&str>,
+    ) -> (bool, bool) {
+        let safe_link = link.filter(|l| self.allow_links && is_safe_link_url(&l.href));
+        if let Some(l) = safe_link {
+            let grouped = self.open_group(canvas, step, None);
+            let link_tip = l
+                .tooltip
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    fallback_title
+                        .filter(|_| self.base.tooltip.show)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                });
+            canvas.push_link_open(l.href.clone(), l.target.clone(), link_tip);
+            (grouped, true)
+        } else {
+            let grouped = self.open_group(canvas, step, fallback_title);
+            (grouped, false)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn end_linked_item(&self, canvas: &mut Canvas, state: (bool, bool)) {
+        if state.1 {
+            canvas.push_link_close();
+        }
+        if state.0 {
+            canvas.push_group_close();
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn finish_svg(&self, canvas: &Canvas) -> Result<String> {
+        finish_diagram_svg(self.base, canvas)
+    }
+}
+
+/// Opens an optional `<g class="diag-anim" style="animation-delay:...">` and/or
+/// `<title>...</title>` wrapper when `base.animation` or `base.tooltip.show`
+/// warrants it. Returns `false` (emitting nothing) when neither applies.
+#[allow(dead_code)]
+pub(crate) fn open_diagram_group(
+    canvas: &mut Canvas,
+    base: &ChartBase,
+    step: Option<usize>,
+    title: Option<&str>,
+) -> bool {
+    let tip = title
+        .filter(|_| base.tooltip.show)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let anim = base
+        .animation
+        .as_ref()
+        .zip(step)
+        .map(|(cfg, s)| ("diag-anim".to_string(), Some(cfg.delay_style(s))));
+    match (anim, tip) {
+        (None, None) => false,
+        (None, Some(t)) => {
+            canvas.push_group_open(None, None, Some(t));
+            true
+        }
+        (Some((cls, sty)), t) => {
+            canvas.push_group_open(Some(cls), sty, t);
+            true
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn close_diagram_group(canvas: &mut Canvas, opened: bool) {
+    if opened {
+        canvas.push_group_close();
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn finish_diagram_svg(base: &ChartBase, canvas: &Canvas) -> Result<String> {
+    match &base.animation {
+        Some(anim) => canvas.svg_with_style(&anim.diagram_fade_css()),
+        None => canvas.svg(),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn plain_formatted_text(ft: &text::FormattedText) -> String {
+    ft.lines
+        .iter()
+        .map(|l| l.text.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Computes the earliest topological rank among member nodes enclosed in each
+/// subgraph (including nested descendant subgraphs), falling back to `0`.
+#[allow(dead_code)]
+pub(crate) fn compute_subgraph_steps(
+    num_subgraphs: usize,
+    node_ranks: &[usize],
+    node_subgraphs: impl Iterator<Item = Option<usize>>,
+    sg_parents: &[Option<usize>],
+) -> Vec<usize> {
+    let mut steps = vec![usize::MAX; num_subgraphs];
+    for (u, mut cur) in node_subgraphs.enumerate() {
+        let r = node_ranks.get(u).copied().unwrap_or(0);
+        let mut guard = 0usize;
+        while let Some(sg) = cur {
+            if sg < num_subgraphs {
+                steps[sg] = steps[sg].min(r);
+            }
+            cur = sg_parents.get(sg).copied().flatten();
+            guard += 1;
+            if guard > num_subgraphs {
+                break;
+            }
+        }
+    }
+    for s in &mut steps {
+        if *s == usize::MAX {
+            *s = 0;
+        }
+    }
+    steps
 }
 
 /// Opens an SVG `<a>` link on `canvas` if `allow_links` is true and `link` has

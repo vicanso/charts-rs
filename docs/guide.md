@@ -22,8 +22,9 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [chord](#chord-chart), [gantt](#gantt-chart), [map](#map-chart),
   [lines](#lines-chart), [bullet](#bullet-chart), [stat](#stat-chart),
   [timeline](#timeline-chart), [violin](#violin-plot),
+  [ridgeline](#ridgeline-plot), [icicle and flame graph](#icicle-and-flame-graph),
   [slope chart](#slope-chart-and-endpoint-labels),
-  [word cloud](#word-cloud),
+  [venn diagram](#venn-diagram), [word cloud](#word-cloud),
   [sparklines in a table](#sparklines-in-a-table),
   [charts one above the other](#charts-one-above-the-other),
   [grid layout](#grid-layout),
@@ -288,7 +289,7 @@ assert!(svg.contains(r#"aria-label="Revenue &amp; Growth""#));
 
 ### Adaptive light/dark SVGs (`dark_theme`)
 
-Pass `"dark_theme": "dark"` or a color-only override object (`{"extends": "dark", "background_color": "#0b1120", ...}`) alongside your light `theme` (or `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) to emit a single SVG containing `@media (prefers-color-scheme: dark)` CSS classes across all 31 data charts, `MultiChart`, and all 8 diagram languages. Both light and dark themes must share identical non-color geometry and layout so SVG DOM structures align 1:1 (non-color keys inside `"dark_theme"` fail validation; incompatible registered themes return `dark_theme_incompatible`). Note that raster export (`svg_to_png` / `svg_to_jpeg` / `svg_to_webp` / `svg_to_avif`) uses `resvg`'s light-mode CSS evaluation and renders in light mode, and `@media (prefers-color-scheme: dark)` responds to OS/browser preference rather than manual webpage switches.
+Pass `"dark_theme": "dark"` or a color-only override object (`{"extends": "dark", "background_color": "#0b1120", ...}`) alongside your light `theme` (or `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) to emit a single SVG containing `@media (prefers-color-scheme: dark)` CSS classes across all 32 data charts, `MultiChart`, and all 8 diagram languages. Both light and dark themes must share identical non-color geometry and layout so SVG DOM structures align 1:1 (non-color keys inside `"dark_theme"` fail validation; incompatible registered themes return `dark_theme_incompatible`). Note that raster export (`svg_to_png` / `svg_to_jpeg` / `svg_to_webp` / `svg_to_avif`) uses `resvg`'s light-mode CSS evaluation and renders in light mode, and `@media (prefers-color-scheme: dark)` responds to OS/browser preference rather than manual webpage switches.
 
 ```rust
 use charts_rs::render_chart_from_value;
@@ -304,6 +305,40 @@ let svg = render_chart_from_value(
 )
 .unwrap();
 assert!(svg.contains("@media (prefers-color-scheme: dark)"));
+```
+
+### Hover tooltips (`tooltip_show`)
+
+Set `"tooltip_show": true` in JSON (or `chart.tooltip.show = true` / `DiagramRenderOptions.tooltip_show = true`) to attach native `<title>` metadata across every chart and diagram:
+
+- On all **32 core chart types**, `"tooltip_show": true` emits pure-CSS hover triggers (`.ct-trigger`), native `<title>` accessibility elements, and adjacent `.ct-tip` readout labels without requiring JavaScript. Style the hover readout with `tooltip_font_size`, `tooltip_font_color`, and `tooltip_font_weight`.
+- Across all **8 diagram languages** (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), `"tooltip_show": true` emits native `<title>` tags on nodes, containers, and labeled edges (without floating `.ct-tip` text overlays and deduplicated against `<a href>` link tooltips).
+
+### Entrance animations (`animation`)
+
+Set `"animation": true` (or an object `{ "duration_ms": 600, "stagger_ms": 30, "easing": "ease-out" }`; legacy keys `duration` and `delay` remain supported) on any core chart, `MultiChart` (inherited by children that do not explicitly set or disable `animation`), or diagram language (`DiagramRenderOptions.animation`):
+
+- Animations use pure CSS `@keyframes` (line series stroke-draw by precomputed arc length, bar/waterfall/bullet growth from baseline, and staggered topological/depth/chronological fade-ins with total stagger capped at `1200` ms).
+- `@media (prefers-reduced-motion:reduce){*{animation:none!important}}` is automatically injected whenever animation styles are emitted.
+- Because base SVG attributes represent the final resting frame (no static `opacity: 0` or `stroke-dashoffset` outside `@keyframes`), rasterizing animated SVGs with `svg_to_png` / `svg_to_rgba` yields **0-pixel difference** vs. static renders.
+
+```rust
+use charts_rs::render_chart_from_value;
+
+let svg = render_chart_from_value(
+    "bar",
+    &serde_json::json!({
+        "animation": { "duration_ms": 500, "stagger_ms": 40, "easing": "ease-out" },
+        "tooltip_show": true,
+        "x_axis_data": ["Q1", "Q2"],
+        "series_list": [{ "name": "Revenue", "data": [120, 180] }]
+    }),
+)
+.unwrap();
+assert!(svg.contains("@keyframes"));
+assert!(svg.contains("prefers-reduced-motion:reduce"));
+assert!(svg.contains("ct-trigger"));
+assert!(svg.contains("<title>"));
 ```
 
 ## Data and labels
@@ -935,6 +970,61 @@ assert!(svg.contains("<polygon"));
 Set `"inner_box_show": false` to hide the inner IQR bar and median dot, or
 `"bandwidth"` (in axis units) to override Silverman's rule of thumb.
 
+### Ridgeline plot
+
+Set `"box_style": "ridgeline"` (or `chart.box_style = BoxPlotStyle::Ridgeline`)
+to stack smooth 1D KDE curves horizontally across categories or series, with
+`"ridgeline_overlap"` (`0.0..=1.0`, default `0.5`) controlling peak overlap:
+
+<p align="center">
+  <img src="../asset/image/box-plot-ridgeline.png" width="75%" alt="Service latency ridgeline plot">
+</p>
+
+```rust
+use charts_rs::{BoxPlotChart, BoxPlotStyle, ViolinSeries};
+
+let mut chart = BoxPlotChart::new_violin(
+    vec![
+        ViolinSeries::new("Gateway", vec![vec![10.0, 12.0, 14.0, 16.0, 19.0]]),
+        ViolinSeries::new("Checkout", vec![vec![24.0, 28.0, 31.0, 35.0, 42.0]]),
+    ],
+    vec!["Latency".to_string()],
+);
+chart.box_style = BoxPlotStyle::Ridgeline;
+chart.ridgeline_overlap = 0.55;
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<polygon"));
+```
+
+### Icicle and flame graph
+
+Set `"layout": "icicle"` on `SunburstChart` to switch from concentric polar
+rings to rectangular hierarchy bands (`"icicle_orient": "top_down"` default, or
+`"bottom_up"` for flame graphs). You can pass either structured `series_data`
+or `perf` / `inferno` `folded` stacks directly:
+
+<p align="center">
+  <img src="../asset/image/sunburst-icicle.png" width="49%" alt="Top-down icicle hierarchy">
+  <img src="../asset/image/sunburst-flame.png" width="49%" alt="Bottom-up CPU flame graph from folded stacks">
+</p>
+
+```rust
+use charts_rs::{IcicleOrient, SunburstChart, SunburstLayout};
+
+let chart = SunburstChart::from_json(
+    r#"{
+        "layout": "icicle",
+        "icicle_orient": "bottom_up",
+        "folded": "main;parse_json 120\nmain;render_svg 180"
+    }"#,
+)
+.unwrap();
+assert_eq!(chart.layout, SunburstLayout::Icicle);
+assert_eq!(chart.icicle_orient, IcicleOrient::BottomUp);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<rect"));
+```
+
 ### Slope chart and endpoint labels
 
 Setting `"end_label": "both"` (or `"end"` / `"start"`) on a `LineChart` labels
@@ -962,6 +1052,41 @@ chart.legend.show = Some(false);
 let svg = chart.svg().unwrap();
 assert!(svg.contains("PostgreSQL 49%"));
 ```
+
+### Venn diagram
+
+A Venn diagram renders 1 to 3 overlapping sets and their intersection counts using
+proportional (default) or equal-radius circles in the `venn.js` `{sets, value}`
+format:
+
+<p align="center">
+  <img src="../asset/image/venn.png" width="60%" alt="Venn diagram of active users by platform">
+</p>
+
+```rust
+use charts_rs::{VennChart, VennData};
+
+let mut chart = VennChart::new(vec![
+    VennData::from((vec!["Web"], 48.0)),
+    (vec!["Mobile"], 38.0).into(),
+    (vec!["CLI"], 24.0).into(),
+    (vec!["Web", "Mobile"], 16.0).into(),
+    (vec!["Web", "CLI"], 9.0).into(),
+    (vec!["Mobile", "CLI"], 6.0).into(),
+    (vec!["Web", "Mobile", "CLI"], 3.0).into(),
+]);
+chart.title.text = "Active Users by Platform (k)".to_string();
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<circle"));
+```
+
+- Set `"proportional": false` to draw classic equal-radius circles instead of
+  area-proportional overlaps.
+- Customize fill opacity and outlines with `fill_opacity` (`0.0..=1.0`),
+  `stroke_width`, `label_show`, per-region `label`, `color`, and
+  `value_formatter` (`{c}` / `{t}`).
+- Inputs naming 4 or more distinct sets are rejected with `out_of_range` and a
+  suggestion to switch to `"table"` or `"heatmap"`.
 
 ### Word cloud
 
@@ -1686,7 +1811,7 @@ Backend-specific resource mappings:
 
 | Domain / Language | `max_nodes` | `max_edges` | `max_nesting_depth` | `max_layout_work` behavior |
 |---|---|---|---|---|
-| **Data charts & `MultiChart`** | `graph` / `sankey` / `chord` nodes, `tree` / `treemap` / `sunburst` nodes, `word_cloud` valid words, `histogram` bins (summed across `multi` children; measurement passes do not double-count) | `graph` / `sankey` / `chord` links (summed across `multi`) | Recursive JSON & `series_data` tree depth | Iterative force (`graph`) / relaxation (`sankey`) / spiral (`word_cloud`) stop early and render; constructive `scatter` 2D KDE, `box_plot` violin 1D KDE, and `chord` abort with `limit_exceeded` |
+| **Data charts & `MultiChart`** | `graph` / `sankey` / `chord` nodes, `tree` / `treemap` / `sunburst` (`series_data` & `folded` lines/trie nodes), `word_cloud` valid words, `venn` entries/sets, `histogram` bins (summed across `multi` children; measurement passes do not double-count) | `graph` / `sankey` / `chord` links (summed across `multi`) | Recursive JSON, `series_data` tree & `folded` stack depth | Iterative force (`graph`) / relaxation (`sankey`, `venn`) / spiral (`word_cloud`) stop early and render; constructive `scatter` 2D KDE, `box_plot` violin/ridgeline 1D KDE, and `chord` abort with `limit_exceeded` |
 | **`sources` (10 formats)** | Unique packages / tables / types / classes / modules / outline items / JSON values (`cargo_metadata`, `package_lock`, `go_mod_graph`, `sql_ddl`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `markdown_outline`, `json`) | Deduplicated FKs / dependencies / associations / outline links | JSON depth, bracketed types, nested Protobuf messages, outline hierarchy | Deterministic O(V + E) transpilation |
 | **`mermaid` (19 types)** | Nodes, participants, boxes, states, classes, entities, commits (`gitGraph` capped at `min(max_nodes, 2000)`), blocks, services/groups, points, slices, tasks | Edges, messages, transitions, relations, links, `after` dependencies | `subgraph`, frame (`alt`/`loop`/etc.), composite state, `namespace`, nested `block`, `architecture` group chain, `mindmap` / `treemap` depth | Sugiyama (`flowchart`/`state`/`class`/`er`) & port/Hanan routers (`architecture`/`block`) stop early and render cleanly with deterministic L/Z fallbacks |
 | **`dot`** | Declared/referenced graph nodes | Directed/undirected edges | Nested `subgraph` scope depth & HTML `<...>` label nesting | Sugiyama (`digraph`) & force boxes (`graph` / `neato`) stop optimization early and render deterministically |

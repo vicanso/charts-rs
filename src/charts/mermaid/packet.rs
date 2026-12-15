@@ -13,6 +13,7 @@
 //! Mermaid `packet-beta` / `packet` bit-field protocol diagram renderer.
 
 use super::super::component::{Rect, Text};
+use super::super::diagram::{close_diagram_group, finish_diagram_svg, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
 use super::super::limits::charge_nodes_diagram;
@@ -205,6 +206,18 @@ pub(crate) fn render(
             let x = (seg_start % BITS_PER_ROW) as f32 * bit_w;
             let w = (seg_end - seg_start + 1) as f32 * bit_w;
             let y = r as f32 * (BITNUM_H + ROW_H) + BITNUM_H;
+            let tip = if field.label.is_empty() {
+                if field.start == field.end {
+                    format!("{}", field.start)
+                } else {
+                    format!("{}-{}", field.start, field.end)
+                }
+            } else if field.start == field.end {
+                format!("{}: {}", field.start, field.label)
+            } else {
+                format!("{}-{}: {}", field.start, field.end, field.label)
+            };
+            let grp = open_diagram_group(&mut cc, &chart.base, Some(r as usize), Some(&tip));
 
             cc.rect(Rect {
                 left: x + 1.0,
@@ -297,9 +310,10 @@ pub(crate) fn render(
                     ..Default::default()
                 });
             }
+            close_diagram_group(&mut cc, grp);
         }
     }
 
-    let svg = canvas.svg()?;
+    let svg = finish_diagram_svg(&chart.base, &canvas)?;
     Ok((svg, out_w, out_h))
 }

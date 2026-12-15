@@ -440,6 +440,25 @@ impl WaterfallChart {
                 .tooltip
                 .show
                 .then(|| format!("{}: {}", category, format_float(shown_value)));
+            let rect_class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                (true, true) => Some("bar-anim ct-trigger".to_string()),
+                (true, false) => Some("bar-anim".to_string()),
+                (false, true) => Some("ct-trigger".to_string()),
+                (false, false) => None,
+            };
+            let rect_style = self.animation.as_ref().map(|a| {
+                let origin = if bar_top_val < bar_bot_val {
+                    "center top"
+                } else {
+                    "center bottom"
+                };
+                format!("transform-origin:{origin};{}", a.delay_style(i))
+            });
+            let fade_class = self
+                .animation
+                .as_ref()
+                .map(|_| "waterfall-fade".to_string());
+            let fade_style = self.animation.as_ref().map(|a| a.delay_style(i));
             draw_c.rect(Rect {
                 color: Some(color),
                 fill: Some(color.into()),
@@ -450,7 +469,8 @@ impl WaterfallChart {
                 rx: Some(2.0),
                 ry: Some(2.0),
                 title: tooltip_text.clone(),
-                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                class: rect_class,
+                style: rect_style,
                 dataset: vec![
                     ("category".to_string(), category),
                     ("value".to_string(), format_float(shown_value)),
@@ -510,6 +530,8 @@ impl WaterfallChart {
                     font_weight: self.series.label.font.weight.clone(),
                     x: Some(label_x),
                     y: Some(label_y),
+                    class: fade_class.clone(),
+                    style: fade_style.clone(),
                     ..Default::default()
                 });
             }
@@ -533,6 +555,9 @@ impl WaterfallChart {
                     top: connector_y,
                     right: next_x_left,
                     bottom: connector_y,
+                    class: fade_class,
+                    style: fade_style,
+                    ..Default::default()
                 });
             }
         }
@@ -551,10 +576,27 @@ impl WaterfallChart {
             });
         }
 
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            let easing = anim.safe_easing();
+            css.push_str(&format!(
+                "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
+                 @keyframes waterfall-fade{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .bar-anim{{transform-box:fill-box;animation:bar-grow {}ms {} both}} \
+                 .waterfall-fade{{animation:waterfall-fade {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration, easing, anim.duration, easing,
+            ));
+        }
         if self.tooltip.show {
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

@@ -266,7 +266,8 @@ impl LinesChart {
             0.0
         };
         let color = get_color(&self.series.colors, 0).with_alpha(176);
-        for line in &self.lines {
+        let anim_class = self.animation.as_ref().map(|_| "lines-anim".to_string());
+        for (idx, line) in self.lines.iter().enumerate() {
             if !line.from.0.is_finite()
                 || !line.from.1.is_finite()
                 || !line.to.0.is_finite()
@@ -280,6 +281,7 @@ impl LinesChart {
             if points.len() < 2 {
                 continue;
             }
+            let anim_style = self.animation.as_ref().map(|a| a.delay_style(idx));
             let width = width_of(line.value);
             let tip = *points.last().unwrap();
             let before = points[points.len() - 2];
@@ -294,6 +296,8 @@ impl LinesChart {
                     fill: Some(color),
                     points: arrowhead(tip, direction, size),
                     title: title.clone(),
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -301,9 +305,22 @@ impl LinesChart {
                 color: Some(color),
                 stroke_width: width,
                 points,
+                class: anim_class.clone(),
+                style: anim_style,
+                ..Default::default()
             });
         }
-        Ok(c)
+        if let Some(ref anim) = self.animation {
+            let css = format!(
+                "@keyframes lines-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .lines-anim{{animation:lines-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            );
+            Ok(c.with_style(&css))
+        } else {
+            Ok(c)
+        }
     }
 }
 

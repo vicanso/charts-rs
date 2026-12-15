@@ -19,9 +19,9 @@ use super::super::color::Color;
 use super::super::component::{Circle, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::util::{Box as MarginBox, format_float, write_float};
-use super::DiagramRenderContext;
 use super::style::{StyleProps, mix_color, resolve_style};
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::{DiagramRenderContext, plain_formatted_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MindShape {
@@ -446,6 +446,7 @@ pub(crate) fn render(
         d.push(',');
         write_float(&mut d, cy);
 
+        let link_group = ctx.open_group(&mut cc, Some(node.depth), None);
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -455,6 +456,7 @@ pub(crate) fn render(
             stroke_linejoin: Some("round"),
             ..Default::default()
         });
+        ctx.close_group(&mut cc, link_group);
     }
 
     // 2. Nodes (shapes + crisp labels).
@@ -498,6 +500,14 @@ pub(crate) fn render(
         let text_color = eff_style.color.unwrap_or_else(|| contrast_text(fill));
         let left = cx - m.w * 0.5;
         let top = cy - m.h * 0.5;
+
+        let tip_str = plain_formatted_text(&m.ft);
+        let node_tip = if tip_str.is_empty() {
+            node.label.as_str()
+        } else {
+            tip_str.as_str()
+        };
+        let node_group = ctx.open_group(&mut cc, Some(node.depth), Some(node_tip));
 
         match node.shape {
             MindShape::Default => {
@@ -619,8 +629,9 @@ pub(crate) fn render(
             "middle",
             node.depth <= 1,
         );
+        ctx.close_group(&mut cc, node_group);
     }
 
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }

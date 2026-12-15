@@ -22,7 +22,6 @@ use super::super::component::{Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::limits;
 use super::super::util::{Box as MarginBox, Point};
-use super::DiagramRenderContext;
 use super::draw::{
     EdgeMarker, EdgeStroke, NodeShape, build_orthogonal_edge_path, clip_point_to_shape,
     draw_edge_label, draw_edge_marker, draw_node,
@@ -33,6 +32,7 @@ use super::style::{
     SUBGRAPH_STROKE_WIDTH, StyleProps, ensure_readable_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::{DiagramRenderContext, plain_formatted_text};
 
 const COL_GAP: f32 = 24.0;
 const ROW_GAP: f32 = 26.0;
@@ -727,6 +727,8 @@ pub(crate) fn render(
         end_marker: EdgeMarker,
         stroke: EdgeStroke,
         label_ft: Option<FormattedText>,
+        step: usize,
+        label_tip: Option<String>,
     }
 
     // Clip endpoints precisely to non-rectangular leaf shapes while preserving
@@ -797,6 +799,56 @@ pub(crate) fn render(
     let mut placed_segments: Vec<(Point, Point)> = Vec::new();
     let root_bounds = scope_rects[0];
 
+    let mut row_ys: Vec<f32> = leaf_rects.iter().map(|r| r.y).collect();
+    row_ys.sort_by(f32::total_cmp);
+    let mut distinct_ys: Vec<f32> = Vec::new();
+    for y in row_ys {
+        if distinct_ys
+            .last()
+            .is_none_or(|&prev| (y - prev).abs() > 2.0)
+        {
+            distinct_ys.push(y);
+        }
+    }
+    let leaf_steps: Vec<usize> = leaf_rects
+        .iter()
+        .map(|r| {
+            distinct_ys
+                .iter()
+                .position(|&dy| (r.y - dy).abs() <= 2.0)
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut scope_steps = vec![usize::MAX; parsed.scopes.len()];
+    for (lidx, _) in parsed.leaves.iter().enumerate() {
+        let step = leaf_steps[lidx];
+        let mut cur = Some(leaf_parent[lidx]);
+        let mut guard = 0usize;
+        while let Some(sidx) = cur {
+            scope_steps[sidx] = scope_steps[sidx].min(step);
+            cur = scope_parent[sidx];
+            guard += 1;
+            if guard > parsed.scopes.len() {
+                break;
+            }
+        }
+    }
+    for (sidx, step) in scope_steps.iter_mut().enumerate() {
+        if *step == usize::MAX {
+            let sy = scope_rects[sidx].y;
+            *step = distinct_ys
+                .iter()
+                .position(|&dy| dy >= sy - 2.0)
+                .unwrap_or(0);
+        }
+    }
+    let target_step = |t: TargetRef| -> usize {
+        match t {
+            TargetRef::Leaf(idx) => leaf_steps.get(idx).copied().unwrap_or(0),
+            TargetRef::Composite(sidx) => scope_steps.get(sidx).copied().unwrap_or(0),
+        }
+    };
+
     for (edge_idx, edge) in parsed.edges.iter().enumerate() {
         if edge.stroke == EdgeStroke::Invisible {
             continue;
@@ -838,12 +890,19 @@ pub(crate) fn render(
         for w in pts.windows(2) {
             placed_segments.push((w[0], w[1]));
         }
+        let step = target_step(edge.from).max(target_step(edge.to));
+        let label_tip = label_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
         slots[edge_idx] = Some(PreparedBlockEdge {
             pts,
             start_marker: edge.start_marker,
             end_marker: edge.end_marker,
             stroke: edge.stroke,
             label_ft,
+            step,
+            label_tip,
         });
     }
 
@@ -877,12 +936,19 @@ pub(crate) fn render(
         for w in pts.windows(2) {
             placed_segments.push((w[0], w[1]));
         }
+        let step = target_step(edge.from).max(target_step(edge.to));
+        let label_tip = label_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
         slots[edge_idx] = Some(PreparedBlockEdge {
             pts,
             start_marker: edge.start_marker,
             end_marker: edge.end_marker,
             stroke: edge.stroke,
             label_ft,
+            step,
+            label_tip,
         });
     }
 
@@ -957,9 +1023,11 @@ pub(crate) fn render(
     draw_composites_recursive(
         0,
         0,
+        ctx,
         parsed,
         &scope_rects,
         &scope_titles,
+        &scope_steps,
         palette,
         font_family,
         title_font_size,
@@ -972,6 +1040,13 @@ pub(crate) fn render(
         let stroke = leaf.inline_style.stroke.unwrap_or(palette.node_stroke);
         let stroke_w = leaf.inline_style.stroke_width.unwrap_or(NODE_STROKE_WIDTH);
         let ft = &leaf_fts[idx];
+        let tip_str = plain_formatted_text(ft);
+        let tip = if tip_str.is_empty() {
+            leaf.id.as_str()
+        } else {
+            tip_str.as_str()
+        };
+        let leaf_group = ctx.open_group(&mut cc, Some(leaf_steps[idx]), Some(tip));
 
         match leaf.kind {
             LeafKind::BlockArrow(dirs) => {
@@ -1033,6 +1108,7 @@ pub(crate) fn render(
                 );
             }
         }
+        ctx.close_group(&mut cc, leaf_group);
     }
 
     // 3. Draw edges and pill labels on top of blocks.
@@ -1045,6 +1121,7 @@ pub(crate) fn render(
             EdgeStroke::Invisible => 0.0,
         };
         let dash = (pe.stroke == EdgeStroke::Dotted).then(|| "5,4".to_string());
+        let edge_group = ctx.open_group(&mut cc, Some(pe.step), pe.label_tip.as_deref());
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -1073,12 +1150,14 @@ pub(crate) fn render(
             palette.opaque_bg,
             stroke_width,
         );
+        ctx.close_group(&mut cc, edge_group);
         if let Some(ref ft) = pe.label_ft {
-            deferred_labels.push((mid, ft));
+            deferred_labels.push((mid, ft, pe.step, pe.label_tip.as_deref()));
         }
     }
 
-    for (mid, ft) in &deferred_labels {
+    for (mid, ft, step, label_tip) in &deferred_labels {
+        let lbl_group = ctx.open_group(&mut cc, Some(*step), *label_tip);
         draw_edge_label(
             &mut cc,
             *mid,
@@ -1088,10 +1167,11 @@ pub(crate) fn render(
             font_family,
             edge_lbl_fs,
         );
+        ctx.close_group(&mut cc, lbl_group);
     }
 
     let _ = EdgeRouting::Orthogonal;
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }
 
@@ -1728,9 +1808,11 @@ fn hanan_grid_detour(
 fn draw_composites_recursive(
     scope_idx: usize,
     depth: usize,
+    ctx: &DiagramRenderContext<'_>,
     diagram: &ParsedBlockDiagram,
     scope_rects: &[PlacedRect],
     scope_titles: &[Option<FormattedText>],
+    scope_steps: &[usize],
     palette: &DiagramPalette,
     font_family: &str,
     title_font_size: f32,
@@ -1739,6 +1821,11 @@ fn draw_composites_recursive(
     if scope_idx > 0 {
         let scope = &diagram.scopes[scope_idx];
         let b = scope_rects[scope_idx];
+        let scope_tip = scope_titles[scope_idx]
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
+        let scope_group = ctx.open_group(cc, Some(scope_steps[scope_idx]), scope_tip.as_deref());
         let fill = scope
             .inline_style
             .fill
@@ -1783,6 +1870,7 @@ fn draw_composites_recursive(
                 true,
             );
         }
+        ctx.close_group(cc, scope_group);
     }
 
     let next_depth = if scope_idx == 0 { 0 } else { depth + 1 };
@@ -1791,9 +1879,11 @@ fn draw_composites_recursive(
             draw_composites_recursive(
                 child_idx,
                 next_depth,
+                ctx,
                 diagram,
                 scope_rects,
                 scope_titles,
+                scope_steps,
                 palette,
                 font_family,
                 title_font_size,

@@ -1,0 +1,9 @@
+{
+  "width": 680,
+  "height": 380,
+  "theme": "grafana",
+  "title_text": "CPU Flame Graph (Folded Stacks)",
+  "layout": "icicle",
+  "icicle_orient": "bottom_up",
+  "folded": "main;init_config 30\nmain;handle_request 40\nmain;handle_request;parse_json 160\nmain;handle_request;query_db;pool_acquire 95\nmain;handle_request;query_db;decode_rows 135\nmain;handle_request;render_svg;layout_nodes 140\nmain;handle_request;render_svg;encode_paths 110\nmain;metrics_flush 50\n"
+}

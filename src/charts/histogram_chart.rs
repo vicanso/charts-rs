@@ -334,6 +334,7 @@ impl HistogramChart {
         // Running totals of each stack, to put the next series on top.
         let mut stack_base: Vec<Vec<f32>> = vec![vec![0.0; bins.count]; stack_keys.len()];
         let mut series_labels_list = vec![];
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
         for (series_index, (series, counts)) in
             self.series_list.iter().zip(heights.iter()).enumerate()
         {
@@ -374,7 +375,7 @@ impl HistogramChart {
                 if self.animation.is_some() {
                     classes.push("bar-anim");
                 }
-                if tooltip_text.is_some() {
+                if show_css_tip && tooltip_text.is_some() {
                     classes.push("ct-trigger");
                 }
                 let left = bin_left + gap / 2.0;
@@ -386,10 +387,7 @@ impl HistogramChart {
                     width,
                     height: bottom - top,
                     class: (!classes.is_empty()).then(|| classes.join(" ")),
-                    style: self
-                        .animation
-                        .as_ref()
-                        .map(|a| format!("animation-delay:{}ms", i as u32 * a.delay)),
+                    style: self.animation.as_ref().map(|a| a.delay_style(i)),
                     title: tooltip_text.clone(),
                     dataset: vec![
                         ("series".to_string(), series.name.clone()),
@@ -399,7 +397,7 @@ impl HistogramChart {
                     ],
                     ..Default::default()
                 });
-                if let Some(text) = tooltip_text {
+                if show_css_tip && let Some(text) = tooltip_text {
                     plot.text_unmeasured(Text {
                         text,
                         class: Some("ct-tip".to_string()),
@@ -432,12 +430,16 @@ impl HistogramChart {
             css.push_str(&format!(
                 "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
                  .bar-anim{{transform-box:fill-box;transform-origin:center bottom;\
-                 animation:bar-grow {}ms {} both}} ",
+                 animation:bar-grow {}ms {} both}} {}",
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

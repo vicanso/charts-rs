@@ -210,11 +210,15 @@ impl ThemeRiverChart {
                 top_pts.push((x, y_top).into());
                 bottom_pts.push((x, y_bottom).into());
             }
+            let anim_class = self.animation.as_ref().map(|_| "river-anim".to_string());
+            let anim_style = self.animation.as_ref().map(|a| a.delay_style(i));
             if self.series.smooth {
                 content.monotone_smooth_band(SmoothBand {
                     top: top_pts,
                     bottom: bottom_pts,
                     fill: Some(color),
+                    class: anim_class,
+                    style: anim_style,
                     dataset: vec![("series".to_string(), s.name.clone())],
                     ..Default::default()
                 });
@@ -225,6 +229,8 @@ impl ThemeRiverChart {
                 content.polygon(Polygon {
                     fill: Some(color),
                     points: top_pts,
+                    class: anim_class,
+                    style: anim_style,
                     dataset: vec![("series".to_string(), s.name.clone())],
                     ..Default::default()
                 });
@@ -294,6 +300,8 @@ impl ThemeRiverChart {
                 y: Some(y),
                 text_anchor: Some(la.to_string()),
                 dominant_baseline: Some("central".to_string()),
+                class: self.animation.as_ref().map(|_| "river-anim".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(i)),
                 ..Default::default()
             });
         }
@@ -332,7 +340,98 @@ impl ThemeRiverChart {
             }
         }
 
-        Ok(c)
+        if self.tooltip.show {
+            for (i, s) in self.series_list.iter().enumerate() {
+                for t in 0..t_count {
+                    let Some(v) = s.data.get(t).copied().flatten() else {
+                        continue;
+                    };
+                    if !v.is_finite() || v <= 0.0 {
+                        continue;
+                    }
+                    let base = center_y - totals[t] * ky / 2.0;
+                    let y_top = base + belows[i][t] * ky;
+                    let y_bot = y_top + v * ky;
+                    let cx = x_at(t);
+                    let cy = (y_top + y_bot) * 0.5;
+                    let r = ((y_bot - y_top) * 0.4).clamp(4.0, 12.0);
+                    let date = self
+                        .x_axis
+                        .data
+                        .get(t)
+                        .map(String::as_str)
+                        .filter(|d| !d.is_empty());
+                    let tip = match (s.name.is_empty(), date) {
+                        (false, Some(d)) => format!("{} ({d}): {}", s.name, format_float(v)),
+                        (false, None) => format!("{}: {}", s.name, format_float(v)),
+                        (true, Some(d)) => format!("{d}: {}", format_float(v)),
+                        (true, None) => format_float(v),
+                    };
+                    let mut dataset = vec![
+                        ("series".to_string(), s.name.clone()),
+                        ("value".to_string(), format_float(v)),
+                    ];
+                    if let Some(d) = date {
+                        dataset.push(("date".to_string(), d.to_string()));
+                    }
+                    content.circle(Circle {
+                        cx,
+                        cy,
+                        r,
+                        fill: Some(Color::transparent()),
+                        stroke_width: 0.0,
+                        class: Some("ct-trigger".to_string()),
+                        title: Some(tip.clone()),
+                        dataset,
+                        ..Default::default()
+                    });
+                    let anchor = if t_count == 1 {
+                        "middle"
+                    } else if t == 0 {
+                        "start"
+                    } else if t + 1 == t_count {
+                        "end"
+                    } else {
+                        "middle"
+                    };
+                    content.text_unmeasured(Text {
+                        text: tip,
+                        class: Some("ct-tip".to_string()),
+                        x: Some(cx),
+                        y: Some(y_top),
+                        dy: Some(-6.0),
+                        text_anchor: Some(anchor.to_string()),
+                        font_family: Some(self.font_family.clone()),
+                        font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                        font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                        font_weight: self.tooltip.font.weight.clone(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes river-in{{from{{opacity:0}}to{{opacity:1}}}}\
+                 .river-anim{{animation:river-in {}ms {} both}}{}",
+                anim.duration,
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
+            Ok(c)
+        } else {
+            Ok(c.with_style(&css))
+        }
     }
 }
 
@@ -400,5 +499,38 @@ mod tests {
     fn theme_river_empty() {
         let chart = ThemeRiverChart::new(vec![], vec![]);
         assert!(chart.svg().unwrap().starts_with("<svg"));
+    }
+
+    #[test]
+    fn theme_river_tooltip_and_animation() {
+        let mut chart = ThemeRiverChart::new(
+            vec![
+                Series::new("Rust".to_string(), vec![10.0, 0.0, 20.0]),
+                Series::new("Go".to_string(), vec![18.0, 22.0, 24.0]),
+            ],
+            vec!["2020".to_string(), "2021".to_string(), "2022".to_string()],
+        );
+        chart.series.smooth = true;
+        let plain = chart.svg().unwrap();
+        assert!(!plain.contains("<title>"));
+        assert!(!plain.contains("ct-tip"));
+        assert!(!plain.contains("river-anim"));
+
+        chart.tooltip.show = true;
+        chart.animation = Some(Default::default());
+        let svg = chart.svg().unwrap();
+        assert!(svg.contains("<title>Rust (2020): 10</title>"), "{svg}");
+        assert!(!svg.contains("Rust (2021):"), "zero point skipped: {svg}");
+        assert!(svg.contains("<title>Go (2021): 22</title>"), "{svg}");
+        assert!(svg.contains(r#"class="river-anim""#), "{svg}");
+        assert!(svg.contains(r#"class="ct-trigger""#), "{svg}");
+        assert!(svg.contains(r#"class="ct-tip""#), "{svg}");
+        assert!(svg.contains(".ct-trigger:hover+.ct-tip"), "{svg}");
+        assert!(svg.contains("@keyframes river-in"), "{svg}");
+        assert!(
+            svg.contains("@media (prefers-reduced-motion:reduce)"),
+            "{svg}"
+        );
+        assert!(svg.contains("animation-delay:30ms"), "{svg}");
     }
 }

@@ -517,8 +517,10 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
         graph.edges.len()
     ];
     let mut subgraphs = outer.subgraphs.clone();
+    let mut raw_ranks: Vec<(usize, usize)> = vec![(0, 0); n];
     for &u in &free {
         nodes[u] = outer.nodes[outer_idx[u]];
+        raw_ranks[u] = (outer.ranks.get(outer_idx[u]).copied().unwrap_or(0), 0);
     }
     for (idx, slot) in outer_edge_of.iter().enumerate() {
         if let Some(s) = slot {
@@ -526,6 +528,7 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
         }
     }
     for (ci, &c) in candidates.iter().enumerate() {
+        let outer_rank = outer.ranks.get(free.len() + ci).copied().unwrap_or(0);
         let comp = &composites[ci];
         let p = outer.nodes[free.len() + ci];
         let left = p.cx - comp.proxy_w * 0.5;
@@ -545,6 +548,8 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
                 cx: q.cx + dx,
                 cy: q.cy + dy,
             };
+            let inner_rank = comp.layout.ranks.get(i).copied().unwrap_or(0);
+            raw_ranks[u] = (outer_rank, inner_rank);
         }
         for (i, &s) in comp.sg_list.iter().enumerate() {
             let b = comp.layout.subgraphs[i];
@@ -570,6 +575,13 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
             };
         }
     }
+    let mut distinct_pairs = raw_ranks.clone();
+    distinct_pairs.sort_unstable();
+    distinct_pairs.dedup();
+    let ranks: Vec<usize> = raw_ranks
+        .into_iter()
+        .map(|pair| distinct_pairs.binary_search(&pair).unwrap_or(0))
+        .collect();
 
     LayeredLayout {
         width: outer.width,
@@ -577,6 +589,7 @@ pub(crate) fn layout(graph: &LayeredGraph) -> LayeredLayout {
         nodes,
         edges,
         subgraphs,
+        ranks,
     }
 }
 
@@ -597,6 +610,7 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                 })
                 .collect(),
             subgraphs: vec![SubgraphBox::default(); graph.subgraphs.len()],
+            ranks: vec![],
         };
     }
 
@@ -1619,12 +1633,21 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
     let total_w = ((global_max_x - global_min_x) + CANVAS_PAD * 2.0 + self_loop_extra).max(60.0);
     let total_h = ((global_max_y - global_min_y) + CANVAS_PAD * 2.0).max(60.0);
 
+    let mut distinct_ranks = node_ranks.clone();
+    distinct_ranks.sort_unstable();
+    distinct_ranks.dedup();
+    let compressed_ranks: Vec<usize> = node_ranks
+        .into_iter()
+        .map(|r| distinct_ranks.binary_search(&r).unwrap_or(0))
+        .collect();
+
     LayeredLayout {
         width: total_w,
         height: total_h,
         nodes,
         edges: routed_edges,
         subgraphs: sg_boxes,
+        ranks: compressed_ranks,
     }
 }
 

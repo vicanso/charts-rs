@@ -364,6 +364,7 @@ impl C4Chart {
         if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
             chart.set_explicit_sketch(sketch);
         }
+        chart.base.apply_diagram_interaction_json(&value);
 
         apply_title_json(&value, "title", &mut chart.title);
         apply_title_json(&value, "sub_title", &mut chart.sub_title);

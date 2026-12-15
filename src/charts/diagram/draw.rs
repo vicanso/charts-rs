@@ -298,6 +298,7 @@ pub(crate) fn draw_node(
                     right: lx,
                     bottom: y + h,
                     stroke_dash_array: stroke_dasharray.clone(),
+                    ..Default::default()
                 });
             }
         }

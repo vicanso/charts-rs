@@ -22,7 +22,6 @@ use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::Result;
 use super::super::limits;
 use super::super::util::{Box as MarginBox, Point, write_float};
-use super::DiagramRenderContext;
 use super::block::{GridCellPlacement, pack_row_major};
 use super::draw::{
     EdgeMarker, EdgeStroke, build_orthogonal_edge_path, draw_edge_label, draw_edge_marker,
@@ -32,6 +31,7 @@ use super::style::{
     ensure_readable_text, mix_color,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::{DiagramRenderContext, plain_formatted_text};
 
 const ICON_SIZE: f32 = 52.0;
 const ICON_RADIUS: f32 = 11.0;
@@ -1628,9 +1628,11 @@ fn trim_end_marker_on_junction(
 // ── Rendering ──────────────────────────────────────────────────────────────────
 
 struct GroupDrawCtx<'a> {
+    render_ctx: &'a DiagramRenderContext<'a>,
     parsed: &'a ParsedArchitecture,
     group_rects: &'a [RectF],
     group_titles: &'a [Option<FormattedText>],
+    group_steps: &'a [usize],
     palette: &'a DiagramPalette,
     font_family: &'a str,
     title_font_size: f32,
@@ -1640,6 +1642,14 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
     if gidx > 0 {
         let g = &ctx.parsed.groups[gidx];
         let b = ctx.group_rects[gidx];
+        let g_tip = ctx.group_titles[gidx]
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!g.id.is_empty()).then(|| g.id.clone()));
+        let grp_open = ctx
+            .render_ctx
+            .open_group(cc, Some(ctx.group_steps[gidx]), g_tip.as_deref());
         let fill = ctx.palette.subgraph_fill(depth);
         cc.rect(Rect {
             left: b.x,
@@ -1690,6 +1700,7 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
                 true,
             );
         }
+        ctx.render_ctx.close_group(cc, grp_open);
     }
 
     let next_depth = if gidx == 0 { 0 } else { depth + 1 };
@@ -1895,11 +1906,113 @@ pub(crate) fn render(
         bottom: ctx.base.margin.bottom,
     });
 
+    // Compute topological steps for services/junctions, and derive group steps.
+    let n_svc = parsed.services.len();
+    let n_tot = n_svc + parsed.junctions.len();
+    let target_idx = |t: ArchTarget| -> Option<usize> {
+        match t {
+            ArchTarget::Service(i) => Some(i),
+            ArchTarget::Junction(j) => Some(n_svc + j),
+            ArchTarget::Group(_) => None,
+        }
+    };
+    let mut vertex_steps = vec![0usize; n_tot];
+    if n_tot > 0 {
+        if parsed.edges.is_empty() {
+            let mut ys: Vec<f32> = placed_svcs.iter().map(|ps| ps.badge_y).collect();
+            ys.sort_by(f32::total_cmp);
+            let mut distinct_ys: Vec<f32> = Vec::new();
+            for y in ys {
+                if distinct_ys
+                    .last()
+                    .is_none_or(|&prev| (y - prev).abs() > 2.0)
+                {
+                    distinct_ys.push(y);
+                }
+            }
+            for (i, ps) in placed_svcs.iter().enumerate() {
+                vertex_steps[i] = distinct_ys
+                    .iter()
+                    .position(|&dy| (ps.badge_y - dy).abs() <= 2.0)
+                    .unwrap_or(0);
+            }
+        } else {
+            let mut adj = vec![Vec::new(); n_tot];
+            let mut indeg = vec![0usize; n_tot];
+            for edge in &parsed.edges {
+                if let (Some(u), Some(v)) = (target_idx(edge.from), target_idx(edge.to))
+                    && u != v
+                {
+                    adj[u].push(v);
+                    indeg[v] += 1;
+                }
+            }
+            let mut done = vec![false; n_tot];
+            let mut q: VecDeque<usize> = (0..n_tot).filter(|&i| indeg[i] == 0).collect();
+            let mut remaining = n_tot;
+            while remaining > 0 {
+                if q.is_empty()
+                    && let Some(seed) = (0..n_tot).filter(|&i| !done[i]).min_by_key(|&i| indeg[i])
+                {
+                    q.push_back(seed);
+                }
+                while let Some(u) = q.pop_front() {
+                    if done[u] {
+                        continue;
+                    }
+                    done[u] = true;
+                    remaining -= 1;
+                    for &v in &adj[u] {
+                        if !done[v] {
+                            vertex_steps[v] = vertex_steps[v].max(vertex_steps[u] + 1);
+                            indeg[v] = indeg[v].saturating_sub(1);
+                            if indeg[v] == 0 {
+                                q.push_back(v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut group_steps = vec![usize::MAX; parsed.groups.len()];
+    let mut propagate_group_step = |mut gidx: usize, step: usize| {
+        let mut guard = 0usize;
+        while gidx > 0 && gidx < parsed.groups.len() {
+            group_steps[gidx] = group_steps[gidx].min(step);
+            gidx = parsed.groups[gidx].parent;
+            guard += 1;
+            if guard > parsed.groups.len() {
+                break;
+            }
+        }
+    };
+    for (i, svc) in parsed.services.iter().enumerate() {
+        propagate_group_step(svc.parent, vertex_steps[i]);
+    }
+    for (j, junc) in parsed.junctions.iter().enumerate() {
+        propagate_group_step(junc.parent, vertex_steps[n_svc + j]);
+    }
+    for s in &mut group_steps {
+        if *s == usize::MAX {
+            *s = 0;
+        }
+    }
+    let target_step = |t: ArchTarget| -> usize {
+        match t {
+            ArchTarget::Service(i) => vertex_steps.get(i).copied().unwrap_or(0),
+            ArchTarget::Junction(j) => vertex_steps.get(n_svc + j).copied().unwrap_or(0),
+            ArchTarget::Group(g) => group_steps.get(g).copied().unwrap_or(0),
+        }
+    };
+
     // 1. Draw group containers (outer to inner).
     let group_ctx = GroupDrawCtx {
+        render_ctx: ctx,
         parsed,
         group_rects: &group_rects,
         group_titles: &group_titles,
+        group_steps: &group_steps,
         palette,
         font_family,
         title_font_size: group_title_fs,
@@ -1908,12 +2021,25 @@ pub(crate) fn render(
 
     // 2. Draw orthogonal port-directed edges underneath nodes/badges (above groups).
     let mut deferred_labels = Vec::new();
+    let edge_lbl_fs = (font_size - 1.0).max(10.0);
     for (edge, pts) in &routed_edges {
         if pts.len() < 2 {
             continue;
         }
+        let edge_step = target_step(edge.from).max(target_step(edge.to));
+        let edge_ft = edge
+            .label
+            .as_deref()
+            .filter(|lbl| !lbl.is_empty())
+            .map(|lbl| format_and_measure(lbl, font_family, edge_lbl_fs));
+        let edge_tip = edge_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
+
         let (d, mid, start_dir, end_dir) = build_orthogonal_edge_path(pts, ORTHO_RADIUS);
         let dash = (edge.stroke == EdgeStroke::Dotted).then(|| "5,4".to_string());
+        let edge_group = ctx.open_group(&mut cc, Some(edge_step), edge_tip.as_deref());
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -1942,14 +2068,16 @@ pub(crate) fn render(
             palette.opaque_bg,
             EDGE_STROKE_WIDTH.max(1.4),
         );
-        if let Some(ref lbl) = edge.label {
-            let ft = format_and_measure(lbl, font_family, (font_size - 1.0).max(10.0));
-            deferred_labels.push((mid, ft));
+        ctx.close_group(&mut cc, edge_group);
+        if let Some(ft) = edge_ft {
+            deferred_labels.push((mid, ft, edge_step, edge_tip));
         }
     }
 
     // 3. Draw junctions.
-    for jc in &junction_centers {
+    for (jidx, jc) in junction_centers.iter().enumerate() {
+        let j_step = target_step(ArchTarget::Junction(jidx));
+        let j_group = ctx.open_group(&mut cc, Some(j_step), None);
         cc.circle(Circle {
             cx: jc.x,
             cy: jc.y,
@@ -1959,6 +2087,7 @@ pub(crate) fn render(
             stroke_width: 1.5,
             ..Default::default()
         });
+        ctx.close_group(&mut cc, j_group);
     }
 
     // 4. Draw service badges, vector glyphs, and centered multiline labels below each badge.
@@ -1974,6 +2103,15 @@ pub(crate) fn render(
     };
     for (sidx, svc) in parsed.services.iter().enumerate() {
         let ps = placed_svcs[sidx];
+        let ft = &svc_fts[sidx];
+        let svc_tip = plain_formatted_text(ft);
+        let svc_tip_ref = if svc_tip.is_empty() {
+            svc.title.as_str()
+        } else {
+            svc_tip.as_str()
+        };
+        let svc_step = target_step(ArchTarget::Service(sidx));
+        let svc_group = ctx.open_group(&mut cc, Some(svc_step), Some(svc_tip_ref));
         cc.rect(Rect {
             left: ps.badge_x,
             top: ps.badge_y,
@@ -1996,7 +2134,6 @@ pub(crate) fn render(
             glyph_accent,
             palette.node_fill,
         );
-        let ft = &svc_fts[sidx];
         draw_multiline_text(
             &mut cc,
             ps.badge_x + ICON_SIZE * 0.5,
@@ -2008,11 +2145,12 @@ pub(crate) fn render(
             "middle",
             false,
         );
+        ctx.close_group(&mut cc, svc_group);
     }
 
     // 5. Draw edge labels on top.
-    let edge_lbl_fs = (font_size - 1.0).max(10.0);
-    for (mid, ft) in &deferred_labels {
+    for (mid, ft, edge_step, edge_tip) in &deferred_labels {
+        let lbl_group = ctx.open_group(&mut cc, Some(*edge_step), edge_tip.as_deref());
         draw_edge_label(
             &mut cc,
             *mid,
@@ -2022,8 +2160,9 @@ pub(crate) fn render(
             font_family,
             edge_lbl_fs,
         );
+        ctx.close_group(&mut cc, lbl_group);
     }
 
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }

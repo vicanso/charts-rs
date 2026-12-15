@@ -8,7 +8,7 @@
 - [输出](#输出)：[图片](#图片)、[精简 SVG](#精简-svg)、[请求级内联主题](#请求级内联主题)、[字体转曲自包含 SVG](#字体转曲自包含-svgtext_as_paths)、[自适应深浅色 SVG](#自适应深浅色-svgdark_theme)
 - [数据与标签](#数据与标签)：[空值](#空值数据点)、[标签格式化](#标签格式化占位符)、[标签防重叠](#数据标签防重叠)、[版权声明与水印](#版权声明与水印)
 - [坐标轴](#坐标轴)：[数值轴与时间轴](#数值轴与时间轴)、[坐标轴标题](#坐标轴标题)
-- [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[坡度图](#坡度图与端点标签)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)、[统一图语言 API](#统一图语言-api)、[DBML 数据库 ER 图](#dbml-数据库-er-图)、[WaveDrom 波形与寄存器位域](#wavedrom-波形与寄存器位域)、[svgbob ASCII 框图](#svgbob-ascii-框图)、[PlantUML 子集图表](#plantuml-子集图表)、[C4 架构图](#c4-架构图)、[D2 图表](#d2-图表)、[源格式转译器](#源格式转译器)
+- [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[岭线图](#岭线图)、[冰柱图与火焰图](#冰柱图与火焰图)、[坡度图](#坡度图与端点标签)、[韦恩图](#韦恩图)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)、[统一图语言 API](#统一图语言-api)、[DBML 数据库 ER 图](#dbml-数据库-er-图)、[WaveDrom 波形与寄存器位域](#wavedrom-波形与寄存器位域)、[svgbob ASCII 框图](#svgbob-ascii-框图)、[PlantUML 子集图表](#plantuml-子集图表)、[C4 架构图](#c4-架构图)、[D2 图表](#d2-图表)、[源格式转译器](#源格式转译器)
 - [命令行](#命令行)：[Markdown 文档](#markdown-文档)
 - [字体](#字体)
 - [资源上限](#资源上限)
@@ -214,11 +214,26 @@ if cfg!(feature = "dot") {
 
 ### 字体转曲自包含 SVG（`text_as_paths`）
 
-在 JSON 中设置 `"text_as_paths": true`（或 Rust API 中设置 `chart.text_as_paths = true` / `DiagramRenderOptions.text_as_paths = true`），所有 31 种核心图表、`MultiChart` 与 8 种图语言都会使用已加载字体将全部 `<text>` / `<tspan>` 转换为自包含字形 `<path>`，并在外层包裹 `<g aria-label="...">` 保留无障碍文本以及旋转 `transform`、悬停提示类（`.ct-trigger` / `.ct-tip`）、`role="img"` 与 `<title>`；同时省略根元素 `font-family`，确保客户端无对应字体时也零错位渲染。
+在 JSON 中设置 `"text_as_paths": true`（或 Rust API 中设置 `chart.text_as_paths = true` / `DiagramRenderOptions.text_as_paths = true`），所有 32 种核心图表、`MultiChart` 与 8 种图语言都会使用已加载字体将全部 `<text>` / `<tspan>` 转换为自包含字形 `<path>`，并在外层包裹 `<g aria-label="...">` 保留无障碍文本以及旋转 `transform`、悬停提示类（`.ct-trigger` / `.ct-tip`）、`role="img"` 与 `<title>`；同时省略根元素 `font-family`，确保客户端无对应字体时也零错位渲染。
 
 ### 自适应深浅色 SVG（`dark_theme`）
 
-传入 `"dark_theme": "dark"` 或仅色域覆写对象（`{"extends": "dark", "background_color": "#0b1120", ...}`，以及 Rust 侧 `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`），可在 31 种数据图表、`MultiChart` 与全部 8 种图语言中生成含 `@media (prefers-color-scheme: dark)` CSS 规则的单份自适应 SVG。双遍渲染要求浅色与暗色主题共享完全一致的几何与 DOM 结构（`dark_theme` 内联对象中的非颜色字段会在校验阶段报错；不兼容的已注册主题会返回稳定错误码 `dark_theme_incompatible`）。请注意：`svg_to_png` 等光栅导出按 `resvg` 浅色 CSS 规则渲染；浏览器内 `@media (prefers-color-scheme: dark)` 跟随系统/浏览器深色偏好，而不跟随站点内手动明暗开关。
+传入 `"dark_theme": "dark"` 或仅色域覆写对象（`{"extends": "dark", "background_color": "#0b1120", ...}`，以及 Rust 侧 `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`），可在 32 种数据图表、`MultiChart` 与全部 8 种图语言中生成含 `@media (prefers-color-scheme: dark)` CSS 规则的单份自适应 SVG。双遍渲染要求浅色与暗色主题共享完全一致的几何与 DOM 结构（`dark_theme` 内联对象中的非颜色字段会在校验阶段报错；不兼容的已注册主题会返回稳定错误码 `dark_theme_incompatible`）。请注意：`svg_to_png` 等光栅导出按 `resvg` 浅色 CSS 规则渲染；浏览器内 `@media (prefers-color-scheme: dark)` 跟随系统/浏览器深色偏好，而不跟随站点内手动明暗开关。
+
+### 悬停提示（`tooltip_show`）
+
+在 JSON 中设置 `"tooltip_show": true`（或在 Rust 中设置 `chart.tooltip.show = true` / `DiagramRenderOptions.tooltip_show = true`），即可在零脚本情况下输出悬停与无障碍提示：
+
+- 全部 **32 种核心数据图表**都会生成纯 CSS 触发器（`.ct-trigger`）、无障碍 `<title>` 与相邻 `.ct-tip` 悬停文本标签，并支持 `tooltip_font_size`、`tooltip_font_color`、`tooltip_font_weight` 样式配置。
+- 全部 **8 种图语言**（`mermaid`、`dot`、`dbml`、`wavedrom`、`svgbob`、`plantuml`、`c4`、`d2`）都会为节点、容器及带标签边写入原生 `<title>` 提示（不渲染浮动 `.ct-tip` 文本框，且开启 `allow_links` 时不会在 `<a>` 内重复写入 `<title>`）。
+
+### 入场动画（`animation`）
+
+传入 `"animation": true` 或对象 `{"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}`（同时向后兼容 `duration` / `delay` 旧键名），即可在全部 32 种核心图表、`MultiChart`（未显式设置或关闭的子图自动继承）与全部 8 种图语言上启用纯 CSS `@keyframes` 入场动画：
+
+- 折线图按精确几何弧长生成描边 `@keyframes`（无静态 `stroke-dashoffset`），柱状图/瀑布图/子弹图自基线生长，其余图表与图语言按拓扑层级、树深度或时间顺序交错淡入（累计交错上限 `1200` ms）。
+- 启用动画时会自动注入 `@media (prefers-reduced-motion:reduce){*{animation:none!important}}` 无障碍降级规则。
+- 所有静止属性均保持末帧完整状态，`svg_to_png` / `svg_to_rgba` 光栅化输出与关闭动画时逐像素完全一致。
 
 ## 数据与标签
 
@@ -678,6 +693,56 @@ assert!(svg.contains("<polygon"));
 
 可通过 `"inner_box_show": false` 关闭内部 IQR 箱体与中位数圆点，或通过 `"bandwidth"` 手动指定核密度带宽（覆盖 Silverman 经验法则）。
 
+### 岭线图
+
+在 `BoxPlotChart` 上设置 `"box_style": "ridgeline"`（Rust 中使用 `BoxPlotStyle::Ridgeline`）即可将多组一维核密度曲线沿水平数值轴逐行叠放，`ridgeline_overlap`（`0.0..=1.0`，默认 `0.5`）控制峰高交叠程度：
+
+<p align="center">
+  <img src="../asset/image/box-plot-ridgeline.png" width="75%" alt="服务延迟岭线图">
+</p>
+
+```rust
+use charts_rs::{BoxPlotChart, BoxPlotStyle, ViolinSeries};
+
+let mut chart = BoxPlotChart::new_violin(
+    vec![
+        ViolinSeries::new("Gateway", vec![vec![10.0, 12.0, 14.0, 16.0, 19.0]]),
+        ViolinSeries::new("Checkout", vec![vec![24.0, 28.0, 31.0, 35.0, 42.0]]),
+    ],
+    vec!["Latency".to_string()],
+);
+chart.box_style = BoxPlotStyle::Ridgeline;
+chart.ridgeline_overlap = 0.55;
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<polygon"));
+```
+
+### 冰柱图与火焰图
+
+在 `SunburstChart` 中设置 `"layout": "icicle"` 可切换为矩形分层布局（默认 `"icicle_orient": "top_down"` 自顶向下，设为 `"bottom_up"` 即经典自底向上火焰图），支持传入结构化 `series_data` 或直接传入 `perf` / `inferno` 的 `folded` 栈文本：
+
+<p align="center">
+  <img src="../asset/image/sunburst-icicle.png" width="49%" alt="自顶向下冰柱图">
+  <img src="../asset/image/sunburst-flame.png" width="49%" alt="folded 栈文本生成的自底向上火焰图">
+</p>
+
+```rust
+use charts_rs::{IcicleOrient, SunburstChart, SunburstLayout};
+
+let chart = SunburstChart::from_json(
+    r#"{
+        "layout": "icicle",
+        "icicle_orient": "bottom_up",
+        "folded": "main;parse_json 120\nmain;render_svg 180"
+    }"#,
+)
+.unwrap();
+assert_eq!(chart.layout, SunburstLayout::Icicle);
+assert_eq!(chart.icicle_orient, IcicleOrient::BottomUp);
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<rect"));
+```
+
 ### 坡度图与端点标签
 
 在 `LineChart` 上设置 `"end_label": "both"`（或 `"end"` / `"start"`），可在折线起点和/或终点旁直接标注系列名与数值，将两期折线转换为坡度图（Slope Chart），并自动进行纵向避让：
@@ -703,6 +768,35 @@ chart.legend.show = Some(false);
 let svg = chart.svg().unwrap();
 assert!(svg.contains("PostgreSQL 49%"));
 ```
+
+### 韦恩图
+
+`VennChart` 按 `venn.js` 的 `{sets, value}` 格式绘制 1–3 个集合及交集的比例面积（默认）或等半径重叠圆：
+
+<p align="center">
+  <img src="../asset/image/venn.png" width="75%" alt="按平台划分的活跃用户韦恩图">
+</p>
+
+```rust
+use charts_rs::{VennChart, VennData};
+
+let mut chart = VennChart::new(vec![
+    VennData::from((vec!["Web"], 48.0)),
+    (vec!["Mobile"], 38.0).into(),
+    (vec!["CLI"], 24.0).into(),
+    (vec!["Web", "Mobile"], 16.0).into(),
+    (vec!["Web", "CLI"], 9.0).into(),
+    (vec!["Mobile", "CLI"], 6.0).into(),
+    (vec!["Web", "Mobile", "CLI"], 3.0).into(),
+]);
+chart.title.text = "Active Users by Platform (k)".to_string();
+let svg = chart.svg().unwrap();
+assert!(svg.contains("<circle"));
+```
+
+- 将 `"proportional"` 设为 `false` 可改用等半径经典韦恩布局。
+- 支持 `fill_opacity`、`stroke_width`、`label_show`、单区域 `label` / `color` 与 `value_formatter`（`{c}` / `{t}`）。
+- 传入 4 个及以上不同集合名称时会返回 `out_of_range` 校验错误，并建议改用 `"table"` 或 `"heatmap"`。
 
 ### 词云图
 
@@ -1250,7 +1344,7 @@ add_fonts(&[&bytes]).unwrap();
 
 各后端具体映射与超限行为（详见英文指南 [Resource limits](./guide.md#resource-limits)）：
 
-- **数据图与 `MultiChart`**：`graph`/`sankey`/`chord`/`tree`/`treemap`/`sunburst`/`word_cloud`/`histogram` 按结构元素计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`force`、`sankey` 松弛与词云螺旋碰撞在耗尽 `max_layout_work` 时确定性提前停止并出图；`scatter` 二维 KDE、`box_plot` 一维小提琴 KDE 与 `chord` 布局超限返回 `limit_exceeded`（`limit.max_layout_work`）。`MultiChart` 的测量预跑会自动回滚节点/边计数只保留工作量消耗，并跨子图累计总结构预算。
+- **数据图与 `MultiChart`**：`graph`/`sankey`/`chord`/`tree`/`treemap`/`sunburst`（含 `series_data` 与 `folded` 栈行数/合并节点数）/`word_cloud`/`venn`/`histogram` 按结构元素计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`force`、`sankey` / `venn` 松弛与词云螺旋碰撞在耗尽 `max_layout_work` 时确定性提前停止并出图；`scatter` 二维 KDE、`box_plot` 一维小提琴与岭线 KDE 及 `chord` 布局超限返回 `limit_exceeded`（`limit.max_layout_work`）。`MultiChart` 的测量预跑会自动回滚节点/边计数只保留工作量消耗，并跨子图累计总结构预算。
 - **10 种 `sources` 转译器**：按实际包/表/类型/模块/大纲节点/JSON 节点计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`convert_and_render_source_with_limits` 在“转译阶段”与“图渲染阶段”使用独立计数范围，不重复扣减同一张图。
 - **8 种图语言**：`mermaid`（含全部 21 种图型与 C4）、`dot`、`plantuml`（全 7 个子解析器与 C4）、`dbml`、`c4`、`d2`、`wavedrom`（`signal` 通道与 `reg` 位域，且要求 `lanes * cycles <= max_nodes * 16`）、`svgbob`（图形与非边框连线，`rows * cols <= max_nodes * 40` 且栅格扫描/提取受 `max_layout_work` 构造预算保护）。`sugiyama`、`force`、`architecture` 端口布线与 `block` Hanan 绕障均在 `max_layout_work` 耗尽后确定性退化出图，不报错且两次输出逐字节一致。
 

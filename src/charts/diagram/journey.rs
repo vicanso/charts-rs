@@ -401,6 +401,7 @@ pub(crate) fn render(
             right: track_end_x,
             bottom: gy,
             stroke_dash_array: dashed.map(str::to_string),
+            ..Default::default()
         });
         body.text(Text {
             text: label.to_string(),
@@ -425,6 +426,7 @@ pub(crate) fn render(
         right: axis_right - 6.0,
         bottom: axis_y,
         stroke_dash_array: None,
+        ..Default::default()
     });
     body.polygon(Polygon {
         fill: Some(ctx.palette.edge_stroke),
@@ -438,6 +440,7 @@ pub(crate) fn render(
 
     // 3. Sections, tasks, drop-lines, actor badges, and score faces
     let mut sec_x = track_origin_x;
+    let mut global_task_idx = 0usize;
     for (s_idx, sec) in ir.sections.iter().enumerate() {
         let sec_w = sec_widths[s_idx];
         let accent = section_accent(ctx, s_idx);
@@ -463,6 +466,7 @@ pub(crate) fn render(
         );
 
         if sec.title.is_some() {
+            let sec_group = ctx.open_group(&mut body, Some(global_task_idx), sec.title.as_deref());
             body.rect(Rect {
                 left: sec_x,
                 top: sec_y,
@@ -493,13 +497,33 @@ pub(crate) fn render(
                     ..Default::default()
                 });
             }
+            ctx.close_group(&mut body, sec_group);
         }
 
         let mut task_x = sec_x;
         let task_fg = ensure_readable_text(task_fill, ctx.palette.text_color);
         for (t_idx, task) in sec.tasks.iter().enumerate() {
+            let task_step = global_task_idx;
+            global_task_idx += 1;
             let task_cx = task_x + TASK_W * 0.5;
             let face_cy = y_for_score(task.score);
+            let score_str = super::super::util::format_float(task.score);
+            let actors: Vec<&str> = task
+                .actor_indices
+                .iter()
+                .filter_map(|&ai| ir.actors.get(ai).map(String::as_str))
+                .collect();
+            let task_tip = if actors.is_empty() {
+                format!("{} (score: {})", task.title, score_str)
+            } else {
+                format!(
+                    "{} (score: {}, actors: {})",
+                    task.title,
+                    score_str,
+                    actors.join(", ")
+                )
+            };
+            let task_group = ctx.open_group(&mut body, Some(task_step), Some(&task_tip));
 
             // Vertical dashed connector from task card down to score face
             body.line(Line {
@@ -514,6 +538,7 @@ pub(crate) fn render(
                 right: task_cx,
                 bottom: face_cy - FACE_R,
                 stroke_dash_array: Some("4,3".to_string()),
+                ..Default::default()
             });
 
             // Task box
@@ -571,6 +596,7 @@ pub(crate) fn render(
 
             // Vector face indicator for task satisfaction score
             draw_score_face(&mut body, ctx, task_cx, face_cy, task.score);
+            ctx.close_group(&mut body, task_group);
 
             task_x += TASK_W + TASK_GAP;
         }
@@ -578,6 +604,6 @@ pub(crate) fn render(
         sec_x += sec_w + SECTION_GAP;
     }
 
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }

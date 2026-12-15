@@ -33,10 +33,10 @@ cargo fmt --all --check
 
 ## Architecture
 
-**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 31 chart types plus `MultiChart` composition (32 default type names; up to 40 total type names across 8 zero-dependency diagram language features: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), 10 deterministic source-format transpilers (`sources` feature), and 10 built-in themes, with an API inspired by Apache ECharts.
+**charts-rs** is a Rust library that generates SVG charts (optionally rendered to PNG/JPEG/WebP/AVIF). It supports 32 chart types plus `MultiChart` composition (33 default type names; up to 41 total type names across 8 zero-dependency diagram language features: `mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2`), 10 deterministic source-format transpilers (`sources` feature), and 10 built-in themes, with an API inspired by Apache ECharts.
 
 ### Chart Types
-`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `WordCloudChart`, plus feature-gated `MermaidChart` (`mermaid`), `DotChart` (`dot`), `DbmlChart` (`dbml`), `WaveDromChart` (`wavedrom`), `SvgbobChart` (`svgbob`), `PlantUmlChart` (`plantuml`), `C4Chart` (`c4`), and `D2Chart` (`d2`).
+`BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `RadarChart`, `ScatterChart`, `CandlestickChart`, `TableChart`, `HeatmapChart`, `FunnelChart`, `WaterfallChart`, `MultiChart`, `CalendarChart`, `GaugeChart`, `TreemapChart`, `BoxPlotChart`, `SunburstChart`, `SankeyChart`, `TreeChart`, `GraphChart`, `ParallelChart`, `ThemeRiverChart`, `HistogramChart`, `PolarBarChart`, `ChordChart`, `GanttChart`, `MapChart`, `LinesChart`, `BulletChart`, `StatChart`, `TimelineChart`, `VennChart`, `WordCloudChart`, plus feature-gated `MermaidChart` (`mermaid`), `DotChart` (`dot`), `DbmlChart` (`dbml`), `WaveDromChart` (`wavedrom`), `SvgbobChart` (`svgbob`), `PlantUmlChart` (`plantuml`), `C4Chart` (`c4`), and `D2Chart` (`d2`).
 
 ### Two Creation Paths
 

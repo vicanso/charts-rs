@@ -630,6 +630,115 @@ impl fmt::Display for SmoothCurve {
     }
 }
 
+/// Computes the Euclidean length of a straight polyline path (closing back to
+/// `points[0]` when `close` is true).
+pub(crate) fn straight_path_length(points: &[Point], close: bool) -> f32 {
+    if points.len() < 2 {
+        return 0.0;
+    }
+    let mut total = 0.0_f64;
+    for w in points.windows(2) {
+        let dx = f64::from(w[1].x - w[0].x);
+        let dy = f64::from(w[1].y - w[0].y);
+        total += (dx * dx + dy * dy).sqrt();
+    }
+    if close && points.len() > 2 {
+        let last = points[points.len() - 1];
+        let first = points[0];
+        let dx = f64::from(first.x - last.x);
+        let dy = f64::from(first.y - last.y);
+        total += (dx * dx + dy * dy).sqrt();
+    }
+    total as f32
+}
+
+fn cubic_bezier_length(p0: Point, p1: Point, p2: Point, p3: Point) -> f64 {
+    const STEPS: usize = 16;
+    let mut len = 0.0_f64;
+    let mut prev_x = f64::from(p0.x);
+    let mut prev_y = f64::from(p0.y);
+    for step in 1..=STEPS {
+        let t = step as f64 / STEPS as f64;
+        let u = 1.0 - t;
+        let b0 = u * u * u;
+        let b1 = 3.0 * u * u * t;
+        let b2 = 3.0 * u * t * t;
+        let b3 = t * t * t;
+        let x = b0 * f64::from(p0.x)
+            + b1 * f64::from(p1.x)
+            + b2 * f64::from(p2.x)
+            + b3 * f64::from(p3.x);
+        let y = b0 * f64::from(p0.y)
+            + b1 * f64::from(p1.y)
+            + b2 * f64::from(p2.y)
+            + b3 * f64::from(p3.y);
+        len += ((x - prev_x).powi(2) + (y - prev_y).powi(2)).sqrt();
+        prev_x = x;
+        prev_y = y;
+    }
+    len
+}
+
+fn quad_bezier_length(p0: Point, p1: Point, p2: Point) -> f64 {
+    const STEPS: usize = 16;
+    let mut len = 0.0_f64;
+    let mut prev_x = f64::from(p0.x);
+    let mut prev_y = f64::from(p0.y);
+    for step in 1..=STEPS {
+        let t = step as f64 / STEPS as f64;
+        let u = 1.0 - t;
+        let b0 = u * u;
+        let b1 = 2.0 * u * t;
+        let b2 = t * t;
+        let x = b0 * f64::from(p0.x) + b1 * f64::from(p1.x) + b2 * f64::from(p2.x);
+        let y = b0 * f64::from(p0.y) + b1 * f64::from(p1.y) + b2 * f64::from(p2.y);
+        len += ((x - prev_x).powi(2) + (y - prev_y).powi(2)).sqrt();
+        prev_x = x;
+        prev_y = y;
+    }
+    len
+}
+
+/// Computes the arc length of a `SmoothCurve` through `points` using the exact
+/// same control points emitted by [`SmoothCurve::write_points_into`].
+pub(crate) fn smooth_path_length(points: &[Point], close: bool, monotone_y: bool) -> f32 {
+    let count = points.len();
+    if count < 2 {
+        return 0.0;
+    }
+    let tension = 0.25;
+    let clamp_monotone = monotone_y
+        && !close
+        && count >= 3
+        && (points.windows(2).all(|w| w[1].x > w[0].x)
+            || points.windows(2).all(|w| w[1].x < w[0].x));
+
+    let first_cp = control_point_at(points, 0, close, tension, clamp_monotone);
+    let mut curr_cp = first_cp;
+    let mut total = 0.0_f64;
+
+    for index in 0..count {
+        let (next_cp, next_point) = if index + 1 < count {
+            (
+                control_point_at(points, index + 1, close, tension, clamp_monotone),
+                &points[index + 1],
+            )
+        } else if close {
+            (first_cp, &points[0])
+        } else {
+            break;
+        };
+        if let (Some(cp1), Some(cp2)) = (curr_cp.right, next_cp.left) {
+            total += cubic_bezier_length(points[index], cp1, cp2, *next_point);
+        } else {
+            let p = curr_cp.right.or(next_cp.left).unwrap_or_default();
+            total += quad_bezier_length(points[index], p, *next_point);
+        }
+        curr_cp = next_cp;
+    }
+    total as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

@@ -10,7 +10,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::common::{FontConfig, LineStep, MarkArea, SeriesBand, SketchConfig, TextConfig};
+use super::common::{
+    AnimationConfig, FontConfig, LineStep, MarkArea, SeriesBand, SketchConfig, TextConfig,
+};
 use super::{Align, Box, Color, LegendCategory, Series, SeriesCategory, Theme, YAxisConfig};
 use crate::{
     AxisScale, MarkLine, MarkLineCategory, MarkPoint, MarkPointCategory, NIL_VALUE, Position,
@@ -617,6 +619,40 @@ pub(crate) fn get_sketch_from_value(
         .filter(|s| !s.is_empty())
     {
         cfg.font_family = Some(font_family.to_string());
+    }
+    Some(Some(cfg))
+}
+
+/// Parses `"animation"` as `Some(None)` (`false`), `Some(Some(cfg))` (`true` or object),
+/// or `None` when absent / `null`. Accepts both R-48 (`duration_ms`, `stagger_ms`,
+/// `easing`) and legacy (`duration`, `delay`, `easing`) keys.
+pub(crate) fn get_animation_from_value(
+    value: &serde_json::Value,
+    key: &str,
+) -> Option<Option<AnimationConfig>> {
+    let data = value.get(key)?;
+    if data.is_null() {
+        return None;
+    }
+    if let Some(enabled) = data.as_bool() {
+        return Some(enabled.then(AnimationConfig::default));
+    }
+    let _obj = data.as_object()?;
+    let mut cfg = AnimationConfig::default();
+    if let Some(d) = get_usize_from_value(data, "duration") {
+        cfg.duration = d as u32;
+    }
+    if let Some(d) = get_usize_from_value(data, "duration_ms") {
+        cfg.duration = d as u32;
+    }
+    if let Some(d) = get_usize_from_value(data, "delay") {
+        cfg.delay = d as u32;
+    }
+    if let Some(d) = get_usize_from_value(data, "stagger_ms") {
+        cfg.delay = d as u32;
+    }
+    if let Some(e) = get_string_from_value(data, "easing") {
+        cfg.easing = e;
     }
     Some(Some(cfg))
 }

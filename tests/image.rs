@@ -1292,6 +1292,27 @@ fn generate_image() {
                 .unwrap(),
         ),
         (
+            "box-plot-ridgeline",
+            BoxPlotChart::from_json(include_str!("../asset/box_plot_chart/ridgeline.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
+            "sunburst-icicle",
+            SunburstChart::from_json(include_str!("../asset/sunburst_chart/icicle.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
+            "sunburst-flame",
+            SunburstChart::from_json(include_str!("../asset/sunburst_chart/flame_folded.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
             "line-slope",
             LineChart::from_json(include_str!("../asset/line_chart/slope.json"))
                 .unwrap()
@@ -1387,6 +1408,13 @@ fn generate_image() {
         (
             "timeline",
             charts_rs::TimelineChart::from_json(include_str!("../asset/timeline_chart/basic.json"))
+                .unwrap()
+                .svg()
+                .unwrap(),
+        ),
+        (
+            "venn",
+            charts_rs::VennChart::from_json(include_str!("../asset/venn_chart/basic.json"))
                 .unwrap()
                 .svg()
                 .unwrap(),

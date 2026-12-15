@@ -20,7 +20,7 @@ use super::super::base::{
 };
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text};
-use super::super::common::Fill;
+use super::super::common::{AnimationConfig, Fill};
 use super::super::component::{Line, Polygon, RawPath, Rect, Text};
 use super::super::error::Result;
 use super::super::theme::Theme;
@@ -215,6 +215,11 @@ pub(crate) fn render(
 
     let (mut canvas, out_w, out_h) =
         create_scaled_diagram_canvas(&chart.base, content_w, content_h);
+    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
+    let tooltip_show = chart.base.tooltip.show;
+    if let Some(a) = anim {
+        canvas = canvas.with_style(&a.diagram_fade_css());
+    }
     if !palette.bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
         canvas.rect(Rect {
             fill: Some(Fill::Solid(palette.bg)),
@@ -298,6 +303,7 @@ pub(crate) fn render(
 
     // 4. Signal names, waveforms, and node coordinate collection.
     let mut node_coords: HashMap<char, (f32, f32)> = HashMap::new();
+    let mut row_idx = 0usize;
     for row in &rows {
         let Some(lane) = row.lane else {
             continue;
@@ -305,6 +311,16 @@ pub(crate) fn render(
         let row_y = lanes_y0 + row.y;
         let lane_y = row_y + (LANE_PITCH - LANE_H) * 0.5;
         let lane_cy = lane_y + LANE_H * 0.5;
+
+        let row_tip = tooltip_show.then(|| lane_tooltip(lane)).flatten();
+        let wrap_row = anim.is_some() || row_tip.is_some();
+        if wrap_row {
+            canvas.push_group_open(
+                anim.map(|_| "diag-anim".to_string()),
+                anim.map(|a| a.delay_style(row_idx)),
+                row_tip,
+            );
+        }
 
         if !lane.name.is_empty() {
             canvas.text_unmeasured(Text {
@@ -331,8 +347,14 @@ pub(crate) fn render(
                 lane_cw,
                 &font_family,
                 &palette,
+                tooltip_show,
             );
         }
+
+        if wrap_row {
+            canvas.push_group_close();
+        }
+        row_idx += 1;
 
         for (idx, ch) in lane.node.chars().enumerate() {
             if ch != '.' && ch != ' ' {
@@ -341,16 +363,74 @@ pub(crate) fn render(
             }
         }
     }
+    let row_count = row_idx;
 
     // 5. Edge connections & labels on top of waveforms.
     for edge in &diagram.edges {
         if let (Some(&p1), Some(&p2)) = (node_coords.get(&edge.from), node_coords.get(&edge.to)) {
+            let edge_tip = (tooltip_show && !edge.label.is_empty()).then(|| edge.label.clone());
+            let wrap_edge = anim.is_some() || edge_tip.is_some();
+            if wrap_edge {
+                canvas.push_group_open(
+                    anim.map(|_| "diag-anim".to_string()),
+                    anim.map(|a| a.delay_style(row_count)),
+                    edge_tip,
+                );
+            }
             draw_edge(&mut canvas, edge, p1, p2, &font_family, &palette);
+            if wrap_edge {
+                canvas.push_group_close();
+            }
         }
     }
 
     let svg = canvas.svg()?;
     Ok((svg, out_w, out_h))
+}
+
+fn wave_token_char(tok: WaveToken) -> char {
+    match tok {
+        WaveToken::Low => '0',
+        WaveToken::High => '1',
+        WaveToken::Unknown => 'x',
+        WaveToken::HighZ => 'z',
+        WaveToken::DataDefault => '=',
+        WaveToken::DataColor(n) => (b'0' + n) as char,
+        WaveToken::PosPulse => 'p',
+        WaveToken::PosPulseArrow => 'P',
+        WaveToken::NegPulse => 'n',
+        WaveToken::NegPulseArrow => 'N',
+        WaveToken::LowSharp => 'l',
+        WaveToken::LowSharpArrow => 'L',
+        WaveToken::HighSharp => 'h',
+        WaveToken::HighSharpArrow => 'H',
+        WaveToken::PullUp => 'u',
+        WaveToken::PullDown => 'd',
+        WaveToken::Repeat => '.',
+        WaveToken::Gap => '|',
+    }
+}
+
+fn lane_tooltip(lane: &SignalLane) -> Option<String> {
+    let wave_str: String = lane.wave.iter().copied().map(wave_token_char).collect();
+    let mut tip = match (lane.name.is_empty(), wave_str.is_empty()) {
+        (false, false) => format!("{}: {wave_str}", lane.name),
+        (false, true) => lane.name.clone(),
+        (true, false) => wave_str,
+        (true, true) => return None,
+    };
+    let data_items: Vec<&str> = lane
+        .data
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !data_items.is_empty() {
+        tip.push_str(" [");
+        tip.push_str(&data_items.join(", "));
+        tip.push(']');
+    }
+    Some(tip)
 }
 
 fn hf_text_height(hf: Option<&HeaderFooter>) -> f32 {
@@ -553,6 +633,7 @@ fn draw_vertical_grid(
                 top: y0,
                 right: x,
                 bottom: y1,
+                ..Default::default()
             });
         }
     }
@@ -790,6 +871,7 @@ fn draw_lane_waveform(
     lane_cw: f32,
     font_family: &str,
     palette: &WaveDromPalette,
+    tooltip_show: bool,
 ) {
     let (segments, gap_centers) = compile_segments(lane, lane_cw);
     if segments.is_empty() {
@@ -955,10 +1037,21 @@ fn draw_lane_waveform(
             _ => unreachable!(),
         };
 
+        let poly_title = match seg.kind {
+            SegmentKind::Data { .. } if tooltip_show && !seg.label.is_empty() => {
+                Some(if lane.name.is_empty() {
+                    seg.label.clone()
+                } else {
+                    format!("{}: {}", lane.name, seg.label)
+                })
+            }
+            _ => None,
+        };
         canvas.polygon(Polygon {
             points: pts,
             fill: Some(fill_color),
             color: None,
+            title: poly_title,
             ..Default::default()
         });
 

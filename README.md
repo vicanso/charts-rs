@@ -2,7 +2,7 @@
 
 [中文](./README-zh.md) · [Gallery](./docs/gallery.md) · [Try it in the browser](https://charts.vicanso.dev/)
 
-**Charts &amp; Diagrams for Rust, without a browser.** `charts-rs` renders 31 chart types, `MultiChart` compositions, and 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2` — 40 total type names when all features are enabled) as SVG, PNG, JPEG, WebP, or AVIF, plus 10 source-format transpilers (`sources` feature) — from a few lines of Rust or an ECharts-style JSON document.
+**Charts &amp; Diagrams for Rust, without a browser.** `charts-rs` renders 32 chart types, `MultiChart` compositions, and 8 diagram languages (`mermaid`, `dot`, `dbml`, `wavedrom`, `svgbob`, `plantuml`, `c4`, `d2` — 41 total type names when all features are enabled) as SVG, PNG, JPEG, WebP, or AVIF, plus 10 source-format transpilers (`sources` feature) — from a few lines of Rust or an ECharts-style JSON document.
 
 [![Crates.io][crates-badge]][crates-url]
 [![Apache licensed][apache-badge]][apache-url]
@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 31 chart types, MultiChart &amp; 8 diagram languages →</b></a>
+  <a href="https://github.com/vicanso/charts-rs/blob/main/docs/gallery.md"><b>All 32 chart types, MultiChart &amp; 8 diagram languages →</b></a>
   &nbsp;·&nbsp;
   <a href="https://charts.vicanso.dev/"><b>Try it in the browser →</b></a>
 </p>
@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   and dashboards that are rendered on a server.
 - **Fast.** An SVG in well under a millisecond, a PNG in a few milliseconds
   ([benchmark](#benchmark)).
-- **31 chart types + `MultiChart` + 8 diagram languages** (40 total type
+- **32 chart types + `MultiChart` + 8 diagram languages** (41 total type
   names), from bars, lines and pies to candlesticks, heatmaps, sankey, gantt
   charts and maps — plus pure-Rust, zero-dependency rendering for 21 Mermaid
   diagrams (`mermaid`), Graphviz DOT (`dot`), DBML (`dbml`), WaveDrom

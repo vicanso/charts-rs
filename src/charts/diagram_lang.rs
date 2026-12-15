@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use super::base::check_theme_name;
 use super::color::Color;
-use super::common::SketchConfig;
+use super::common::{AnimationConfig, SketchConfig};
 use super::error::{Error, Result};
 use super::schema::{AppliedFix, RenderLimits};
 use super::theme::Theme;
@@ -239,6 +239,10 @@ pub struct DiagramRenderOptions {
     pub(crate) custom_dark_theme: Option<Arc<Theme>>,
     /// Optional deterministic hand-drawn sketch styling override.
     pub sketch: Option<SketchConfig>,
+    /// Emit native `<title>` hover tooltips on diagram nodes and labeled edges.
+    pub tooltip_show: bool,
+    /// Optional pure-CSS entrance animation configuration.
+    pub animation: Option<AnimationConfig>,
 }
 
 /// Returns capability metadata for all diagram languages enabled in this build.
@@ -462,6 +466,13 @@ macro_rules! render_backend_chart {
         }
         if let Some(ref sketch) = $options.sketch {
             chart.set_explicit_sketch(Some(sketch.clone()));
+        }
+        if $options.tooltip_show {
+            chart.base.tooltip.show = true;
+        }
+        if let Some(ref anim) = $options.animation {
+            chart.base.animation = Some(anim.clone());
+            chart.base.explicit_animation = true;
         }
         chart.compact = $options.compact;
         chart.text_as_paths = $options.text_as_paths;

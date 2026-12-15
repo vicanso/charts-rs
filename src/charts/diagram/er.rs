@@ -19,7 +19,6 @@ use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::font::measure_text_width_family;
 use super::super::util::{Box as MarginBox, Point};
-use super::DiagramRenderContext;
 use super::draw::{EdgeMarker, build_routed_path, draw_edge_label, draw_edge_marker};
 use super::layout::{
     EdgeRouting, LayeredEdgeInput, LayeredGraph, LayeredNodeInput, LayoutDirection, sugiyama,
@@ -29,6 +28,7 @@ use super::style::{
     resolve_style, split_inline_classes, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::{DiagramRenderContext, plain_formatted_text};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ErAttr {
@@ -350,7 +350,24 @@ pub(crate) fn render(
             }
         }
 
+        let step = layout
+            .ranks
+            .get(r.from)
+            .copied()
+            .unwrap_or(0)
+            .max(layout.ranks.get(r.to).copied().unwrap_or(0));
+        let edge_ft = r
+            .label
+            .as_deref()
+            .filter(|lbl| !lbl.is_empty())
+            .map(|lbl| format_and_measure(lbl, font_family, edge_font_size));
+        let edge_tip = edge_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
+
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
+        let rel_group = ctx.open_group(&mut cc, Some(step), edge_tip.as_deref());
         cc.raw_path(RawPath {
             d,
             fill: None,
@@ -379,12 +396,13 @@ pub(crate) fn render(
             palette.opaque_bg,
             EDGE_STROKE_WIDTH,
         );
-        if let Some(ref lbl) = r.label {
-            let ft = format_and_measure(lbl, font_family, edge_font_size);
-            deferred_labels.push((mid, ft));
+        ctx.close_group(&mut cc, rel_group);
+        if let Some(ft) = edge_ft {
+            deferred_labels.push((mid, ft, step, edge_tip));
         }
     }
-    for (mid, ft) in deferred_labels {
+    for (mid, ft, step, edge_tip) in deferred_labels {
+        let lbl_group = ctx.open_group(&mut cc, Some(step), edge_tip.as_deref());
         draw_edge_label(
             &mut cc,
             mid,
@@ -394,6 +412,7 @@ pub(crate) fn render(
             font_family,
             edge_font_size,
         );
+        ctx.close_group(&mut cc, lbl_group);
     }
 
     // 2. Entity cards and multi-column aligned attribute tables.
@@ -408,6 +427,14 @@ pub(crate) fn render(
 
         let x = pos.cx - m.w * 0.5;
         let y = pos.cy - m.h * 0.5;
+        let step = layout.ranks.get(u).copied().unwrap_or(0);
+        let title_plain = plain_formatted_text(&m.title_ft);
+        let ent_tip = if title_plain.is_empty() {
+            ent.id.as_str()
+        } else {
+            title_plain.as_str()
+        };
+        let ent_group = ctx.open_group(&mut cc, Some(step), Some(ent_tip));
 
         if ent.attrs.is_empty() {
             let card_fill = eff_style.fill.unwrap_or(palette.node_fill);
@@ -440,6 +467,7 @@ pub(crate) fn render(
                 "middle",
                 true,
             );
+            ctx.close_group(&mut cc, ent_group);
             continue;
         }
 
@@ -628,8 +656,9 @@ pub(crate) fn render(
             stroke_dash_array: eff_style.stroke_dasharray,
             ..Default::default()
         });
+        ctx.close_group(&mut cc, ent_group);
     }
 
-    let svg = canvas.svg()?;
+    let svg = ctx.finish_svg(&canvas)?;
     Ok((svg, out_w, out_h))
 }

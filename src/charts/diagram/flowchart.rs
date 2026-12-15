@@ -30,7 +30,7 @@ use super::style::{
     SUBGRAPH_STROKE_WIDTH, StyleProps, ensure_readable_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{ClickLink, DiagramRenderContext};
+use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
 
 #[derive(Clone, Debug)]
 pub(crate) struct FcNode {
@@ -388,12 +388,27 @@ pub(crate) fn render(
         .collect();
     sg_depths.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+    let sg_parents: Vec<Option<usize>> = fc.subgraphs.iter().map(|s| s.parent).collect();
+    let sg_steps = compute_subgraph_steps(
+        fc.subgraphs.len(),
+        &layout.ranks,
+        fc.nodes.iter().map(|n| n.subgraph),
+        &sg_parents,
+    );
+
     for &(depth, sg_idx) in &sg_depths {
         let b = layout.subgraphs[sg_idx];
         if !b.visible {
             continue;
         }
         let sg = &fc.subgraphs[sg_idx];
+        let title_ft = &sg_labels[sg_idx];
+        let sg_tip = (!title_ft.lines.is_empty()).then(|| plain_formatted_text(title_ft));
+        let sg_group = ctx.open_group(
+            &mut content_canvas,
+            Some(sg_steps[sg_idx]),
+            sg_tip.as_deref(),
+        );
         let fill = sg
             .inline_style
             .fill
@@ -464,6 +479,7 @@ pub(crate) fn render(
                 true,
             );
         }
+        ctx.close_group(&mut content_canvas, sg_group);
     }
 
     // Resolve linkStyle default + per-index overrides.
@@ -539,7 +555,32 @@ pub(crate) fn render(
             .clone()
             .or_else(|| (e.stroke == EdgeStroke::Dotted).then(|| "5,4".to_string()));
 
+        let from_u = match e.from {
+            Endpoint::Node(u) => u,
+            Endpoint::Subgraph(sg) => *sg_rep_node.get(&sg).unwrap_or(&0),
+        };
+        let to_u = match e.to {
+            Endpoint::Node(v) => v,
+            Endpoint::Subgraph(sg) => *sg_rep_node.get(&sg).unwrap_or(&0),
+        };
+        let edge_step = layout
+            .ranks
+            .get(from_u)
+            .copied()
+            .unwrap_or(0)
+            .max(layout.ranks.get(to_u).copied().unwrap_or(0));
+        let edge_ft = e
+            .label
+            .as_deref()
+            .filter(|lbl| !lbl.is_empty())
+            .map(|lbl| format_and_measure(lbl, font_family, edge_font_size));
+        let edge_tip = edge_ft
+            .as_ref()
+            .map(plain_formatted_text)
+            .filter(|s| !s.is_empty());
+
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, routing);
+        let edge_group = ctx.open_group(&mut content_canvas, Some(edge_step), edge_tip.as_deref());
         content_canvas.raw_path(RawPath {
             d,
             fill: None,
@@ -569,16 +610,15 @@ pub(crate) fn render(
             palette.opaque_bg,
             stroke_width,
         );
+        ctx.close_group(&mut content_canvas, edge_group);
 
-        if let Some(ref lbl) = e.label
-            && !lbl.is_empty()
-        {
-            let ft = format_and_measure(lbl, font_family, edge_font_size);
+        if let Some(ft) = edge_ft {
             let txt_color = style.color.unwrap_or(palette.text_color);
-            deferred_edge_labels.push((mid, ft, txt_color));
+            deferred_edge_labels.push((mid, ft, txt_color, edge_step, edge_tip));
         }
     }
-    for (mid, ft, txt_color) in deferred_edge_labels {
+    for (mid, ft, txt_color, edge_step, edge_tip) in deferred_edge_labels {
+        let lbl_group = ctx.open_group(&mut content_canvas, Some(edge_step), edge_tip.as_deref());
         draw_edge_label(
             &mut content_canvas,
             mid,
@@ -588,6 +628,7 @@ pub(crate) fn render(
             font_family,
             edge_font_size,
         );
+        ctx.close_group(&mut content_canvas, lbl_group);
     }
 
     // 3. Nodes.
@@ -615,7 +656,19 @@ pub(crate) fn render(
             palette.node_text_color
         });
 
-        let linked = ctx.maybe_open_link(&mut content_canvas, fc.links.get(&n.id));
+        let step = layout.ranks.get(u).copied().unwrap_or(0);
+        let label_tip = plain_formatted_text(&node_labels[u]);
+        let node_tip = if label_tip.is_empty() {
+            n.id.as_str()
+        } else {
+            label_tip.as_str()
+        };
+        let item = ctx.begin_linked_item(
+            &mut content_canvas,
+            fc.links.get(&n.id),
+            Some(step),
+            Some(node_tip),
+        );
         draw_node(
             &mut content_canvas,
             shape,
@@ -632,10 +685,8 @@ pub(crate) fn render(
             font_family,
             font_size,
         );
-        if linked {
-            content_canvas.push_link_close();
-        }
+        ctx.end_linked_item(&mut content_canvas, item);
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
 }

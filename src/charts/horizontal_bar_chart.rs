@@ -10,7 +10,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::base::{ChartBase, LabelBoxes, axis_value_params, get_y_axis_config, mark_statistics};
+use super::base::{
+    ChartBase, LabelBoxes, LineAnimState, axis_value_params, get_y_axis_config, mark_statistics,
+};
 use super::canvas;
 use super::color::*;
 use super::common::*;
@@ -187,6 +189,9 @@ impl HorizontalBarChart {
                 bottom: cy,
                 stroke_width: 3.0,
                 stroke_dash_array: None,
+                class: self.animation.as_ref().map(|_| "bar-fade".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(actual_i)),
+                ..Default::default()
             });
         }
 
@@ -214,6 +219,7 @@ impl HorizontalBarChart {
                     color,
                     tip,
                     self.point_dataset(dot.series, dot.actual_i, dot.value),
+                    self.animation.as_ref().map(|a| a.delay_style(dot.actual_i)),
                 );
                 if dot.series.label_show {
                     let is_left = left_series[dot.actual_i] == Some(dot.series_idx);
@@ -465,6 +471,9 @@ impl HorizontalBarChart {
             ..Default::default()
         });
 
+        let mut line_anim = LineAnimState::default();
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
+
         // horizontal bar and optional overlaid line series
         if slot_count > 0 || has_line_series {
             let mut c1 = c.child(Box {
@@ -578,7 +587,7 @@ impl HorizontalBarChart {
                         if self.animation.is_some() {
                             classes.push("bar-anim");
                         }
-                        if tip.is_some() {
+                        if tip.is_some() && show_css_tip {
                             classes.push("ct-trigger");
                         }
                         let class = if classes.is_empty() {
@@ -591,7 +600,7 @@ impl HorizontalBarChart {
                             let origin = if value < 0.0 { "right" } else { "left" };
                             format!(
                                 "transform-origin:{origin} center;animation-delay:{}ms",
-                                actual_i as u32 * a.delay
+                                a.stagger_delay_ms(actual_i)
                             )
                         });
                         let head_r = (bar_height / 2.0).clamp(3.0, 6.0);
@@ -605,6 +614,9 @@ impl HorizontalBarChart {
                                 bottom: cy,
                                 stroke_width: 2.0_f32.min(bar_height),
                                 stroke_dash_array: None,
+                                class: self.animation.as_ref().map(|_| "bar-fade".to_string()),
+                                style: self.animation.as_ref().map(|a| a.delay_style(actual_i)),
+                                ..Default::default()
                             });
                             self.render_bar_dot(
                                 &mut c1,
@@ -614,6 +626,7 @@ impl HorizontalBarChart {
                                 fill_color,
                                 tip,
                                 self.point_dataset(series, actual_i, value),
+                                self.animation.as_ref().map(|a| a.delay_style(actual_i)),
                             );
                         } else {
                             c1.rect(Rect {
@@ -628,7 +641,7 @@ impl HorizontalBarChart {
                                 dataset: self.point_dataset(series, actual_i, value),
                                 ..Default::default()
                             });
-                            if let Some(text) = tip {
+                            if show_css_tip && let Some(text) = tip {
                                 c1.text_unmeasured(Text {
                                     text,
                                     class: Some("ct-tip".to_string()),
@@ -683,10 +696,13 @@ impl HorizontalBarChart {
             }
 
             if has_line_series {
+                let mut line_series_idx = 0usize;
                 for (index, series) in self.series_list.iter().enumerate() {
                     if series.category != Some(SeriesCategory::Line) {
                         continue;
                     }
+                    let line_idx = line_series_idx;
+                    line_series_idx += 1;
                     let color = get_color(&self.series.colors, series.index.unwrap_or(index));
                     let symbol = series.symbol.clone().or_else(|| self.series.symbol.clone());
                     let series_smooth = series.smooth.unwrap_or(self.series.smooth);
@@ -739,6 +755,18 @@ impl HorizontalBarChart {
                     }
 
                     for seg in points_list {
+                        let (line_class, line_style) = if let Some(ref anim) = self.animation {
+                            line_anim.next_segment(
+                                anim,
+                                line_idx,
+                                &seg,
+                                series_smooth,
+                                false,
+                                series.stroke_dash_array.is_some(),
+                            )
+                        } else {
+                            (None, None)
+                        };
                         if series_smooth {
                             c1.smooth_line(SmoothLine {
                                 points: seg,
@@ -746,6 +774,8 @@ impl HorizontalBarChart {
                                 stroke_width: self.series.stroke_width,
                                 symbol: symbol.clone(),
                                 stroke_dash_array: series.stroke_dash_array.clone(),
+                                class: line_class,
+                                style: line_style,
                                 ..Default::default()
                             });
                         } else {
@@ -755,6 +785,8 @@ impl HorizontalBarChart {
                                 stroke_width: self.series.stroke_width,
                                 symbol: symbol.clone(),
                                 stroke_dash_array: series.stroke_dash_array.clone(),
+                                class: line_class,
+                                style: line_style,
                                 ..Default::default()
                             });
                         }
@@ -767,24 +799,30 @@ impl HorizontalBarChart {
                             cx: tip.pt.x,
                             cy: tip.pt.y,
                             r: 6.0,
-                            class: Some("ct-trigger".to_string()),
+                            class: show_css_tip.then(|| "ct-trigger".to_string()),
                             title: Some(tip.text.clone()),
                             dataset: tip.dataset,
                             ..Default::default()
                         });
-                        c1.text_unmeasured(Text {
-                            text: tip.text,
-                            class: Some("ct-tip".to_string()),
-                            font_weight: self.tooltip.font.weight.clone(),
-                            font_family: Some(self.font_family.clone()),
-                            font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
-                            font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
-                            x: Some(tip.pt.x),
-                            y: Some(tip.pt.y),
-                            dy: Some(-8.0),
-                            text_anchor: Some("middle".to_string()),
-                            ..Default::default()
-                        });
+                        if show_css_tip {
+                            c1.text_unmeasured(Text {
+                                text: tip.text,
+                                class: Some("ct-tip".to_string()),
+                                font_weight: self.tooltip.font.weight.clone(),
+                                font_family: Some(self.font_family.clone()),
+                                font_color: Some(
+                                    self.tooltip_font_color(self.series.label.font.color),
+                                ),
+                                font_size: Some(
+                                    self.tooltip_font_size(self.series.label.font.size),
+                                ),
+                                x: Some(tip.pt.x),
+                                y: Some(tip.pt.y),
+                                dy: Some(-8.0),
+                                text_anchor: Some("middle".to_string()),
+                                ..Default::default()
+                            });
+                        }
                     }
 
                     if series.label_show {
@@ -979,6 +1017,7 @@ impl HorizontalBarChart {
                         bottom: max_height - 8.0,
                         stroke_width: mark_line.stroke_width.unwrap_or(1.0),
                         stroke_dash_array: mark_line.dash(),
+                        ..Default::default()
                     });
                     c1.text(Text {
                         text: format_float(value),
@@ -994,18 +1033,41 @@ impl HorizontalBarChart {
             }
         }
 
+        let line_anim_css = line_anim.finish(self.animation.as_ref());
         let mut css = String::new();
-        if self.bar_style == BarStyle::Bar
-            && let Some(ref anim) = self.animation
-        {
-            css.push_str(&format!(
-                "@keyframes hbar-grow{{from{{transform:scaleX(0)}}to{{transform:scaleX(1)}}}} \
-                 .bar-anim{{transform-box:fill-box;animation:hbar-grow {}ms {} both}} ",
-                anim.duration,
-                anim.safe_easing()
-            ));
+        if let Some(ref anim) = self.animation {
+            if slot_count > 0 {
+                if self.bar_style == BarStyle::Bar {
+                    css.push_str(&format!(
+                        "@keyframes hbar-grow{{from{{transform:scaleX(0)}}to{{transform:scaleX(1)}}}} \
+                         .bar-anim{{transform-box:fill-box;animation:hbar-grow {}ms {} both}}",
+                        anim.duration,
+                        anim.safe_easing()
+                    ));
+                } else {
+                    css.push_str(&format!(
+                        "@keyframes bar-fade{{from{{opacity:0}}to{{opacity:1}}}} \
+                         .bar-fade{{animation:bar-fade {}ms {} both}}",
+                        anim.duration,
+                        anim.safe_easing()
+                    ));
+                }
+            }
+            if !line_anim_css.is_empty() {
+                if !css.is_empty() {
+                    css.push(' ');
+                }
+                css.push_str(&line_anim_css);
+            }
+            if !css.is_empty() {
+                css.push(' ');
+                css.push_str(REDUCED_MOTION_STYLE);
+            }
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

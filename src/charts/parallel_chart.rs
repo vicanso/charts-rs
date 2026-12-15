@@ -200,6 +200,7 @@ impl ParallelChart {
                 top: plot_top,
                 right: x,
                 bottom: plot_bottom,
+                ..Default::default()
             });
             // Dimension name above the axis.
             if let Some(name) = self.x_axis.data.get(j) {
@@ -256,22 +257,90 @@ impl ParallelChart {
         for (i, s) in self.series_list.iter().enumerate() {
             let color = get_color(&self.series.colors, s.index.unwrap_or(i));
             let mut points: Vec<Point> = Vec::with_capacity(n);
+            let mut tip_parts: Vec<String> = Vec::new();
             for j in 0..n {
                 if let Some(v) = val(s, j) {
                     points.push((x_at(j), y_of(j, v)).into());
+                    if self.tooltip.show && v.is_finite() && v != NIL_VALUE {
+                        let axis_name = self
+                            .x_axis
+                            .data
+                            .get(j)
+                            .map(String::as_str)
+                            .filter(|name| !name.is_empty());
+                        match axis_name {
+                            Some(name) => tip_parts.push(format!("{name}={}", format_float(v))),
+                            None => tip_parts.push(format!("Dim {j}={}", format_float(v))),
+                        }
+                    }
                 }
             }
             if points.len() < 2 {
                 continue;
             }
+            let tooltip_text = (self.tooltip.show && !tip_parts.is_empty()).then(|| {
+                let body = tip_parts.join(", ");
+                if s.name.is_empty() {
+                    body
+                } else {
+                    format!("{}: {body}", s.name)
+                }
+            });
+            let class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                (true, true) => Some("par-anim ct-trigger".to_string()),
+                (true, false) => Some("par-anim".to_string()),
+                (false, true) => Some("ct-trigger".to_string()),
+                (false, false) => None,
+            };
+            let style = self.animation.as_ref().map(|a| a.delay_style(i));
+            let mid = points[points.len() / 2];
             content.polyline(Polyline {
                 color: Some(color),
                 stroke_width: self.series.stroke_width.max(1.0),
                 points,
+                class,
+                style,
+                title: tooltip_text.clone(),
+                ..Default::default()
             });
+            if let Some(tip) = tooltip_text {
+                content.text_unmeasured(Text {
+                    text: tip,
+                    class: Some("ct-tip".to_string()),
+                    x: Some(mid.x),
+                    y: Some(mid.y),
+                    dy: Some(-8.0),
+                    text_anchor: Some("middle".to_string()),
+                    font_family: Some(self.font_family.clone()),
+                    font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                    font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                    font_weight: self.tooltip.font.weight.clone(),
+                    ..Default::default()
+                });
+            }
         }
 
-        Ok(c)
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes par-in{{from{{opacity:0}}to{{opacity:1}}}}\
+                 .par-anim{{animation:par-in {}ms {} both}}{}",
+                anim.duration,
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
+            Ok(c)
+        } else {
+            Ok(c.with_style(&css))
+        }
     }
 }
 
@@ -365,5 +434,34 @@ mod tests {
     fn parallel_empty() {
         let chart = ParallelChart::new(vec![], vec![]);
         assert!(chart.svg().unwrap().starts_with("<svg"));
+    }
+
+    #[test]
+    fn parallel_tooltip_and_animation() {
+        let mut chart = make();
+        let plain = chart.svg().unwrap();
+        assert!(!plain.contains("<title>"));
+        assert!(!plain.contains("ct-tip"));
+        assert!(!plain.contains("par-anim"));
+        assert!(!plain.contains("<style>"));
+
+        chart.tooltip.show = true;
+        chart.animation = Some(Default::default());
+        let svg = chart.svg().unwrap();
+        assert!(
+            svg.contains(
+                "<title>Laptop A: Price=1200, Weight=1.4, Cores=8, Storage=512, Score=92</title>"
+            ),
+            "{svg}"
+        );
+        assert!(svg.contains(r#"class="par-anim ct-trigger""#), "{svg}");
+        assert!(svg.contains(r#"class="ct-tip""#), "{svg}");
+        assert!(svg.contains(".ct-trigger:hover+.ct-tip"), "{svg}");
+        assert!(svg.contains("@keyframes par-in"), "{svg}");
+        assert!(
+            svg.contains("@media (prefers-reduced-motion:reduce)"),
+            "{svg}"
+        );
+        assert!(svg.contains("animation-delay:90ms"), "{svg}");
     }
 }

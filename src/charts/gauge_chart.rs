@@ -30,7 +30,10 @@ fn push_gauge_arc(
     end_deg: f32,
     color: Color,
     stroke_width: f32,
-) {
+    class: Option<String>,
+    style: Option<String>,
+    title: Option<String>,
+) -> bool {
     let sweep = end_deg - start_deg;
     if sweep.abs() >= 359.95 {
         body.circle(Circle {
@@ -40,12 +43,15 @@ fn push_gauge_arc(
             stroke_color: Some(color),
             fill: None,
             stroke_width,
+            class,
+            style,
+            title,
             ..Default::default()
         });
-        return;
+        return true;
     }
     if sweep.abs() <= 0.01 {
-        return;
+        return false;
     }
     let abs_cx = cx + body.margin.left;
     let abs_cy = cy + body.margin.top;
@@ -68,8 +74,12 @@ fn push_gauge_arc(
         fill: None,
         stroke: Some(color),
         stroke_width,
+        class,
+        style,
+        title,
         ..Default::default()
     }));
+    true
 }
 
 /// Formats a gauge number with at most one decimal (trailing `.0` dropped)
@@ -304,6 +314,60 @@ impl GaugeChart {
             })
             .collect()
     }
+    fn gauge_class(anim: bool, trigger: bool) -> Option<String> {
+        match (anim, trigger) {
+            (true, true) => Some("gauge-anim ct-trigger".to_string()),
+            (true, false) => Some("gauge-anim".to_string()),
+            (false, true) => Some("ct-trigger".to_string()),
+            (false, false) => None,
+        }
+    }
+    fn format_series_tooltip(&self, name: &str, value: f32) -> String {
+        let val_str = self.value_text(value);
+        if name.is_empty() {
+            val_str
+        } else {
+            format!("{name}: {val_str}")
+        }
+    }
+    fn push_tooltip(&self, body: &mut canvas::Canvas, tip: String, x: f32, y: f32, dy: f32) {
+        body.text_unmeasured(Text {
+            text: tip,
+            class: Some("ct-tip".to_string()),
+            font_family: Some(self.font_family.clone()),
+            font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+            font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+            font_weight: self.tooltip.font.weight.clone(),
+            x: Some(x),
+            y: Some(y),
+            dy: Some(dy),
+            text_anchor: Some("middle".to_string()),
+            ..Default::default()
+        });
+    }
+    fn finish_canvas(&self, c: canvas::Canvas) -> canvas::Result<canvas::Canvas> {
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes gauge-in{{from{{opacity:0}}to{{opacity:1}}}}\
+                 .gauge-anim{{animation:gauge-in {}ms {} both}}{}",
+                anim.duration,
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
+            Ok(c)
+        } else {
+            Ok(c.with_style(&css))
+        }
+    }
     /// Draws every series as a ring of its own: a track over the whole
     /// scale and the progress of the series on it, the outermost ring the
     /// first series; their values are listed in the middle.
@@ -316,9 +380,21 @@ impl GaugeChart {
             .arc_width
             .min((r * 0.6 - RING_GAP * (count - 1.0)) / count)
             .max(1.0);
-        for (ring, (index, _, value)) in values.iter().enumerate() {
+        for (ring, (index, series, value)) in values.iter().enumerate() {
             let arc_r = r - arc_width / 2.0 - ring as f32 * (arc_width + RING_GAP);
-            push_gauge_arc(
+            let ratio = if self.max > self.min {
+                ((value.clamp(self.min, self.max) - self.min) / (self.max - self.min))
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let has_fg = ratio > 0.0 && (ratio * sweep).abs() > 0.01;
+            let tip = self
+                .tooltip
+                .show
+                .then(|| self.format_series_tooltip(&series.name, *value));
+            let trigger_on_bg = tip.is_some() && !has_fg;
+            let bg_pushed = push_gauge_arc(
                 body,
                 (cx, cy),
                 arc_r,
@@ -326,15 +402,20 @@ impl GaugeChart {
                 start + sweep,
                 self.background_arc_color,
                 arc_width,
+                Self::gauge_class(false, trigger_on_bg),
+                None,
+                if trigger_on_bg { tip.clone() } else { None },
             );
-            let ratio = if self.max > self.min {
-                ((value.clamp(self.min, self.max) - self.min) / (self.max - self.min))
-                    .clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
+            if trigger_on_bg
+                && bg_pushed
+                && let Some(tip_text) = tip.clone()
+            {
+                let pt = get_pie_point(cx, cy, arc_r, start);
+                self.push_tooltip(body, tip_text, pt.x, pt.y, -4.0);
+            }
             if ratio > 0.0 {
-                push_gauge_arc(
+                let trigger_on_fg = tip.is_some() && has_fg;
+                let fg_pushed = push_gauge_arc(
                     body,
                     (cx, cy),
                     arc_r,
@@ -342,7 +423,17 @@ impl GaugeChart {
                     start + ratio * sweep,
                     get_color(&self.series.colors, *index),
                     arc_width,
+                    Self::gauge_class(self.animation.is_some(), trigger_on_fg),
+                    self.animation.as_ref().map(|a| a.delay_style(ring)),
+                    if trigger_on_fg { tip.clone() } else { None },
                 );
+                if trigger_on_fg
+                    && fg_pushed
+                    && let Some(tip_text) = tip
+                {
+                    let pt = get_pie_point(cx, cy, arc_r, start + ratio * sweep * 0.5);
+                    self.push_tooltip(body, tip_text, pt.x, pt.y, -4.0);
+                }
             }
         }
         // The values, one line each, centered on the middle of the rings.
@@ -365,6 +456,8 @@ impl GaugeChart {
                 text_anchor: Some("middle".to_string()),
                 x: Some(cx),
                 y: Some(top + line_height * line as f32),
+                class: self.animation.as_ref().map(|_| "gauge-anim".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(line)),
                 ..Default::default()
             });
         }
@@ -418,7 +511,7 @@ impl GaugeChart {
 
         if self.multi_ring {
             self.render_rings(&mut body, (cx, cy), r);
-            return Ok(c);
+            return self.finish_canvas(c);
         }
 
         let start = self.start_angle;
@@ -462,8 +555,18 @@ impl GaugeChart {
         };
         // The other series of a dial with several pointers.
         let others: Vec<(usize, &Series, f32)> = self.values().into_iter().skip(1).collect();
+        let show_ptr = self.show_pointer.unwrap_or(true);
+        let primary_name = self.series_list.first().map_or("", |s| s.name.as_str());
+        let primary_tip = self
+            .tooltip
+            .show
+            .then(|| self.format_series_tooltip(primary_name, raw_value));
+        let pointerless_single = !show_ptr && limits.is_empty() && others.is_empty();
+        let has_progress =
+            ratio > 0.0 && limits.is_empty() && others.is_empty() && (ratio * sweep).abs() > 0.01;
         if limits.is_empty() {
-            push_gauge_arc(
+            let trigger_on_bg = pointerless_single && !has_progress && primary_tip.is_some();
+            let bg_pushed = push_gauge_arc(
                 &mut body,
                 (cx, cy),
                 arc_r,
@@ -471,7 +574,21 @@ impl GaugeChart {
                 end,
                 self.background_arc_color,
                 self.arc_width,
+                Self::gauge_class(false, trigger_on_bg),
+                None,
+                if trigger_on_bg {
+                    primary_tip.clone()
+                } else {
+                    None
+                },
             );
+            if trigger_on_bg
+                && bg_pushed
+                && let Some(tip_text) = primary_tip.clone()
+            {
+                let pt = get_pie_point(cx, cy, arc_r, start);
+                self.push_tooltip(&mut body, tip_text, pt.x, pt.y, -4.0);
+            }
         } else {
             // The scale in its segments, each from one limit to the next.
             let mut from = self.min;
@@ -485,6 +602,9 @@ impl GaugeChart {
                     b,
                     self.segment_color(index),
                     self.arc_width,
+                    None,
+                    None,
+                    None,
                 );
                 from = to;
             }
@@ -503,7 +623,8 @@ impl GaugeChart {
         // The progress of the one value of the dial: segments, and several
         // pointers, leave the arc to the scale.
         if ratio > 0.0 && limits.is_empty() && others.is_empty() {
-            push_gauge_arc(
+            let trigger_on_fg = pointerless_single && has_progress && primary_tip.is_some();
+            let fg_pushed = push_gauge_arc(
                 &mut body,
                 (cx, cy),
                 arc_r,
@@ -511,7 +632,21 @@ impl GaugeChart {
                 value_angle,
                 progress_color,
                 self.arc_width,
+                Self::gauge_class(self.animation.is_some(), trigger_on_fg),
+                self.animation.as_ref().map(|a| a.delay_style(0)),
+                if trigger_on_fg {
+                    primary_tip.clone()
+                } else {
+                    None
+                },
             );
+            if trigger_on_fg
+                && fg_pushed
+                && let Some(tip_text) = primary_tip.clone()
+            {
+                let pt = get_pie_point(cx, cy, arc_r, start + ratio * sweep * 0.5);
+                self.push_tooltip(&mut body, tip_text, pt.x, pt.y, -4.0);
+            }
         }
 
         // ── Tick marks ────────────────────────────────────────────────────────
@@ -589,7 +724,6 @@ impl GaugeChart {
         }
 
         // ── Pointer / needle ──────────────────────────────────────────────────
-        let show_ptr = self.show_pointer.unwrap_or(true);
         if show_ptr {
             let needle_len = r - self.arc_width - 8.0;
             let base_offset = 6.0;
@@ -602,28 +736,60 @@ impl GaugeChart {
                 color: Some(progress_color),
                 fill: Some(progress_color),
                 points: vec![tip, base_l, base_r],
+                class: Self::gauge_class(self.animation.is_some(), self.tooltip.show),
+                style: self.animation.as_ref().map(|a| a.delay_style(0)),
+                title: primary_tip.clone(),
                 ..Default::default()
             });
+            if let Some(tip_text) = primary_tip.clone() {
+                self.push_tooltip(
+                    &mut body,
+                    tip_text,
+                    (cx + tip.x) * 0.5,
+                    (cy + tip.y) * 0.5,
+                    -6.0,
+                );
+            }
             // A pointer for each of the other series, in its color (or
             // that of its segment).
-            for (index, _, value) in others.iter() {
-                let value = value.clamp(self.min, self.max);
+            for (other_idx, (index, series, raw_other)) in others.iter().enumerate() {
+                let value = raw_other.clamp(self.min, self.max);
                 let angle = start + share(value) * sweep;
                 let color = if limits.is_empty() {
                     get_color(&self.series.colors, *index)
                 } else {
                     color_at(value)
                 };
+                let needle_tip = get_pie_point(cx, cy, needle_len, angle);
+                let other_tip = self
+                    .tooltip
+                    .show
+                    .then(|| self.format_series_tooltip(&series.name, *raw_other));
                 body.polygon(Polygon {
                     color: Some(color),
                     fill: Some(color),
                     points: vec![
-                        get_pie_point(cx, cy, needle_len, angle),
+                        needle_tip,
                         get_pie_point(cx, cy, base_offset, angle + 90.0),
                         get_pie_point(cx, cy, base_offset, angle - 90.0),
                     ],
+                    class: Self::gauge_class(self.animation.is_some(), self.tooltip.show),
+                    style: self
+                        .animation
+                        .as_ref()
+                        .map(|a| a.delay_style(other_idx + 1)),
+                    title: other_tip.clone(),
                     ..Default::default()
                 });
+                if let Some(tip_text) = other_tip {
+                    self.push_tooltip(
+                        &mut body,
+                        tip_text,
+                        (cx + needle_tip.x) * 0.5,
+                        (cy + needle_tip.y) * 0.5,
+                        -6.0,
+                    );
+                }
             }
 
             // Center hub circle
@@ -634,6 +800,8 @@ impl GaugeChart {
                 stroke_color: Some(progress_color),
                 fill: Some(progress_color),
                 stroke_width: 1.0,
+                class: self.animation.as_ref().map(|_| "gauge-anim".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(0)),
                 ..Default::default()
             });
         }
@@ -668,6 +836,7 @@ impl GaugeChart {
                 } else {
                     color_at(value.clamp(self.min, self.max))
                 };
+                let line_y = detail_y - line_height + line_height * line as f32;
                 body.text(Text {
                     text,
                     font_family: Some(self.font_family.clone()),
@@ -677,11 +846,27 @@ impl GaugeChart {
                     dominant_baseline: Some("middle".to_string()),
                     text_anchor: Some("middle".to_string()),
                     x: Some(cx),
-                    y: Some(detail_y - line_height + line_height * line as f32),
+                    y: Some(line_y),
+                    class: self.animation.as_ref().map(|_| "gauge-anim".to_string()),
+                    style: self.animation.as_ref().map(|a| a.delay_style(line)),
                     ..Default::default()
                 });
+                if !show_ptr && self.tooltip.show {
+                    let tip_text = self.format_series_tooltip(&series.name, value);
+                    body.circle(Circle {
+                        cx,
+                        cy: line_y,
+                        r: (line_height * 0.5).max(8.0),
+                        fill: Some(Color::transparent()),
+                        stroke_width: 0.0,
+                        class: Some("ct-trigger".to_string()),
+                        title: Some(tip_text.clone()),
+                        ..Default::default()
+                    });
+                    self.push_tooltip(&mut body, tip_text, cx, line_y, -10.0);
+                }
             }
-            return Ok(c);
+            return self.finish_canvas(c);
         }
 
         body.text(Text {
@@ -694,6 +879,8 @@ impl GaugeChart {
             text_anchor: Some("middle".to_string()),
             x: Some(cx),
             y: Some(detail_y),
+            class: self.animation.as_ref().map(|_| "gauge-anim".to_string()),
+            style: self.animation.as_ref().map(|a| a.delay_style(0)),
             ..Default::default()
         });
 
@@ -710,11 +897,36 @@ impl GaugeChart {
                 text_anchor: Some("middle".to_string()),
                 x: Some(cx),
                 y: Some(detail_y + value_font_size + 4.0),
+                class: self.animation.as_ref().map(|_| "gauge-anim".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(0)),
                 ..Default::default()
             });
         }
 
-        Ok(c)
+        if !show_ptr
+            && !limits.is_empty()
+            && let Some(tip_text) = primary_tip
+        {
+            body.circle(Circle {
+                cx,
+                cy: detail_y,
+                r: (value_font_size * 0.8).max(12.0),
+                fill: Some(Color::transparent()),
+                stroke_width: 0.0,
+                class: Some("ct-trigger".to_string()),
+                title: Some(tip_text.clone()),
+                ..Default::default()
+            });
+            self.push_tooltip(
+                &mut body,
+                tip_text,
+                cx,
+                detail_y,
+                -(value_font_size * 0.6).max(10.0),
+            );
+        }
+
+        self.finish_canvas(c)
     }
 }
 
@@ -740,5 +952,77 @@ mod tests {
         )
         .unwrap();
         assert_snapshot!("gauge_chart/basic_json.svg", chart.svg().unwrap());
+    }
+
+    #[test]
+    fn gauge_tooltip_and_animation_across_modes() {
+        // 1. Standard needle + others (raw value before clamping).
+        let multi = GaugeChart::from_json(
+            r##"{
+                "tooltip_show": true,
+                "animation": true,
+                "value_formatter": "{c}%",
+                "series_list": [
+                    {"name": "CPU", "data": [72]},
+                    {"name": "Disk", "data": [230]}
+                ]
+            }"##,
+        )
+        .unwrap();
+        let svg = multi.svg().unwrap();
+        assert!(svg.contains("<title>CPU: 72%</title>"), "{svg}");
+        assert!(svg.contains("<title>Disk: 230%</title>"), "{svg}");
+        assert!(svg.contains(r#"class="gauge-anim ct-trigger""#), "{svg}");
+        assert!(svg.contains(r#"class="ct-tip""#), "{svg}");
+        assert!(svg.contains("@keyframes gauge-in"), "{svg}");
+        assert!(
+            svg.contains("@media (prefers-reduced-motion:reduce)"),
+            "{svg}"
+        );
+
+        // 2. Multi-ring (progress + zero-value track fallback).
+        let rings = GaugeChart::from_json(
+            r##"{
+                "multi_ring": true,
+                "tooltip_show": true,
+                "animation": true,
+                "series_list": [
+                    {"name": "Move", "data": [82]},
+                    {"name": "Idle", "data": [0]}
+                ]
+            }"##,
+        )
+        .unwrap();
+        let rsvg = rings.svg().unwrap();
+        assert!(rsvg.contains("<title>Move: 82</title>"), "{rsvg}");
+        assert!(rsvg.contains("<title>Idle: 0</title>"), "{rsvg}");
+        assert!(rsvg.contains("@keyframes gauge-in"), "{rsvg}");
+        assert!(
+            rsvg.contains("@media (prefers-reduced-motion:reduce)"),
+            "{rsvg}"
+        );
+        assert!(rsvg.contains(".ct-trigger:hover+.ct-tip"), "{rsvg}");
+
+        // 3. Pointerless modes: single progress arc, zero track, and segmented readout fallback.
+        for json in [
+            r#"{"show_pointer": false, "tooltip_show": true, "animation": true, "series_list": [{"name": "S", "data": [40]}]}"#,
+            r#"{"show_pointer": false, "tooltip_show": true, "animation": true, "series_list": [{"name": "Z", "data": [0]}]}"#,
+            r#"{"show_pointer": false, "thresholds": [50], "tooltip_show": true, "animation": true, "series_list": [{"name": "T", "data": [65]}]}"#,
+        ] {
+            let psvg = GaugeChart::from_json(json).unwrap().svg().unwrap();
+            assert!(psvg.contains(r#"class="ct-tip""#), "{psvg}");
+            assert!(psvg.contains(".ct-trigger:hover+.ct-tip"), "{psvg}");
+            assert!(psvg.contains("@keyframes gauge-in"), "{psvg}");
+        }
+
+        // 4. Off by default.
+        let off = GaugeChart::from_json(r#"{"series_list": [{"name": "CPU", "data": [72]}]}"#)
+            .unwrap()
+            .svg()
+            .unwrap();
+        assert!(!off.contains("<title>"));
+        assert!(!off.contains("ct-tip"));
+        assert!(!off.contains("gauge-anim"));
+        assert!(!off.contains("<style>"));
     }
 }

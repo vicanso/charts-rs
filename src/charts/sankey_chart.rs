@@ -588,6 +588,7 @@ impl SankeyChart {
         };
 
         // ── Links (drawn first so node rectangles sit on top) ─────────────────
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
         let alpha = (self.link_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         for link in &links {
             let source = &nodes[link.source];
@@ -639,7 +640,7 @@ impl SankeyChart {
                 )
             });
             let mut class = self.animation.as_ref().map(|_| "sankey-anim".to_string());
-            if tooltip_text.is_some() {
+            if show_css_tip && tooltip_text.is_some() {
                 class = Some(match class {
                     Some(c) => format!("{c} ct-trigger"),
                     None => "ct-trigger".to_string(),
@@ -651,10 +652,7 @@ impl SankeyChart {
                 gradient,
                 points,
                 class,
-                style: self
-                    .animation
-                    .as_ref()
-                    .map(|a| format!("animation-delay:{}ms", source.layer as u32 * a.delay)),
+                style: self.animation.as_ref().map(|a| a.delay_style(source.layer)),
                 title: tooltip_text.clone(),
                 dataset: vec![
                     ("source".to_string(), source.name.clone()),
@@ -662,7 +660,7 @@ impl SankeyChart {
                     ("value".to_string(), format_float(link.value)),
                 ],
             });
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 let (mut tip_x, mut tip_y) = ((x0 + x1) / 2.0, (top_s + top_t + link.width) / 2.0);
                 if vertical {
                     std::mem::swap(&mut tip_x, &mut tip_y);
@@ -693,7 +691,7 @@ impl SankeyChart {
                 .show
                 .then(|| format!("{}: {}", node.name, format_float(node.value)));
             let mut class = self.animation.as_ref().map(|_| "sankey-anim".to_string());
-            if tooltip_text.is_some() {
+            if show_css_tip && tooltip_text.is_some() {
                 class = Some(match class {
                     Some(c) => format!("{c} ct-trigger"),
                     None => "ct-trigger".to_string(),
@@ -712,10 +710,7 @@ impl SankeyChart {
                 width,
                 height,
                 class,
-                style: self
-                    .animation
-                    .as_ref()
-                    .map(|a| format!("animation-delay:{}ms", node.layer as u32 * a.delay)),
+                style: self.animation.as_ref().map(|a| a.delay_style(node.layer)),
                 title: tooltip_text.clone(),
                 dataset: vec![
                     ("name".to_string(), node.name.clone()),
@@ -724,7 +719,7 @@ impl SankeyChart {
                 ],
                 ..Default::default()
             });
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 content.text(Text {
                     text,
                     class: Some("ct-tip".to_string()),
@@ -802,6 +797,7 @@ impl SankeyChart {
                 text_anchor: Some(anchor.to_string()),
                 dominant_baseline: Some("central".to_string()),
                 class: self.animation.as_ref().map(|_| "sankey-fade".to_string()),
+                style: self.animation.as_ref().map(|a| a.delay_style(node.layer)),
                 ..Default::default()
             });
         }
@@ -819,14 +815,18 @@ impl SankeyChart {
                  @keyframes sankey-fade{{from{{opacity:0}}to{{opacity:1}}}} \
                  .sankey-anim{{transform-box:fill-box;transform-origin:{origin};\
                  animation:sankey-grow {}ms {} both}} \
-                 .sankey-fade{{animation:sankey-fade {}ms {} both}} ",
+                 .sankey-fade{{animation:sankey-fade {}ms {} both}} {}",
                 anim.duration,
                 anim.safe_easing(),
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {

@@ -29,8 +29,8 @@ use super::super::theme::{THEME_DARK, THEME_LIGHT, get_theme};
 use super::MermaidChart;
 
 /// Copies `MermaidChart`'s shared options (size, position, margins, font,
-/// background override, title, sub-title, overlay texts and `compact`) onto a
-/// target chart's [`ChartBase`].
+/// background override, title, sub-title, overlay texts, `compact`,
+/// `tooltip` and `animation`) onto a target chart's [`ChartBase`].
 pub(crate) fn apply_base_options(
     src: &MermaidChart,
     dst: &mut ChartBase,
@@ -55,6 +55,12 @@ pub(crate) fn apply_base_options(
     dst.compact = src.base.compact;
     dst.text_as_paths = src.base.text_as_paths;
     dst.sketch = src.base.sketch.clone();
+    dst.animation = src.base.animation.clone();
+    dst.explicit_animation = src.base.explicit_animation;
+    if src.base.tooltip.show {
+        dst.tooltip.show = true;
+        dst.tooltip.title_only = true;
+    }
 
     if !src.base.font_family.is_empty() {
         dst.font_family = src.base.font_family.clone();

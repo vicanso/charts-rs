@@ -18,7 +18,7 @@ use super::super::base::{
 };
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text, mix_color};
-use super::super::common::Fill;
+use super::super::common::{AnimationConfig, Fill};
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::measure_text_width_family;
@@ -259,6 +259,11 @@ pub(crate) fn render(
 
     let (mut canvas, out_w, out_h) =
         create_scaled_diagram_canvas(&chart.base, content_w, content_h);
+    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
+    let tooltip_show = chart.base.tooltip.show;
+    if let Some(a) = anim {
+        canvas = canvas.with_style(&a.diagram_fade_css());
+    }
 
     let canvas_bg = if chart.has_custom_background() {
         chart.base.background_color
@@ -287,44 +292,120 @@ pub(crate) fn render(
         );
     }
 
+    let plan = build_render_plan(scene, tooltip_show, chart.allow_links, anim.is_some());
+
     // 1. Draw closed box and polygon fills back-to-front (outer containers first).
-    for b in &scene.boxes {
-        draw_box_fill(&mut canvas, b, offset_x, offset_y, &palette);
+    for (bi, b) in scene.boxes.iter().enumerate() {
+        let tip = plan.box_titles[bi].clone();
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.box_steps[bi])),
+                tip,
+            );
+            draw_box_fill(&mut canvas, b, offset_x, offset_y, &palette, None);
+            canvas.push_group_close();
+        } else {
+            draw_box_fill(&mut canvas, b, offset_x, offset_y, &palette, tip);
+        }
     }
-    for p in &scene.polygons {
-        draw_polygon_fill(&mut canvas, p, offset_x, offset_y, &palette);
+    for (pi, p) in scene.polygons.iter().enumerate() {
+        let tip = plan.poly_titles[pi].clone();
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.poly_steps[pi])),
+                tip,
+            );
+            draw_polygon_fill(&mut canvas, p, offset_x, offset_y, &palette, None);
+            canvas.push_group_close();
+        } else {
+            draw_polygon_fill(&mut canvas, p, offset_x, offset_y, &palette, tip);
+        }
     }
 
     // 2. Draw merged line segments (solid, heavy, double, dashed, dotted, diagonal).
-    for seg in &scene.lines {
+    for (li, seg) in scene.lines.iter().enumerate() {
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.line_steps[li])),
+                None,
+            );
+        }
         draw_line_segment(&mut canvas, seg, grid, offset_x, offset_y, &palette);
+        if anim.is_some() {
+            canvas.push_group_close();
+        }
     }
 
     // 3. Draw rounded corners, side arcs, and bridge hops.
-    for arc in &scene.arcs {
+    for (ai, arc) in scene.arcs.iter().enumerate() {
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.arc_steps[ai])),
+                None,
+            );
+        }
         draw_arc(&mut canvas, arc, offset_x, offset_y, &palette);
+        if anim.is_some() {
+            canvas.push_group_close();
+        }
     }
 
     // 4. Draw arrowheads.
-    for arrow in &scene.arrows {
+    for (awi, arrow) in scene.arrows.iter().enumerate() {
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.arrow_steps[awi])),
+                None,
+            );
+        }
         draw_arrow(&mut canvas, arrow, offset_x, offset_y, &palette);
+        if anim.is_some() {
+            canvas.push_group_close();
+        }
     }
 
     // 5. Draw circle/bullet/diamond markers on top of incoming line endpoints.
-    for marker in &scene.markers {
+    for (mi, marker) in scene.markers.iter().enumerate() {
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.marker_steps[mi])),
+                None,
+            );
+        }
         draw_marker(&mut canvas, marker, offset_x, offset_y, &palette);
+        if anim.is_some() {
+            canvas.push_group_close();
+        }
     }
 
     // 6. Draw text labels on top.
-    for pt in prepared_texts {
+    for (ti, pt) in prepared_texts.into_iter().enumerate() {
         let text_color = if pt.link_url.is_some() && chart.allow_links {
             ensure_readable_text(palette.box_fill, palette.accent)
         } else {
             palette.text_color
         };
         let emit_link = chart.allow_links.then_some(()).and(pt.link_url);
+        let link_tip = if emit_link.is_some() && tooltip_show {
+            Some(pt.text.clone())
+        } else {
+            None
+        };
+        if let Some(a) = anim {
+            canvas.push_group_open(
+                Some("diag-anim".to_string()),
+                Some(a.delay_style(plan.text_steps[ti])),
+                None,
+            );
+        }
         if let Some(url) = &emit_link {
-            canvas.push_link_open(url.clone(), None, None);
+            canvas.push_link_open(url.clone(), None, link_tip);
         }
         canvas.text_unmeasured(Text {
             text: pt.text,
@@ -340,9 +421,362 @@ pub(crate) fn render(
         if emit_link.is_some() {
             canvas.push_link_close();
         }
+        if anim.is_some() {
+            canvas.push_group_close();
+        }
     }
 
     Ok((canvas.svg()?, out_w, out_h))
+}
+
+#[derive(Clone, Copy)]
+enum ShapeMatch {
+    Box(usize),
+    Polygon(usize),
+}
+
+struct SvgbobRenderPlan {
+    box_titles: Vec<Option<String>>,
+    poly_titles: Vec<Option<String>>,
+    box_steps: Vec<usize>,
+    poly_steps: Vec<usize>,
+    line_steps: Vec<usize>,
+    arc_steps: Vec<usize>,
+    arrow_steps: Vec<usize>,
+    marker_steps: Vec<usize>,
+    text_steps: Vec<usize>,
+}
+
+fn point_in_polygon(px: f32, py: f32, pts: &[(f32, f32)]) -> bool {
+    if pts.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = pts.len() - 1;
+    for i in 0..pts.len() {
+        let (xi, yi) = pts[i];
+        let (xj, yj) = pts[j];
+        if ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn box_contains_text(b: &BoxShape, t: &TextElem) -> bool {
+    b.r0 < t.row && t.row < b.r1 && t.gx > b.c0 as f32 + 0.5 && t.gx < b.c1 as f32 + 0.5
+}
+
+fn match_text_to_shape(
+    t: &TextElem,
+    boxes: &[BoxShape],
+    polygons: &[PolygonShape],
+) -> Option<ShapeMatch> {
+    if let Some(bi) = boxes
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(bi, b)| (!b.is_container && box_contains_text(b, t)).then_some(bi))
+    {
+        return Some(ShapeMatch::Box(bi));
+    }
+    if let Some(pi) = polygons
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(pi, p)| point_in_polygon(t.gx, t.gy, &p.points).then_some(pi))
+    {
+        return Some(ShapeMatch::Polygon(pi));
+    }
+    boxes.iter().enumerate().rev().find_map(|(bi, b)| {
+        (b.is_container && box_contains_text(b, t)).then_some(ShapeMatch::Box(bi))
+    })
+}
+
+fn line_on_box_border(seg: &LineSegment, b: &BoxShape) -> bool {
+    const EPS: f32 = 0.02;
+    let left = b.c0 as f32 + 0.5;
+    let right = b.c1 as f32 + 0.5;
+    let top = b.r0 as f32 + 0.5;
+    let bot = b.r1 as f32 + 0.5;
+    if seg.horizontal && (seg.y1 - seg.y2).abs() < EPS {
+        let on_top_or_bot = (seg.y1 - top).abs() < EPS || (seg.y1 - bot).abs() < EPS;
+        let min_x = seg.x1.min(seg.x2);
+        let max_x = seg.x1.max(seg.x2);
+        return on_top_or_bot && min_x >= left - EPS && max_x <= right + EPS;
+    }
+    if seg.vertical && (seg.x1 - seg.x2).abs() < EPS {
+        let on_left_or_right = (seg.x1 - left).abs() < EPS || (seg.x1 - right).abs() < EPS;
+        let min_y = seg.y1.min(seg.y2);
+        let max_y = seg.y1.max(seg.y2);
+        return on_left_or_right && min_y >= top - EPS && max_y <= bot + EPS;
+    }
+    false
+}
+
+fn point_on_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    const TOL: f32 = 0.2;
+    let vx = bx - ax;
+    let vy = by - ay;
+    let len_sq = vx * vx + vy * vy;
+    if len_sq < 1e-6 {
+        return (px - ax).hypot(py - ay) <= TOL;
+    }
+    let t = (((px - ax) * vx + (py - ay) * vy) / len_sq).clamp(0.0, 1.0);
+    let proj_x = ax + t * vx;
+    let proj_y = ay + t * vy;
+    (px - proj_x).hypot(py - proj_y) <= TOL
+}
+
+fn line_on_polygon_border(seg: &LineSegment, poly: &PolygonShape) -> bool {
+    let n = poly.points.len();
+    if n < 2 {
+        return false;
+    }
+    for i in 0..n {
+        let (ax, ay) = poly.points[i];
+        let (bx, by) = poly.points[(i + 1) % n];
+        if point_on_segment(seg.x1, seg.y1, ax, ay, bx, by)
+            && point_on_segment(seg.x2, seg.y2, ax, ay, bx, by)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn match_line_to_shape(
+    seg: &LineSegment,
+    boxes: &[BoxShape],
+    polygons: &[PolygonShape],
+) -> Option<ShapeMatch> {
+    if let Some(bi) = boxes
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(bi, b)| (!b.is_container && line_on_box_border(seg, b)).then_some(bi))
+    {
+        return Some(ShapeMatch::Box(bi));
+    }
+    if let Some(pi) = polygons
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(pi, p)| line_on_polygon_border(seg, p).then_some(pi))
+    {
+        return Some(ShapeMatch::Polygon(pi));
+    }
+    boxes.iter().enumerate().rev().find_map(|(bi, b)| {
+        (b.is_container && line_on_box_border(seg, b)).then_some(ShapeMatch::Box(bi))
+    })
+}
+
+fn match_arc_to_box(arc: &ArcElem, boxes: &[BoxShape]) -> Option<usize> {
+    let corner_matches = |b: &BoxShape| -> bool {
+        (arc.r == b.r0 && arc.c == b.c0)
+            || (arc.r == b.r0 && arc.c == b.c1)
+            || (arc.r == b.r1 && arc.c == b.c0)
+            || (arc.r == b.r1 && arc.c == b.c1)
+    };
+    boxes
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(bi, b)| (!b.is_container && corner_matches(b)).then_some(bi))
+        .or_else(|| {
+            boxes
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(bi, b)| (b.is_container && corner_matches(b)).then_some(bi))
+        })
+}
+
+fn reading_bucket(gy: f32, gx: f32) -> (usize, usize) {
+    (
+        (gy.max(0.0) / 3.0).floor() as usize,
+        (gx.max(0.0) / 8.0).floor() as usize,
+    )
+}
+
+fn build_render_plan(
+    scene: &Scene,
+    tooltip_show: bool,
+    allow_links: bool,
+    with_anim: bool,
+) -> SvgbobRenderPlan {
+    let box_count = scene.boxes.len();
+    let poly_count = scene.polygons.len();
+
+    let mut box_titles = vec![None; box_count];
+    let mut poly_titles = vec![None; poly_count];
+
+    let text_matches: Vec<Option<ShapeMatch>> = if tooltip_show || with_anim {
+        scene
+            .texts
+            .iter()
+            .map(|t| match_text_to_shape(t, &scene.boxes, &scene.polygons))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    if tooltip_show {
+        let mut box_text_indices: Vec<Vec<usize>> = vec![Vec::new(); box_count];
+        let mut poly_text_indices: Vec<Vec<usize>> = vec![Vec::new(); poly_count];
+        for (ti, m) in text_matches.iter().enumerate() {
+            match *m {
+                Some(ShapeMatch::Box(bi)) => box_text_indices[bi].push(ti),
+                Some(ShapeMatch::Polygon(pi)) => poly_text_indices[pi].push(ti),
+                None => {}
+            }
+        }
+        let join_label = |indices: &[usize]| -> Option<String> {
+            if indices.len() == 1 && allow_links && scene.texts[indices[0]].link_url.is_some() {
+                return None;
+            }
+            let parts: Vec<&str> = indices
+                .iter()
+                .map(|&ti| scene.texts[ti].text.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        };
+        for (bi, idxs) in box_text_indices.iter().enumerate() {
+            box_titles[bi] = join_label(idxs);
+        }
+        for (pi, idxs) in poly_text_indices.iter().enumerate() {
+            poly_titles[pi] = join_label(idxs);
+        }
+    }
+
+    if !with_anim {
+        return SvgbobRenderPlan {
+            box_titles,
+            poly_titles,
+            box_steps: Vec::new(),
+            poly_steps: Vec::new(),
+            line_steps: Vec::new(),
+            arc_steps: Vec::new(),
+            arrow_steps: Vec::new(),
+            marker_steps: Vec::new(),
+            text_steps: Vec::new(),
+        };
+    }
+
+    let box_buckets: Vec<(usize, usize)> = scene
+        .boxes
+        .iter()
+        .map(|b| {
+            let gy = if b.is_container {
+                b.r0 as f32 + 0.5
+            } else {
+                (b.r0 + b.r1) as f32 * 0.5 + 0.5
+            };
+            let gx = (b.c0 + b.c1) as f32 * 0.5 + 0.5;
+            reading_bucket(gy, gx)
+        })
+        .collect();
+    let poly_buckets: Vec<(usize, usize)> = scene
+        .polygons
+        .iter()
+        .map(|p| {
+            if p.points.is_empty() {
+                (0, 0)
+            } else {
+                let n = p.points.len() as f32;
+                let (sx, sy) = p
+                    .points
+                    .iter()
+                    .fold((0.0_f32, 0.0_f32), |(ax, ay), &(x, y)| (ax + x, ay + y));
+                reading_bucket(sy / n, sx / n)
+            }
+        })
+        .collect();
+    let line_buckets: Vec<(usize, usize)> = scene
+        .lines
+        .iter()
+        .map(
+            |seg| match match_line_to_shape(seg, &scene.boxes, &scene.polygons) {
+                Some(ShapeMatch::Box(bi)) => box_buckets[bi],
+                Some(ShapeMatch::Polygon(pi)) => poly_buckets[pi],
+                None => reading_bucket((seg.y1 + seg.y2) * 0.5, (seg.x1 + seg.x2) * 0.5),
+            },
+        )
+        .collect();
+    let arc_buckets: Vec<(usize, usize)> = scene
+        .arcs
+        .iter()
+        .map(|arc| match match_arc_to_box(arc, &scene.boxes) {
+            Some(bi) => box_buckets[bi],
+            None => reading_bucket(arc.r as f32 + 0.5, arc.c as f32 + 0.5),
+        })
+        .collect();
+    let arrow_buckets: Vec<(usize, usize)> = scene
+        .arrows
+        .iter()
+        .map(|arrow| reading_bucket(arrow.r as f32 + 0.5, arrow.gx))
+        .collect();
+    let marker_buckets: Vec<(usize, usize)> = scene
+        .markers
+        .iter()
+        .map(|m| reading_bucket(m.r as f32 + 0.5, m.c as f32 + 0.5))
+        .collect();
+    let text_buckets: Vec<(usize, usize)> = scene
+        .texts
+        .iter()
+        .enumerate()
+        .map(|(ti, t)| match text_matches[ti] {
+            Some(ShapeMatch::Box(bi)) => box_buckets[bi],
+            Some(ShapeMatch::Polygon(pi)) => poly_buckets[pi],
+            None => reading_bucket(t.gy, t.gx),
+        })
+        .collect();
+
+    let mut all_buckets: Vec<(usize, usize)> = Vec::with_capacity(
+        box_buckets.len()
+            + poly_buckets.len()
+            + line_buckets.len()
+            + arc_buckets.len()
+            + arrow_buckets.len()
+            + marker_buckets.len()
+            + text_buckets.len(),
+    );
+    all_buckets.extend_from_slice(&box_buckets);
+    all_buckets.extend_from_slice(&poly_buckets);
+    all_buckets.extend_from_slice(&line_buckets);
+    all_buckets.extend_from_slice(&arc_buckets);
+    all_buckets.extend_from_slice(&arrow_buckets);
+    all_buckets.extend_from_slice(&marker_buckets);
+    all_buckets.extend_from_slice(&text_buckets);
+    all_buckets.sort_unstable();
+    all_buckets.dedup();
+
+    let bucket_step = |b: (usize, usize)| -> usize {
+        let len = all_buckets.len();
+        if len <= 1 {
+            return 0;
+        }
+        let idx = all_buckets.binary_search(&b).unwrap_or(0);
+        if len <= 17 {
+            idx
+        } else {
+            (idx * 16) / (len - 1)
+        }
+    };
+
+    SvgbobRenderPlan {
+        box_titles,
+        poly_titles,
+        box_steps: box_buckets.into_iter().map(bucket_step).collect(),
+        poly_steps: poly_buckets.into_iter().map(bucket_step).collect(),
+        line_steps: line_buckets.into_iter().map(bucket_step).collect(),
+        arc_steps: arc_buckets.into_iter().map(bucket_step).collect(),
+        arrow_steps: arrow_buckets.into_iter().map(bucket_step).collect(),
+        marker_steps: marker_buckets.into_iter().map(bucket_step).collect(),
+        text_steps: text_buckets.into_iter().map(bucket_step).collect(),
+    }
 }
 
 fn estimate_text_width(font_family: &str, font_size: f32, text: &str, wide_chars: usize) -> f32 {
@@ -388,7 +822,14 @@ fn prepare_text(item: &TextElem, font_family: &str) -> PreparedText {
     }
 }
 
-fn draw_box_fill(canvas: &mut Canvas, b: &BoxShape, ox: f32, oy: f32, palette: &SvgbobPalette) {
+fn draw_box_fill(
+    canvas: &mut Canvas,
+    b: &BoxShape,
+    ox: f32,
+    oy: f32,
+    palette: &SvgbobPalette,
+    title: Option<String>,
+) {
     let left = ox + (b.c0 as f32 + 0.5) * CELL_W;
     let top = oy + (b.r0 as f32 + 0.5) * CELL_H;
     let width = (b.c1 - b.c0) as f32 * CELL_W;
@@ -408,6 +849,7 @@ fn draw_box_fill(canvas: &mut Canvas, b: &BoxShape, ox: f32, oy: f32, palette: &
             top,
             width,
             height,
+            title,
             ..Default::default()
         });
     } else if b.tl_round && b.tr_round && b.br_round && b.bl_round {
@@ -419,6 +861,7 @@ fn draw_box_fill(canvas: &mut Canvas, b: &BoxShape, ox: f32, oy: f32, palette: &
             height,
             rx: Some(rx),
             ry: Some(ry),
+            title,
             ..Default::default()
         });
     } else {
@@ -512,6 +955,7 @@ fn draw_box_fill(canvas: &mut Canvas, b: &BoxShape, ox: f32, oy: f32, palette: &
         canvas.raw_path(RawPath {
             d,
             fill: Some(fill_color),
+            title,
             ..Default::default()
         });
     }
@@ -523,6 +967,7 @@ fn draw_polygon_fill(
     ox: f32,
     oy: f32,
     palette: &SvgbobPalette,
+    title: Option<String>,
 ) {
     let points: Vec<Point> = poly
         .points
@@ -535,6 +980,7 @@ fn draw_polygon_fill(
     canvas.polygon(Polygon {
         fill: Some(palette.box_fill),
         points,
+        title,
         ..Default::default()
     });
 }
@@ -601,6 +1047,7 @@ fn draw_line_segment(
                 right: x2 + top_dx2,
                 bottom: y2 - DOUBLE_OFFSET,
                 stroke_dash_array: None,
+                ..Default::default()
             });
             canvas.line(Line {
                 color: Some(palette.stroke),
@@ -610,6 +1057,7 @@ fn draw_line_segment(
                 right: x2 + bot_dx2,
                 bottom: y2 + DOUBLE_OFFSET,
                 stroke_dash_array: None,
+                ..Default::default()
             });
             return;
         }
@@ -661,6 +1109,7 @@ fn draw_line_segment(
                 right: x2 - DOUBLE_OFFSET,
                 bottom: y2 + left_dy2,
                 stroke_dash_array: None,
+                ..Default::default()
             });
             canvas.line(Line {
                 color: Some(palette.stroke),
@@ -670,6 +1119,7 @@ fn draw_line_segment(
                 right: x2 + DOUBLE_OFFSET,
                 bottom: y2 + right_dy2,
                 stroke_dash_array: None,
+                ..Default::default()
             });
             return;
         }
@@ -701,6 +1151,7 @@ fn draw_line_segment(
         stroke_linecap: Some("round"),
         stroke_linejoin: Some("round"),
         offset: (0.0, 0.0),
+        ..Default::default()
     });
 }
 

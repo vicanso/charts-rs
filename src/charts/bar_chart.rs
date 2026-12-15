@@ -201,7 +201,7 @@ impl BarChart {
             self.bar_style,
         );
 
-        let mut line_series_labels_list = self.render_line(
+        let (mut line_series_labels_list, line_anim_css) = self.render_line(
             layout.plot(),
             &line_series_list,
             &y_axis_values_list,
@@ -209,7 +209,7 @@ impl BarChart {
             axis_height,
             layout.x_count,
             layout.x.as_ref(),
-            None,
+            self.animation.as_ref(),
             self.tooltip.show,
         );
 
@@ -221,18 +221,40 @@ impl BarChart {
         self.render_mark_line(layout.plot(), &all_series, &y_axis_values_list, max_height);
 
         let mut css = String::new();
-        if self.bar_style == BarStyle::Bar
-            && let Some(ref anim) = self.animation
-        {
-            css.push_str(&format!(
-                "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
-                 .bar-anim{{transform-box:fill-box;transform-origin:center bottom;\
-                 animation:bar-grow {}ms {} both}} ",
-                anim.duration,
-                anim.safe_easing()
-            ));
+        if let Some(ref anim) = self.animation {
+            if !bar_series_list.is_empty() {
+                if self.bar_style == BarStyle::Bar {
+                    css.push_str(&format!(
+                        "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
+                         .bar-anim{{transform-box:fill-box;transform-origin:center bottom;\
+                         animation:bar-grow {}ms {} both}}",
+                        anim.duration,
+                        anim.safe_easing()
+                    ));
+                } else {
+                    css.push_str(&format!(
+                        "@keyframes bar-fade{{from{{opacity:0}}to{{opacity:1}}}} \
+                         .bar-fade{{animation:bar-fade {}ms {} both}}",
+                        anim.duration,
+                        anim.safe_easing()
+                    ));
+                }
+            }
+            if !line_anim_css.is_empty() {
+                if !css.is_empty() {
+                    css.push(' ');
+                }
+                css.push_str(&line_anim_css);
+            }
+            if !css.is_empty() {
+                css.push(' ');
+                css.push_str(REDUCED_MOTION_STYLE);
+            }
         }
-        if self.tooltip.show {
+        if self.tooltip.show && !self.tooltip.title_only {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
@@ -928,7 +950,14 @@ mod tests {
         )
         .unwrap();
         let svg = chart.svg().unwrap();
-        assert!(svg.contains("line-draw"), "missing @keyframes line-draw");
+        assert!(
+            svg.contains("@keyframes line-draw-0"),
+            "missing @keyframes line-draw-0"
+        );
+        assert!(
+            svg.contains("@keyframes line-draw-1"),
+            "missing @keyframes line-draw-1"
+        );
         assert!(
             svg.contains(".line-anim-0"),
             "missing .line-anim-0 class rule"
@@ -938,17 +967,24 @@ mod tests {
             "missing .line-anim-1 class rule"
         );
         assert!(
-            svg.contains("0ms forwards"),
+            svg.contains("0ms backwards"),
             "missing 0ms delay for series 0"
         );
         assert!(
-            svg.contains("200ms forwards"),
+            svg.contains("200ms backwards"),
             "missing 200ms delay for series 1"
         );
-        assert!(svg.contains("pathLength"), "missing pathLength attribute");
+        assert!(
+            !svg.contains("pathLength"),
+            "pathLength must not be emitted"
+        );
         assert!(
             svg.contains(r#"class="line-anim-0""#),
             "missing class attr on line"
+        );
+        assert!(
+            svg.contains(super::super::common::REDUCED_MOTION_STYLE),
+            "missing reduced-motion rule"
         );
     }
 

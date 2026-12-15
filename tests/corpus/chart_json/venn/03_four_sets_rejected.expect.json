@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "code": "out_of_range",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "invalid_four_set_venn"
+}

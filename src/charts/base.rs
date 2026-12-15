@@ -29,6 +29,7 @@ use super::component::*;
 use super::font::text_ellipsis;
 use super::measure_text_width_family;
 use super::params::*;
+use super::path::{smooth_path_length, straight_path_length};
 use super::schema;
 use super::theme::{DEFAULT_Y_AXIS_WIDTH, Theme, list_theme_name};
 use super::util::*;
@@ -78,10 +79,10 @@ pub struct ChartBase {
     pub stack_percent: bool,
     /// Hides the y axis entirely (charts without a y axis ignore this).
     pub y_axis_hidden: bool,
-    /// SVG animation (duration/easing/stagger delay) for the chart types that
-    /// support it (bar, horizontal bar, line, pie, funnel, sunburst, treemap,
-    /// sankey, histogram, polar bar, chord).
+    /// SVG animation (duration/easing/stagger delay) across chart types
+    /// and diagram languages.
     pub animation: Option<AnimationConfig>,
+    pub(crate) explicit_animation: bool,
 
     /// Optional hand-drawn / Excalidraw-style sketch rendering configuration.
     pub sketch: Option<SketchConfig>,
@@ -832,20 +833,9 @@ impl ChartBase {
             self.stack_percent = stack_percent;
         }
 
-        if let Some(anim) = data.get("animation")
-            && !anim.is_null()
-        {
-            let mut config = AnimationConfig::default();
-            if let Some(d) = get_usize_from_value(anim, "duration") {
-                config.duration = d as u32;
-            }
-            if let Some(e) = get_string_from_value(anim, "easing") {
-                config.easing = e;
-            }
-            if let Some(d) = get_usize_from_value(anim, "delay") {
-                config.delay = d as u32;
-            }
-            self.animation = Some(config);
+        if let Some(anim) = get_animation_from_value(&data, "animation") {
+            self.animation = anim;
+            self.explicit_animation = true;
         }
         if let Some(sketch) = get_sketch_from_value(&data, "sketch") {
             self.sketch = sketch;
@@ -869,6 +859,32 @@ impl ChartBase {
         }
 
         Ok(data)
+    }
+
+    /// Parses `"tooltip_show"` and `"animation"` for diagram charts (`MermaidChart`,
+    /// `DotChart`, `DbmlChart`, `WaveDromChart`, `SvgbobChart`, `PlantUmlChart`,
+    /// `C4Chart`, `D2Chart`) whose `from_json` does not invoke `fill_option`.
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn apply_diagram_interaction_json(&mut self, value: &serde_json::Value) {
+        if let Some(v) = get_bool_from_value(value, "tooltip_show") {
+            self.tooltip.show = v;
+        }
+        if let Some(anim) = get_animation_from_value(value, "animation") {
+            self.animation = anim;
+            self.explicit_animation = true;
+        }
     }
     /// Gets y axis values by index.
     pub(crate) fn get_y_axis_values(
@@ -1830,6 +1846,7 @@ impl ChartBase {
                     bottom: y,
                     stroke_width: mark_line.stroke_width.unwrap_or(1.0),
                     stroke_dash_array: mark_line.dash(),
+                    ..Default::default()
                 });
                 c.arrow(Arrow {
                     x: c.width() - arrow_width,
@@ -2081,19 +2098,29 @@ impl ChartBase {
         color: Color,
         tooltip_text: Option<String>,
         dataset: Vec<(String, String)>,
+        anim_style: Option<String>,
     ) {
+        let show_css_tip = !self.tooltip.title_only;
+        let mut classes: Vec<&str> = vec![];
+        if anim_style.is_some() {
+            classes.push("bar-fade");
+        }
+        if tooltip_text.is_some() && show_css_tip {
+            classes.push("ct-trigger");
+        }
         c.circle(Circle {
             stroke_color: Some(color),
             fill: Some(color),
             cx,
             cy,
             r,
-            class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+            class: (!classes.is_empty()).then(|| classes.join(" ")),
+            style: anim_style,
             title: tooltip_text.clone(),
             dataset,
             ..Default::default()
         });
-        if let Some(text) = tooltip_text {
+        if show_css_tip && let Some(text) = tooltip_text {
             c.text_unmeasured(Text {
                 text,
                 class: Some("ct-tip".to_string()),
@@ -2408,6 +2435,7 @@ impl ChartBase {
                     right: item.pt.x + END_LABEL_GAP - 2.0,
                     bottom: placed_y,
                     stroke_dash_array: None,
+                    ..Default::default()
                 });
             }
             c.text_unmeasured(Text {
@@ -2474,6 +2502,7 @@ impl ChartBase {
                         right: item.pt.x - END_LABEL_GAP + 2.0,
                         bottom: placed_y,
                         stroke_dash_array: None,
+                        ..Default::default()
                     });
                 }
                 c.text_unmeasured(Text {
@@ -2617,6 +2646,7 @@ impl ChartBase {
                         right: item.pt.x + END_LABEL_GAP - 2.0,
                         bottom: placed_y,
                         stroke_dash_array: None,
+                        ..Default::default()
                     });
                 }
                 c.text_unmeasured(Text {
@@ -2653,6 +2683,7 @@ impl ChartBase {
         series_data_count: usize,
         x_scale: Option<&ContinuousX>,
         unit_width: f32,
+        animation: Option<&AnimationConfig>,
         tooltip: bool,
     ) -> Vec<Vec<SeriesLabel>> {
         struct DumbbellPoint<'a> {
@@ -2728,6 +2759,9 @@ impl ChartBase {
                 bottom: max_y,
                 stroke_width: 3.0,
                 stroke_dash_array: None,
+                class: animation.map(|_| "bar-fade".to_string()),
+                style: animation.map(|a| a.delay_style(actual_i)),
+                ..Default::default()
             });
         }
 
@@ -2781,7 +2815,16 @@ impl ChartBase {
                 } else {
                     None
                 };
-                self.render_bar_dot(&mut c1, dot.cx, dot.y, r, color, tooltip_text, dataset);
+                self.render_bar_dot(
+                    &mut c1,
+                    dot.cx,
+                    dot.y,
+                    r,
+                    color,
+                    tooltip_text,
+                    dataset,
+                    animation.map(|a| a.delay_style(dot.actual_i)),
+                );
                 if dot.series.label_show {
                     let is_bottom = bottom_series[dot.actual_i] == Some(dot.series_idx);
                     if is_bottom && dot.y + r + font_size > max_height - 2.0 {
@@ -2867,6 +2910,7 @@ impl ChartBase {
                 series_data_count,
                 x_scale,
                 unit_width,
+                animation,
                 tooltip,
             );
         }
@@ -2934,8 +2978,9 @@ impl ChartBase {
 
         let tip_font_color = self.tooltip_font_color(self.series.label.font.color);
         let tip_font_size = self.tooltip_font_size(self.series.label.font.size);
+        let show_css_tip = tooltip && !self.tooltip.title_only;
         // A bar may carry both the grow-animation class and the CSS hover-tooltip trigger class.
-        let bar_class_str: Option<&'static str> = match (animation.is_some(), tooltip) {
+        let bar_class_str: Option<&'static str> = match (animation.is_some(), show_css_tip) {
             (true, true) => Some("bar-anim ct-trigger"),
             (true, false) => Some("bar-anim"),
             (false, true) => Some("ct-trigger"),
@@ -3017,8 +3062,7 @@ impl ChartBase {
                 let point_color = self.resolve_bar_point_color(series, series_idx, i);
                 let fill: Option<Fill> = Some(point_color.into());
 
-                let anim_style =
-                    animation.map(|a| format!("animation-delay:{}ms", actual_i as u32 * a.delay));
+                let anim_style = animation.map(|a| a.delay_style(actual_i));
                 // Formatted once; only paid for when a label or tooltip
                 // actually shows it.
                 let label = if format_point {
@@ -3060,6 +3104,9 @@ impl ChartBase {
                         bottom: y_end,
                         stroke_width: 2.0_f32.min(bar_width),
                         stroke_dash_array: None,
+                        class: animation.map(|_| "bar-fade".to_string()),
+                        style: anim_style.clone(),
+                        ..Default::default()
                     });
                     self.render_bar_dot(
                         &mut c1,
@@ -3069,6 +3116,7 @@ impl ChartBase {
                         point_color,
                         if tooltip { Some(tooltip_text) } else { None },
                         dataset,
+                        anim_style,
                     );
                 } else {
                     c1.rect(Rect {
@@ -3096,7 +3144,7 @@ impl ChartBase {
                     // CSS hover tooltip: a hidden label drawn immediately
                     // after the bar, revealed via the adjacent-sibling rule
                     // `.ct-trigger:hover + .ct-tip`. Works in any browser.
-                    if tooltip {
+                    if show_css_tip {
                         c1.text_unmeasured(Text {
                             text: tooltip_text,
                             class: Some("ct-tip".to_string()),
@@ -3156,7 +3204,8 @@ impl ChartBase {
         self.render_bar_error_bars(&mut c1, &error_bars, cap);
         series_labels_list
     }
-    /// Renders the line widget for canvas.
+    /// Renders the line widget for canvas, returning the collected series
+    /// labels and any line entrance-animation CSS rules.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_line(
         &self,
@@ -3169,11 +3218,12 @@ impl ChartBase {
         x_scale: Option<&ContinuousX>,
         animation: Option<&AnimationConfig>,
         tooltip: bool,
-    ) -> Vec<Vec<SeriesLabel>> {
+    ) -> (Vec<Vec<SeriesLabel>>, String) {
         if series_list.is_empty() {
-            return vec![];
+            return (vec![], String::new());
         }
         let mut c1 = c;
+        let mut line_anim = LineAnimState::default();
         let x_boundary_gap = self.x_axis.boundary_gap.unwrap_or(true);
         let split_unit_offset = if !x_boundary_gap { 1.0_f32 } else { 0.0_f32 };
         // A single point without boundary gap would give 0 units (inf width).
@@ -3524,9 +3574,6 @@ impl ChartBase {
             for (seg_idx, (points, floor)) in
                 points_list.into_iter().zip(floor_points_list).enumerate()
             {
-                let line_class = animation.map(|_| format!("line-anim-{}", index));
-                let line_path_length = animation.map(|_| 1.0_f32);
-
                 // Fill first, then stroke. The stacked-area polygon is
                 // identical for smooth and straight lines, so it lives in
                 // one place; only the non-stacked fill and the stroke
@@ -3545,26 +3592,58 @@ impl ChartBase {
                         let mut rev_floor = outline(&floor);
                         rev_floor.reverse();
                         poly.extend(rev_floor);
+                        if animation.is_some() {
+                            line_anim.mark_fill();
+                        }
                         c1.polygon(Polygon {
                             fill: Some(fill_color),
                             points: poly,
+                            class: animation.map(|_| "line-fill-anim".to_string()),
+                            style: animation.map(|a| a.delay_style(index)),
                             ..Default::default()
-                        });
-                    } else if series_smooth {
-                        c1.monotone_smooth_line_fill(SmoothLineFill {
-                            fill,
-                            points: points.clone(),
-                            bottom: fill_bottom,
                         });
                     } else {
-                        c1.straight_line_fill(StraightLineFill {
-                            fill,
-                            points: outline(&points),
-                            bottom: fill_bottom,
-                            ..Default::default()
-                        });
+                        if let Some(anim) = animation {
+                            line_anim.mark_fill();
+                            c1.push_group_open(
+                                Some("line-fill-anim".to_string()),
+                                Some(anim.delay_style(index)),
+                                None,
+                            );
+                        }
+                        if series_smooth {
+                            c1.monotone_smooth_line_fill(SmoothLineFill {
+                                fill,
+                                points: points.clone(),
+                                bottom: fill_bottom,
+                            });
+                        } else {
+                            c1.straight_line_fill(StraightLineFill {
+                                fill,
+                                points: outline(&points),
+                                bottom: fill_bottom,
+                                ..Default::default()
+                            });
+                        }
+                        if animation.is_some() {
+                            c1.push_group_close();
+                        }
                     }
                 }
+                let (line_class, line_style) = if let Some(anim) = animation {
+                    let dashed = series.stroke_dash_array.is_some();
+                    if !series_smooth
+                        && !dashed
+                        && let Some(step) = step
+                    {
+                        let stepped = step_points(&points, step);
+                        line_anim.next_segment(anim, index, &stepped, false, true, false)
+                    } else {
+                        line_anim.next_segment(anim, index, &points, series_smooth, true, dashed)
+                    }
+                } else {
+                    (None, None)
+                };
                 let seg_symbol = if seg_idx + 1 == seg_count {
                     symbol.take()
                 } else {
@@ -3578,7 +3657,8 @@ impl ChartBase {
                         symbol: seg_symbol,
                         stroke_dash_array: series.stroke_dash_array.clone(),
                         class: line_class,
-                        path_length: line_path_length,
+                        style: line_style,
+                        ..Default::default()
                     });
                 } else {
                     c1.straight_line(StraightLine {
@@ -3588,7 +3668,7 @@ impl ChartBase {
                         symbol: seg_symbol,
                         stroke_dash_array: series.stroke_dash_array.clone(),
                         class: line_class,
-                        path_length: line_path_length,
+                        style: line_style,
                         step,
                         ..Default::default()
                     });
@@ -3606,6 +3686,8 @@ impl ChartBase {
             // (accessibility) and the `ct-trigger` class, immediately
             // followed by a hidden `.ct-tip` label revealed on hover.
             if tooltip {
+                let show_css_tip = !self.tooltip.title_only;
+                let hit_class = show_css_tip.then(|| "ct-trigger".to_string());
                 let hit_r = self.series.stroke_width.max(2.0) + 2.0;
                 for (label, (dataset, range)) in series_labels.iter().zip(point_datasets) {
                     let text = format!(
@@ -3620,23 +3702,25 @@ impl ChartBase {
                         r: hit_r,
                         fill: Some(Color::transparent()),
                         title: Some(text.clone()),
-                        class: Some("ct-trigger".to_string()),
+                        class: hit_class.clone(),
                         dataset,
                         ..Default::default()
                     });
-                    c1.text_unmeasured(Text {
-                        text,
-                        class: Some("ct-tip".to_string()),
-                        font_weight: self.tooltip.font.weight.clone(),
-                        font_family: Some(self.font_family.clone()),
-                        font_color: Some(tip_font_color),
-                        font_size: Some(tip_font_size),
-                        x: Some(label.point.x),
-                        y: Some(label.point.y),
-                        dy: Some(-8.0),
-                        text_anchor: Some("middle".to_string()),
-                        ..Default::default()
-                    });
+                    if show_css_tip {
+                        c1.text_unmeasured(Text {
+                            text,
+                            class: Some("ct-tip".to_string()),
+                            font_weight: self.tooltip.font.weight.clone(),
+                            font_family: Some(self.font_family.clone()),
+                            font_color: Some(tip_font_color),
+                            font_size: Some(tip_font_size),
+                            x: Some(label.point.x),
+                            y: Some(label.point.y),
+                            dy: Some(-8.0),
+                            text_anchor: Some("middle".to_string()),
+                            ..Default::default()
+                        });
+                    }
                 }
                 // The band points without a line point: a transparent strip
                 // across the band, as wide as the hit-circles above.
@@ -3657,25 +3741,27 @@ impl ChartBase {
                         width: hit_r * 2.0,
                         height: (tip.bottom - tip.top).max(1.0),
                         title: Some(text.clone()),
-                        class: Some("ct-trigger".to_string()),
+                        class: hit_class.clone(),
                         // Nothing is painted, so ask for the hover anyway.
                         style: Some("pointer-events:all".to_string()),
                         dataset,
                         ..Default::default()
                     });
-                    c1.text_unmeasured(Text {
-                        text,
-                        class: Some("ct-tip".to_string()),
-                        font_weight: self.tooltip.font.weight.clone(),
-                        font_family: Some(self.font_family.clone()),
-                        font_color: Some(tip_font_color),
-                        font_size: Some(tip_font_size),
-                        x: Some(tip.x),
-                        y: Some(tip.top),
-                        dy: Some(-8.0),
-                        text_anchor: Some("middle".to_string()),
-                        ..Default::default()
-                    });
+                    if show_css_tip {
+                        c1.text_unmeasured(Text {
+                            text,
+                            class: Some("ct-tip".to_string()),
+                            font_weight: self.tooltip.font.weight.clone(),
+                            font_family: Some(self.font_family.clone()),
+                            font_color: Some(tip_font_color),
+                            font_size: Some(tip_font_size),
+                            x: Some(tip.x),
+                            y: Some(tip.top),
+                            dy: Some(-8.0),
+                            text_anchor: Some("middle".to_string()),
+                            ..Default::default()
+                        });
+                    }
                 }
             }
 
@@ -3727,7 +3813,88 @@ impl ChartBase {
                 }
             }
         }
-        series_labels_list
+        (series_labels_list, line_anim.finish(animation))
+    }
+}
+
+/// Accumulates per-segment arc-length stroke-draw and area/dash fade CSS for
+/// line series without emitting static `stroke-dasharray` / `opacity: 0`
+/// declarations outside `@keyframes`.
+#[derive(Default)]
+pub(crate) struct LineAnimState {
+    css: String,
+    seg_k: usize,
+    has_fade: bool,
+    has_fill: bool,
+}
+
+impl LineAnimState {
+    pub(crate) fn next_segment(
+        &mut self,
+        anim: &AnimationConfig,
+        series_idx: usize,
+        points: &[Point],
+        smooth: bool,
+        monotone_y: bool,
+        dashed: bool,
+    ) -> (Option<String>, Option<String>) {
+        if dashed {
+            self.has_fade = true;
+            return (
+                Some("line-fade".to_string()),
+                Some(anim.delay_style(series_idx)),
+            );
+        }
+        let arc_len = if smooth {
+            smooth_path_length(points, false, monotone_y)
+        } else {
+            straight_path_length(points, false)
+        };
+        let len = (arc_len.ceil() as u32).max(1);
+        let k = self.seg_k;
+        self.seg_k += 1;
+        let delay = anim.stagger_delay_ms(series_idx);
+        if !self.css.is_empty() {
+            self.css.push(' ');
+        }
+        self.css.push_str(&format!(
+            "@keyframes line-draw-{k}{{from{{stroke-dasharray:{len};stroke-dashoffset:{len}}}to{{stroke-dasharray:{len};stroke-dashoffset:0}}}} \
+             .line-anim-{k}{{animation:line-draw-{k} {}ms {} {}ms backwards}}",
+            anim.duration,
+            anim.safe_easing(),
+            delay
+        ));
+        (Some(format!("line-anim-{k}")), None)
+    }
+
+    pub(crate) fn mark_fill(&mut self) {
+        self.has_fill = true;
+    }
+
+    pub(crate) fn finish(mut self, anim: Option<&AnimationConfig>) -> String {
+        if let Some(anim) = anim {
+            let easing = anim.safe_easing();
+            if self.has_fade || self.has_fill {
+                if !self.css.is_empty() {
+                    self.css.push(' ');
+                }
+                self.css
+                    .push_str("@keyframes line-fade{from{opacity:0}to{opacity:1}}");
+            }
+            if self.has_fade {
+                self.css.push_str(&format!(
+                    " .line-fade{{animation:line-fade {}ms {} both}}",
+                    anim.duration, easing
+                ));
+            }
+            if self.has_fill {
+                self.css.push_str(&format!(
+                    " .line-fill-anim{{animation:line-fade {}ms {} both}}",
+                    anim.duration, easing
+                ));
+            }
+        }
+        self.css
     }
 }
 

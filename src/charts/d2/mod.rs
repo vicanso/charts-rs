@@ -169,6 +169,7 @@ impl D2Chart {
             chart.base.explicit_sketch = true;
             chart.explicit_sketch = true;
         }
+        chart.base.apply_diagram_interaction_json(&value);
 
         apply_title_json(&value, "title", &mut chart.title);
         apply_title_json(&value, "sub_title", &mut chart.sub_title);

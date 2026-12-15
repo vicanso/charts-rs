@@ -582,6 +582,11 @@ impl CalendarChart {
             let x = wlw + col as f32 * step;
             let y = mlh + row as f32 * step;
 
+            let tooltip_text = match (self.tooltip.show, value) {
+                (true, Some(val)) => Some(format!("{date_str}: {}", format_float(val))),
+                _ => None,
+            };
+
             // Cell identity for callers that make the rendered SVG interactive.
             // Every day carries its date; only days that have data carry a
             // value, since an empty day is not a zero.
@@ -589,6 +594,14 @@ impl CalendarChart {
             if let Some(val) = value {
                 dataset.push(("value".to_string(), format_float(val)));
             }
+
+            let class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                (true, true) => Some("cal-anim ct-trigger".to_string()),
+                (true, false) => Some("cal-anim".to_string()),
+                (false, true) => Some("ct-trigger".to_string()),
+                (false, false) => None,
+            };
+            let style = self.animation.as_ref().map(|a| a.delay_style(col));
 
             grid_c.rect(Rect {
                 color: Some(color),
@@ -599,9 +612,27 @@ impl CalendarChart {
                 height: self.cell_size,
                 rx: Some(2.0),
                 ry: Some(2.0),
+                class,
+                style,
+                title: tooltip_text.clone(),
                 dataset,
                 ..Default::default()
             });
+            if let Some(tip) = tooltip_text {
+                grid_c.text_unmeasured(Text {
+                    text: tip,
+                    class: Some("ct-tip".into()),
+                    x: Some(x + self.cell_size / 2.0),
+                    y: Some(y),
+                    dy: Some(-4.0),
+                    text_anchor: Some("middle".into()),
+                    font_family: Some(self.font_family.clone()),
+                    font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                    font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                    font_weight: self.tooltip.font.weight.clone(),
+                    ..Default::default()
+                });
+            }
 
             let next = add_days(cy, cm, cd, 1);
             cy = next.0;
@@ -609,7 +640,27 @@ impl CalendarChart {
             cd = next.2;
         }
 
-        Ok(c)
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes cal-in{{from{{opacity:0}}to{{opacity:1}}}}\
+                 .cal-anim{{animation:cal-in {}ms {} both}}{}",
+                anim.duration,
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
+            Ok(c)
+        } else {
+            Ok(c.with_style(&css))
+        }
     }
 }
 
@@ -659,5 +710,43 @@ mod tests {
         )
         .unwrap();
         assert_snapshot!("calendar_chart/basic_json.svg", chart.svg().unwrap());
+    }
+
+    #[test]
+    fn calendar_tooltip_and_animation() {
+        let mut chart = CalendarChart::from_json(
+            r##"{
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "tooltip_show": true,
+                "animation": true,
+                "data": [
+                    ["2024-01-05", 2],
+                    ["2024-12-25", 10]
+                ]
+            }"##,
+        )
+        .unwrap();
+        let svg = chart.svg().unwrap();
+        assert!(svg.contains("<title>2024-01-05: 2</title>"), "{svg}");
+        assert!(svg.contains("<title>2024-12-25: 10</title>"), "{svg}");
+        assert!(svg.contains(r#"class="cal-anim ct-trigger""#), "{svg}");
+        assert!(svg.contains(r#"class="ct-tip""#), "{svg}");
+        assert!(svg.contains(".ct-trigger:hover+.ct-tip"), "{svg}");
+        assert!(svg.contains("@keyframes cal-in"), "{svg}");
+        assert!(
+            svg.contains("@media (prefers-reduced-motion:reduce)"),
+            "{svg}"
+        );
+        assert!(svg.contains("animation-delay:1200ms"), "{svg}");
+
+        chart.tooltip.show = false;
+        chart.animation = None;
+        let plain = chart.svg().unwrap();
+        assert!(!plain.contains("<title>"));
+        assert!(!plain.contains("ct-tip"));
+        assert!(!plain.contains("ct-trigger"));
+        assert!(!plain.contains("cal-anim"));
+        assert!(!plain.contains("<style>"));
     }
 }

@@ -909,6 +909,12 @@ pub(crate) fn render(
     gantt.compact = chart.base.compact;
     gantt.text_as_paths = chart.base.text_as_paths;
     gantt.sketch = chart.base.sketch.clone();
+    gantt.animation = chart.base.animation.clone();
+    gantt.explicit_animation = chart.base.explicit_animation;
+    if chart.base.tooltip.show {
+        gantt.tooltip.show = true;
+        gantt.tooltip.title_only = true;
+    }
 
     if !chart.base.font_family.is_empty() {
         gantt.font_family = chart.base.font_family.clone();

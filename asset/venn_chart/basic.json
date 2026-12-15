@@ -1,0 +1,15 @@
+{
+  "width": 640,
+  "height": 420,
+  "theme": "grafana",
+  "title_text": "Active Users by Platform (k)",
+  "data": [
+    {"sets": ["Web"], "value": 48},
+    {"sets": ["Mobile"], "value": 38},
+    {"sets": ["CLI"], "value": 24},
+    {"sets": ["Web", "Mobile"], "value": 16},
+    {"sets": ["Web", "CLI"], "value": 9},
+    {"sets": ["Mobile", "CLI"], "value": 6},
+    {"sets": ["Web", "Mobile", "CLI"], "value": 3}
+  ]
+}

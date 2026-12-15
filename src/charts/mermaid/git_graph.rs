@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect, Text};
+use super::super::diagram::{close_diagram_group, finish_diagram_svg, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
 use super::super::limits;
@@ -722,6 +723,8 @@ pub(crate) fn render(
     let inner_right = max_right.max(label_w + 16.0);
     for (lane, &(b_idx, _, _)) in shown_branches.iter().enumerate() {
         let y = top_pad + lane as f32 * LANE_GAP;
+        let branch_name = &parsed.branches[b_idx].name;
+        let lane_group = open_diagram_group(&mut cc, &chart.base, Some(0), Some(branch_name));
         cc.line(Line {
             color: Some(palette.subgraph_stroke),
             stroke_width: 1.0,
@@ -730,6 +733,7 @@ pub(crate) fn render(
             right: inner_right,
             bottom: y,
             stroke_dash_array: Some("4,4".to_string()),
+            ..Default::default()
         });
 
         let lc = lane_colors[lane];
@@ -753,7 +757,7 @@ pub(crate) fn render(
                 }
             });
         cc.text(Text {
-            text: parsed.branches[b_idx].name.clone(),
+            text: branch_name.clone(),
             font_family: Some(font_family.clone()),
             font_size: Some(BRANCH_FONT),
             font_color: Some(fg),
@@ -764,6 +768,7 @@ pub(crate) fn render(
             dominant_baseline: Some("central".to_string()),
             ..Default::default()
         });
+        close_diagram_group(&mut cc, lane_group);
     }
 
     let commit_pos = |idx: usize| -> (f32, f32, usize) {
@@ -775,6 +780,7 @@ pub(crate) fn render(
 
     for (idx, c) in parsed.commits.iter().enumerate() {
         let (cx, cy, c_lane) = commit_pos(idx);
+        let edge_group = open_diagram_group(&mut cc, &chart.base, Some(1 + idx), None);
         for (pi, &p_idx) in c.parents.iter().enumerate() {
             let (px, py, p_lane) = commit_pos(p_idx);
             let (d, color) = if p_lane == c_lane {
@@ -814,12 +820,22 @@ pub(crate) fn render(
                 ..Default::default()
             });
         }
+        close_diagram_group(&mut cc, edge_group);
     }
 
     let bg = palette.opaque_bg;
     for (idx, c) in parsed.commits.iter().enumerate() {
         let (cx, cy, lane) = commit_pos(idx);
         let col = lane_colors[lane];
+        let branch_name = &parsed.branches[c.branch].name;
+        let commit_id = c.label.as_deref().unwrap_or("commit");
+        let commit_tip = if c.tags.is_empty() {
+            format!("{commit_id} ({branch_name})")
+        } else {
+            format!("{commit_id} [{}] ({branch_name})", c.tags.join(", "))
+        };
+        let commit_group =
+            open_diagram_group(&mut cc, &chart.base, Some(1 + idx), Some(&commit_tip));
         match c.kind {
             Kind::Normal => {
                 cc.circle(Circle {
@@ -983,8 +999,9 @@ pub(crate) fn render(
                 ..Default::default()
             });
         }
+        close_diagram_group(&mut cc, commit_group);
     }
 
-    let svg = canvas.svg()?;
+    let svg = finish_diagram_svg(&chart.base, &canvas)?;
     Ok((svg, out_w, out_h))
 }

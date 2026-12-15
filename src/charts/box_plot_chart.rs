@@ -81,14 +81,17 @@ pub struct BoxPlotChart {
     pub box_series: Vec<BoxPlotSeries>,
     /// Raw sample observation series rendered as mirrored KDE violin contours.
     pub violin_series: Vec<ViolinSeries>,
-    /// Rendering mode for `box_series` (`Box` default, or `Violin`).
+    /// Rendering mode for `box_series` (`Box` default, `Violin`, or `Ridgeline`).
     pub box_style: BoxPlotStyle,
     /// Draws the inner whisker spine, IQR bar, and median dot inside each
-    /// violin contour (default: `true`).
+    /// violin contour, or the vertical median line in ridgeline mode (default: `true`).
     pub inner_box_show: bool,
     /// Optional fixed 1D KDE bandwidth in axis units (log-axis exponent units
     /// when scaled logarithmically); `None` uses Silverman's rule of thumb.
     pub bandwidth: Option<f32>,
+    /// Vertical peak overlap ratio in `[0.0, 1.0]` for [`BoxPlotStyle::Ridgeline`]
+    /// (`0.0` = separated rows, `0.5` = half-row overlap, `1.0` = tall peaks).
+    pub ridgeline_overlap: f32,
 }
 
 impl Default for BoxPlotChart {
@@ -101,6 +104,7 @@ impl Default for BoxPlotChart {
             box_style: BoxPlotStyle::default(),
             inner_box_show: true,
             bandwidth: None,
+            ridgeline_overlap: 0.5,
         }
     }
 }
@@ -131,6 +135,105 @@ struct PreparedSeries {
     cells: Vec<Option<PreparedCell>>,
 }
 
+struct RidgeFrame<'a> {
+    peak_height: f32,
+    plot_w: f32,
+    stroke_w: f32,
+    x_axis_values: &'a AxisValues,
+}
+
+struct RidgeRow<'a> {
+    label: String,
+    color: Color,
+    summary: Option<[f32; 5]>,
+    scaled_sorted: Option<&'a [f64]>,
+}
+
+fn compute_tapered_density(
+    scaled_sorted: &[f64],
+    (eval_lo, eval_hi): (f64, f64),
+    bw_override: Option<f64>,
+) -> canvas::Result<Vec<(f64, f64)>> {
+    let s_min = scaled_sorted[0];
+    let s_max = *scaled_sorted.last().unwrap();
+    let span = s_max - s_min;
+    let q1 = kde::quantile_sorted(scaled_sorted, 0.25);
+    let q3 = kde::quantile_sorted(scaled_sorted, 0.75);
+    let iqr = q3 - q1;
+    let robust_iqr = if iqr > 1e-9 {
+        iqr
+    } else if scaled_sorted.len() >= 4 {
+        span * 0.04
+    } else {
+        span
+    };
+    let stretched = robust_iqr > 1e-9 && span > robust_iqr * 5.0;
+    let steps = if stretched {
+        ((span / robust_iqr * 12.0).ceil() as usize).clamp(VIOLIN_STEPS, 256)
+    } else {
+        VIOLIN_STEPS
+    };
+    let densities = kde::density_1d(scaled_sorted, (eval_lo, eval_hi), steps, bw_override)?;
+    let h_eff = bw_override
+        .filter(|b| b.is_finite() && *b > 0.0)
+        .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, span, steps))
+        .max(span / steps as f64);
+    let lo_fence = q1 - 1.5 * robust_iqr;
+    let hi_fence = q3 + 1.5 * robust_iqr;
+    let upper_outlier_tip = stretched && s_max > q3 + 3.0 * robust_iqr;
+    let lower_outlier_tip = stretched && s_min < q1 - 3.0 * robust_iqr;
+    let upper_tip_w = (2.5 * h_eff)
+        .min((s_max - hi_fence).max(0.0))
+        .max(span / steps as f64);
+    let lower_tip_w = (2.5 * h_eff)
+        .min((lo_fence - s_min).max(0.0))
+        .max(span / steps as f64);
+
+    let peak = densities.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
+    let eval_span = eval_hi - eval_lo;
+    let mut profile = Vec::with_capacity(steps + 1);
+    for (j, &density) in densities.iter().enumerate() {
+        let s = eval_lo + eval_span * (j as f64 / steps as f64);
+        let mut rel = density / peak;
+        if stretched {
+            if s > hi_fence {
+                let z = (s - hi_fence) / robust_iqr;
+                rel /= 1.0 + z.sqrt() * 0.9;
+                if upper_outlier_tip {
+                    rel *= ((s_max - s) / upper_tip_w).clamp(0.0, 1.0);
+                }
+            } else if s < lo_fence {
+                let z = (lo_fence - s) / robust_iqr;
+                rel /= 1.0 + z.sqrt() * 0.9;
+                if lower_outlier_tip {
+                    rel *= ((s - s_min) / lower_tip_w).clamp(0.0, 1.0);
+                }
+            }
+        }
+        profile.push((s, rel));
+    }
+    Ok(profile)
+}
+
+fn interpolate_profile_rel(profile: &[(f64, f64)], s: f64) -> f64 {
+    if profile.is_empty() {
+        return 0.0;
+    }
+    if s <= profile[0].0 {
+        return profile[0].1;
+    }
+    for win in profile.windows(2) {
+        let (s0, r0) = win[0];
+        let (s1, r1) = win[1];
+        if s <= s1 {
+            let span = (s1 - s0).max(1e-12);
+            let t = ((s - s0) / span).clamp(0.0, 1.0);
+            return r0 + (r1 - r0) * t;
+        }
+    }
+    profile.last().map_or(0.0, |p| p.1)
+}
+
 struct CellDraw<'a> {
     name: &'a str,
     ci: usize,
@@ -140,6 +243,24 @@ struct CellDraw<'a> {
     stroke_w: f32,
     y_axis_values: &'a AxisValues,
     axis_height: f32,
+}
+
+fn join_trigger_class(anim_class: Option<&str>, is_trigger: bool) -> Option<String> {
+    match (anim_class, is_trigger) {
+        (Some(a), true) => Some(format!("{a} ct-trigger")),
+        (Some(a), false) => Some(a.to_string()),
+        (None, true) => Some("ct-trigger".to_string()),
+        (None, false) => None,
+    }
+}
+
+fn merge_inline_style(base: Option<String>, extra: Option<&str>) -> Option<String> {
+    match (base, extra) {
+        (Some(s), Some(e)) => Some(format!("{s};{e}")),
+        (Some(s), None) => Some(s),
+        (None, Some(e)) => Some(e.to_string()),
+        (None, None) => None,
+    }
 }
 
 fn to_scale_val(scale: &AxisScale, v: f32) -> Option<f64> {
@@ -302,6 +423,8 @@ impl BoxPlotChart {
         if let Some(style) = get_string_from_value(&value, "box_style") {
             if style.eq_ignore_ascii_case("violin") {
                 c.box_style = BoxPlotStyle::Violin;
+            } else if style.eq_ignore_ascii_case("ridgeline") {
+                c.box_style = BoxPlotStyle::Ridgeline;
             } else if style.eq_ignore_ascii_case("box") {
                 c.box_style = BoxPlotStyle::Box;
             }
@@ -315,8 +438,46 @@ impl BoxPlotChart {
         {
             c.bandwidth = Some(bw);
         }
+        if let Some(overlap) = get_f32_from_value(&value, "ridgeline_overlap") {
+            if !overlap.is_finite() || !(0.0..=1.0).contains(&overlap) {
+                return Err(canvas::Error::Params {
+                    message: format!("ridgeline_overlap must be within 0.0..=1.0, got {overlap}"),
+                });
+            }
+            c.ridgeline_overlap = overlap;
+        }
         c.fill_default();
         Ok(c)
+    }
+
+    fn anim_attrs(&self, step: usize) -> (Option<String>, Option<String>) {
+        match self.animation {
+            Some(ref anim) => (Some("box-anim".to_string()), Some(anim.delay_style(step))),
+            None => (None, None),
+        }
+    }
+
+    fn finish_canvas(&self, c: canvas::Canvas) -> canvas::Result<canvas::Canvas> {
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes box-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .box-anim{{animation:box-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            ));
+        }
+        if self.tooltip.show {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
+            Ok(c)
+        } else {
+            Ok(c.with_style(&css))
+        }
     }
 
     fn draw_box_cell(&self, data_c: &mut canvas::Canvas, cell: CellDraw<'_>, summary: [f32; 5]) {
@@ -340,7 +501,9 @@ impl BoxPlotChart {
         let box_top = y_q3; // Q3 is higher value → lower y pixel
         let box_height = (y_q1 - y_q3).abs();
 
+        let (anim_class, anim_style) = self.anim_attrs(cell.ci);
         let tooltip_text = self.summary_tooltip(cell.name, summary);
+        let rect_class = join_trigger_class(anim_class.as_deref(), tooltip_text.is_some());
         data_c.rect(Rect {
             fill: Some(Fill::Solid(fill_color)),
             color: Some(cell.color),
@@ -349,7 +512,8 @@ impl BoxPlotChart {
             width: cell.width,
             height: box_height,
             title: tooltip_text.clone(),
-            class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+            class: rect_class,
+            style: anim_style.clone(),
             dataset: box_cell_dataset(cell.name, self.x_axis.data.get(cell.ci), summary),
             ..Default::default()
         });
@@ -377,6 +541,8 @@ impl BoxPlotChart {
             right: box_left + cell.width,
             top: y_med,
             bottom: y_med,
+            class: anim_class.clone(),
+            style: anim_style.clone(),
             ..Default::default()
         });
 
@@ -388,6 +554,8 @@ impl BoxPlotChart {
             right: cell.cx,
             top: y_max,
             bottom: y_q3,
+            class: anim_class.clone(),
+            style: anim_style.clone(),
             ..Default::default()
         });
 
@@ -399,6 +567,8 @@ impl BoxPlotChart {
             right: cell.cx,
             top: y_q1,
             bottom: y_min,
+            class: anim_class.clone(),
+            style: anim_style.clone(),
             ..Default::default()
         });
 
@@ -410,6 +580,8 @@ impl BoxPlotChart {
             right: cell.cx + cap_half,
             top: y_max,
             bottom: y_max,
+            class: anim_class.clone(),
+            style: anim_style.clone(),
             ..Default::default()
         });
 
@@ -421,6 +593,8 @@ impl BoxPlotChart {
             right: cell.cx + cap_half,
             top: y_min,
             bottom: y_min,
+            class: anim_class,
+            style: anim_style,
             ..Default::default()
         });
     }
@@ -466,6 +640,7 @@ impl BoxPlotChart {
             .y_axis_values
             .get_offset_height(v_max, cell.axis_height);
 
+        let (anim_class, anim_style) = self.anim_attrs(cell.ci);
         let tooltip_text = self.summary_tooltip(cell.name, summary);
         let dataset = box_cell_dataset(cell.name, self.x_axis.data.get(cell.ci), summary);
 
@@ -479,6 +654,8 @@ impl BoxPlotChart {
                 right: cell.cx + max_half_w * 0.6,
                 top: y_med,
                 bottom: y_med,
+                class: anim_class.clone(),
+                style: anim_style.clone(),
                 ..Default::default()
             });
             if let Some(ref tip) = tooltip_text {
@@ -496,64 +673,18 @@ impl BoxPlotChart {
                 });
             }
         } else {
-            let span = s_max - s_min;
-            let q1 = kde::quantile_sorted(scaled_sorted, 0.25);
-            let q3 = kde::quantile_sorted(scaled_sorted, 0.75);
-            let iqr = q3 - q1;
-            let robust_iqr = if iqr > 1e-9 {
-                iqr
-            } else if scaled_sorted.len() >= 4 {
-                span * 0.04
-            } else {
-                span
-            };
-            let stretched = robust_iqr > 1e-9 && span > robust_iqr * 5.0;
-            let steps = if stretched {
-                ((span / robust_iqr * 12.0).ceil() as usize).clamp(VIOLIN_STEPS, 256)
-            } else {
-                VIOLIN_STEPS
-            };
-            let bw_override = self.bandwidth.map(f64::from);
-            let densities = kde::density_1d(scaled_sorted, (s_min, s_max), steps, bw_override)?;
-            let h_eff = bw_override
-                .filter(|b| b.is_finite() && *b > 0.0)
-                .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, span, steps))
-                .max(span / steps as f64);
-            let lo_fence = q1 - 1.5 * robust_iqr;
-            let hi_fence = q3 + 1.5 * robust_iqr;
-            let upper_outlier_tip = stretched && s_max > q3 + 3.0 * robust_iqr;
-            let lower_outlier_tip = stretched && s_min < q1 - 3.0 * robust_iqr;
-            let upper_tip_w = (2.5 * h_eff)
-                .min((s_max - hi_fence).max(0.0))
-                .max(span / steps as f64);
-            let lower_tip_w = (2.5 * h_eff)
-                .min((lo_fence - s_min).max(0.0))
-                .max(span / steps as f64);
-
-            let peak = densities.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
+            let profile = compute_tapered_density(
+                scaled_sorted,
+                (s_min, s_max),
+                self.bandwidth.map(f64::from),
+            )?;
+            let steps = profile.len() - 1;
             let mut points = Vec::with_capacity(2 * (steps + 1));
             let mut y_coords = Vec::with_capacity(steps + 1);
             let mut half_widths = Vec::with_capacity(steps + 1);
-            for (j, &density) in densities.iter().enumerate() {
-                let s = s_min + span * (j as f64 / steps as f64);
+            for (s, rel) in profile {
                 let val = from_scale_val(&cell.y_axis_values.scale, s);
                 let y = cell.y_axis_values.get_offset_height(val, cell.axis_height);
-                let mut rel = density / peak;
-                if stretched {
-                    if s > hi_fence {
-                        let z = (s - hi_fence) / robust_iqr;
-                        rel /= 1.0 + z.sqrt() * 0.9;
-                        if upper_outlier_tip {
-                            rel *= ((s_max - s) / upper_tip_w).clamp(0.0, 1.0);
-                        }
-                    } else if s < lo_fence {
-                        let z = (lo_fence - s) / robust_iqr;
-                        rel /= 1.0 + z.sqrt() * 0.9;
-                        if lower_outlier_tip {
-                            rel *= ((s - s_min) / lower_tip_w).clamp(0.0, 1.0);
-                        }
-                    }
-                }
                 let hw = max_half_w * rel as f32;
                 y_coords.push(y);
                 half_widths.push(hw);
@@ -562,13 +693,14 @@ impl BoxPlotChart {
             for j in (0..=steps).rev() {
                 points.push(Point::from((cell.cx - half_widths[j], y_coords[j])));
             }
+            let base_style = (cell.stroke_w > 1.0)
+                .then(|| format!("stroke-width:{}", format_float(cell.stroke_w)));
             data_c.polygon(Polygon {
                 color: Some(cell.color),
                 fill: Some(fill_color),
                 points,
-                class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
-                style: (cell.stroke_w > 1.0)
-                    .then(|| format!("stroke-width:{}", format_float(cell.stroke_w))),
+                class: join_trigger_class(anim_class.as_deref(), tooltip_text.is_some()),
+                style: merge_inline_style(base_style, anim_style.as_deref()),
                 title: tooltip_text.clone(),
                 dataset,
                 ..Default::default()
@@ -602,6 +734,8 @@ impl BoxPlotChart {
                     right: cell.cx,
                     top: spine_top,
                     bottom: spine_bottom,
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -616,6 +750,8 @@ impl BoxPlotChart {
                     top: box_top,
                     width: inner_w,
                     height: box_bottom - box_top,
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
                     ..Default::default()
                 });
             }
@@ -631,10 +767,524 @@ impl BoxPlotChart {
                 stroke_color: Some(cell.color),
                 stroke_width: 1.2,
                 fill: Some(median_fill),
+                class: anim_class,
+                style: anim_style,
                 ..Default::default()
             });
         }
         Ok(())
+    }
+
+    fn draw_ridgeline_row(
+        &self,
+        data_c: &mut canvas::Canvas,
+        row: &RidgeRow<'_>,
+        cat_label: Option<&String>,
+        base_y: f32,
+        frame: &RidgeFrame<'_>,
+        ri: usize,
+    ) -> canvas::Result<()> {
+        let &RidgeFrame {
+            peak_height,
+            plot_w,
+            stroke_w,
+            x_axis_values,
+        } = frame;
+        let (anim_class, anim_style) = self.anim_attrs(ri);
+        let baseline_color = row.color.with_alpha(self.fill_alpha(120));
+        data_c.line(Line {
+            color: Some(baseline_color),
+            stroke_width: (stroke_w * 0.7).max(0.75),
+            left: 0.0,
+            right: plot_w,
+            top: base_y,
+            bottom: base_y,
+            class: anim_class.clone(),
+            style: anim_style.clone(),
+            ..Default::default()
+        });
+
+        let (Some(summary), Some(scaled_sorted)) = (row.summary, row.scaled_sorted) else {
+            return Ok(());
+        };
+        if scaled_sorted.is_empty() {
+            return Ok(());
+        }
+
+        let Some(ax_s0) = to_scale_val(&x_axis_values.scale, x_axis_values.min) else {
+            return Ok(());
+        };
+        let Some(ax_s1) = to_scale_val(&x_axis_values.scale, x_axis_values.max) else {
+            return Ok(());
+        };
+        let (ax_s_lo, ax_s_hi) = if ax_s0 <= ax_s1 {
+            (ax_s0, ax_s1)
+        } else {
+            (ax_s1, ax_s0)
+        };
+        let axis_span_s = (ax_s_hi - ax_s_lo).max(1e-9);
+
+        let s_min = scaled_sorted[0];
+        let s_max = *scaled_sorted.last().unwrap();
+        let bw_override = self.bandwidth.map(f64::from);
+
+        let profile: Vec<(f64, f64)> = if (s_max - s_min).abs() < 1e-9 {
+            let delta = bw_override
+                .filter(|b| b.is_finite() && *b > 0.0)
+                .unwrap_or(axis_span_s * 0.025)
+                .clamp(axis_span_s * 0.008, axis_span_s * 0.15);
+            let lo = (s_min - 3.0 * delta).clamp(ax_s_lo, ax_s_hi);
+            let hi = (s_min + 3.0 * delta).clamp(ax_s_lo, ax_s_hi);
+            if hi <= lo + 1e-12 {
+                return Ok(());
+            }
+            let steps = 48usize;
+            (0..=steps)
+                .map(|j| {
+                    let s = lo + (hi - lo) * (j as f64 / steps as f64);
+                    let rel = if j == 0 || j == steps {
+                        0.0
+                    } else {
+                        (-0.5 * ((s - s_min) / delta).powi(2)).exp()
+                    };
+                    (s, rel)
+                })
+                .collect()
+        } else {
+            let data_span = s_max - s_min;
+            let bw_est = bw_override
+                .filter(|b| b.is_finite() && *b > 0.0)
+                .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, data_span, VIOLIN_STEPS))
+                .max(data_span / VIOLIN_STEPS as f64);
+            let pad = (2.2 * bw_est).min(data_span * 0.45);
+            let eval_lo = (s_min - pad).clamp(ax_s_lo, ax_s_hi);
+            let eval_hi = (s_max + pad).clamp(ax_s_lo, ax_s_hi);
+            let (domain_lo, domain_hi) = if eval_hi > eval_lo + 1e-12 {
+                (eval_lo, eval_hi)
+            } else {
+                (s_min, s_max)
+            };
+            let mut raw_profile =
+                compute_tapered_density(scaled_sorted, (domain_lo, domain_hi), bw_override)?;
+            let last_idx = raw_profile.len().saturating_sub(1);
+            let lo_pad = (s_min - domain_lo).max(0.0);
+            let hi_pad = (domain_hi - s_max).max(0.0);
+            for (j, (s, rel)) in raw_profile.iter_mut().enumerate() {
+                if j == 0 || j == last_idx {
+                    *rel = 0.0;
+                } else {
+                    if lo_pad > 1e-12 && *s < s_min {
+                        let t = ((*s - domain_lo) / lo_pad).clamp(0.0, 1.0);
+                        *rel *= t * t * (3.0 - 2.0 * t);
+                    }
+                    if hi_pad > 1e-12 && *s > s_max {
+                        let t = ((domain_hi - *s) / hi_pad).clamp(0.0, 1.0);
+                        *rel *= t * t * (3.0 - 2.0 * t);
+                    }
+                }
+            }
+            raw_profile
+        };
+
+        let x_of = |s: f64| -> f32 {
+            let val = from_scale_val(&x_axis_values.scale, s);
+            (plot_w - x_axis_values.get_offset_height(val, plot_w)).clamp(0.0, plot_w)
+        };
+        let usable_h = peak_height * 0.92;
+        let mut points = Vec::with_capacity(profile.len() + 2);
+        let mut peak_pt = Point::from((x_of(s_min), base_y));
+        let mut best_y = base_y;
+        if let Some(&(s0, _)) = profile.first() {
+            points.push(Point::from((x_of(s0), base_y)));
+        }
+        for &(s, rel) in &profile {
+            let x = x_of(s);
+            let y = (base_y - usable_h * rel.clamp(0.0, 1.0) as f32).max(2.0);
+            if y < best_y {
+                best_y = y;
+                peak_pt = Point::from((x, y));
+            }
+            points.push(Point::from((x, y)));
+        }
+        if let Some(&(s_last, _)) = profile.last() {
+            points.push(Point::from((x_of(s_last), base_y)));
+        }
+
+        let fill_color = row.color.with_alpha(self.fill_alpha(205));
+        let tooltip_text = self.summary_tooltip(&row.label, summary);
+        let dataset = box_cell_dataset(&row.label, cat_label, summary);
+        let base_style =
+            (stroke_w > 1.0).then(|| format!("stroke-width:{}", format_float(stroke_w)));
+        data_c.polygon(Polygon {
+            color: Some(row.color),
+            fill: Some(fill_color),
+            points,
+            class: join_trigger_class(anim_class.as_deref(), tooltip_text.is_some()),
+            style: merge_inline_style(base_style, anim_style.as_deref()),
+            title: tooltip_text.clone(),
+            dataset,
+            ..Default::default()
+        });
+        if let Some(tip) = tooltip_text {
+            data_c.text_unmeasured(Text {
+                text: tip,
+                class: Some("ct-tip".to_string()),
+                font_weight: self.tooltip.font.weight.clone(),
+                font_family: Some(self.font_family.clone()),
+                font_color: Some(self.tooltip_font_color(self.series.label.font.color)),
+                font_size: Some(self.tooltip_font_size(self.series.label.font.size)),
+                x: Some(peak_pt.x),
+                y: Some(peak_pt.y),
+                dy: Some(-6.0),
+                text_anchor: Some("middle".to_string()),
+                ..Default::default()
+            });
+        }
+
+        if self.inner_box_show
+            && let Some(s_med) = to_scale_val(&x_axis_values.scale, summary[2])
+        {
+            let x_med = x_of(s_med);
+            let rel_med = interpolate_profile_rel(&profile, s_med).clamp(0.0, 1.0);
+            let y_med = (base_y - usable_h * rel_med as f32).max(2.0);
+            if base_y - y_med > 2.0 {
+                let tick_color = if row.color.is_light() {
+                    Color::from((24, 24, 28))
+                } else {
+                    Color::from((255, 255, 255))
+                };
+                data_c.line(Line {
+                    color: Some(tick_color.with_alpha(220)),
+                    stroke_width: (stroke_w * 0.9).max(1.2),
+                    left: x_med,
+                    right: x_med,
+                    top: y_med + 1.0,
+                    bottom: base_y,
+                    class: anim_class,
+                    style: anim_style,
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn render_ridgeline(&self) -> canvas::Result<canvas::Canvas> {
+        let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
+        let (prepared, all_values) = self.prepare_series(&y_axis_config.scale);
+        let num_cats = self
+            .x_axis
+            .data
+            .len()
+            .max(prepared.iter().map(|ps| ps.cells.len()).max().unwrap_or(0));
+
+        let mut rows: Vec<RidgeRow<'_>> = Vec::new();
+        let mut row_categories: Vec<Option<&String>> = Vec::new();
+        if !prepared.is_empty() {
+            if num_cats <= 1 {
+                for ps in &prepared {
+                    let cat0 = self.x_axis.data.first().filter(|s| !s.is_empty());
+                    let label = if !ps.name.is_empty() {
+                        ps.name.clone()
+                    } else {
+                        cat0.cloned().unwrap_or_default()
+                    };
+                    let (summary, scaled_sorted) = match ps.cells.first().and_then(|c| c.as_ref()) {
+                        Some(PreparedCell::Violin {
+                            summary,
+                            scaled_sorted,
+                        }) => (Some(*summary), Some(scaled_sorted.as_slice())),
+                        _ => (None, None),
+                    };
+                    rows.push(RidgeRow {
+                        label,
+                        color: get_color(&self.series.colors, ps.color_index),
+                        summary,
+                        scaled_sorted,
+                    });
+                    row_categories.push(cat0);
+                }
+            } else if prepared.len() == 1 {
+                let ps = &prepared[0];
+                for ci in 0..num_cats {
+                    let cat_opt = self.x_axis.data.get(ci);
+                    let label = cat_opt
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("Series {}", ci + 1));
+                    let (summary, scaled_sorted) = match ps.cells.get(ci).and_then(|c| c.as_ref()) {
+                        Some(PreparedCell::Violin {
+                            summary,
+                            scaled_sorted,
+                        }) => (Some(*summary), Some(scaled_sorted.as_slice())),
+                        _ => (None, None),
+                    };
+                    rows.push(RidgeRow {
+                        label,
+                        color: get_color(&self.series.colors, ci),
+                        summary,
+                        scaled_sorted,
+                    });
+                    row_categories.push(cat_opt);
+                }
+            } else {
+                for ci in 0..num_cats {
+                    let cat_opt = self.x_axis.data.get(ci);
+                    let cat_name = cat_opt.map(|s| s.as_str()).unwrap_or("");
+                    for ps in &prepared {
+                        let label = if cat_name.is_empty() {
+                            ps.name.clone()
+                        } else if ps.name.is_empty() {
+                            cat_name.to_string()
+                        } else {
+                            format!("{cat_name}: {}", ps.name)
+                        };
+                        let (summary, scaled_sorted) =
+                            match ps.cells.get(ci).and_then(|c| c.as_ref()) {
+                                Some(PreparedCell::Violin {
+                                    summary,
+                                    scaled_sorted,
+                                }) => (Some(*summary), Some(scaled_sorted.as_slice())),
+                                _ => (None, None),
+                            };
+                        rows.push(RidgeRow {
+                            label,
+                            color: get_color(&self.series.colors, ps.color_index),
+                            summary,
+                            scaled_sorted,
+                        });
+                        row_categories.push(cat_opt);
+                    }
+                }
+            }
+        }
+
+        let mut c = self.new_canvas();
+        let mut axis_top = self.render_header(&mut c);
+        let show_legend = self
+            .legend
+            .show
+            .unwrap_or(prepared.len() > 1 && num_cats > 1);
+        if show_legend && !self.series_list.is_empty() {
+            let entries: Vec<(&str, Color)> = self
+                .series_list
+                .iter()
+                .enumerate()
+                .map(|(index, series)| {
+                    let color = get_color(&self.series.colors, series.index.unwrap_or(index));
+                    (series.name.as_str(), color)
+                })
+                .collect();
+            axis_top += self.render_legend_entries(
+                c.child(Box {
+                    top: axis_top,
+                    ..Default::default()
+                }),
+                &entries,
+            );
+        }
+
+        let valid_values: Vec<f32> = all_values
+            .into_iter()
+            .filter(|&v| to_scale_val(&y_axis_config.scale, v).is_some())
+            .collect();
+        if rows.is_empty() || valid_values.is_empty() {
+            self.render_empty_text(c.child(Box {
+                top: axis_top,
+                ..Default::default()
+            }));
+            return Ok(c);
+        }
+
+        let mut domain_values = valid_values.clone();
+        let d_min = valid_values.iter().copied().fold(f32::INFINITY, f32::min);
+        let d_max = valid_values
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
+        let mut domain_params = axis_value_params(&y_axis_config, domain_values.clone(), false);
+        if matches!(y_axis_config.scale, AxisScale::Linear) && d_max > d_min {
+            let span = d_max - d_min;
+            let pad = (span * 0.1).max(1e-3);
+            if y_axis_config.min.is_none() {
+                if d_min > span * 0.25 {
+                    let mag = 10_f32.powi((span / 5.0).log10().floor() as i32);
+                    let snapped = ((d_min - pad) / mag).floor() * mag;
+                    domain_params.min = Some(snapped.max(0.0));
+                } else if d_min < 0.0 {
+                    domain_values.push(d_min - pad);
+                }
+            }
+            if y_axis_config.max.is_none() && (d_max + pad > 0.0 || y_axis_config.min.is_some()) {
+                domain_values.push(d_max + pad);
+            }
+            domain_params.data_list = domain_values;
+        }
+        let x_axis_values = get_axis_values(domain_params);
+
+        let left_axis_width = if self.y_axis_hidden {
+            0.0
+        } else {
+            let mut max_w = 0.0_f32;
+            for row in &rows {
+                if row.label.is_empty() {
+                    continue;
+                }
+                if let Ok(b) = measure_text_width_family(
+                    &self.font_family,
+                    y_axis_config.font.size,
+                    &row.label,
+                ) {
+                    max_w = max_w.max(b.width());
+                }
+            }
+            if max_w > 0.0 {
+                (max_w + y_axis_config.name_gap + 10.0)
+                    .max(DEFAULT_Y_AXIS_WIDTH)
+                    .min(c.width() * 0.45)
+            } else {
+                DEFAULT_Y_AXIS_WIDTH
+            }
+        };
+
+        let mut plot_root = c.child(Box {
+            top: axis_top,
+            ..Default::default()
+        });
+        let axis_titles = self.reserve_axis_titles(
+            &mut plot_root,
+            std::slice::from_ref(&y_axis_config),
+            "",
+            false,
+        );
+        let bottom_axis_height = if self.x_axis.hidden {
+            0.0
+        } else {
+            self.x_axis
+                .height
+                .max(self.x_axis.font.size + self.x_axis.name_gap + 8.0)
+        };
+        let plot_w = (plot_root.width() - left_axis_width).max(0.0);
+        let plot_h = (plot_root.height() - bottom_axis_height).max(0.0);
+        if plot_w <= 0.0 || plot_h <= 0.0 {
+            return Ok(c);
+        }
+
+        let x_split = x_axis_values.data.len().saturating_sub(1).max(1);
+        plot_root
+            .child(Box {
+                left: left_axis_width,
+                bottom: bottom_axis_height,
+                ..Default::default()
+            })
+            .grid(Grid {
+                left: 0.0,
+                top: 0.0,
+                right: plot_w,
+                bottom: plot_h,
+                color: Some(self.grid.stroke_color),
+                stroke_width: self.grid.stroke_width,
+                stroke_dash_array: self.grid.stroke_dash_array.clone(),
+                verticals: x_split,
+                hidden_verticals: vec![0],
+                ..Default::default()
+            });
+
+        if !self.x_axis.hidden {
+            let mut ax = plot_root.child(Box {
+                left: left_axis_width,
+                top: plot_h,
+                ..Default::default()
+            });
+            if let Some(m) = self.x_axis.margin {
+                ax = ax.child(m);
+            }
+            ax.axis(Axis {
+                position: Position::Bottom,
+                height: bottom_axis_height,
+                width: plot_w,
+                split_number: x_split,
+                font_family: self.font_family.clone(),
+                data: x_axis_values.data.clone(),
+                font_color: Some(self.x_axis.font.color),
+                font_weight: self.x_axis.font.weight.clone(),
+                stroke_color: Some(self.x_axis.stroke_color),
+                stroke_width: self.x_axis.stroke_width.unwrap_or(1.0),
+                font_size: self.x_axis.font.size,
+                name_gap: self.x_axis.name_gap,
+                name_rotate: self.x_axis.name_rotate,
+                name_align: Align::Left,
+                label_overflow: self.x_axis.label_overflow.clone(),
+                ..Default::default()
+            });
+        }
+
+        let overlap = self.ridgeline_overlap.clamp(0.0, 1.0);
+        let height_scale = 0.85 + overlap * 1.15;
+        let avail_h = (plot_h - 4.0).max(1.0);
+        let row_step = avail_h / (height_scale + (rows.len().saturating_sub(1)) as f32);
+        let peak_height = (row_step * height_scale).max(4.0);
+        let row_baselines: Vec<f32> = (0..rows.len())
+            .map(|r| 2.0 + peak_height + r as f32 * row_step)
+            .collect();
+
+        if !self.y_axis_hidden {
+            let row_labels: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
+            plot_root
+                .child(y_axis_config.margin.unwrap_or_default())
+                .axis(Axis {
+                    position: Position::Left,
+                    height: plot_h,
+                    width: left_axis_width,
+                    split_number: rows.len().max(1),
+                    font_family: self.font_family.clone(),
+                    stroke_color: Some(y_axis_config.stroke_color),
+                    stroke_width: y_axis_config.stroke_width.unwrap_or(1.0),
+                    name_align: y_axis_config.name_align.clone().unwrap_or(Align::Center),
+                    name_gap: y_axis_config.name_gap,
+                    font_color: Some(y_axis_config.font.color),
+                    font_size: y_axis_config.font.size,
+                    font_weight: y_axis_config.font.weight.clone(),
+                    data: row_labels,
+                    tick_positions: Some(row_baselines.clone()),
+                    tick_length: 4.0,
+                    ..Default::default()
+                });
+        }
+
+        self.render_axis_titles(
+            &axis_titles,
+            std::slice::from_ref(&y_axis_config),
+            "",
+            left_axis_width,
+            0.0,
+            plot_w,
+            plot_h,
+        );
+
+        let stroke_w = self.series.stroke_width.max(1.0);
+        let mut data_c = plot_root.child(Box {
+            left: left_axis_width,
+            bottom: bottom_axis_height,
+            ..Default::default()
+        });
+        let ridge_frame = RidgeFrame {
+            peak_height,
+            plot_w,
+            stroke_w,
+            x_axis_values: &x_axis_values,
+        };
+        // Draw rows top-to-bottom so lower rows cleanly occlude upper rows behind them.
+        for (ri, ((row, &base_y), &cat_opt)) in rows
+            .iter()
+            .zip(row_baselines.iter())
+            .zip(row_categories.iter())
+            .enumerate()
+        {
+            self.draw_ridgeline_row(&mut data_c, row, cat_opt, base_y, &ridge_frame, ri)?;
+        }
+
+        self.finish_canvas(c)
     }
 
     fn prepare_series(&self, scale: &AxisScale) -> (Vec<PreparedSeries>, Vec<f32>) {
@@ -946,11 +1596,11 @@ impl BoxPlotChart {
                 }
             }
 
-            return if self.tooltip.show {
-                Ok(c.with_style(TOOLTIP_STYLE))
-            } else {
-                Ok(c)
-            };
+            return self.finish_canvas(c);
+        }
+
+        if self.box_style == BoxPlotStyle::Ridgeline {
+            return self.render_ridgeline();
         }
 
         let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
@@ -1036,11 +1686,7 @@ impl BoxPlotChart {
             }
         }
 
-        if self.tooltip.show {
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
-            Ok(c)
-        }
+        self.finish_canvas(c)
     }
 }
 

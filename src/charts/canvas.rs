@@ -18,7 +18,8 @@ use super::component::{
     Component, Grid, LEGEND_WIDTH, Legend, LegendCategory, Line, Pie, Polygon, Polyline, RawPath,
     Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
     StraightLineFill, TAG_GROUP, TagWriter, Text, is_unit_stroke_width, write_fill_svg_defs,
-    write_link_open_svg, write_svg_close, write_svg_open_with_view_box_and_font,
+    write_group_open_svg, write_link_open_svg, write_svg_close,
+    write_svg_open_with_view_box_and_font,
 };
 
 use super::common::TextConfig;
@@ -563,6 +564,25 @@ impl Canvas {
     pub(crate) fn push_link_close(&mut self) {
         self.append(Component::LinkClose);
     }
+    /// Opens an SVG `<g>` wrapper with optional `class`, `style`, and `<title>`.
+    #[allow(dead_code)]
+    pub(crate) fn push_group_open(
+        &mut self,
+        class: Option<String>,
+        style: Option<String>,
+        title: Option<String>,
+    ) {
+        self.append(Component::GroupOpen {
+            class,
+            style,
+            title,
+        });
+    }
+    /// Closes the most recently opened SVG `<g>` wrapper.
+    #[allow(dead_code)]
+    pub(crate) fn push_group_close(&mut self) {
+        self.append(Component::GroupClose);
+    }
     /// Appends a component to the canvas.
     pub fn append(&mut self, component: Component) {
         let mut components = self.components.borrow_mut();
@@ -597,8 +617,8 @@ impl Canvas {
     /// Generates the svg of canvas.
     pub fn svg(&self) -> Result<String> {
         match &self.style {
-            Some(style) => self.svg_with_style(style),
-            None => self.svg_with_prefix(""),
+            Some(style) if !style.is_empty() => self.svg_with_style(style),
+            _ => self.svg_with_prefix(""),
         }
     }
     /// Writes the document once: the `<svg>` header, `prefix`, every
@@ -1132,11 +1152,14 @@ fn write_components_grouped(
                     continue;
                 }
             }
-            // 5. Consecutive Lines with identical paint.
-            Component::Line(first) if first.stroke_width > 0.0 && first.color.is_some() => {
+            // 5. Consecutive Lines with identical paint and no extra metadata.
+            Component::Line(first)
+                if first.is_bare() && first.stroke_width > 0.0 && first.color.is_some() =>
+            {
                 let mut j = i + 1;
                 while j < len
                     && let Component::Line(next) = &components[j]
+                    && next.is_bare()
                     && next.stroke_width > 0.0
                     && same_line_paint(first, next)
                 {
@@ -1295,6 +1318,12 @@ fn write_component_with_options(
             tooltip,
         } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
         Component::LinkClose => out.push_str("</a>"),
+        Component::GroupOpen {
+            class,
+            style,
+            title,
+        } => write_group_open_svg(out, class.as_deref(), style.as_deref(), title.as_deref()),
+        Component::GroupClose => out.push_str("</g>"),
     }
     Ok(())
 }
@@ -1364,6 +1393,7 @@ mod tests {
             color: Some((0, 0, 0).into()),
             stroke_width: 1.0,
             points: convert_to_points(&[(1.0, 5.0), (30.0, 60.0), (50.0, 10.0), (70.0, 40.0)]),
+            ..Default::default()
         });
         assert_eq!("(1,5,70,60)", b.to_string());
         assert_eq!(
@@ -1684,6 +1714,7 @@ mod tests {
                 "timeline" => chart!(TimelineChart),
                 "tree" => chart!(TreeChart),
                 "treemap" => chart!(TreemapChart),
+                "venn" => chart!(VennChart),
                 "waterfall" => chart!(WaterfallChart),
                 "word_cloud" => chart!(WordCloudChart),
                 // multi and the diagrams are not drawn on one canvas.

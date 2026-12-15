@@ -45,7 +45,7 @@ use super::{
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, LinesChart, MapChart, MultiChart, ParallelChart, PieChart, PolarBarChart,
     RadarChart, SankeyChart, ScatterChart, StatChart, SunburstChart, TableChart, ThemeRiverChart,
-    TimelineChart, TreeChart, TreemapChart, WaterfallChart, WordCloudChart,
+    TimelineChart, TreeChart, TreemapChart, VennChart, WaterfallChart, WordCloudChart,
 };
 
 /// Largest accepted split / tick count. Each tick costs a grid line and a
@@ -243,10 +243,13 @@ static TEXT_FIELDS: &[Field] = &[
 ];
 
 static ANIMATION_FIELDS: &[Field] = &[
-    f("duration", Kind::Uint),
+    f("duration_ms", Kind::Uint),
+    f("stagger_ms", Kind::Uint),
     f("easing", Kind::String),
+    f("duration", Kind::Uint),
     f("delay", Kind::Uint),
 ];
+static ANIMATION_KIND: Kind = Kind::AnyOf(&[Kind::Bool, Kind::Object(ANIMATION_FIELDS)]);
 
 /// Override fields accepted inside an inline `dark_theme` JSON object (color
 /// and polarity overrides only; geometry/typography fields are rejected).
@@ -453,7 +456,7 @@ pub(crate) static BASE_FIELDS: &[Field] = &[
     f("series_smooth", Kind::Bool),
     f("series_fill", Kind::Bool),
     f("series_fill_opacity", Kind::Number),
-    f("animation", Kind::Object(ANIMATION_FIELDS)),
+    f("animation", ANIMATION_KIND),
     f("sketch", SKETCH_KIND),
     f("tooltip_show", Kind::Bool),
     f("tooltip_font_size", Kind::Number),
@@ -498,9 +501,10 @@ static VIOLIN_SERIES_FIELDS: &[Field] = &[
 pub(crate) static BOX_PLOT_FIELDS: &[Field] = &[
     f("box_series", Kind::ArrayOf(BOX_SERIES_FIELDS)),
     f("violin_series", Kind::ArrayOf(VIOLIN_SERIES_FIELDS)),
-    f("box_style", Kind::Enum(&["box", "violin"])),
+    f("box_style", Kind::Enum(&["box", "violin", "ridgeline"])),
     f("inner_box_show", Kind::Bool),
     f("bandwidth", Kind::Size),
+    f("ridgeline_overlap", Kind::NumberRange(0.0, 1.0)),
 ];
 
 static DOW_LABEL: Kind = Kind::IntRange(0, 6);
@@ -847,6 +851,10 @@ static TREE_NODE_FIELDS: &[Field] = &[
 ];
 pub(crate) static SUNBURST_FIELDS: &[Field] = &[
     f("series_data", Kind::ArrayOf(TREE_NODE_FIELDS)),
+    f("folded", Kind::String),
+    f("layout", Kind::Enum(&["sunburst", "icicle"])),
+    f("icicle_orient", Kind::Enum(&["top_down", "bottom_up"])),
+    f("min_frame_width", Kind::NumberRange(0.0, 10_000.0)),
     f("radius", Kind::Number),
     f("inner_radius", Kind::Number),
     f("start_angle", Kind::Number),
@@ -916,6 +924,7 @@ pub(crate) static TABLE_FIELDS: &[Field] = &[
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("compact", Kind::Bool),
     f("text_as_paths", Kind::Bool),
+    f("animation", ANIMATION_KIND),
     f("sketch", SKETCH_KIND),
 ];
 
@@ -950,13 +959,15 @@ pub(crate) static MERMAID_FIELDS: &[Field] = &[
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("compact", Kind::Bool),
     f("text_as_paths", Kind::Bool),
+    f("animation", ANIMATION_KIND),
     f("sketch", SKETCH_KIND),
+    f("tooltip_show", Kind::Bool),
     f("allow_links", Kind::Bool),
     f("theme_variables", Kind::ScalarMap),
 ];
 
 /// Graphviz DOT diagram fields; shares the same chart chrome / header /
-static DIAGRAM_SOURCE_FIELDS: [Field; 29] = [
+static DIAGRAM_SOURCE_FIELDS: [Field; 31] = [
     f("source", Kind::String),
     f("theme", Kind::Theme),
     f("dark_theme", Kind::DarkTheme),
@@ -984,7 +995,9 @@ static DIAGRAM_SOURCE_FIELDS: [Field; 29] = [
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("compact", Kind::Bool),
     f("text_as_paths", Kind::Bool),
+    f("animation", ANIMATION_KIND),
     f("sketch", SKETCH_KIND),
+    f("tooltip_show", Kind::Bool),
     f("allow_links", Kind::Bool),
 ];
 
@@ -1033,6 +1046,21 @@ pub(crate) static TREEMAP_FIELDS: &[Field] = &[
     f("series_data", Kind::ArrayOf(TREE_NODE_FIELDS)),
 ];
 
+static VENN_DATA_FIELDS: &[Field] = &[
+    f("sets", Kind::StringArray),
+    f("value", Kind::Number),
+    f("label", Kind::String),
+    f("color", Kind::Color),
+];
+pub(crate) static VENN_FIELDS: &[Field] = &[
+    f("data", Kind::ArrayOf(VENN_DATA_FIELDS)),
+    f("proportional", Kind::Bool),
+    f("label_show", Kind::Bool),
+    f("fill_opacity", Kind::NumberRange(0.0, 1.0)),
+    f("stroke_width", Kind::Size),
+    f("value_formatter", Kind::String),
+];
+
 static WATERFALL_DATUM: Kind =
     Kind::AnyOf(&[Kind::Number, Kind::Tuple(&[Kind::Number, Kind::Bool])]);
 pub(crate) static WATERFALL_FIELDS: &[Field] = &[
@@ -1071,6 +1099,7 @@ pub(crate) static MULTI_FIELDS: &[Field] = &[
     f("child_charts", Kind::Array),
     f("compact", Kind::Bool),
     f("text_as_paths", Kind::Bool),
+    f("animation", ANIMATION_KIND),
     f("sketch", SKETCH_KIND),
     f("texts", Kind::ArrayOf(TEXT_FIELDS)),
     f("align_plots", Kind::Bool),
@@ -2010,6 +2039,7 @@ const CHART_TYPES: &[&str] = &[
     "timeline",
     "tree",
     "treemap",
+    "venn",
     "waterfall",
     #[cfg(feature = "wavedrom")]
     "wavedrom",
@@ -2061,6 +2091,7 @@ const CHILD_CHART_TYPES: &[&str] = &[
     "timeline",
     "tree",
     "treemap",
+    "venn",
     "waterfall",
     #[cfg(feature = "wavedrom")]
     "wavedrom",
@@ -2069,7 +2100,7 @@ const CHILD_CHART_TYPES: &[&str] = &[
 
 /// Returns all supported chart type names in alphabetical order.
 ///
-/// Includes the 31 core chart types plus `"multi"` composition (32 default
+/// Includes the 32 core chart types plus `"multi"` composition (33 default
 /// names), plus `"mermaid"`, `"dot"`, `"dbml"`, `"wavedrom"`, `"svgbob"`,
 /// `"plantuml"`, `"c4"`, and `"d2"` when those optional features are enabled.
 /// Every returned name is accepted by [`chart_json_schema`] and
@@ -2375,6 +2406,13 @@ fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
             table_count: 2,
             required: &[],
         },
+        "venn" => ChartSchemaMeta {
+            title: "Venn diagram options",
+            description: "Area-proportional or classic equal-radius 1–3 set Venn diagram via `data`.",
+            tables: [BASE_FIELDS, VENN_FIELDS],
+            table_count: 2,
+            required: &[],
+        },
         "waterfall" => ChartSchemaMeta {
             title: "Waterfall chart options",
             description: "Cumulative bridge / waterfall chart showing positive, negative, and total steps via `data`.",
@@ -2617,6 +2655,7 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
             ],
         ),
         "treemap" => (true, &[], &["series_data"]),
+        "venn" => (true, &[], &["data", "proportional", "label_show"]),
         "box_plot" => (
             true,
             &[],
@@ -2628,7 +2667,17 @@ fn essential_paths(chart_type: &str) -> (bool, &'static [&'static str], &'static
                 "box_style",
             ],
         ),
-        "sunburst" => (true, &[], &["series_data", "inner_radius"]),
+        "sunburst" => (
+            true,
+            &[],
+            &[
+                "series_data",
+                "folded",
+                "layout",
+                "icicle_orient",
+                "inner_radius",
+            ],
+        ),
         "sankey" => (true, &[], &["nodes", "links", "orient"]),
         "tree" => (true, &[], &["series_data", "orient", "layout"]),
         "graph" => (true, &[], &["nodes", "links", "categories", "layout"]),
@@ -3480,6 +3529,16 @@ fn validate_chart_json_inner(
                 );
                 path.pop();
             }
+            if child_type == "sunburst" && issues.len() < MAX_VALIDATION_ISSUES {
+                path.push(PathPart::Key("folded"));
+                let folded_path = format_path(&path);
+                path.pop();
+                validate_sunburst_folded(obj, folded_path, &mut issues);
+            }
+            if child_type == "venn" && issues.len() < MAX_VALIDATION_ISSUES {
+                let prefix = format_path(&path);
+                validate_venn_object(obj, &prefix, &mut issues);
+            }
             #[cfg(feature = "d2")]
             if child_type == "d2"
                 && issues.len() < MAX_VALIDATION_ISSUES
@@ -3564,6 +3623,20 @@ fn validate_chart_json_inner(
         push_diagram_validation_issue(&mut issues, "plantuml_syntax", "source".to_string(), err);
     }
 
+    if chart_type == "sunburst"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(obj) = options.as_object()
+    {
+        validate_sunburst_folded(obj, "folded".to_string(), &mut issues);
+    }
+
+    if chart_type == "venn"
+        && issues.len() < MAX_VALIDATION_ISSUES
+        && let Some(obj) = options.as_object()
+    {
+        validate_venn_object(obj, "", &mut issues);
+    }
+
     #[cfg(feature = "d2")]
     if chart_type == "d2"
         && issues.len() < MAX_VALIDATION_ISSUES
@@ -3576,6 +3649,70 @@ fn validate_chart_json_inner(
 
     issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
+}
+
+fn validate_sunburst_folded(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    folded_path: String,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    let has_folded = obj.get("folded").is_some_and(|v| !v.is_null());
+    let has_series_data = obj.get("series_data").is_some_and(|v| !v.is_null());
+    if has_folded && has_series_data {
+        issues.push(ValidationIssue {
+            code: "params",
+            path: folded_path,
+            message: "sunburst chart cannot specify both `series_data` and `folded`".to_string(),
+            expected: Some("either `series_data` or `folded`, not both".to_string()),
+            suggestion: Some("provide either `series_data` or `folded`, not both".to_string()),
+            line: None,
+            feature: None,
+        });
+        return;
+    }
+    if let Some(folded) = obj.get("folded").and_then(|v| v.as_str())
+        && let Err((line, message)) = super::sunburst_chart::validate_folded_syntax(folded)
+    {
+        issues.push(ValidationIssue {
+            code: "params",
+            path: folded_path,
+            message,
+            expected: Some("lines formatted as `frame1;frame2 count`".to_string()),
+            suggestion: None,
+            line,
+            feature: None,
+        });
+    }
+}
+
+fn validate_venn_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    prefix: &str,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    let Some(data_val) = obj.get("data") else {
+        return;
+    };
+    let (_, _, venn_issues) = super::venn_chart::inspect_venn_json(data_val);
+    for (subpath, code, message, expected, suggestion) in venn_issues {
+        if issues.len() >= MAX_VALIDATION_ISSUES {
+            break;
+        }
+        let path = if prefix.is_empty() {
+            subpath
+        } else {
+            format!("{prefix}.{subpath}")
+        };
+        issues.push(ValidationIssue {
+            code,
+            path,
+            message,
+            expected,
+            suggestion,
+            line: None,
+            feature: None,
+        });
+    }
 }
 
 #[cfg(any(
@@ -3679,6 +3816,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
         "timeline" => TimelineChart::from_json(json)?.svg(),
         "tree" => TreeChart::from_json(json)?.svg(),
         "treemap" => TreemapChart::from_json(json)?.svg(),
+        "venn" => VennChart::from_json(json)?.svg(),
         "waterfall" => WaterfallChart::from_json(json)?.svg(),
         #[cfg(feature = "wavedrom")]
         "wavedrom" => WaveDromChart::from_json(json)?.svg(),
@@ -4181,6 +4319,41 @@ fn check_child_structural_limits(
                         feature: Some("limit.max_nodes"),
                     });
                 }
+            } else if chart_type == "sunburst"
+                && let Some(folded) = obj.get("folded").and_then(|v| v.as_str())
+            {
+                let stats = super::sunburst_chart::folded_structural_stats(folded);
+                if stats.max_depth > limits.max_nesting_depth && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "folded"),
+                        message: format!(
+                            "nesting depth ({}) exceeds max_nesting_depth ({})",
+                            stats.max_depth, limits.max_nesting_depth
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nesting_depth)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nesting_depth"),
+                    });
+                }
+                usage.nodes = usage
+                    .nodes
+                    .saturating_add(stats.line_count.max(stats.node_count));
+                if usage.nodes > limits.max_nodes && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "folded"),
+                        message: format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.nodes, limits.max_nodes
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nodes)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nodes"),
+                    });
+                }
             } else if chart_type == "treemap"
                 && let Some(series) = obj.get("series_list").and_then(|v| v.as_array())
             {
@@ -4318,10 +4491,12 @@ fn check_child_structural_limits(
             }
         }
         "box_plot" => {
-            let is_violin = obj
+            let uses_kde = obj
                 .get("box_style")
                 .and_then(|v| v.as_str())
-                .is_some_and(|s| s.eq_ignore_ascii_case("violin"));
+                .is_some_and(|s| {
+                    s.eq_ignore_ascii_case("violin") || s.eq_ignore_ascii_case("ridgeline")
+                });
             let mut kde_work = 0u64;
             if let Some(vseries) = obj.get("violin_series").and_then(|v| v.as_array()) {
                 for vs in vseries {
@@ -4340,7 +4515,7 @@ fn check_child_structural_limits(
                     }
                 }
             }
-            if is_violin && let Some(bseries) = obj.get("box_series").and_then(|v| v.as_array()) {
+            if uses_kde && let Some(bseries) = obj.get("box_series").and_then(|v| v.as_array()) {
                 for bs in bseries {
                     if let Some(rows) = bs.get("data").and_then(|v| v.as_array()) {
                         kde_work =
@@ -4371,6 +4546,27 @@ fn check_child_structural_limits(
                     line: None,
                     feature: Some("limit.max_layout_work"),
                 });
+            }
+        }
+        "venn" => {
+            if let Some(data_val) = obj.get("data") {
+                let (entries, sets, _) = super::venn_chart::inspect_venn_json(data_val);
+                let count = entries.max(sets);
+                usage.nodes = usage.nodes.saturating_add(count);
+                if usage.nodes > limits.max_nodes && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "data"),
+                        message: format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.nodes, limits.max_nodes
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nodes)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nodes"),
+                    });
+                }
             }
         }
         _ => {}
@@ -5818,6 +6014,7 @@ mod tests {
             chart!("timeline", TimelineChart, BASE_FIELDS, TIMELINE_FIELDS),
             chart!("tree", TreeChart, BASE_FIELDS, TREE_FIELDS),
             chart!("treemap", TreemapChart, BASE_FIELDS, TREEMAP_FIELDS),
+            chart!("venn", VennChart, BASE_FIELDS, VENN_FIELDS),
             chart!("waterfall", WaterfallChart, BASE_FIELDS, WATERFALL_FIELDS),
             chart!("word_cloud", WordCloudChart, BASE_FIELDS, WORD_CLOUD_FIELDS),
             #[cfg(feature = "mermaid")]
@@ -5845,6 +6042,7 @@ mod tests {
         let special = match (chart, path) {
             (_, "theme") => json!(["dark"]),
             (_, "sketch") => json!([true, false]),
+            (_, "animation") => json!([true, false]),
             ("calendar", "start_date") => json!(["2024-02-01"]),
             ("calendar", "end_date") => json!(["2024-03-01"]),
             ("calendar", "data") => json!([[["2024-02-05", 3]]]),
@@ -5853,6 +6051,7 @@ mod tests {
             ("table", "text_aligns") => json!([["right", "center"]]),
             ("table", "cell_styles.indexes") => json!([[1, 2]]),
             ("waterfall", "data") => json!([[[5, false], [8, true]]]),
+            ("sunburst", "folded") => json!(["main;work 10"]),
             ("box_plot", "box_series.data") => json!([[[2, 3, 4, 5, 6]]]),
             ("heatmap", "series.data") => json!([[[0, 1], [1, 5]]]),
             ("scatter", "series_symbols") => json!([["triangle", "diamond"]]),
@@ -5916,6 +6115,9 @@ mod tests {
     /// The items a nested key is tried in: enough of an item for it to be
     /// kept, and for its other keys to count.
     fn items(path: &str) -> Vec<Value> {
+        if path == "data" {
+            return vec![json!({"sets": ["A"], "value": 10})];
+        }
         match path.rsplit('.').next().unwrap_or_default() {
             "series_list" => vec![json!({"name": "s", "data": [1, 2]})],
             "symbol" | "series_symbol" => {
@@ -6533,11 +6735,12 @@ mod tests {
             ("timeline", &[BASE_FIELDS, TIMELINE_FIELDS]),
             ("tree", &[BASE_FIELDS, TREE_FIELDS]),
             ("treemap", &[BASE_FIELDS, TREEMAP_FIELDS]),
+            ("venn", &[BASE_FIELDS, VENN_FIELDS]),
             ("waterfall", &[BASE_FIELDS, WATERFALL_FIELDS]),
             ("wavedrom", &[WAVEDROM_FIELDS]),
             ("word_cloud", &[BASE_FIELDS, WORD_CLOUD_FIELDS]),
         ];
-        assert_eq!(ALL_CHART_TABLES.len(), 40);
+        assert_eq!(ALL_CHART_TABLES.len(), 41);
 
         let reference = super::super::schema_doc::reference();
         assert_eq!(

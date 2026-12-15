@@ -424,6 +424,7 @@ impl HeatmapChart {
                     top: y,
                     right: x_unit * self.x_axis.data.len() as f32,
                     bottom: y,
+                    ..Default::default()
                 });
             }
             for j in 0..self.x_axis.data.len() {
@@ -495,6 +496,14 @@ impl HeatmapChart {
                     )),
                     _ => None,
                 };
+                let anim_class = self.animation.as_ref().map(|_| "heatmap-anim".to_string());
+                let anim_style = self.animation.as_ref().map(|a| a.delay_style(i + j));
+                let cell_class = match (self.animation.is_some(), tooltip_text.is_some()) {
+                    (true, true) => Some("heatmap-anim ct-trigger".to_string()),
+                    (true, false) => Some("heatmap-anim".to_string()),
+                    (false, true) => Some("ct-trigger".to_string()),
+                    (false, false) => None,
+                };
                 if circles {
                     // The area of the circle tells the value; a cell
                     // without one stays empty.
@@ -518,7 +527,8 @@ impl HeatmapChart {
                         cy,
                         r: radius,
                         title: tooltip_text.clone(),
-                        class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                        class: cell_class,
+                        style: anim_style,
                         dataset,
                     });
                     if let Some(tip) = tooltip_text {
@@ -546,7 +556,8 @@ impl HeatmapChart {
                     width: x_unit,
                     height: y_unit,
                     title: tooltip_text.clone(),
-                    class: tooltip_text.as_ref().map(|_| "ct-trigger".to_string()),
+                    class: cell_class,
+                    style: anim_style.clone(),
                     dataset,
                     ..Default::default()
                 });
@@ -584,16 +595,33 @@ impl HeatmapChart {
                         dominant_baseline: Some("central".to_string()),
                         x: Some(x1),
                         y: Some(y1),
+                        class: anim_class,
+                        style: anim_style,
                         ..Default::default()
                     });
                 }
             }
         }
 
+        let mut css = String::new();
+        if let Some(ref anim) = self.animation {
+            css.push_str(&format!(
+                "@keyframes heatmap-in{{from{{opacity:0}}to{{opacity:1}}}} \
+                 .heatmap-anim{{animation:heatmap-in {}ms {} both}} {REDUCED_MOTION_STYLE}",
+                anim.duration,
+                anim.safe_easing(),
+            ));
+        }
         if self.tooltip.show {
-            Ok(c.with_style(TOOLTIP_STYLE))
-        } else {
+            if !css.is_empty() {
+                css.push(' ');
+            }
+            css.push_str(TOOLTIP_STYLE);
+        }
+        if css.is_empty() {
             Ok(c)
+        } else {
+            Ok(c.with_style(&css))
         }
     }
 }

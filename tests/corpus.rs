@@ -649,13 +649,13 @@ fn llm_corpus_meets_regression_gate_and_contract() {
         }
         let json_count = groups.get("chart_json").map_or(0, |s| s.total);
         assert!(
-            json_count >= 64,
-            "chart_json must have >= 64 pairs, found {json_count}"
+            json_count >= 67,
+            "chart_json must have >= 67 pairs, found {json_count}"
         );
         assert_eq!(
             core_chart_types_seen.len(),
-            32,
-            "chart_json must cover all 32 core chart types, got {core_chart_types_seen:?}"
+            33,
+            "chart_json must cover all 33 core chart types, got {core_chart_types_seen:?}"
         );
         let src_count = groups.get("sources").map_or(0, |s| s.total);
         assert!(

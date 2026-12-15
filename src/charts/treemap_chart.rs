@@ -565,8 +565,9 @@ impl TreemapChart {
         let font_size = self.series.label.font.size.max(10.0);
         let font_color = self.series.label.font.color;
         let anim_class = self.animation.as_ref().map(|_| "treemap-anim".to_string());
+        let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
 
-        for r in &rects {
+        for (idx, r) in rects.iter().enumerate() {
             let rx = r.x + half_gap;
             let ry = r.y + half_gap;
             let rw = (r.w - self.item_gap).max(0.0);
@@ -580,12 +581,13 @@ impl TreemapChart {
                 .show
                 .then(|| format!("{}: {}", r.name, r.value_str));
             let mut class = anim_class.clone();
-            if tooltip_text.is_some() {
+            if show_css_tip && tooltip_text.is_some() {
                 class = Some(match class {
                     Some(c) => format!("{c} ct-trigger"),
                     None => "ct-trigger".to_string(),
                 });
             }
+            let anim_style = self.animation.as_ref().map(|a| a.delay_style(idx));
             content_c.rect(Rect {
                 fill: Some(r.color.into()),
                 left: rx,
@@ -593,6 +595,7 @@ impl TreemapChart {
                 width: rw,
                 height: rh,
                 class,
+                style: anim_style.clone(),
                 title: tooltip_text.clone(),
                 dataset: vec![
                     ("series".to_string(), r.name.clone()),
@@ -600,7 +603,7 @@ impl TreemapChart {
                 ],
                 ..Default::default()
             });
-            if let Some(text) = tooltip_text {
+            if show_css_tip && let Some(text) = tooltip_text {
                 content_c.text(Text {
                     text,
                     class: Some("ct-tip".to_string()),
@@ -661,6 +664,7 @@ impl TreemapChart {
                 text_anchor: Some("middle".to_string()),
                 dominant_baseline: Some("central".to_string()),
                 class: anim_class.clone(),
+                style: anim_style.clone(),
                 ..Default::default()
             });
 
@@ -676,6 +680,7 @@ impl TreemapChart {
                     text_anchor: Some("middle".to_string()),
                     dominant_baseline: Some("central".to_string()),
                     class: anim_class.clone(),
+                    style: anim_style,
                     ..Default::default()
                 });
             }
@@ -685,12 +690,16 @@ impl TreemapChart {
         if let Some(ref anim) = self.animation {
             css.push_str(&format!(
                 "@keyframes treemap-fade{{from{{opacity:0}}to{{opacity:1}}}} \
-                 .treemap-anim{{animation:treemap-fade {}ms {} both}} ",
+                 .treemap-anim{{animation:treemap-fade {}ms {} both}} {}",
                 anim.duration,
-                anim.safe_easing()
+                anim.safe_easing(),
+                REDUCED_MOTION_STYLE,
             ));
         }
-        if self.tooltip.show {
+        if show_css_tip {
+            if !css.is_empty() {
+                css.push(' ');
+            }
             css.push_str(TOOLTIP_STYLE);
         }
         if css.is_empty() {
