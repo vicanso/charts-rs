@@ -16,7 +16,10 @@
 use std::fmt::Write as _;
 
 use super::SourceFormat;
-use super::common::{diagram_err, escape_mindmap_label, prepare_input};
+use super::common::{
+    charge_source_edges, charge_source_nodes, check_source_nesting, diagram_err,
+    escape_mindmap_label, prepare_input,
+};
 use crate::Result;
 
 const MAX_OUTLINE_NODES: usize = 400;
@@ -25,6 +28,7 @@ const MAX_NODE_LABEL_CHARS: usize = 72;
 #[derive(Clone, Debug)]
 struct OutlineNode {
     label: String,
+    depth: usize,
     children: Vec<usize>,
 }
 
@@ -155,8 +159,54 @@ fn extract_frontmatter_title(lines: &[&str]) -> (usize, Option<String>) {
 
 #[derive(Clone, Debug)]
 enum OutlineItem {
-    Heading { level: usize, text: String },
-    Bullet { indent: usize, text: String },
+    Heading {
+        level: usize,
+        text: String,
+        line_no: usize,
+    },
+    Bullet {
+        indent: usize,
+        text: String,
+        line_no: usize,
+    },
+}
+
+fn push_outline_child(
+    nodes: &mut Vec<OutlineNode>,
+    parent: usize,
+    label: String,
+    line_no: usize,
+    limits_active: bool,
+) -> Result<usize> {
+    let depth = nodes[parent].depth + 1;
+    if limits_active {
+        check_source_nesting(
+            SourceFormat::MarkdownOutline,
+            Some(line_no),
+            depth,
+            "Markdown outline",
+        )?;
+        charge_source_nodes(
+            SourceFormat::MarkdownOutline,
+            Some(line_no),
+            1,
+            "Markdown outline node",
+        )?;
+        charge_source_edges(
+            SourceFormat::MarkdownOutline,
+            Some(line_no),
+            1,
+            "Markdown outline edge",
+        )?;
+    }
+    let idx = nodes.len();
+    nodes.push(OutlineNode {
+        label,
+        depth,
+        children: Vec::new(),
+    });
+    nodes[parent].children.push(idx);
+    Ok(idx)
 }
 
 fn emit_mindmap_node(
@@ -187,7 +237,8 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
     let mut items = Vec::new();
     let mut active_fence: Option<(char, usize)> = None;
 
-    for line in &raw_lines[start_idx..] {
+    for (idx, line) in raw_lines[start_idx..].iter().enumerate() {
+        let line_no = start_idx + idx + 1;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -199,6 +250,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             items.push(OutlineItem::Heading {
                 level,
                 text: clean_inline_markdown(text),
+                line_no,
             });
             continue;
         }
@@ -206,6 +258,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             items.push(OutlineItem::Bullet {
                 indent: leading_indent(line),
                 text: clean_inline_markdown(text),
+                line_no,
             });
         }
     }
@@ -233,9 +286,16 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
     let mut start_item = 0usize;
 
     if starts_with_single_h1 {
-        if let OutlineItem::Heading { text, .. } = &items[0] {
+        if let OutlineItem::Heading { text, line_no, .. } = &items[0] {
+            charge_source_nodes(
+                SourceFormat::MarkdownOutline,
+                Some(*line_no),
+                1,
+                "Markdown outline node",
+            )?;
             nodes.push(OutlineNode {
                 label: text.clone(),
+                depth: 0,
                 children: Vec::new(),
             });
             heading_stack.push((1, 0));
@@ -243,35 +303,52 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         }
     } else {
         let root_label = fm_title.unwrap_or_else(|| "Outline".to_string());
+        let root_line = match items.first() {
+            Some(OutlineItem::Heading { line_no, .. } | OutlineItem::Bullet { line_no, .. }) => {
+                *line_no
+            }
+            None => 1,
+        };
+        charge_source_nodes(
+            SourceFormat::MarkdownOutline,
+            Some(root_line),
+            1,
+            "Markdown outline node",
+        )?;
         nodes.push(OutlineNode {
             label: root_label,
+            depth: 0,
             children: Vec::new(),
         });
         heading_stack.push((0, 0));
     }
 
+    let limits_active = crate::charts::limits::is_active();
     let mut truncated = false;
     for item in items.into_iter().skip(start_item) {
-        if nodes.len() >= MAX_OUTLINE_NODES {
+        if !limits_active && nodes.len() >= MAX_OUTLINE_NODES {
             truncated = true;
             break;
         }
         match item {
-            OutlineItem::Heading { level, text } => {
+            OutlineItem::Heading {
+                level,
+                text,
+                line_no,
+            } => {
                 list_stack.clear();
                 while heading_stack.last().is_some_and(|&(hl, _)| hl >= level) {
                     heading_stack.pop();
                 }
                 let parent = heading_stack.last().map_or(0, |&(_, idx)| idx);
-                let idx = nodes.len();
-                nodes.push(OutlineNode {
-                    label: text,
-                    children: Vec::new(),
-                });
-                nodes[parent].children.push(idx);
+                let idx = push_outline_child(&mut nodes, parent, text, line_no, limits_active)?;
                 heading_stack.push((level, idx));
             }
-            OutlineItem::Bullet { indent, text } => {
+            OutlineItem::Bullet {
+                indent,
+                text,
+                line_no,
+            } => {
                 while list_stack.last().is_some_and(|&(li, _)| li >= indent) {
                     list_stack.pop();
                 }
@@ -280,12 +357,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                     .map(|&(_, idx)| idx)
                     .or_else(|| heading_stack.last().map(|&(_, idx)| idx))
                     .unwrap_or(0);
-                let idx = nodes.len();
-                nodes.push(OutlineNode {
-                    label: text,
-                    children: Vec::new(),
-                });
-                nodes[parent].children.push(idx);
+                let idx = push_outline_child(&mut nodes, parent, text, line_no, limits_active)?;
                 list_stack.push((indent, idx));
             }
         }
@@ -295,6 +367,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         let idx = nodes.len();
         nodes.push(OutlineNode {
             label: "... (outline truncated at node limit)".to_string(),
+            depth: 1,
             children: Vec::new(),
         });
         nodes[0].children.push(idx);

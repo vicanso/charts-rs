@@ -51,6 +51,93 @@ pub(crate) fn json_parse_err(
     )
 }
 
+pub(crate) fn charge_source_nodes(
+    format: SourceFormat,
+    line: Option<usize>,
+    count: usize,
+    label: &str,
+) -> Result<()> {
+    crate::charts::limits::charge_nodes_diagram(format.as_str(), line, count, label)
+}
+
+pub(crate) fn charge_source_edges(
+    format: SourceFormat,
+    line: Option<usize>,
+    count: usize,
+    label: &str,
+) -> Result<()> {
+    crate::charts::limits::charge_edges_diagram(format.as_str(), line, count, label)
+}
+
+pub(crate) fn check_source_nesting(
+    format: SourceFormat,
+    line: Option<usize>,
+    depth: usize,
+    label: &str,
+) -> Result<()> {
+    crate::charts::limits::check_nesting_diagram(format.as_str(), line, depth, label)
+}
+
+/// Validates JSON container nesting depth against `RenderLimits::max_nesting_depth`
+/// when a limits guard is active (root array/object has depth `1`).
+pub(crate) fn check_json_depth(format: SourceFormat, value: &serde_json::Value) -> Result<()> {
+    let Some(limits) = crate::charts::limits::active_limits() else {
+        return Ok(());
+    };
+    let max_depth = limits.max_nesting_depth;
+    let mut stack: Vec<(&serde_json::Value, usize)> = vec![(value, 0)];
+    while let Some((cur, depth)) = stack.pop() {
+        match cur {
+            serde_json::Value::Array(items) => {
+                let next_depth = depth + 1;
+                if next_depth > max_depth {
+                    return Err(diagram_err(
+                        format,
+                        Some(1),
+                        "limit_exceeded",
+                        format!(
+                            "{} JSON depth ({next_depth}) exceeds max_nesting_depth ({max_depth})",
+                            format.as_str()
+                        ),
+                        format!(
+                            "flatten JSON structure to <= {max_depth} levels or increase `RenderLimits::max_nesting_depth`"
+                        ),
+                    ));
+                }
+                for item in items {
+                    if item.is_array() || item.is_object() {
+                        stack.push((item, next_depth));
+                    }
+                }
+            }
+            serde_json::Value::Object(map) => {
+                let next_depth = depth + 1;
+                if next_depth > max_depth {
+                    return Err(diagram_err(
+                        format,
+                        Some(1),
+                        "limit_exceeded",
+                        format!(
+                            "{} JSON depth ({next_depth}) exceeds max_nesting_depth ({max_depth})",
+                            format.as_str()
+                        ),
+                        format!(
+                            "flatten JSON structure to <= {max_depth} levels or increase `RenderLimits::max_nesting_depth`"
+                        ),
+                    ));
+                }
+                for v in map.values() {
+                    if v.is_array() || v.is_object() {
+                        stack.push((v, next_depth));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Strips an optional UTF-8 BOM and ensures the input is non-empty.
 pub(crate) fn prepare_input(format: SourceFormat, input: &str) -> Result<&str> {
     let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);

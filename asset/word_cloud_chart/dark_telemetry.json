@@ -1,0 +1,32 @@
+{
+    "width": 640,
+    "height": 400,
+    "theme": "dark",
+    "title_text": "Distributed Telemetry Signals",
+    "sub_title_text": "Trace tag prevalence across production clusters",
+    "min_font_size": 12,
+    "max_font_size": 44,
+    "word_gap": 6,
+    "rotation_angles": [0, 0, -90],
+    "seed": 19,
+    "words": [
+        {"name": "OpenTelemetry", "value": 96, "category": "Tracing"},
+        {"name": "eBPF", "value": 88, "category": "Kernel"},
+        {"name": "gRPC", "value": 80, "category": "Transport"},
+        {"name": "Prometheus", "value": 74, "category": "Metrics"},
+        {"name": "Tail-Sampling", "value": 68, "category": "Tracing"},
+        {"name": "Flamegraph", "value": 62, "category": "Profiling"},
+        {"name": "Baggage", "value": 56, "category": "Tracing"},
+        {"name": "pprof", "value": 52, "category": "Profiling"},
+        {"name": "Kubernetes", "value": 49, "category": "Infra"},
+        {"name": "Histogram", "value": 46, "category": "Metrics"},
+        {"name": "Envoy", "value": 43, "category": "Transport"},
+        {"name": "Deadlock", "value": 39, "category": "Kernel"},
+        {"name": "Cardinality", "value": 36, "category": "Metrics"},
+        {"name": "Exemplars", "value": 34, "category": "Tracing"},
+        {"name": "ClickHouse", "value": 31, "category": "Infra"},
+        {"name": "HTTP/3", "value": 28, "category": "Transport"},
+        {"name": "ZeroCopy", "value": 26, "category": "Kernel"},
+        {"name": "Backpressure", "value": 24, "category": "Transport"}
+    ]
+}

@@ -65,11 +65,65 @@ fn parse_tree(svg: &str) -> Result<usvg::Tree> {
     .map_err(|source| Error::Parse { source })
 }
 
-fn render_to_pixmap(
-    tree: &usvg::Tree,
-    target_width: Option<u32>,
-    target_height: Option<u32>,
-) -> Result<tiny_skia::Pixmap> {
+/// Default maximum output pixel count enforced by [`RasterOptions::default`]
+/// (16M pixels, e.g. `4096 × 4096`).
+#[cfg_attr(docsrs, doc(cfg(feature = "raster")))]
+pub const DEFAULT_MAX_RASTER_PIXELS: u64 = 16_777_216;
+
+/// Options controlling SVG rasterization via [`svg_to_rgba_with`] and
+/// `svg_to_*_with` encoders (`R-32`).
+#[cfg_attr(docsrs, doc(cfg(feature = "raster")))]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RasterOptions {
+    /// Multiplicative HiDPI scale factor applied after resolving
+    /// [`width`](Self::width)/[`height`](Self::height) (default: `1.0`, valid: `(0.0, 4.0]`).
+    pub scale: f32,
+    /// Optional base output width in pixels before [`scale`](Self::scale)
+    /// (preserves aspect ratio when [`height`](Self::height) is `None`).
+    pub width: Option<u32>,
+    /// Optional base output height in pixels before [`scale`](Self::scale)
+    /// (preserves aspect ratio when [`width`](Self::width) is `None`).
+    pub height: Option<u32>,
+    /// Maximum allowed output pixel count `out_width * out_height` checked
+    /// before allocating the pixel buffer (default: `16_777_216`).
+    pub max_pixels: u64,
+    /// Optional background color painted onto the pixmap prior to rendering the SVG.
+    pub background: Option<super::Color>,
+}
+
+impl Default for RasterOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            width: None,
+            height: None,
+            max_pixels: DEFAULT_MAX_RASTER_PIXELS,
+            background: None,
+        }
+    }
+}
+
+fn validate_raster_options(options: &RasterOptions) -> Result<()> {
+    if !options.scale.is_finite() || options.scale <= 0.0 || options.scale > 4.0 {
+        return Err(Error::Params {
+            message: format!(
+                "raster scale must be finite and in (0.0, 4.0] (got {})",
+                options.scale
+            ),
+        });
+    }
+    if options.width == Some(0) || options.height == Some(0) {
+        return Err(Error::Size {
+            width: options.width.unwrap_or(0),
+            height: options.height.unwrap_or(0),
+        });
+    }
+    Ok(())
+}
+
+fn render_to_pixmap_with(tree: &usvg::Tree, options: &RasterOptions) -> Result<tiny_skia::Pixmap> {
+    validate_raster_options(options)?;
     let svg_size = tree.size().to_int_size();
     let svg_w = svg_size.width();
     let svg_h = svg_size.height();
@@ -79,7 +133,7 @@ fn render_to_pixmap(
             height: svg_h,
         });
     }
-    let (out_w, out_h, sx, sy) = match (target_width, target_height) {
+    let (base_w, base_h, base_sx, base_sy) = match (options.width, options.height) {
         (Some(w), Some(h)) => (w, h, w as f32 / svg_w as f32, h as f32 / svg_h as f32),
         (Some(w), None) => {
             let sx = w as f32 / svg_w as f32;
@@ -93,10 +147,57 @@ fn render_to_pixmap(
         }
         (None, None) => (svg_w, svg_h, 1.0, 1.0),
     };
+    let (out_w_u64, out_h_u64, sx, sy) = if (options.scale - 1.0).abs() <= f32::EPSILON {
+        (u64::from(base_w), u64::from(base_h), base_sx, base_sy)
+    } else {
+        let scale_f64 = f64::from(options.scale);
+        let w_f = (f64::from(base_w) * scale_f64).round();
+        let h_f = (f64::from(base_h) * scale_f64).round();
+        let w = if w_f.is_finite() && w_f >= 0.0 && w_f <= (u64::MAX as f64) {
+            w_f as u64
+        } else {
+            u64::MAX
+        };
+        let h = if h_f.is_finite() && h_f >= 0.0 && h_f <= (u64::MAX as f64) {
+            h_f as u64
+        } else {
+            u64::MAX
+        };
+        (w, h, base_sx * options.scale, base_sy * options.scale)
+    };
+    if out_w_u64 == 0 || out_h_u64 == 0 {
+        return Err(Error::Size {
+            width: out_w_u64.min(u64::from(u32::MAX)) as u32,
+            height: out_h_u64.min(u64::from(u32::MAX)) as u32,
+        });
+    }
+    let pixels = out_w_u64.checked_mul(out_h_u64);
+    if pixels.is_none_or(|p| p > options.max_pixels) {
+        return Err(Error::LimitExceeded {
+            limit: "max_pixels",
+            message: format!(
+                "raster output ({out_w_u64}x{out_h_u64}) exceeds max_pixels ({})",
+                options.max_pixels
+            ),
+        });
+    }
+    let out_w = u32::try_from(out_w_u64).map_err(|_| Error::LimitExceeded {
+        limit: "max_pixels",
+        message: format!("raster output width ({out_w_u64}) exceeds u32 bounds"),
+    })?;
+    let out_h = u32::try_from(out_h_u64).map_err(|_| Error::LimitExceeded {
+        limit: "max_pixels",
+        message: format!("raster output height ({out_h_u64}) exceeds u32 bounds"),
+    })?;
     let mut pixmap = tiny_skia::Pixmap::new(out_w, out_h).ok_or(Error::Size {
         width: out_w,
         height: out_h,
     })?;
+    if let Some(bg) = options.background
+        && bg.a > 0
+    {
+        pixmap.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, bg.a));
+    }
     resvg::render(
         tree,
         tiny_skia::Transform::from_scale(sx, sy),
@@ -148,14 +249,32 @@ fn encode_rgba(width: u32, height: u32, data: Vec<u8>, format: ImageFormat) -> R
 }
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
+fn save_image_with_options(
+    svg: &str,
+    format: ImageFormat,
+    options: &RasterOptions,
+) -> Result<Vec<u8>> {
+    let (w, h, data) = svg_to_rgba_with(svg, options)?;
+    encode_rgba(w, h, data, format)
+}
+
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 fn save_image_with_size(
     svg: &str,
     format: ImageFormat,
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
-    let (w, h, data) = svg_to_rgba(svg, width, height)?;
-    encode_rgba(w, h, data, format)
+    save_image_with_options(
+        svg,
+        format,
+        &RasterOptions {
+            width,
+            height,
+            max_pixels: u64::MAX,
+            ..RasterOptions::default()
+        },
+    )
 }
 
 #[cold]
@@ -201,6 +320,22 @@ fn demultiply_rgba_in_place(rgba: &mut [u8]) {
 }
 
 /// Rasterizes `svg` into straight (unpremultiplied) 8-bit RGBA pixels
+/// `(width, height, rgba)` using [`RasterOptions`].
+///
+/// Enforces [`RasterOptions::max_pixels`] prior to allocating the pixel buffer
+/// and returns [`Error::LimitExceeded`] when exceeded.
+#[cfg_attr(docsrs, doc(cfg(feature = "raster")))]
+pub fn svg_to_rgba_with(svg: &str, options: &RasterOptions) -> Result<(u32, u32, Vec<u8>)> {
+    validate_raster_options(options)?;
+    let tree = parse_tree(svg)?;
+    let pixmap = render_to_pixmap_with(&tree, options)?;
+    let (w, h) = (pixmap.width(), pixmap.height());
+    let mut data = pixmap.take();
+    demultiply_rgba_in_place(&mut data);
+    Ok((w, h, data))
+}
+
+/// Rasterizes `svg` into straight (unpremultiplied) 8-bit RGBA pixels
 /// `(width, height, rgba)`, using the fonts registered in `charts-rs`.
 ///
 /// The returned buffer has length `width * height * 4` in row-major
@@ -216,12 +351,22 @@ pub fn svg_to_rgba(
     width: Option<u32>,
     height: Option<u32>,
 ) -> Result<(u32, u32, Vec<u8>)> {
-    let tree = parse_tree(svg)?;
-    let pixmap = render_to_pixmap(&tree, width, height)?;
-    let (w, h) = (pixmap.width(), pixmap.height());
-    let mut data = pixmap.take();
-    demultiply_rgba_in_place(&mut data);
-    Ok((w, h, data))
+    svg_to_rgba_with(
+        svg,
+        &RasterOptions {
+            width,
+            height,
+            max_pixels: u64::MAX,
+            ..RasterOptions::default()
+        },
+    )
+}
+
+/// Converts `svg` to PNG using [`RasterOptions`].
+#[cfg(feature = "png")]
+#[cfg_attr(docsrs, doc(cfg(feature = "png")))]
+pub fn svg_to_png_with(svg: &str, options: &RasterOptions) -> Result<Vec<u8>> {
+    save_image_with_options(svg, ImageFormat::Png, options)
 }
 
 /// Converts svg to png.
@@ -237,6 +382,13 @@ pub fn svg_to_png(svg: &str) -> Result<Vec<u8>> {
 #[cfg_attr(docsrs, doc(cfg(feature = "png")))]
 pub fn svg_to_png_with_size(svg: &str, width: Option<u32>, height: Option<u32>) -> Result<Vec<u8>> {
     save_image_with_size(svg, ImageFormat::Png, width, height)
+}
+
+/// Converts `svg` to JPEG using [`RasterOptions`].
+#[cfg(feature = "jpeg")]
+#[cfg_attr(docsrs, doc(cfg(feature = "jpeg")))]
+pub fn svg_to_jpeg_with(svg: &str, options: &RasterOptions) -> Result<Vec<u8>> {
+    save_image_with_options(svg, ImageFormat::Jpeg, options)
 }
 
 /// Converts svg to jpeg.
@@ -257,6 +409,13 @@ pub fn svg_to_jpeg_with_size(
     save_image_with_size(svg, ImageFormat::Jpeg, width, height)
 }
 
+/// Converts `svg` to WebP using [`RasterOptions`].
+#[cfg(feature = "webp")]
+#[cfg_attr(docsrs, doc(cfg(feature = "webp")))]
+pub fn svg_to_webp_with(svg: &str, options: &RasterOptions) -> Result<Vec<u8>> {
+    save_image_with_options(svg, ImageFormat::WebP, options)
+}
+
 /// Converts svg to webp.
 #[cfg(feature = "webp")]
 #[cfg_attr(docsrs, doc(cfg(feature = "webp")))]
@@ -273,6 +432,13 @@ pub fn svg_to_webp_with_size(
     height: Option<u32>,
 ) -> Result<Vec<u8>> {
     save_image_with_size(svg, ImageFormat::WebP, width, height)
+}
+
+/// Converts `svg` to AVIF using [`RasterOptions`].
+#[cfg(feature = "avif")]
+#[cfg_attr(docsrs, doc(cfg(feature = "avif")))]
+pub fn svg_to_avif_with(svg: &str, options: &RasterOptions) -> Result<Vec<u8>> {
+    save_image_with_options(svg, ImageFormat::Avif, options)
 }
 
 /// Converts svg to avif.

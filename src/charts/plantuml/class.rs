@@ -24,6 +24,7 @@ use super::super::diagram::draw::EdgeMarker;
 use super::super::diagram::layout::{LayoutDirection, NoteSide};
 use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, extract_stereo_and_color, normalize_puml_label, split_as_alias,
@@ -75,12 +76,14 @@ impl ClassBuilder {
         annotation: Option<String>,
         color: Option<Color>,
         current_ns: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let id = unquote(raw_id.trim());
         let idx =
             if let Some(&existing) = self.cd.node_map.get(&id).or_else(|| self.aliases.get(&id)) {
                 existing
             } else {
+                charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML class")?;
                 let new_idx = self.cd.nodes.len();
                 self.cd.node_map.insert(id.clone(), new_idx);
                 self.cd.nodes.push(ClassNode {
@@ -113,7 +116,7 @@ impl ClassBuilder {
         if node.subgraph.is_none() && current_ns.is_some() {
             node.subgraph = current_ns;
         }
-        idx
+        Ok(idx)
     }
 
     fn add_member(&mut self, idx: usize, member: ClassMember) {
@@ -655,8 +658,20 @@ pub(crate) fn parse(
                     _ => None,
                 });
                 if let Some((side, target_raw)) = note_blk.attached {
-                    let target_idx =
-                        builder.ensure_class(&target_raw, None, None, None, current_ns);
+                    let target_idx = builder.ensure_class(
+                        &target_raw,
+                        None,
+                        None,
+                        None,
+                        current_ns,
+                        note_blk.start_line,
+                    )?;
+                    charge_nodes_diagram(
+                        "plantuml",
+                        Some(note_blk.start_line),
+                        1,
+                        "PlantUML class",
+                    )?;
                     let note_sg = builder.cd.nodes[target_idx].subgraph;
                     let note_idx = builder.cd.nodes.len();
                     builder.cd.nodes.push(ClassNode {
@@ -673,6 +688,12 @@ pub(crate) fn parse(
                         inline_style: StyleProps::default(),
                     });
                 } else if let Some(alias) = note_blk.float_alias {
+                    charge_nodes_diagram(
+                        "plantuml",
+                        Some(note_blk.start_line),
+                        1,
+                        "PlantUML class",
+                    )?;
                     let note_idx = builder.cd.nodes.len();
                     builder.cd.node_map.insert(alias.clone(), note_idx);
                     builder.cd.nodes.push(ClassNode {
@@ -765,6 +786,12 @@ pub(crate) fn parse(
         if let Some(rest) = strip_kw_ci(trimmed, "together")
             && rest.trim_start().starts_with('{')
         {
+            let depth = scopes
+                .iter()
+                .filter(|s| matches!(s, Scope::Namespace { .. } | Scope::Together { .. }))
+                .count()
+                + 1;
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML scope")?;
             scopes.push(Scope::Together {
                 open_line: sl.line_no,
             });
@@ -778,6 +805,13 @@ pub(crate) fn parse(
             && let Some(before_brace) = rest.strip_suffix('{')
         {
             let (id, title, color) = parse_pkg_header(before_brace, sl.line_no)?;
+            let depth = scopes
+                .iter()
+                .filter(|s| matches!(s, Scope::Namespace { .. } | Scope::Together { .. }))
+                .count()
+                + 1;
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML scope")?;
+            charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML class")?;
             let ns_idx = builder.cd.namespaces.len();
             let mut inline_style = StyleProps::default();
             if let Some(c) = color {
@@ -799,7 +833,9 @@ pub(crate) fn parse(
         // Notes: `note right of Foo : ...`, multiline `note ...`, floating `note "..." as N`
         if let Some((side, target_raw, body_opt)) = parse_note_header(trimmed) {
             if let Some(body) = body_opt {
-                let target_idx = builder.ensure_class(target_raw, None, None, None, current_ns);
+                let target_idx =
+                    builder.ensure_class(target_raw, None, None, None, current_ns, sl.line_no)?;
+                charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML class")?;
                 let note_sg = builder.cd.nodes[target_idx].subgraph;
                 let note_idx = builder.cd.nodes.len();
                 builder.cd.nodes.push(ClassNode {
@@ -826,6 +862,7 @@ pub(crate) fn parse(
             continue;
         }
         if let Some((alias, body)) = parse_floating_note(trimmed) {
+            charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML class")?;
             let note_idx = builder.cd.nodes.len();
             builder.cd.node_map.insert(alias.clone(), note_idx);
             builder.cd.nodes.push(ClassNode {
@@ -892,7 +929,7 @@ pub(crate) fn parse(
             if let Some(before_brace) = rest.strip_suffix('{') {
                 let (id, disp, ann, color) =
                     parse_class_decl_header(before_brace, default_ann, sl.line_no)?;
-                let idx = builder.ensure_class(&id, disp, ann, color, current_ns);
+                let idx = builder.ensure_class(&id, disp, ann, color, current_ns, sl.line_no)?;
                 scopes.push(Scope::ClassBlock {
                     idx,
                     open_line: sl.line_no,
@@ -902,7 +939,7 @@ pub(crate) fn parse(
             {
                 let (id, disp, ann, color) =
                     parse_class_decl_header(before_colon, default_ann, sl.line_no)?;
-                let idx = builder.ensure_class(&id, disp, ann, color, current_ns);
+                let idx = builder.ensure_class(&id, disp, ann, color, current_ns, sl.line_no)?;
                 let m = parse_member_line(inline_member);
                 if !m.text.is_empty() {
                     builder.add_member(idx, m);
@@ -910,15 +947,17 @@ pub(crate) fn parse(
             } else {
                 let (id, disp, ann, color) =
                     parse_class_decl_header(rest, default_ann, sl.line_no)?;
-                builder.ensure_class(&id, disp, ann, color, current_ns);
+                builder.ensure_class(&id, disp, ann, color, current_ns, sl.line_no)?;
             }
             continue;
         }
 
         // UML relationships: `Order "1" *-- "0..*" OrderItem : contains`
         if let Some(rel) = try_parse_relation(trimmed) {
-            let lhs = builder.ensure_class(rel.left_cls, None, None, None, current_ns);
-            let rhs = builder.ensure_class(rel.right_cls, None, None, None, current_ns);
+            let lhs =
+                builder.ensure_class(rel.left_cls, None, None, None, current_ns, sl.line_no)?;
+            let rhs =
+                builder.ensure_class(rel.right_cls, None, None, None, current_ns, sl.line_no)?;
 
             // If a floating note is connected via `N1 .. Foo` or `Foo .. N1`,
             // convert to a clean note attachment when `N1` has no prior attachment.
@@ -952,6 +991,7 @@ pub(crate) fn parse(
                     )
                 };
 
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML relation")?;
             builder.cd.relations.push(ClassRelation {
                 from,
                 to,
@@ -971,7 +1011,7 @@ pub(crate) fn parse(
             && (!cls_part.contains(char::is_whitespace)
                 || (cls_part.starts_with('"') && cls_part.ends_with('"')))
         {
-            let idx = builder.ensure_class(cls_part, None, None, None, current_ns);
+            let idx = builder.ensure_class(cls_part, None, None, None, current_ns, sl.line_no)?;
             if !member_part.is_empty() {
                 let m = parse_member_line(&normalize_puml_label(member_part));
                 if !m.text.is_empty() {

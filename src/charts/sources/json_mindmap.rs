@@ -18,7 +18,10 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use super::SourceFormat;
-use super::common::{escape_mindmap_label, json_parse_err, prepare_input};
+use super::common::{
+    charge_source_edges, charge_source_nodes, check_json_depth, escape_mindmap_label,
+    json_parse_err, prepare_input,
+};
 use crate::Result;
 
 const MAX_DEPTH: usize = 8;
@@ -147,6 +150,30 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Fix JSON syntax (double-quoted keys/strings, no trailing commas or comments).",
         )
     })?;
+
+    if crate::charts::limits::is_active() {
+        check_json_depth(SourceFormat::Json, &value)?;
+        let mut stack: Vec<(&Value, bool)> = vec![(&value, false)];
+        while let Some((cur, has_parent)) = stack.pop() {
+            charge_source_nodes(SourceFormat::Json, Some(1), 1, "JSON node")?;
+            if has_parent {
+                charge_source_edges(SourceFormat::Json, Some(1), 1, "JSON child")?;
+            }
+            match cur {
+                Value::Array(arr) => {
+                    for item in arr.iter().rev() {
+                        stack.push((item, true));
+                    }
+                }
+                Value::Object(map) => {
+                    for v in map.values().rev() {
+                        stack.push((v, true));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 
     let mut state = MindEmitState {
         next_id: 0,

@@ -301,68 +301,70 @@ impl ChildChart {
     }
 
     fn measure_width(&self, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
-        let width = with_child_base!(self, c, c.width);
-        if width > 0.0 {
-            return Ok(width);
-        }
-        #[cfg(any(
-            feature = "mermaid",
-            feature = "dot",
-            feature = "dbml",
-            feature = "wavedrom",
-            feature = "svgbob",
-            feature = "plantuml",
-            feature = "c4",
-            feature = "d2"
-        ))]
-        {
-            let item = self.with_inherited_sketch(sketch);
-            match item.as_ref() {
-                #[cfg(feature = "mermaid")]
-                ChildChart::Mermaid(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "dot")]
-                ChildChart::Dot(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "wavedrom")]
-                ChildChart::WaveDrom(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "svgbob")]
-                ChildChart::Svgbob(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "c4")]
-                ChildChart::C4(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "dbml")]
-                ChildChart::Dbml(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "plantuml")]
-                ChildChart::PlantUml(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                #[cfg(feature = "d2")]
-                ChildChart::D2(c, _) => {
-                    let (_, w, _) = c.render()?;
-                    return Ok(w);
-                }
-                _ => {}
+        super::limits::with_measurement_pass(|| {
+            let width = with_child_base!(self, c, c.width);
+            if width > 0.0 {
+                return Ok(width);
             }
-        }
-        let _ = sketch;
-        Ok(width)
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dot",
+                feature = "dbml",
+                feature = "wavedrom",
+                feature = "svgbob",
+                feature = "plantuml",
+                feature = "c4",
+                feature = "d2"
+            ))]
+            {
+                let item = self.with_inherited_sketch(sketch);
+                match item.as_ref() {
+                    #[cfg(feature = "mermaid")]
+                    ChildChart::Mermaid(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "dot")]
+                    ChildChart::Dot(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "wavedrom")]
+                    ChildChart::WaveDrom(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "svgbob")]
+                    ChildChart::Svgbob(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "c4")]
+                    ChildChart::C4(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "dbml")]
+                    ChildChart::Dbml(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "plantuml")]
+                    ChildChart::PlantUml(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    #[cfg(feature = "d2")]
+                    ChildChart::D2(c, _) => {
+                        let (_, w, _) = c.render()?;
+                        return Ok(w);
+                    }
+                    _ => {}
+                }
+            }
+            let _ = sketch;
+            Ok(width)
+        })
     }
 
     fn with_inherited_sketch<'a>(
@@ -381,81 +383,83 @@ impl ChildChart {
     }
 
     fn measure_height(&self, width: f32, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
-        let item = self.with_inherited_sketch(sketch);
-        match item.as_ref() {
-            ChildChart::Timeline(c, _) => {
-                if (c.height - c.natural_height()).abs() < 0.5 {
+        super::limits::with_measurement_pass(|| {
+            let item = self.with_inherited_sketch(sketch);
+            match item.as_ref() {
+                ChildChart::Timeline(c, _) => {
+                    if (c.height - c.natural_height()).abs() < 0.5 {
+                        let mut c = c.clone();
+                        c.width = width;
+                        Ok(c.natural_height())
+                    } else {
+                        Ok(c.height)
+                    }
+                }
+                ChildChart::Table(c, _) => {
                     let mut c = c.clone();
                     c.width = width;
-                    Ok(c.natural_height())
-                } else {
-                    Ok(c.height)
+                    let (_, height) = c.render()?;
+                    Ok(height)
                 }
+                #[cfg(feature = "mermaid")]
+                ChildChart::Mermaid(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "dot")]
+                ChildChart::Dot(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "wavedrom")]
+                ChildChart::WaveDrom(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "svgbob")]
+                ChildChart::Svgbob(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "c4")]
+                ChildChart::C4(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "dbml")]
+                ChildChart::Dbml(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "plantuml")]
+                ChildChart::PlantUml(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                #[cfg(feature = "d2")]
+                ChildChart::D2(c, _) => {
+                    let mut c = c.clone();
+                    c.width = width;
+                    let (_, _, height) = c.render()?;
+                    Ok(height)
+                }
+                other => Ok(with_child_base!(other, c, c.height)),
             }
-            ChildChart::Table(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "mermaid")]
-            ChildChart::Mermaid(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "dot")]
-            ChildChart::Dot(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "wavedrom")]
-            ChildChart::WaveDrom(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "svgbob")]
-            ChildChart::Svgbob(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "c4")]
-            ChildChart::C4(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "dbml")]
-            ChildChart::Dbml(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "plantuml")]
-            ChildChart::PlantUml(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            #[cfg(feature = "d2")]
-            ChildChart::D2(c, _) => {
-                let mut c = c.clone();
-                c.width = width;
-                let (_, _, height) = c.render()?;
-                Ok(height)
-            }
-            other => Ok(with_child_base!(other, c, c.height)),
-        }
+        })
     }
 
     fn render_at(
@@ -1056,7 +1060,8 @@ impl MultiChart {
             macro_rules! measure {
                 ($chart:expr) => {{
                     let x = $chart.x.max(margin_left);
-                    let (_, edges) = with_plot_edges(|| $chart.svg());
+                    let (_, edges) =
+                        super::limits::with_measurement_pass(|| with_plot_edges(|| $chart.svg()));
                     // A child that wants its plot further in still has it there.
                     edges.map(|(left, right)| {
                         let left = left.max($chart.grid.left.unwrap_or_default());

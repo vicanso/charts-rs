@@ -17,6 +17,7 @@ use std::collections::HashSet;
 
 use super::super::color::{Color, parse_css_color};
 use super::super::error::{Error, Result};
+use super::super::limits;
 use super::json5::{JsonNumber, ObjectEntry, SpannedValue, ValueKind, parse_json5};
 
 const MAX_SIGNAL_LANES: usize = 512;
@@ -440,13 +441,16 @@ fn parse_signal_diagram(entries: &[ObjectEntry]) -> Result<SignalDiagram> {
     let mut items = Vec::with_capacity(sig_arr.len());
     let mut lane_count = 0usize;
     let mut non_spacer_count = 0usize;
+    let mut max_eff_cycles = 0usize;
     let mut defined_nodes = HashSet::new();
 
     for item in sig_arr {
         items.push(parse_signal_item(
             item,
+            0,
             &mut lane_count,
             &mut non_spacer_count,
+            &mut max_eff_cycles,
             &mut defined_nodes,
         )?);
     }
@@ -492,6 +496,7 @@ fn parse_signal_diagram(entries: &[ObjectEntry]) -> Result<SignalDiagram> {
         for item in arr {
             let raw = as_string(item, "`edge` entry")?;
             let spec = parse_edge_spec(raw, item.line, &defined_nodes)?;
+            limits::charge_edges_diagram("wavedrom", Some(item.line), 1, "WaveDrom edge")?;
             edges.push(spec);
         }
     }
@@ -507,12 +512,20 @@ fn parse_signal_diagram(entries: &[ObjectEntry]) -> Result<SignalDiagram> {
 
 fn parse_signal_item(
     val: &SpannedValue,
+    group_depth: usize,
     lane_count: &mut usize,
     non_spacer_count: &mut usize,
+    max_eff_cycles: &mut usize,
     defined_nodes: &mut HashSet<char>,
 ) -> Result<SignalItem> {
     match &val.kind {
         ValueKind::Array(group_arr) => {
+            limits::check_nesting_diagram(
+                "wavedrom",
+                Some(val.line),
+                group_depth + 1,
+                "WaveDrom signal group",
+            )?;
             if group_arr.is_empty() {
                 return Err(err(
                     Some(val.line),
@@ -526,8 +539,10 @@ fn parse_signal_item(
             for child in &group_arr[1..] {
                 children.push(parse_signal_item(
                     child,
+                    group_depth + 1,
                     lane_count,
                     non_spacer_count,
+                    max_eff_cycles,
                     defined_nodes,
                 )?);
             }
@@ -546,6 +561,7 @@ fn parse_signal_item(
                     "Split large diagrams into multiple smaller WaveDrom blocks.",
                 ));
             }
+            limits::charge_nodes_diagram("wavedrom", Some(val.line), 1, "WaveDrom lane")?;
             if entries.is_empty() {
                 return Ok(SignalItem::Spacer);
             }
@@ -639,13 +655,30 @@ fn parse_signal_item(
             if !name.is_empty() || !wave.is_empty() || !node.is_empty() {
                 *non_spacer_count += 1;
             }
-            if ((wave.len() as f32) * period * hscale).ceil() as usize > MAX_WAVE_CYCLES {
+            let eff_cycles = ((wave.len() as f32) * period * hscale).ceil() as usize;
+            if eff_cycles > MAX_WAVE_CYCLES {
                 return Err(err(
                     Some(val.line),
                     "limit_exceeded",
                     format!("signal waveform exceeds maximum cycle span ({MAX_WAVE_CYCLES})"),
                     "Shorten `wave` or reduce `period` / `hscale`.",
                 ));
+            }
+            *max_eff_cycles = (*max_eff_cycles).max(eff_cycles);
+            if let Some(lim) = limits::active_limits() {
+                let budget = lim.max_nodes.saturating_mul(16);
+                let grid_cells = (*lane_count).saturating_mul(*max_eff_cycles);
+                if grid_cells > budget {
+                    return Err(err(
+                        Some(val.line),
+                        "limit_exceeded",
+                        format!(
+                            "WaveDrom signal grid ({} lanes x {} cycles) exceeds max_nodes cell budget ({budget})",
+                            *lane_count, *max_eff_cycles
+                        ),
+                        "Reduce signal lanes, waveform length, or increase `RenderLimits::max_nodes`.",
+                    ));
+                }
             }
 
             Ok(SignalItem::Lane(SignalLane {
@@ -1019,6 +1052,7 @@ fn parse_bitfield_diagram(entries: &[ObjectEntry]) -> Result<BitfieldDiagram> {
     let mut total_field_bits = 0usize;
     for item in reg_arr {
         let parsed = parse_bitfield_entry(item)?;
+        limits::charge_nodes_diagram("wavedrom", Some(item.line), 1, "WaveDrom bitfield")?;
         total_field_bits = total_field_bits.checked_add(parsed.bits).ok_or_else(|| {
             err(
                 Some(item.line),

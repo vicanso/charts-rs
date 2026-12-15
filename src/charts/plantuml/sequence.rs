@@ -22,6 +22,7 @@ use super::super::diagram::sequence::{
     SeqParticipant, SequenceOptions,
 };
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, extract_stereo_and_color, normalize_puml_label, parse_puml_color,
@@ -62,6 +63,7 @@ impl SeqBuilder {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ensure_participant(
         &mut self,
         raw_id: &str,
@@ -70,7 +72,8 @@ impl SeqBuilder {
         kind: Option<ParticipantKind>,
         box_idx: Option<usize>,
         order: Option<i32>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let id = unquote(raw_id.trim());
         if let Some(&idx) = self
             .seq
@@ -96,9 +99,10 @@ impl SeqBuilder {
             if order.is_some() {
                 self.orders[idx] = order;
             }
-            return idx;
+            return Ok(idx);
         }
 
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML participant")?;
         let idx = self.seq.participants.len();
         self.seq.participant_map.insert(id.clone(), idx);
         if let Some(disp) = alias_display {
@@ -116,7 +120,7 @@ impl SeqBuilder {
         {
             self.seq.boxes[b_idx].members.push(idx);
         }
-        idx
+        Ok(idx)
     }
 
     fn finish(mut self) -> ParsedSequence {
@@ -758,8 +762,10 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 )
             };
             if ends {
-                let from = builder.ensure_participant(&from_id, None, None, None, None, None);
-                let to = builder.ensure_participant(&to_id, None, None, None, None, None);
+                let from = builder
+                    .ensure_participant(&from_id, None, None, None, None, None, start_line)?;
+                let to =
+                    builder.ensure_participant(&to_id, None, None, None, None, None, start_line)?;
                 let body = note_lines.join("\n");
                 let msg = if is_ref && !body.is_empty() {
                     format!("ref: {body}")
@@ -802,7 +808,7 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
         if text.starts_with("==") && text.ends_with("==") && text.len() > 4 {
             let label = text[2..text.len() - 2].trim().to_string();
             let p0 = if builder.seq.participants.is_empty() {
-                builder.ensure_participant("Timeline", None, None, None, None, None)
+                builder.ensure_participant("Timeline", None, None, None, None, None, sl.line_no)?
             } else {
                 0
             };
@@ -830,7 +836,7 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 format!("... {inner} ...")
             };
             let p0 = if builder.seq.participants.is_empty() {
-                builder.ensure_participant("Timeline", None, None, None, None, None)
+                builder.ensure_participant("Timeline", None, None, None, None, None, sl.line_no)?
             } else {
                 0
             };
@@ -884,6 +890,13 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
 
         // `box ...`
         if let Some(rest) = strip_kw_ci(text, "box") {
+            check_nesting_diagram(
+                "plantuml",
+                Some(sl.line_no),
+                frames.len() + 1,
+                "PlantUML frame",
+            )?;
+            charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML box")?;
             let (color, title) = parse_box_header(rest);
             let box_idx = builder.seq.boxes.len();
             builder.seq.boxes.push(SeqBox {
@@ -923,7 +936,8 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                     Some(kind),
                     current_box,
                     decl.order,
-                );
+                    sl.line_no,
+                )?;
                 if is_create {
                     builder.seq.participants[idx].created = true;
                     builder.seq.events.push(SeqEvent::Create(idx));
@@ -945,7 +959,8 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 Some(ParticipantKind::Participant),
                 current_box,
                 decl.order,
-            );
+                sl.line_no,
+            )?;
             builder.seq.participants[idx].created = true;
             builder.seq.events.push(SeqEvent::Create(idx));
             builder.last_actor = Some(idx);
@@ -962,7 +977,8 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                     "specify the participant to activate, e.g. `activate Server`",
                 ));
             }
-            let idx = builder.ensure_participant(id_part, None, None, None, None, None);
+            let idx =
+                builder.ensure_participant(id_part, None, None, None, None, None, sl.line_no)?;
             builder.seq.events.push(SeqEvent::Activate(idx));
             builder.act_stack.push((idx, None));
             builder.last_actor = Some(idx);
@@ -977,7 +993,8 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                     "specify the participant to deactivate, e.g. `deactivate Server`",
                 ));
             }
-            let idx = builder.ensure_participant(id_part, None, None, None, None, None);
+            let idx =
+                builder.ensure_participant(id_part, None, None, None, None, None, sl.line_no)?;
             builder.seq.events.push(SeqEvent::Deactivate(idx));
             if let Some(pos) = builder.act_stack.iter().rposition(|&(p, _)| p == idx) {
                 builder.act_stack.remove(pos);
@@ -994,7 +1011,8 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                     "specify the participant to destroy, e.g. `destroy Worker`",
                 ));
             }
-            let idx = builder.ensure_participant(id_part, None, None, None, None, None);
+            let idx =
+                builder.ensure_participant(id_part, None, None, None, None, None, sl.line_no)?;
             builder.seq.events.push(SeqEvent::Destroy(idx));
             builder.last_actor = Some(idx);
             continue;
@@ -1002,6 +1020,7 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
 
         // `return <label>`
         if let Some(rest) = strip_kw_ci(text, "return") {
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML message")?;
             let (from, to) = if let Some((active, caller_opt)) = builder.act_stack.pop() {
                 let caller = caller_opt.unwrap_or(if active > 0 { active - 1 } else { 0 });
                 (active, caller)
@@ -1029,8 +1048,10 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
         if let Some(rest) = strip_kw_ci(text, "ref") {
             if let Some((placement, body)) = rest.split_once(':') {
                 let (pos, from_id, to_id) = parse_note_placement(placement, &builder, sl.line_no)?;
-                let from = builder.ensure_participant(&from_id, None, None, None, None, None);
-                let to = builder.ensure_participant(&to_id, None, None, None, None, None);
+                let from = builder
+                    .ensure_participant(&from_id, None, None, None, None, None, sl.line_no)?;
+                let to =
+                    builder.ensure_participant(&to_id, None, None, None, None, None, sl.line_no)?;
                 let lbl = normalize_puml_label(body);
                 builder.seq.events.push(SeqEvent::Note {
                     pos,
@@ -1056,8 +1077,10 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
         {
             if let Some((placement, body)) = split_note_colon(rest) {
                 let (pos, from_id, to_id) = parse_note_placement(placement, &builder, sl.line_no)?;
-                let from = builder.ensure_participant(&from_id, None, None, None, None, None);
-                let to = builder.ensure_participant(&to_id, None, None, None, None, None);
+                let from = builder
+                    .ensure_participant(&from_id, None, None, None, None, None, sl.line_no)?;
+                let to =
+                    builder.ensure_participant(&to_id, None, None, None, None, None, sl.line_no)?;
                 builder.seq.events.push(SeqEvent::Note {
                     pos,
                     from,
@@ -1083,6 +1106,12 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
             ("group", BlockKind::Opt),
         ] {
             if let Some(rest) = strip_kw_ci(text, kw) {
+                check_nesting_diagram(
+                    "plantuml",
+                    Some(sl.line_no),
+                    frames.len() + 1,
+                    "PlantUML frame",
+                )?;
                 frames.push(OpenFrame::Block(kind, sl.line_no));
                 builder.seq.events.push(SeqEvent::BlockStart {
                     kind,
@@ -1138,11 +1167,14 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 ));
             }
 
-            let mut from_idx = builder.ensure_participant(raw_from, None, None, None, None, None);
-            let mut to_idx = builder.ensure_participant(raw_to, None, None, None, None, None);
+            let mut from_idx =
+                builder.ensure_participant(raw_from, None, None, None, None, None, sl.line_no)?;
+            let mut to_idx =
+                builder.ensure_participant(raw_to, None, None, None, None, None, sl.line_no)?;
             if matched.reversed {
                 std::mem::swap(&mut from_idx, &mut to_idx);
             }
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML message")?;
 
             if mods.create {
                 builder.seq.participants[to_idx].created = true;

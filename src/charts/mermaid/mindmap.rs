@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use super::super::diagram::mindmap as diag_mindmap;
 pub(crate) use super::super::diagram::mindmap::{MindNode, MindShape, ParsedMindmap};
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::preprocess::{SourceLine, StyleDirective, try_parse_style_directive};
 use super::style::{StyleProps, unquote_text};
@@ -217,6 +218,7 @@ fn parse_mindmap(lines: &[SourceLine]) -> Result<ParsedMindmap> {
 
         let idx = nodes.len();
         let (parent, depth) = if idx == 0 {
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid mindmap node")?;
             root_indent = sl.indent;
             stack.push((sl.indent, idx));
             (None, 0)
@@ -232,6 +234,9 @@ fn parse_mindmap(lines: &[SourceLine]) -> Result<ParsedMindmap> {
             }
             let p = stack.last().unwrap().1;
             let d = nodes[p].depth + 1;
+            check_nesting_diagram("mermaid", Some(sl.line_no), d, "Mermaid mindmap")?;
+            charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid mindmap link")?;
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid mindmap node")?;
             nodes[p].children.push(idx);
             stack.push((sl.indent, idx));
             (Some(p), d)

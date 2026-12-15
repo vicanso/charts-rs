@@ -19,7 +19,10 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value};
 
 use super::SourceFormat;
-use super::common::{IdRegistry, diagram_err, escape_dot_quoted, json_parse_err, prepare_input};
+use super::common::{
+    IdRegistry, charge_source_edges, charge_source_nodes, check_json_depth, check_source_nesting,
+    diagram_err, escape_dot_quoted, json_parse_err, prepare_input,
+};
 use crate::Result;
 
 const MAX_NPM_NODES: usize = 3_500;
@@ -49,17 +52,24 @@ struct LockGraph {
 }
 
 impl LockGraph {
-    fn add_node(&mut self, key: NpmNodeKey, is_root: bool, is_workspace: bool) {
+    fn add_node(&mut self, key: NpmNodeKey, is_root: bool, is_workspace: bool) -> Result<()> {
+        if crate::charts::limits::is_active() && !self.nodes.contains_key(&key) {
+            charge_source_nodes(SourceFormat::PackageLock, Some(1), 1, "npm package")?;
+        }
         let entry = self.nodes.entry(key).or_insert(NpmNodeMeta {
             is_root,
             is_workspace,
         });
         entry.is_root |= is_root;
         entry.is_workspace |= is_workspace;
+        Ok(())
     }
 
-    fn add_edge(&mut self, from: NpmNodeKey, to: NpmNodeKey, kind: NpmEdgeKind) {
-        self.edges.insert((from, to, kind));
+    fn add_edge(&mut self, from: NpmNodeKey, to: NpmNodeKey, kind: NpmEdgeKind) -> Result<()> {
+        if self.edges.insert((from, to, kind)) && crate::charts::limits::is_active() {
+            charge_source_edges(SourceFormat::PackageLock, Some(1), 1, "npm dependency")?;
+        }
+        Ok(())
     }
 }
 
@@ -142,7 +152,7 @@ fn parse_v2_v3(root: &Map<String, Value>, packages: &Map<String, Value>) -> Resu
             });
         let key = NpmNodeKey { name, version };
         path_to_key.insert(path.clone(), key.clone());
-        graph.add_node(key, is_root, is_workspace);
+        graph.add_node(key, is_root, is_workspace)?;
     }
 
     for (path, val) in packages {
@@ -182,10 +192,10 @@ fn parse_v2_v3(root: &Map<String, Value>, packages: &Map<String, Value>) -> Resu
                         name: dep_name.clone(),
                         version: spec,
                     };
-                    graph.add_node(stub.clone(), false, false);
+                    graph.add_node(stub.clone(), false, false)?;
                     stub
                 };
-                graph.add_edge(from_key.clone(), to_key, edge_kind);
+                graph.add_edge(from_key.clone(), to_key, edge_kind)?;
             }
         }
     }
@@ -205,12 +215,37 @@ fn collect_v1_tree(
     deps: &Map<String, Value>,
     parent: Option<usize>,
     nodes: &mut Vec<V1Node>,
-) -> BTreeMap<String, usize> {
+    depth: usize,
+) -> Result<BTreeMap<String, usize>> {
     let mut map = BTreeMap::new();
     for (name, val) in deps {
         let Some(obj) = val.as_object() else {
             continue;
         };
+        check_source_nesting(
+            SourceFormat::PackageLock,
+            Some(1),
+            depth + 1,
+            "package-lock dependency",
+        )?;
+        if let Some(limits) = crate::charts::limits::active_limits()
+            && nodes.len() >= limits.max_nodes
+        {
+            return Err(diagram_err(
+                SourceFormat::PackageLock,
+                Some(1),
+                "limit_exceeded",
+                format!(
+                    "npm package count ({}) exceeds max_nodes ({})",
+                    nodes.len() + 1,
+                    limits.max_nodes
+                ),
+                format!(
+                    "reduce npm package count to <= {} or increase `RenderLimits::max_nodes`",
+                    limits.max_nodes
+                ),
+            ));
+        }
         let version = obj
             .get("version")
             .and_then(Value::as_str)
@@ -235,12 +270,12 @@ fn collect_v1_tree(
             parent,
         });
         if let Some(nested) = obj.get("dependencies").and_then(Value::as_object) {
-            let children = collect_v1_tree(nested, Some(idx), nodes);
+            let children = collect_v1_tree(nested, Some(idx), nodes, depth + 1)?;
             nodes[idx].children = children;
         }
         map.insert(name.clone(), idx);
     }
-    map
+    Ok(map)
 }
 
 fn resolve_v1_dep(
@@ -259,7 +294,7 @@ fn resolve_v1_dep(
     top_map.get(dep_name).copied()
 }
 
-fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
+fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> Result<LockGraph> {
     let mut graph = LockGraph::default();
     let root_name = root.get("name").and_then(Value::as_str).unwrap_or("root");
     let root_ver = root.get("version").and_then(Value::as_str).unwrap_or("");
@@ -267,12 +302,12 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
         name: root_name.to_string(),
         version: root_ver.to_string(),
     };
-    graph.add_node(root_key.clone(), true, false);
+    graph.add_node(root_key.clone(), true, false)?;
 
     let mut v1_nodes = Vec::new();
-    let top_map = collect_v1_tree(deps, None, &mut v1_nodes);
+    let top_map = collect_v1_tree(deps, None, &mut v1_nodes, 0)?;
     for n in &v1_nodes {
-        graph.add_node(n.key.clone(), false, false);
+        graph.add_node(n.key.clone(), false, false)?;
     }
 
     let mut incoming_top = BTreeSet::new();
@@ -287,14 +322,14 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
                 } else {
                     NpmEdgeKind::Runtime
                 };
-                graph.add_edge(n.key.clone(), v1_nodes[target_idx].key.clone(), kind);
+                graph.add_edge(n.key.clone(), v1_nodes[target_idx].key.clone(), kind)?;
             } else {
                 let stub = NpmNodeKey {
                     name: req_name.clone(),
                     version: req_ver.clone(),
                 };
-                graph.add_node(stub.clone(), false, false);
-                graph.add_edge(n.key.clone(), stub, NpmEdgeKind::Runtime);
+                graph.add_node(stub.clone(), false, false)?;
+                graph.add_edge(n.key.clone(), stub, NpmEdgeKind::Runtime)?;
             }
         }
         if n.requires.is_empty() {
@@ -304,7 +339,7 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
                 } else {
                     NpmEdgeKind::Runtime
                 };
-                graph.add_edge(n.key.clone(), v1_nodes[child_idx].key.clone(), kind);
+                graph.add_edge(n.key.clone(), v1_nodes[child_idx].key.clone(), kind)?;
             }
         }
     }
@@ -317,7 +352,7 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
             } else {
                 NpmEdgeKind::Runtime
             };
-            graph.add_edge(root_key.clone(), v1_nodes[top_idx].key.clone(), kind);
+            graph.add_edge(root_key.clone(), v1_nodes[top_idx].key.clone(), kind)?;
             connected_any_top = true;
         }
     }
@@ -328,11 +363,11 @@ fn parse_v1(root: &Map<String, Value>, deps: &Map<String, Value>) -> LockGraph {
             } else {
                 NpmEdgeKind::Runtime
             };
-            graph.add_edge(root_key.clone(), v1_nodes[top_idx].key.clone(), kind);
+            graph.add_edge(root_key.clone(), v1_nodes[top_idx].key.clone(), kind)?;
         }
     }
 
-    graph
+    Ok(graph)
 }
 
 fn format_npm_label(key: &NpmNodeKey) -> String {
@@ -357,6 +392,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Provide valid JSON from an npm `package-lock.json` file.",
         )
     })?;
+    check_json_depth(SourceFormat::PackageLock, &doc)?;
 
     let Some(root) = doc.as_object() else {
         return Err(diagram_err(
@@ -387,7 +423,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
     } else if let Some(deps) = has_deps
         && !deps.is_empty()
     {
-        parse_v1(root, deps)
+        parse_v1(root, deps)?
     } else {
         return Err(diagram_err(
             SourceFormat::PackageLock,
@@ -398,7 +434,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         ));
     };
 
-    if graph.nodes.len() > MAX_NPM_NODES {
+    if !crate::charts::limits::is_active() && graph.nodes.len() > MAX_NPM_NODES {
         return Err(diagram_err(
             SourceFormat::PackageLock,
             Some(1),

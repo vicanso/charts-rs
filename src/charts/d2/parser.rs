@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use super::super::color::{Color, parse_css_color};
 use super::super::error::{Error, Result};
 use super::super::layout::LayoutDirection;
+use super::super::limits;
 
 /// D2 node shapes supported in the subset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -522,6 +523,7 @@ struct Parser<'a> {
     src: &'a str,
     pos: usize,
     line: usize,
+    block_depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -530,6 +532,7 @@ impl<'a> Parser<'a> {
             src,
             pos: 0,
             line: 1,
+            block_depth: 0,
         };
         // Strip UTF-8 BOM if present.
         if p.src.starts_with('\u{feff}') {
@@ -958,7 +961,13 @@ impl<'a> Parser<'a> {
         let block = if self.peek() == Some('{') {
             let open_line = self.line;
             self.advance_char();
-            Some(self.parse_block(Some(open_line))?)
+            self.block_depth += 1;
+            let res = (|| {
+                limits::check_nesting_diagram("d2", Some(open_line), self.block_depth, "D2 block")?;
+                self.parse_block(Some(open_line))
+            })();
+            self.block_depth = self.block_depth.saturating_sub(1);
+            Some(res?)
         } else {
             None
         };
@@ -1153,7 +1162,15 @@ impl<'a> Parser<'a> {
             }
             match ch {
                 '"' | '\'' => in_quote = Some(ch),
-                '(' => depth += 1,
+                '(' => {
+                    depth += 1;
+                    limits::check_nesting_diagram(
+                        "d2",
+                        Some(self.line),
+                        depth,
+                        "D2 key signature",
+                    )?;
+                }
                 ')' => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
@@ -2422,10 +2439,11 @@ impl LowerCtx {
         }
     }
 
-    fn ensure_container_path(&mut self, segs: &[String]) -> Option<usize> {
+    fn ensure_container_path(&mut self, segs: &[String], line: usize) -> Result<Option<usize>> {
         if segs.is_empty() {
-            return None;
+            return Ok(None);
         }
+        limits::check_nesting_diagram("d2", Some(line), segs.len(), "D2 container")?;
         let mut parent = None;
         let mut cur_path = String::new();
         for seg in segs {
@@ -2436,6 +2454,7 @@ impl LowerCtx {
             if let Some(&idx) = self.container_map.get(&cur_path) {
                 parent = Some(idx);
             } else {
+                limits::charge_nodes_diagram("d2", Some(line), 1, "D2 node")?;
                 let idx = self.containers.len();
                 self.container_map.insert(cur_path.clone(), idx);
                 self.containers.push(D2Container {
@@ -2452,19 +2471,20 @@ impl LowerCtx {
                 parent = Some(idx);
             }
         }
-        parent
+        Ok(parent)
     }
 
-    fn ensure_node_path(&mut self, segs: &[String]) -> usize {
+    fn ensure_node_path(&mut self, segs: &[String], line: usize) -> Result<usize> {
         let full_path = segs.join(".");
         if let Some(&idx) = self.node_map.get(&full_path) {
-            return idx;
+            return Ok(idx);
         }
         let container = if segs.len() > 1 {
-            self.ensure_container_path(&segs[..segs.len() - 1])
+            self.ensure_container_path(&segs[..segs.len() - 1], line)?
         } else {
             None
         };
+        limits::charge_nodes_diagram("d2", Some(line), 1, "D2 node")?;
         let id = segs.last().cloned().unwrap_or_default();
         let idx = self.nodes.len();
         self.node_map.insert(full_path.clone(), idx);
@@ -2485,19 +2505,19 @@ impl LowerCtx {
             explicit_width: None,
             explicit_height: None,
         });
-        idx
+        Ok(idx)
     }
 
-    fn resolve_endpoint(&mut self, full_segs: &[String]) -> D2Endpoint {
+    fn resolve_endpoint(&mut self, full_segs: &[String], line: usize) -> Result<D2Endpoint> {
         let full_path = full_segs.join(".");
         if let Some(&c_idx) = self.container_map.get(&full_path) {
-            return D2Endpoint::Container(c_idx);
+            return Ok(D2Endpoint::Container(c_idx));
         }
         if let Some(&n_idx) = self.node_map.get(&full_path) {
-            return D2Endpoint::Node {
+            return Ok(D2Endpoint::Node {
                 index: n_idx,
                 member: None,
-            };
+            });
         }
         // Check if a prefix matches an existing `sql_table` or `class` node (e.g. `orders.user_id`).
         for split in (1..full_segs.len()).rev() {
@@ -2506,17 +2526,17 @@ impl LowerCtx {
                 && matches!(self.nodes[n_idx].shape, D2Shape::SqlTable | D2Shape::Class)
             {
                 let member = full_segs[split..].join(".");
-                return D2Endpoint::Node {
+                return Ok(D2Endpoint::Node {
                     index: n_idx,
                     member: Some(member),
-                };
+                });
             }
         }
-        let n_idx = self.ensure_node_path(full_segs);
-        D2Endpoint::Node {
+        let n_idx = self.ensure_node_path(full_segs, line)?;
+        Ok(D2Endpoint::Node {
             index: n_idx,
             member: None,
-        }
+        })
     }
 
     fn lower_entity(
@@ -2559,6 +2579,14 @@ impl LowerCtx {
         let is_empty_explicit_container =
             entity.had_block && entity.children.is_empty() && !is_sql && !is_class;
         let is_container = has_child_entities || has_internal_edges || is_empty_explicit_container;
+        let depth = if is_container {
+            path_segs.len()
+        } else {
+            path_segs.len().saturating_sub(1)
+        };
+        if depth > 0 {
+            limits::check_nesting_diagram("d2", Some(entity.line), depth, "D2 container")?;
+        }
 
         if is_container {
             let mut dir = None;
@@ -2568,6 +2596,7 @@ impl LowerCtx {
                 dir = Some(parse_direction(&t, dir_child.line)?);
             }
             let attrs = apply_node_attributes(entity, &self.classes, false)?;
+            limits::charge_nodes_diagram("d2", Some(entity.line), 1, "D2 node")?;
             let idx = self.containers.len();
             self.container_map.insert(full_path.clone(), idx);
             self.containers.push(D2Container {
@@ -2660,6 +2689,7 @@ impl LowerCtx {
             None
         };
 
+        limits::charge_nodes_diagram("d2", Some(entity.line), 1, "D2 node")?;
         let idx = self.nodes.len();
         self.node_map.insert(full_path.clone(), idx);
         self.nodes.push(D2Node {
@@ -2902,8 +2932,8 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
                 let op = op_opt.unwrap_or(D2EdgeOp::Forward);
                 let from_segs = resolve_scope_path(&scope, raw_from, line)?;
                 let to_segs = resolve_scope_path(&scope, raw_to, line)?;
-                let from_ep = ctx.resolve_endpoint(&from_segs);
-                let to_ep = ctx.resolve_endpoint(&to_segs);
+                let from_ep = ctx.resolve_endpoint(&from_segs, line)?;
+                let to_ep = ctx.resolve_endpoint(&to_segs, line)?;
                 let key = (from_ep.base_key(), op, to_ep.base_key());
                 let matched = keyed_indices.get(&key).cloned().unwrap_or_default();
                 let targets: Vec<usize> = match idx_spec {
@@ -2970,8 +3000,8 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
             let op = op_opt.unwrap_or(D2EdgeOp::Forward);
             let from_segs = resolve_scope_path(&scope, raw_from, line)?;
             let to_segs = resolve_scope_path(&scope, raw_to, line)?;
-            let from_ep = ctx.resolve_endpoint(&from_segs);
-            let to_ep = ctx.resolve_endpoint(&to_segs);
+            let from_ep = ctx.resolve_endpoint(&from_segs, line)?;
+            let to_ep = ctx.resolve_endpoint(&to_segs, line)?;
 
             let mut edge = D2Edge {
                 from: from_ep.clone(),
@@ -2984,6 +3014,7 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
             };
             apply_edge_block(&mut edge, &ctx.classes, &value, block.as_ref(), &[], line)?;
 
+            limits::charge_edges_diagram("d2", Some(line), 1, "D2 edge")?;
             let e_idx = ctx.edges.len();
             ctx.edges.push(edge);
             let key = (from_ep.base_key(), op, to_ep.base_key());

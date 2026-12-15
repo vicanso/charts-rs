@@ -16,6 +16,7 @@ use super::super::super::color::{Color, get_color};
 use super::super::super::component::LegendCategory;
 use super::super::super::error::{Error, Result};
 use super::super::super::gantt_chart::{GanttChart, GanttMarker, GanttTask};
+use super::super::super::limits::{charge_edges_diagram, charge_nodes_diagram};
 use super::super::super::x_axis::{days_from_civil, parse_time};
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
@@ -684,12 +685,14 @@ pub(crate) fn render(
             continue;
         }
 
-        parsed_tasks.push(parse_task_line(
-            text,
-            sl.line_no,
-            &date_format,
-            current_section.clone(),
-        )?);
+        let task = parse_task_line(text, sl.line_no, &date_format, current_section.clone())?;
+        charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid gantt task")?;
+        if let StartSpec::After(ref deps) = task.start {
+            for _dep in deps {
+                charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid gantt dependency")?;
+            }
+        }
+        parsed_tasks.push(task);
     }
 
     if parsed_tasks.is_empty() {

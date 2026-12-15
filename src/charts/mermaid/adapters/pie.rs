@@ -16,6 +16,7 @@ use super::super::super::color::Color;
 use super::super::super::common::Series;
 use super::super::super::error::{Error, Result};
 use super::super::super::font::measure_text_width_family;
+use super::super::super::limits::charge_nodes_diagram;
 use super::super::super::pie_chart::PieChart;
 use super::super::super::util::format_float;
 use super::super::MermaidChart;
@@ -131,7 +132,9 @@ pub(crate) fn render(
             }
             continue;
         }
-        series_list.push(parse_pie_entry(text, sl.line_no)?);
+        let entry = parse_pie_entry(text, sl.line_no)?;
+        charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid pie slice")?;
+        series_list.push(entry);
     }
 
     if series_list.is_empty() {

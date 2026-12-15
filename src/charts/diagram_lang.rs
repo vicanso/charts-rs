@@ -158,6 +158,10 @@ pub struct DiagramIssue {
     pub message: String,
     /// Actionable fix or alternative suggestion for callers and LLMs.
     pub suggestion: Option<String>,
+    /// Stable machine-readable construct or limit tag (e.g. `"mermaid.journey"`,
+    /// `"plantuml.legacy_activity"`, `"limit.max_nodes"`), when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'static str>,
 }
 
 /// Validation result returned by [`validate_diagram`].
@@ -460,66 +464,7 @@ pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValid
     if let Err(err) = preflight_check(language, source) {
         issues.push(issue_from_diagram_error(err));
     } else {
-        match language {
-            #[cfg(feature = "mermaid")]
-            DiagramLanguage::Mermaid => {
-                if let Err(err) = super::mermaid::mermaid_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "dot")]
-            DiagramLanguage::Dot => {
-                if let Err(err) = super::dot::dot_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "wavedrom")]
-            DiagramLanguage::WaveDrom => {
-                if let Err(err) = super::wavedrom::wavedrom_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "svgbob")]
-            DiagramLanguage::Svgbob => {
-                if let Err(err) = super::svgbob::svgbob_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "c4")]
-            DiagramLanguage::C4 => {
-                if let Err(err) = super::c4::c4_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "dbml")]
-            DiagramLanguage::Dbml => {
-                if let Err(err) = super::dbml::dbml_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(feature = "plantuml")]
-            DiagramLanguage::PlantUml => {
-                let p_val = super::plantuml::plantuml_validate_with_warnings(source);
-                issues.extend(p_val.issues);
-            }
-            #[cfg(feature = "d2")]
-            DiagramLanguage::D2 => {
-                if let Err(err) = super::d2::d2_validate(source) {
-                    issues.push(issue_from_diagram_error(map_backend_error(language, err)));
-                }
-            }
-            #[cfg(not(all(
-                feature = "mermaid",
-                feature = "dot",
-                feature = "dbml",
-                feature = "wavedrom",
-                feature = "svgbob",
-                feature = "plantuml",
-                feature = "c4",
-                feature = "d2"
-            )))]
-            _ => unreachable!("preflight_check rejects disabled languages"),
-        }
+        issues = validate_diagram_backend(language, source);
     }
 
     let valid = !issues
@@ -528,34 +473,19 @@ pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValid
     DiagramValidation { valid, issues }
 }
 
-/// Renders `source` as `language` to a pure SVG string with default resource limits.
-///
-/// Equivalent to calling [`render_diagram_with_limits`] with
-/// [`RenderLimits::default`].
-pub fn render_diagram(
+/// Validates `source` explicitly as `language` while enforcing `limits`
+/// (`max_diagram_source`, `max_nodes`, `max_edges`, `max_nesting_depth`, and
+/// constructive `max_layout_work`).
+pub fn validate_diagram_with_limits(
     language: DiagramLanguage,
     source: &str,
-    options: &DiagramRenderOptions,
-) -> Result<String> {
-    render_diagram_with_limits(language, source, options, &RenderLimits::default())
-}
-
-/// Renders `source` as `language` to a pure SVG string while enforcing `limits`.
-///
-/// Enforces [`RenderLimits::max_diagram_source`] and
-/// [`RenderLimits::max_canvas_side`], checks explicit language integrity (never
-/// auto-switching on mismatch), and disables hyperlinks by default unless
-/// `options.allow_links` is `true`.
-pub fn render_diagram_with_limits(
-    language: DiagramLanguage,
-    source: &str,
-    options: &DiagramRenderOptions,
     limits: &RenderLimits,
-) -> Result<String> {
-    check_enabled(language)?;
-
-    if source.len() > limits.max_diagram_source {
-        return Err(Error::Diagram {
+) -> DiagramValidation {
+    let mut issues = Vec::new();
+    if let Err(err) = check_enabled(language) {
+        issues.push(issue_from_diagram_error(err));
+    } else if source.len() > limits.max_diagram_source {
+        issues.push(issue_from_diagram_error(Error::Diagram {
             language: language.as_str(),
             line: None,
             code: "limit_exceeded",
@@ -569,51 +499,77 @@ pub fn render_diagram_with_limits(
                 "reduce source size to <= {} bytes or increase `RenderLimits::max_diagram_source`",
                 limits.max_diagram_source
             )),
-        });
+        }));
+    } else if let Err(err) = check_empty_or_mismatch(language, source) {
+        issues.push(issue_from_diagram_error(err));
+    } else {
+        let _guard = super::limits::LimitsGuard::enter(limits);
+        issues = validate_diagram_backend(language, source);
     }
 
-    check_canvas_option(language, "width", options.width, limits.max_canvas_side)?;
-    check_canvas_option(language, "height", options.height, limits.max_canvas_side)?;
+    let valid = !issues
+        .iter()
+        .any(|issue| issue.severity == DiagramSeverity::Error);
+    DiagramValidation { valid, issues }
+}
 
-    if let Some(ref theme) = options.theme {
-        check_theme_name(theme)?;
-    }
-
-    check_empty_or_mismatch(language, source)?;
-
+fn validate_diagram_backend(
+    language: DiagramLanguage,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "c4",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )),
+        allow(unused_variables)
+    )]
+    source: &str,
+) -> Vec<DiagramIssue> {
     match language {
         #[cfg(feature = "mermaid")]
-        DiagramLanguage::Mermaid => {
-            render_backend_chart!(super::mermaid::MermaidChart, language, source, options)
-        }
+        DiagramLanguage::Mermaid => match super::mermaid::mermaid_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "dot")]
-        DiagramLanguage::Dot => {
-            render_backend_chart!(super::dot::DotChart, language, source, options)
-        }
+        DiagramLanguage::Dot => match super::dot::dot_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "wavedrom")]
-        DiagramLanguage::WaveDrom => {
-            render_backend_chart!(super::wavedrom::WaveDromChart, language, source, options)
-        }
+        DiagramLanguage::WaveDrom => match super::wavedrom::wavedrom_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "svgbob")]
-        DiagramLanguage::Svgbob => {
-            render_backend_chart!(super::svgbob::SvgbobChart, language, source, options)
-        }
+        DiagramLanguage::Svgbob => match super::svgbob::svgbob_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "c4")]
-        DiagramLanguage::C4 => {
-            render_backend_chart!(super::c4::C4Chart, language, source, options)
-        }
+        DiagramLanguage::C4 => match super::c4::c4_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "dbml")]
-        DiagramLanguage::Dbml => {
-            render_backend_chart!(super::dbml::DbmlChart, language, source, options)
-        }
+        DiagramLanguage::Dbml => match super::dbml::dbml_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(feature = "plantuml")]
         DiagramLanguage::PlantUml => {
-            render_backend_chart!(super::plantuml::PlantUmlChart, language, source, options)
+            super::plantuml::plantuml_validate_with_warnings(source).issues
         }
         #[cfg(feature = "d2")]
-        DiagramLanguage::D2 => {
-            render_backend_chart!(super::d2::D2Chart, language, source, options)
-        }
+        DiagramLanguage::D2 => match super::d2::d2_validate(source) {
+            Ok(()) => Vec::new(),
+            Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        },
         #[cfg(not(all(
             feature = "mermaid",
             feature = "dot",
@@ -624,8 +580,178 @@ pub fn render_diagram_with_limits(
             feature = "c4",
             feature = "d2"
         )))]
-        _ => unreachable!("check_enabled rejects disabled languages"),
+        _ => unreachable!("preflight_check rejects disabled languages"),
     }
+}
+
+/// Renders `source` as `language` to a pure SVG string with default source byte
+/// (`64 KiB`) and canvas side (`8192 px`) bounds, using each backend's legacy
+/// structural limits.
+///
+/// For strict structural, layout work, and SVG output size enforcement via
+/// [`RenderLimits`], call [`render_diagram_with_limits`].
+pub fn render_diagram(
+    language: DiagramLanguage,
+    source: &str,
+    options: &DiagramRenderOptions,
+) -> Result<String> {
+    render_diagram_inner(language, source, options, None, true)
+}
+
+/// Renders `source` as `language` to a pure SVG string while enforcing `limits`.
+///
+/// Enforces [`RenderLimits::max_diagram_source`],
+/// [`RenderLimits::max_canvas_side`], [`RenderLimits::max_nodes`],
+/// [`RenderLimits::max_edges`], [`RenderLimits::max_nesting_depth`],
+/// [`RenderLimits::max_layout_work`], and [`RenderLimits::max_svg_bytes`],
+/// checks explicit language integrity (never auto-switching on mismatch), and
+/// disables hyperlinks by default unless `options.allow_links` is `true`.
+pub fn render_diagram_with_limits(
+    language: DiagramLanguage,
+    source: &str,
+    options: &DiagramRenderOptions,
+    limits: &RenderLimits,
+) -> Result<String> {
+    render_diagram_inner(language, source, options, Some(limits), true)
+}
+
+pub(crate) fn render_diagram_inner(
+    language: DiagramLanguage,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "c4",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )),
+        allow(unused_variables)
+    )]
+    source: &str,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "c4",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )),
+        allow(unused_variables)
+    )]
+    options: &DiagramRenderOptions,
+    limits: Option<&RenderLimits>,
+    check_source_bytes: bool,
+) -> Result<String> {
+    const LEGACY_MAX_SOURCE: usize = 64 * 1024;
+    const LEGACY_MAX_SIDE: f32 = 8192.0;
+
+    check_enabled(language)?;
+
+    let (max_source, max_side) = match limits {
+        Some(lim) => (lim.max_diagram_source, lim.max_canvas_side),
+        None => (LEGACY_MAX_SOURCE, LEGACY_MAX_SIDE),
+    };
+
+    if check_source_bytes && source.len() > max_source {
+        return Err(Error::Diagram {
+            language: language.as_str(),
+            line: None,
+            code: "limit_exceeded",
+            message: format!(
+                "{} source ({} bytes) exceeds max_diagram_source ({max_source})",
+                language.display_name(),
+                source.len(),
+            ),
+            suggestion: Some(format!(
+                "reduce source size to <= {max_source} bytes or increase `RenderLimits::max_diagram_source`",
+            )),
+        });
+    }
+
+    check_canvas_option(language, "width", options.width, max_side)?;
+    check_canvas_option(language, "height", options.height, max_side)?;
+
+    if let Some(ref theme) = options.theme {
+        check_theme_name(theme)?;
+    }
+
+    check_empty_or_mismatch(language, source)?;
+
+    let _guard = limits.map(super::limits::LimitsGuard::enter);
+
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(unreachable_code)
+    )]
+    let svg: String = {
+        let rendered: Result<String> = match language {
+            #[cfg(feature = "mermaid")]
+            DiagramLanguage::Mermaid => {
+                render_backend_chart!(super::mermaid::MermaidChart, language, source, options)
+            }
+            #[cfg(feature = "dot")]
+            DiagramLanguage::Dot => {
+                render_backend_chart!(super::dot::DotChart, language, source, options)
+            }
+            #[cfg(feature = "wavedrom")]
+            DiagramLanguage::WaveDrom => {
+                render_backend_chart!(super::wavedrom::WaveDromChart, language, source, options)
+            }
+            #[cfg(feature = "svgbob")]
+            DiagramLanguage::Svgbob => {
+                render_backend_chart!(super::svgbob::SvgbobChart, language, source, options)
+            }
+            #[cfg(feature = "c4")]
+            DiagramLanguage::C4 => {
+                render_backend_chart!(super::c4::C4Chart, language, source, options)
+            }
+            #[cfg(feature = "dbml")]
+            DiagramLanguage::Dbml => {
+                render_backend_chart!(super::dbml::DbmlChart, language, source, options)
+            }
+            #[cfg(feature = "plantuml")]
+            DiagramLanguage::PlantUml => {
+                render_backend_chart!(super::plantuml::PlantUmlChart, language, source, options)
+            }
+            #[cfg(feature = "d2")]
+            DiagramLanguage::D2 => {
+                render_backend_chart!(super::d2::D2Chart, language, source, options)
+            }
+            #[cfg(not(all(
+                feature = "mermaid",
+                feature = "dot",
+                feature = "dbml",
+                feature = "wavedrom",
+                feature = "svgbob",
+                feature = "plantuml",
+                feature = "c4",
+                feature = "d2"
+            )))]
+            _ => unreachable!("check_enabled rejects disabled languages"),
+        };
+        rendered?
+    };
+
+    if limits.is_some() {
+        super::limits::check_svg_bytes_diagram(language.as_str(), &svg)?;
+    }
+
+    Ok(svg)
 }
 
 /// Convenience helper rendering `source` in `language` to SVG using default options.
@@ -771,6 +897,13 @@ fn empty_suggestion(language: DiagramLanguage) -> &'static str {
 fn map_backend_error(language: DiagramLanguage, err: Error) -> Error {
     match err {
         Error::Diagram { .. } => err,
+        Error::LimitExceeded { message, .. } => Error::Diagram {
+            language: language.as_str(),
+            line: None,
+            code: "limit_exceeded",
+            message,
+            suggestion: None,
+        },
         #[cfg(feature = "mermaid")]
         Error::Mermaid { line, message } => {
             let (code, suggestion) = if message.contains("enable the `c4` Cargo feature") {
@@ -844,24 +977,29 @@ fn dot_suggestion(message: &str) -> Option<String> {
 fn issue_from_diagram_error(err: Error) -> DiagramIssue {
     match err {
         Error::Diagram {
+            language,
             line,
             code,
             message,
             suggestion,
-            ..
-        } => DiagramIssue {
-            severity: DiagramSeverity::Error,
-            code,
-            line,
-            message,
-            suggestion,
-        },
+        } => {
+            let feature = super::error_codes::classify_diagram_feature(language, code, &message);
+            DiagramIssue {
+                severity: DiagramSeverity::Error,
+                code,
+                line,
+                message,
+                suggestion,
+                feature,
+            }
+        }
         other => DiagramIssue {
             severity: DiagramSeverity::Error,
             code: other.code(),
             line: None,
             message: other.to_string(),
             suggestion: None,
+            feature: None,
         },
     }
 }

@@ -18,8 +18,8 @@ use std::fmt::Write as _;
 
 use super::SourceFormat;
 use super::common::{
-    IdRegistry, diagram_err, escape_mermaid_quoted, prepare_input, sanitize_class_field_type,
-    sanitize_class_method_text,
+    IdRegistry, charge_source_edges, charge_source_nodes, check_source_nesting, diagram_err,
+    escape_mermaid_quoted, prepare_input, sanitize_class_field_type, sanitize_class_method_text,
 };
 use crate::Result;
 
@@ -287,6 +287,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn ensure_def(
+        &mut self,
+        name: String,
+        line: usize,
+        init: impl FnOnce() -> GqlDef,
+    ) -> Result<&mut GqlDef> {
+        if !self.defs.contains_key(&name) {
+            charge_source_nodes(
+                SourceFormat::GraphqlSdl,
+                Some(line),
+                1,
+                "GraphQL definition",
+            )?;
+        }
+        Ok(self.defs.entry(name).or_insert_with(init))
+    }
+
     fn skip_parens(&mut self) -> Result<()> {
         let Some(open) = self.peek().cloned() else {
             return Ok(());
@@ -296,9 +313,23 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1;
         let mut depth = 1usize;
+        check_source_nesting(
+            SourceFormat::GraphqlSdl,
+            Some(open.line),
+            depth,
+            "GraphQL block",
+        )?;
         while let Some(tok) = self.peek() {
             match tok.kind {
-                TokKind::LParen => depth += 1,
+                TokKind::LParen => {
+                    depth += 1;
+                    check_source_nesting(
+                        SourceFormat::GraphqlSdl,
+                        Some(tok.line),
+                        depth,
+                        "GraphQL block",
+                    )?;
+                }
                 TokKind::RParen => {
                     depth -= 1;
                     self.pos += 1;
@@ -327,9 +358,23 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1;
         let mut depth = 1usize;
+        check_source_nesting(
+            SourceFormat::GraphqlSdl,
+            Some(open.line),
+            depth,
+            "GraphQL block",
+        )?;
         while let Some(tok) = self.peek() {
             match tok.kind {
-                TokKind::LBrace => depth += 1,
+                TokKind::LBrace => {
+                    depth += 1;
+                    check_source_nesting(
+                        SourceFormat::GraphqlSdl,
+                        Some(tok.line),
+                        depth,
+                        "GraphQL block",
+                    )?;
+                }
                 TokKind::RBrace => {
                     depth -= 1;
                     self.pos += 1;
@@ -377,11 +422,26 @@ impl<'a> Parser<'a> {
         match tok.kind {
             TokKind::LBrace => self.skip_braces()?,
             TokKind::LBracket => {
+                let open_line = tok.line;
                 self.pos += 1;
                 let mut depth = 1usize;
+                check_source_nesting(
+                    SourceFormat::GraphqlSdl,
+                    Some(open_line),
+                    depth,
+                    "GraphQL block",
+                )?;
                 while let Some(t) = self.peek() {
                     match t.kind {
-                        TokKind::LBracket => depth += 1,
+                        TokKind::LBracket => {
+                            depth += 1;
+                            check_source_nesting(
+                                SourceFormat::GraphqlSdl,
+                                Some(t.line),
+                                depth,
+                                "GraphQL block",
+                            )?;
+                        }
                         TokKind::RBracket => {
                             depth -= 1;
                             self.pos += 1;
@@ -414,6 +474,12 @@ impl<'a> Parser<'a> {
                 TokKind::LBracket => {
                     is_list = true;
                     bracket_depth += 1;
+                    check_source_nesting(
+                        SourceFormat::GraphqlSdl,
+                        Some(tok.line),
+                        bracket_depth,
+                        "GraphQL block",
+                    )?;
                     display.push('[');
                     self.pos += 1;
                 }
@@ -714,13 +780,13 @@ impl<'a> Parser<'a> {
                     } else {
                         Vec::new()
                     };
-                    let entry = self.defs.entry(name).or_insert(GqlDef {
+                    let entry = self.ensure_def(name, kind_tok.line, || GqlDef {
                         kind: gql_kind,
                         implements: Vec::new(),
                         fields: Vec::new(),
                         enum_values: Vec::new(),
                         union_members: Vec::new(),
-                    });
+                    })?;
                     entry.implements.extend(implements);
                     entry.fields.extend(fields);
                 }
@@ -740,13 +806,13 @@ impl<'a> Parser<'a> {
                     } else {
                         Vec::new()
                     };
-                    let entry = self.defs.entry(name).or_insert(GqlDef {
+                    let entry = self.ensure_def(name, kind_tok.line, || GqlDef {
                         kind: GqlKind::Input,
                         implements: Vec::new(),
                         fields: Vec::new(),
                         enum_values: Vec::new(),
                         union_members: Vec::new(),
-                    });
+                    })?;
                     entry.fields.extend(fields);
                 }
                 "enum" => {
@@ -765,13 +831,13 @@ impl<'a> Parser<'a> {
                     } else {
                         Vec::new()
                     };
-                    let entry = self.defs.entry(name).or_insert(GqlDef {
+                    let entry = self.ensure_def(name, kind_tok.line, || GqlDef {
                         kind: GqlKind::Enum,
                         implements: Vec::new(),
                         fields: Vec::new(),
                         enum_values: Vec::new(),
                         union_members: Vec::new(),
-                    });
+                    })?;
                     entry.enum_values.extend(vals);
                 }
                 "union" => {
@@ -801,13 +867,13 @@ impl<'a> Parser<'a> {
                             }
                         }
                     }
-                    let entry = self.defs.entry(name).or_insert(GqlDef {
+                    let entry = self.ensure_def(name, kind_tok.line, || GqlDef {
                         kind: GqlKind::Union,
                         implements: Vec::new(),
                         fields: Vec::new(),
                         enum_values: Vec::new(),
                         union_members: Vec::new(),
-                    });
+                    })?;
                     entry.union_members.extend(members);
                 }
                 other => {
@@ -917,6 +983,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             if let Some(iface_id) = type_ids.get(iface)
                 && seen_edges.insert((iface_id.clone(), from_id.clone(), "impl".to_string()))
             {
+                charge_source_edges(SourceFormat::GraphqlSdl, Some(1), 1, "GraphQL relation")?;
                 let _ = writeln!(out, "    {iface_id} <|.. {from_id} : implements");
             }
         }
@@ -924,6 +991,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             if let Some(member_id) = type_ids.get(member)
                 && seen_edges.insert((from_id.clone(), member_id.clone(), "union".to_string()))
             {
+                charge_source_edges(SourceFormat::GraphqlSdl, Some(1), 1, "GraphQL relation")?;
                 let _ = writeln!(out, "    {from_id} ..> {member_id} : union");
             }
         }
@@ -931,6 +999,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             if let Some(target_id) = type_ids.get(&f.base_type) {
                 let lbl = escape_mermaid_quoted(&f.name, 36);
                 if seen_edges.insert((from_id.clone(), target_id.clone(), lbl.clone())) {
+                    charge_source_edges(SourceFormat::GraphqlSdl, Some(1), 1, "GraphQL relation")?;
                     let card = if f.is_list { " \"*\"" } else { "" };
                     let _ = writeln!(out, "    {from_id} -->{card} {target_id} : \"{lbl}\"");
                 }
@@ -941,6 +1010,12 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                     let lbl = escape_mermaid_quoted(arg_name, 36);
                     if seen_edges.insert((from_id.clone(), target_id.clone(), format!("arg:{lbl}")))
                     {
+                        charge_source_edges(
+                            SourceFormat::GraphqlSdl,
+                            Some(1),
+                            1,
+                            "GraphQL relation",
+                        )?;
                         let _ = writeln!(out, "    {from_id} ..> {target_id} : \"{lbl}\"");
                     }
                 }

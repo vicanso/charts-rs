@@ -449,7 +449,7 @@ impl BoxPlotChart {
         cell: CellDraw<'_>,
         summary: [f32; 5],
         scaled_sorted: &[f64],
-    ) {
+    ) -> canvas::Result<()> {
         let [v_min, v_q1, v_med, v_q3, v_max] = summary;
         let fill_color = cell.color.with_alpha(self.fill_alpha(88));
         let max_half_w = cell.width * 0.5;
@@ -514,7 +514,7 @@ impl BoxPlotChart {
                 VIOLIN_STEPS
             };
             let bw_override = self.bandwidth.map(f64::from);
-            let densities = kde::density_1d(scaled_sorted, (s_min, s_max), steps, bw_override);
+            let densities = kde::density_1d(scaled_sorted, (s_min, s_max), steps, bw_override)?;
             let h_eff = bw_override
                 .filter(|b| b.is_finite() && *b > 0.0)
                 .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, span, steps))
@@ -634,6 +634,7 @@ impl BoxPlotChart {
                 ..Default::default()
             });
         }
+        Ok(())
     }
 
     fn prepare_series(&self, scale: &AxisScale) -> (Vec<PreparedSeries>, Vec<f32>) {
@@ -1006,7 +1007,7 @@ impl BoxPlotChart {
                         },
                         *summary,
                         scaled_sorted,
-                    ),
+                    )?,
                 }
             }
         }

@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::SourceFormat;
-use super::common::{IdRegistry, diagram_err, escape_mermaid_quoted, prepare_input};
+use super::common::{
+    IdRegistry, charge_source_edges, charge_source_nodes, check_source_nesting, diagram_err,
+    escape_mermaid_quoted, prepare_input,
+};
 use crate::Result;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,11 +297,12 @@ struct Schema {
 }
 
 impl Schema {
-    fn ensure_table(&mut self, name: &str) -> usize {
+    fn ensure_table(&mut self, name: &str, line: usize) -> Result<usize> {
         let key = name.to_ascii_lowercase();
         if let Some(&idx) = self.table_index.get(&key) {
-            return idx;
+            return Ok(idx);
         }
+        charge_source_nodes(SourceFormat::SqlDdl, Some(line), 1, "SQL table")?;
         let idx = self.tables.len();
         self.table_index.insert(key, idx);
         self.tables.push(SqlTable {
@@ -306,7 +310,7 @@ impl Schema {
             display_name: name.to_string(),
             columns: Vec::new(),
         });
-        idx
+        Ok(idx)
     }
 
     fn find_table(&self, name: &str) -> Option<usize> {
@@ -327,11 +331,11 @@ impl Schema {
         }
     }
 
-    fn resolve_or_stub_table(&mut self, name: &str) -> usize {
+    fn resolve_or_stub_table(&mut self, name: &str, line: usize) -> Result<usize> {
         if let Some(idx) = self.find_table(name) {
-            idx
+            Ok(idx)
         } else {
-            self.ensure_table(name)
+            self.ensure_table(name, line)
         }
     }
 }
@@ -349,6 +353,12 @@ fn split_statements(tokens: &[Token]) -> Result<Vec<&[Token]>> {
                     open_line = tok.line;
                 }
                 depth += 1;
+                check_source_nesting(
+                    SourceFormat::SqlDdl,
+                    Some(tok.line),
+                    depth,
+                    "SQL parentheses",
+                )?;
             }
             TokKind::RParen => {
                 if depth == 0 {
@@ -590,7 +600,7 @@ fn apply_table_constraint(
     item: &[Token],
     table_idx: usize,
     schema: &mut Schema,
-    pending_fks: &mut Vec<(usize, Vec<String>, String)>,
+    pending_fks: &mut Vec<(usize, Vec<String>, String, usize)>,
 ) {
     let mut pos = 0usize;
     if item.get(pos).is_some_and(|t| t.is_kw("CONSTRAINT")) {
@@ -658,6 +668,7 @@ fn apply_table_constraint(
             pos += 1;
         }
         if item.get(pos).is_some_and(|t| t.is_kw("REFERENCES")) {
+            let ref_line = item[pos].line;
             pos += 1;
             if let Some(ref_table) = parse_qualified_name(item, &mut pos) {
                 for col in &fk_cols {
@@ -669,7 +680,7 @@ fn apply_table_constraint(
                         c.fk = true;
                     }
                 }
-                pending_fks.push((table_idx, fk_cols, ref_table));
+                pending_fks.push((table_idx, fk_cols, ref_table, ref_line));
             }
         }
     }
@@ -679,7 +690,7 @@ fn parse_column_item(
     item: &[Token],
     table_idx: usize,
     schema: &mut Schema,
-    pending_fks: &mut Vec<(usize, Vec<String>, String)>,
+    pending_fks: &mut Vec<(usize, Vec<String>, String, usize)>,
 ) -> Result<()> {
     let Some(name) = item.first().and_then(Token::as_ident).map(str::to_string) else {
         let line = item.first().map(|t| t.line);
@@ -755,11 +766,12 @@ fn parse_column_item(
             continue;
         }
         if tok.is_kw("REFERENCES") {
+            let ref_line = tok.line;
             pos += 1;
             if let Some(ref_table) = parse_qualified_name(item, &mut pos) {
                 fk = true;
                 let _ = parse_ident_list(item, &mut pos);
-                pending_fks.push((table_idx, vec![name.clone()], ref_table));
+                pending_fks.push((table_idx, vec![name.clone()], ref_table, ref_line));
                 continue;
             }
         }
@@ -786,7 +798,7 @@ fn parse_column_item(
 fn parse_create_table(
     stmt: &[Token],
     schema: &mut Schema,
-    pending_fks: &mut Vec<(usize, Vec<String>, String)>,
+    pending_fks: &mut Vec<(usize, Vec<String>, String, usize)>,
 ) -> Result<()> {
     let mut pos = 1usize; // after CREATE
     if stmt
@@ -842,7 +854,8 @@ fn parse_create_table(
         )
     })?;
 
-    let table_idx = schema.ensure_table(&table_name);
+    let table_line = stmt.first().map_or(open_paren.line, |t| t.line);
+    let table_idx = schema.ensure_table(&table_name, table_line)?;
     let body = &stmt[pos + 1..close_paren];
     let items = split_top_level_commas(body);
 
@@ -866,11 +879,11 @@ fn parse_create_table(
 fn parse_alter_table(
     stmt: &[Token],
     schema: &mut Schema,
-    pending_fks: &mut Vec<(usize, Vec<String>, String)>,
-) {
+    pending_fks: &mut Vec<(usize, Vec<String>, String, usize)>,
+) -> Result<()> {
     let mut pos = 1usize; // after ALTER
     if !stmt.get(pos).is_some_and(|t| t.is_kw("TABLE")) {
-        return;
+        return Ok(());
     }
     pos += 1;
     if stmt.get(pos).is_some_and(|t| t.is_kw("ONLY")) {
@@ -882,9 +895,10 @@ fn parse_alter_table(
         pos += 2;
     }
     let Some(table_name) = parse_qualified_name(stmt, &mut pos) else {
-        return;
+        return Ok(());
     };
-    let table_idx = schema.resolve_or_stub_table(&table_name);
+    let table_line = stmt.first().map_or(1, |t| t.line);
+    let table_idx = schema.resolve_or_stub_table(&table_name, table_line)?;
     for clause in split_top_level_commas(&stmt[pos..]) {
         let mut cpos = 0usize;
         if clause.get(cpos).is_some_and(|t| t.is_kw("ADD")) {
@@ -901,6 +915,7 @@ fn parse_alter_table(
             }
         }
     }
+    Ok(())
 }
 
 fn is_benign_ddl_statement(stmt: &[Token]) -> bool {
@@ -945,7 +960,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
     let stmts = split_statements(&tokens)?;
 
     let mut schema = Schema::default();
-    let mut pending_fks: Vec<(usize, Vec<String>, String)> = Vec::new();
+    let mut pending_fks: Vec<(usize, Vec<String>, String, usize)> = Vec::new();
     let mut create_table_count = 0usize;
     let mut unrecognized_stmt: Option<(usize, String)> = None;
 
@@ -963,7 +978,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             parse_create_table(stmt, &mut schema, &mut pending_fks)?;
             create_table_count += 1;
         } else if first.is_kw("ALTER") && stmt.get(1).is_some_and(|t| t.is_kw("TABLE")) {
-            parse_alter_table(stmt, &mut schema, &mut pending_fks);
+            parse_alter_table(stmt, &mut schema, &mut pending_fks)?;
         } else if !is_benign_ddl_statement(stmt) && unrecognized_stmt.is_none() {
             let head: String = stmt
                 .iter()
@@ -994,8 +1009,8 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         ));
     }
 
-    for (from_idx, fk_cols, ref_name) in pending_fks {
-        let to_idx = schema.resolve_or_stub_table(&ref_name);
+    for (from_idx, fk_cols, ref_name, fk_line) in pending_fks {
+        let to_idx = schema.resolve_or_stub_table(&ref_name, fk_line)?;
         let from_table = &schema.tables[from_idx];
         let mut nullable = true;
         let mut one_to_one = false;
@@ -1077,6 +1092,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         if !seen_rels.insert(dedup_key) {
             continue;
         }
+        charge_source_edges(SourceFormat::SqlDdl, Some(1), 1, "SQL foreign key")?;
         let left_sym = if rel.nullable { "|o" } else { "||" };
         let right_sym = if rel.one_to_one { "o|" } else { "o{" };
         let _ = writeln!(

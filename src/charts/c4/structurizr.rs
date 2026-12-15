@@ -22,6 +22,7 @@ use super::super::diagram::c4::{
 };
 use super::super::error::Result;
 use super::super::layout::LayoutDirection;
+use super::super::limits;
 use super::macro_common::{c4_err, parse_c4_color, parse_c4_shape, split_tags};
 
 // ── Tokenizer ─────────────────────────────────────────────────────────────────
@@ -572,11 +573,14 @@ impl Parser {
 
     fn skip_braced_block(&mut self, open_line: usize) -> Result<()> {
         let mut depth = 1usize;
+        limits::check_nesting_diagram("c4", Some(open_line), depth, "Structurizr block")?;
         while let Some(tok) = self.peek() {
+            let line = tok.line;
             match tok.kind {
                 TokKind::LBrace => {
                     depth += 1;
                     self.pos += 1;
+                    limits::check_nesting_diagram("c4", Some(line), depth, "Structurizr block")?;
                 }
                 TokKind::RBrace => {
                     depth -= 1;
@@ -819,7 +823,7 @@ impl Parser {
                             Some("write `model { ... }`".to_string()),
                         ));
                     }
-                    self.parse_model_block(line, None, None, None)?;
+                    self.parse_model_block(line, None, None, None, 0)?;
                 }
                 "views" => {
                     if !opens_block {
@@ -873,7 +877,9 @@ impl Parser {
         scope_el: Option<usize>,
         scope_group: Option<usize>,
         scope_env: Option<usize>,
+        depth: usize,
     ) -> Result<()> {
+        limits::check_nesting_diagram("c4", Some(open_line), depth, "Structurizr block")?;
         loop {
             self.skip_separators();
             let Some(tok) = self.peek().cloned() else {
@@ -966,6 +972,7 @@ impl Parser {
                 if opens_block {
                     self.parse_rel_body(line, &mut description, &mut technology, &mut tags)?;
                 }
+                limits::charge_edges_diagram("c4", Some(line), 1, "C4 relationship")?;
                 self.ast.rels.push(RawRel {
                     line,
                     scope_element: scope_el,
@@ -994,6 +1001,7 @@ impl Parser {
                     .map(|t| self.tok_text(t))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "Enterprise".to_string());
+                limits::charge_nodes_diagram("c4", Some(line), 1, "C4 element")?;
                 let g_idx = self.ast.groups.len();
                 self.ast.groups.push(ModelGroup {
                     name,
@@ -1001,7 +1009,7 @@ impl Parser {
                     parent_group: scope_group,
                     parent_element: scope_el,
                 });
-                self.parse_model_block(line, scope_el, Some(g_idx), scope_env)?;
+                self.parse_model_block(line, scope_el, Some(g_idx), scope_env, depth + 1)?;
                 continue;
             }
 
@@ -1020,6 +1028,7 @@ impl Parser {
                     .map(|t| self.tok_text(t))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "Group".to_string());
+                limits::charge_nodes_diagram("c4", Some(line), 1, "C4 element")?;
                 let g_idx = self.ast.groups.len();
                 self.ast.groups.push(ModelGroup {
                     name,
@@ -1027,7 +1036,7 @@ impl Parser {
                     parent_group: scope_group,
                     parent_element: scope_el,
                 });
-                self.parse_model_block(line, scope_el, Some(g_idx), scope_env)?;
+                self.parse_model_block(line, scope_el, Some(g_idx), scope_env, depth + 1)?;
                 continue;
             }
 
@@ -1125,6 +1134,7 @@ impl Parser {
                 None => local_id.clone(),
             };
 
+            limits::charge_nodes_diagram("c4", Some(line), 1, "C4 element")?;
             let el_idx = self.ast.elements.len();
             let child_env = if kind == ModelKind::DeploymentEnvironment {
                 Some(el_idx)
@@ -1148,7 +1158,7 @@ impl Parser {
             });
 
             if opens_block {
-                self.parse_model_block(line, Some(el_idx), None, child_env)?;
+                self.parse_model_block(line, Some(el_idx), None, child_env, depth + 1)?;
             }
         }
     }
@@ -1383,6 +1393,7 @@ impl Parser {
                 if opens_block {
                     self.parse_rel_body(line, &mut description, &mut technology, &mut tags)?;
                 }
+                limits::charge_edges_diagram("c4", Some(line), 1, "C4 relationship")?;
                 view.dynamic_rels.push(RawRel {
                     line,
                     scope_element: None,
@@ -2482,6 +2493,7 @@ fn lower_to_diagram(ast: &WorkspaceAst) -> Result<ParsedC4Diagram> {
                     .push(inst_idx);
             }
         }
+        let max_edges = limits::effective_max_edges(usize::MAX);
         for (u, v, rel) in &resolved_model_rels {
             let Some(u_insts) = target_to_instances.get(u) else {
                 continue;
@@ -2503,6 +2515,19 @@ fn lower_to_diagram(ast: &WorkspaceAst) -> Result<ParsedC4Diagram> {
                         rel.technology.clone(),
                     );
                     if seen_edges.insert(key) {
+                        if diagram.relations.len() >= max_edges {
+                            return Err(c4_err(
+                                Some(rel.line),
+                                "limit_exceeded",
+                                format!(
+                                    "C4 lifted relationship count ({}) exceeds max_edges ({max_edges})",
+                                    diagram.relations.len() + 1
+                                ),
+                                Some(format!(
+                                    "reduce container instances or increase `RenderLimits::max_edges` (currently {max_edges})"
+                                )),
+                            ));
+                        }
                         diagram.relations.push(C4Relation {
                             from: from_ep,
                             to: to_ep,

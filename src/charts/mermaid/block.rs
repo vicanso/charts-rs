@@ -20,6 +20,7 @@ pub(crate) use super::super::diagram::block::{
     ScopeItem, TargetRef,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::draw::{EdgeMarker, EdgeStroke, NodeShape};
 use super::preprocess::{MermaidInitConfig, SourceLine};
@@ -100,15 +101,21 @@ impl ParsedBlockDiagram {
         }
     }
 
-    fn push_leaf(&mut self, scope_idx: usize, leaf: LeafBlock) -> usize {
+    fn push_leaf(&mut self, scope_idx: usize, leaf: LeafBlock, line_no: usize) -> Result<usize> {
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid block")?;
         let idx = self.leaves.len();
         self.targets.insert(leaf.id.clone(), TargetRef::Leaf(idx));
         self.leaves.push(leaf);
         self.scopes[scope_idx].items.push(ScopeItem::Leaf(idx));
-        idx
+        Ok(idx)
     }
 
-    fn resolve_edge_target(&mut self, scope_idx: usize, tok: ParsedToken) -> TargetRef {
+    fn resolve_edge_target(
+        &mut self,
+        scope_idx: usize,
+        tok: ParsedToken,
+        line_no: usize,
+    ) -> Result<TargetRef> {
         if let Some(&existing) = self.targets.get(&tok.id) {
             if let TargetRef::Leaf(idx) = existing {
                 let leaf = &mut self.leaves[idx];
@@ -130,7 +137,7 @@ impl ParsedBlockDiagram {
                     }
                 }
             }
-            return existing;
+            return Ok(existing);
         }
         let kind = tok
             .explicit_kind
@@ -145,8 +152,9 @@ impl ParsedBlockDiagram {
                 classes: tok.classes,
                 inline_style: StyleProps::default(),
             },
-        );
-        TargetRef::Leaf(idx)
+            line_no,
+        )?;
+        Ok(TargetRef::Leaf(idx))
     }
 
     fn apply_styles(&mut self) {
@@ -1024,6 +1032,13 @@ fn parse_block_diagram(lines: &[SourceLine]) -> Result<ParsedBlockDiagram> {
                     .is_some_and(|r| r.starts_with(char::is_whitespace))
             {
                 let hdr = parse_block_header(stmt, sl.line_no, &mut diagram)?;
+                check_nesting_diagram(
+                    "mermaid",
+                    Some(sl.line_no),
+                    stack.len(),
+                    "Mermaid block container",
+                )?;
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid block")?;
                 let child_idx = diagram.scopes.len();
                 diagram.scopes.push(CompositeScope {
                     title: hdr.title,
@@ -1046,12 +1061,13 @@ fn parse_block_diagram(lines: &[SourceLine]) -> Result<ParsedBlockDiagram> {
             if has_top_level_edge(stmt) {
                 let mut scanner = BlockScanner::new(stmt, sl.line_no);
                 let first_tok = scanner.parse_item()?;
-                let mut prev = diagram.resolve_edge_target(cur_scope, first_tok);
+                let mut prev = diagram.resolve_edge_target(cur_scope, first_tok, sl.line_no)?;
                 let mut parsed_any_edge = false;
                 while let Some(op) = scanner.parse_edge_op()? {
                     parsed_any_edge = true;
                     let next_tok = scanner.parse_item()?;
-                    let next = diagram.resolve_edge_target(cur_scope, next_tok);
+                    let next = diagram.resolve_edge_target(cur_scope, next_tok, sl.line_no)?;
+                    charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid block edge")?;
                     diagram.edges.push(BlockEdge {
                         from: prev,
                         to: next,
@@ -1102,7 +1118,8 @@ fn parse_block_diagram(lines: &[SourceLine]) -> Result<ParsedBlockDiagram> {
                         classes: tok.classes,
                         inline_style: StyleProps::default(),
                     },
-                );
+                    sl.line_no,
+                )?;
             }
         }
     }

@@ -18,6 +18,7 @@ use super::super::color::{Color, ensure_readable_text};
 use super::super::component::LegendCategory;
 use super::super::error::Result;
 use super::super::gantt_chart::{GanttChart, GanttTask};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::super::x_axis::{days_from_civil, parse_time};
 use super::PlantUmlChart;
 use super::preprocess::{
@@ -298,10 +299,11 @@ fn ensure_task(
     name: &str,
     section: &Option<String>,
     line_no: usize,
-) -> usize {
+) -> Result<usize> {
     if let Some(&idx) = task_map.get(name) {
-        return idx;
+        return Ok(idx);
     }
+    charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML gantt task")?;
     let idx = tasks.len();
     task_map.insert(name.to_string(), idx);
     tasks.push(TaskEntry {
@@ -315,7 +317,7 @@ fn ensure_task(
         color: None,
         progress: None,
     });
-    idx
+    Ok(idx)
 }
 
 fn parse_ref_start_or_end(
@@ -396,6 +398,7 @@ fn apply_task_clause(
             return Ok(true);
         }
         if let Some(spec) = parse_ref_start_or_end(r, tasks, task_map) {
+            charge_edges_diagram("plantuml", Some(line_no), 1, "PlantUML gantt dependency")?;
             tasks[task_idx].start = spec;
             return Ok(true);
         }
@@ -431,6 +434,7 @@ fn apply_task_clause(
             return Ok(true);
         }
         if let Some(spec) = parse_ref_start_or_end(r, tasks, task_map) {
+            charge_edges_diagram("plantuml", Some(line_no), 1, "PlantUML gantt dependency")?;
             tasks[task_idx].start = spec;
             return Ok(true);
         }
@@ -584,7 +588,12 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedPumlGantt> {
             && text.len() > 4
         {
             let sec = text.trim_matches(['-', '=', ' ']).trim();
-            current_section = (!sec.is_empty()).then(|| normalize_puml_label(sec));
+            if !sec.is_empty() {
+                check_nesting_diagram("plantuml", Some(sl.line_no), 1, "PlantUML gantt section")?;
+                current_section = Some(normalize_puml_label(sec));
+            } else {
+                current_section = None;
+            }
             continue;
         }
 
@@ -706,14 +715,15 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedPumlGantt> {
                 &lhs_name,
                 &current_section,
                 sl.line_no,
-            );
+            )?;
             let rhs_idx = ensure_task(
                 &mut tasks,
                 &mut task_map,
                 &rhs_name,
                 &current_section,
                 sl.line_no,
-            );
+            )?;
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML gantt dependency")?;
             let pred_name = tasks[lhs_idx].name.clone();
             tasks[rhs_idx].start = StartSpec::AfterEnd(pred_name, 0.0);
             last_task_idx = Some(rhs_idx);
@@ -750,7 +760,7 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedPumlGantt> {
                 &task_name,
                 &current_section,
                 sl.line_no,
-            );
+            )?;
             if let Some(al) = alias_opt {
                 task_map.entry(al).or_insert(idx);
             }
@@ -758,6 +768,7 @@ pub(crate) fn parse(lines: &[SourceLine]) -> Result<ParsedPumlGantt> {
                 && let Some(prev) = last_task_idx
                 && prev != idx
             {
+                charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML gantt dependency")?;
                 let prev_name = tasks[prev].name.clone();
                 tasks[idx].start = StartSpec::AfterEnd(prev_name, 0.0);
             }

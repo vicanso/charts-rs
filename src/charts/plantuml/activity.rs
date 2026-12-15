@@ -24,6 +24,7 @@ use super::super::diagram::flowchart::{
 use super::super::diagram::layout::{EdgeRouting, LayoutDirection};
 use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, normalize_puml_label, parse_puml_color, strip_kw_ci, syntax_err,
@@ -104,13 +105,19 @@ impl ActivityBuilder {
             .or(self.current_swimlane)
     }
 
+    fn next_nesting_depth(&self) -> usize {
+        self.partitions.len() + self.ctrl.len() + usize::from(self.current_swimlane.is_some()) + 1
+    }
+
     fn push_node(
         &mut self,
         prefix: &str,
         label: String,
         shape: NodeShape,
         color: Option<Color>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML activity node")?;
         let idx = self.fc.nodes.len();
         let id = format!("__act_{prefix}_{}", self.next_id);
         self.next_id += 1;
@@ -127,24 +134,33 @@ impl ActivityBuilder {
             classes: Vec::new(),
             inline_style: style,
         });
-        idx
+        Ok(idx)
     }
 
-    fn connect_tails(&mut self, to_idx: usize) {
-        for tail in self.tails.drain(..) {
-            self.fc.edges.push(FcEdge {
-                from: Endpoint::Node(tail.node),
-                to: Endpoint::Node(to_idx),
-                stroke: if tail.dotted {
-                    EdgeStroke::Dotted
-                } else {
-                    EdgeStroke::Solid
+    fn push_edge(&mut self, line_no: usize, edge: FcEdge) -> Result<()> {
+        charge_edges_diagram("plantuml", Some(line_no), 1, "PlantUML activity edge")?;
+        self.fc.edges.push(edge);
+        Ok(())
+    }
+
+    fn connect_tails(&mut self, to_idx: usize, line_no: usize) -> Result<()> {
+        for tail in std::mem::take(&mut self.tails) {
+            self.push_edge(
+                line_no,
+                FcEdge {
+                    from: Endpoint::Node(tail.node),
+                    to: Endpoint::Node(to_idx),
+                    stroke: if tail.dotted {
+                        EdgeStroke::Dotted
+                    } else {
+                        EdgeStroke::Solid
+                    },
+                    start_marker: EdgeMarker::None,
+                    end_marker: EdgeMarker::Arrow,
+                    label: tail.label,
+                    min_len: 1,
                 },
-                start_marker: EdgeMarker::None,
-                end_marker: EdgeMarker::Arrow,
-                label: tail.label,
-                min_len: 1,
-            });
+            )?;
         }
         self.record_repeat_entry(to_idx);
         self.last_node = Some(to_idx);
@@ -153,6 +169,7 @@ impl ActivityBuilder {
             label: None,
             dotted: false,
         });
+        Ok(())
     }
 
     fn record_repeat_entry(&mut self, node_idx: usize) {
@@ -313,8 +330,8 @@ pub(crate) fn parse(
                     act_lines.push(normalize_puml_label(tail_piece));
                 }
                 let label = act_lines.join("\n");
-                let idx = b.push_node("act", label, shape, color);
-                b.connect_tails(idx);
+                let idx = b.push_node("act", label, shape, color, sl.line_no)?;
+                b.connect_tails(idx, sl.line_no)?;
             } else {
                 act_lines.push(normalize_puml_label(trimmed));
                 pending_action = Some((color, act_lines));
@@ -331,17 +348,20 @@ pub(crate) fn parse(
                 .to_ascii_lowercase();
             if matches!(norm.as_str(), "end note" | "endnote") {
                 let body = note_lines.join("\n");
-                let note_idx = b.push_node("note", body, NodeShape::Doc, None);
+                let note_idx = b.push_node("note", body, NodeShape::Doc, None, start_line)?;
                 if let Some(target) = b.last_node {
-                    b.fc.edges.push(FcEdge {
-                        from: Endpoint::Node(target),
-                        to: Endpoint::Node(note_idx),
-                        stroke: EdgeStroke::Dotted,
-                        start_marker: EdgeMarker::None,
-                        end_marker: EdgeMarker::None,
-                        label: None,
-                        min_len: 1,
-                    });
+                    b.push_edge(
+                        sl.line_no,
+                        FcEdge {
+                            from: Endpoint::Node(target),
+                            to: Endpoint::Node(note_idx),
+                            stroke: EdgeStroke::Dotted,
+                            start_marker: EdgeMarker::None,
+                            end_marker: EdgeMarker::None,
+                            label: None,
+                            min_len: 1,
+                        },
+                    )?;
                 }
             } else {
                 note_lines.push(normalize_puml_label(trimmed));
@@ -355,8 +375,8 @@ pub(crate) fn parse(
         if let Some(after_colon) = after_color.strip_prefix(':') {
             if let Some((shape, cut)) = action_end_shape(after_colon) {
                 let body = normalize_puml_label(&after_colon[..cut]);
-                let idx = b.push_node("act", body, shape, act_color);
-                b.connect_tails(idx);
+                let idx = b.push_node("act", body, shape, act_color, sl.line_no)?;
+                b.connect_tails(idx, sl.line_no)?;
             } else {
                 let mut lines_buf = Vec::new();
                 let first_piece = after_colon.trim();
@@ -375,6 +395,13 @@ pub(crate) fn parse(
             let sg_idx = if let Some(&existing) = b.swimlanes.get(&lane_name) {
                 existing
             } else {
+                check_nesting_diagram(
+                    "plantuml",
+                    Some(sl.line_no),
+                    b.partitions.len() + b.ctrl.len() + 1,
+                    "PlantUML activity",
+                )?;
+                charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML activity node")?;
                 let idx = b.fc.subgraphs.len();
                 b.swimlanes.insert(lane_name.clone(), idx);
                 b.fc.subgraph_map.insert(lane_name.clone(), idx);
@@ -417,6 +444,9 @@ pub(crate) fn parse(
             } else {
                 title
             };
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
+            charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML activity node")?;
             let sg_idx = b.fc.subgraphs.len();
             let mut style = StyleProps::default();
             if let Some(c) = color {
@@ -441,19 +471,37 @@ pub(crate) fn parse(
 
         // `start` / `stop` / `end` / `kill` / `detach`
         if lower == "start" {
-            let idx = b.push_node("start", String::new(), NodeShape::SmallCircle, None);
-            b.connect_tails(idx);
+            let idx = b.push_node(
+                "start",
+                String::new(),
+                NodeShape::SmallCircle,
+                None,
+                sl.line_no,
+            )?;
+            b.connect_tails(idx, sl.line_no)?;
             continue;
         }
         if lower == "stop" {
-            let idx = b.push_node("stop", String::new(), NodeShape::DoubleCircle, None);
-            b.connect_tails(idx);
+            let idx = b.push_node(
+                "stop",
+                String::new(),
+                NodeShape::DoubleCircle,
+                None,
+                sl.line_no,
+            )?;
+            b.connect_tails(idx, sl.line_no)?;
             b.tails.clear();
             continue;
         }
         if lower == "end" || lower == "kill" {
-            let idx = b.push_node("end", String::new(), NodeShape::FramedCircle, None);
-            b.connect_tails(idx);
+            let idx = b.push_node(
+                "end",
+                String::new(),
+                NodeShape::FramedCircle,
+                None,
+                sl.line_no,
+            )?;
+            b.connect_tails(idx, sl.line_no)?;
             b.tails.clear();
             continue;
         }
@@ -500,8 +548,10 @@ pub(crate) fn parse(
             } else {
                 parse_optional_paren_label(after_cond, sl.line_no)?.0
             };
-            let diamond = b.push_node("if", cond, NodeShape::Diamond, None);
-            b.connect_tails(diamond);
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
+            let diamond = b.push_node("if", cond, NodeShape::Diamond, None, sl.line_no)?;
+            b.connect_tails(diamond, sl.line_no)?;
             b.ctrl.push(CtrlFrame::If {
                 open_line: sl.line_no,
                 diamond,
@@ -546,16 +596,19 @@ pub(crate) fn parse(
                     ));
                 }
             };
-            let new_diamond = b.push_node("elseif", cond, NodeShape::Diamond, None);
-            b.fc.edges.push(FcEdge {
-                from: Endpoint::Node(prev_diamond.0),
-                to: Endpoint::Node(new_diamond),
-                stroke: EdgeStroke::Solid,
-                start_marker: EdgeMarker::None,
-                end_marker: EdgeMarker::Arrow,
-                label: prev_diamond.1,
-                min_len: 1,
-            });
+            let new_diamond = b.push_node("elseif", cond, NodeShape::Diamond, None, sl.line_no)?;
+            b.push_edge(
+                sl.line_no,
+                FcEdge {
+                    from: Endpoint::Node(prev_diamond.0),
+                    to: Endpoint::Node(new_diamond),
+                    stroke: EdgeStroke::Solid,
+                    start_marker: EdgeMarker::None,
+                    end_marker: EdgeMarker::Arrow,
+                    label: prev_diamond.1,
+                    min_len: 1,
+                },
+            )?;
             if let Some(CtrlFrame::If { diamond, .. }) = b.ctrl.last_mut() {
                 *diamond = new_diamond;
             }
@@ -637,8 +690,10 @@ pub(crate) fn parse(
             } else {
                 parse_optional_paren_label(after_cond, sl.line_no)?.0
             };
-            let diamond = b.push_node("while", cond, NodeShape::Diamond, None);
-            b.connect_tails(diamond);
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
+            let diamond = b.push_node("while", cond, NodeShape::Diamond, None, sl.line_no)?;
+            b.connect_tails(diamond, sl.line_no)?;
             b.ctrl.push(CtrlFrame::While {
                 open_line: sl.line_no,
                 diamond,
@@ -658,20 +713,23 @@ pub(crate) fn parse(
             let (no_lbl, _) = parse_optional_paren_label(rest, sl.line_no)?;
             match b.ctrl.pop() {
                 Some(CtrlFrame::While { diamond, .. }) => {
-                    for tail in b.tails.drain(..) {
-                        b.fc.edges.push(FcEdge {
-                            from: Endpoint::Node(tail.node),
-                            to: Endpoint::Node(diamond),
-                            stroke: if tail.dotted {
-                                EdgeStroke::Dotted
-                            } else {
-                                EdgeStroke::Solid
+                    for tail in std::mem::take(&mut b.tails) {
+                        b.push_edge(
+                            sl.line_no,
+                            FcEdge {
+                                from: Endpoint::Node(tail.node),
+                                to: Endpoint::Node(diamond),
+                                stroke: if tail.dotted {
+                                    EdgeStroke::Dotted
+                                } else {
+                                    EdgeStroke::Solid
+                                },
+                                start_marker: EdgeMarker::None,
+                                end_marker: EdgeMarker::Arrow,
+                                label: tail.label,
+                                min_len: 1,
                             },
-                            start_marker: EdgeMarker::None,
-                            end_marker: EdgeMarker::Arrow,
-                            label: tail.label,
-                            min_len: 1,
-                        });
+                        )?;
                     }
                     b.tails = vec![Tail {
                         node: diamond,
@@ -711,18 +769,22 @@ pub(crate) fn parse(
 
             match b.ctrl.pop() {
                 Some(CtrlFrame::Repeat { entry_node, .. }) => {
-                    let diamond = b.push_node("rwhile", cond, NodeShape::Diamond, None);
-                    b.connect_tails(diamond);
+                    let diamond =
+                        b.push_node("rwhile", cond, NodeShape::Diamond, None, sl.line_no)?;
+                    b.connect_tails(diamond, sl.line_no)?;
                     if let Some(entry) = entry_node {
-                        b.fc.edges.push(FcEdge {
-                            from: Endpoint::Node(diamond),
-                            to: Endpoint::Node(entry),
-                            stroke: EdgeStroke::Solid,
-                            start_marker: EdgeMarker::None,
-                            end_marker: EdgeMarker::Arrow,
-                            label: yes_lbl,
-                            min_len: 1,
-                        });
+                        b.push_edge(
+                            sl.line_no,
+                            FcEdge {
+                                from: Endpoint::Node(diamond),
+                                to: Endpoint::Node(entry),
+                                stroke: EdgeStroke::Solid,
+                                start_marker: EdgeMarker::None,
+                                end_marker: EdgeMarker::Arrow,
+                                label: yes_lbl,
+                                min_len: 1,
+                            },
+                        )?;
                     }
                     b.tails = vec![Tail {
                         node: diamond,
@@ -743,6 +805,8 @@ pub(crate) fn parse(
 
         // `repeat` (optional inline `:action;`)
         if let Some(rest) = strip_kw_ci(trimmed, "repeat") {
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
             b.ctrl.push(CtrlFrame::Repeat {
                 open_line: sl.line_no,
                 entry_node: None,
@@ -752,8 +816,8 @@ pub(crate) fn parse(
                 if let Some(after_colon) = after_c.strip_prefix(':') {
                     if let Some((shape, cut)) = action_end_shape(after_colon) {
                         let body = normalize_puml_label(&after_colon[..cut]);
-                        let idx = b.push_node("act", body, shape, c);
-                        b.connect_tails(idx);
+                        let idx = b.push_node("act", body, shape, c, sl.line_no)?;
+                        b.connect_tails(idx, sl.line_no)?;
                     } else {
                         let first = after_colon.trim();
                         let buf = if first.is_empty() {
@@ -770,8 +834,16 @@ pub(crate) fn parse(
 
         // `fork` / `split`
         if lower == "fork" {
-            let fork_node = b.push_node("fork", String::new(), NodeShape::SmallCircle, None);
-            b.connect_tails(fork_node);
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
+            let fork_node = b.push_node(
+                "fork",
+                String::new(),
+                NodeShape::SmallCircle,
+                None,
+                sl.line_no,
+            )?;
+            b.connect_tails(fork_node, sl.line_no)?;
             b.ctrl.push(CtrlFrame::Fork {
                 open_line: sl.line_no,
                 fork_node: Some(fork_node),
@@ -787,9 +859,17 @@ pub(crate) fn parse(
             continue;
         }
         if lower == "split" {
+            let depth = b.next_nesting_depth();
+            check_nesting_diagram("plantuml", Some(sl.line_no), depth, "PlantUML activity")?;
             let mut incoming = std::mem::take(&mut b.tails);
             let fork_node = if incoming.is_empty() {
-                let n = b.push_node("split", String::new(), NodeShape::SmallCircle, None);
+                let n = b.push_node(
+                    "split",
+                    String::new(),
+                    NodeShape::SmallCircle,
+                    None,
+                    sl.line_no,
+                )?;
                 incoming.push(Tail {
                     node: n,
                     label: None,
@@ -851,23 +931,31 @@ pub(crate) fn parse(
                 Some(CtrlFrame::Fork { mut branches, .. }) => {
                     branches.push(std::mem::take(&mut b.tails));
                     if lower == "end fork" || lower == "endfork" {
-                        let join_node =
-                            b.push_node("join", String::new(), NodeShape::SmallCircle, None);
+                        let join_node = b.push_node(
+                            "join",
+                            String::new(),
+                            NodeShape::SmallCircle,
+                            None,
+                            sl.line_no,
+                        )?;
                         for br in branches {
                             for tail in br {
-                                b.fc.edges.push(FcEdge {
-                                    from: Endpoint::Node(tail.node),
-                                    to: Endpoint::Node(join_node),
-                                    stroke: if tail.dotted {
-                                        EdgeStroke::Dotted
-                                    } else {
-                                        EdgeStroke::Solid
+                                b.push_edge(
+                                    sl.line_no,
+                                    FcEdge {
+                                        from: Endpoint::Node(tail.node),
+                                        to: Endpoint::Node(join_node),
+                                        stroke: if tail.dotted {
+                                            EdgeStroke::Dotted
+                                        } else {
+                                            EdgeStroke::Solid
+                                        },
+                                        start_marker: EdgeMarker::None,
+                                        end_marker: EdgeMarker::Arrow,
+                                        label: tail.label,
+                                        min_len: 1,
                                     },
-                                    start_marker: EdgeMarker::None,
-                                    end_marker: EdgeMarker::Arrow,
-                                    label: tail.label,
-                                    min_len: 1,
-                                });
+                                )?;
                             }
                         }
                         b.tails = vec![Tail {
@@ -896,17 +984,20 @@ pub(crate) fn parse(
         if let Some((has_colon, body_opt)) = parse_note_line(trimmed) {
             if has_colon {
                 let body = body_opt.unwrap_or_default();
-                let note_idx = b.push_node("note", body, NodeShape::Doc, None);
+                let note_idx = b.push_node("note", body, NodeShape::Doc, None, sl.line_no)?;
                 if let Some(target) = b.last_node {
-                    b.fc.edges.push(FcEdge {
-                        from: Endpoint::Node(target),
-                        to: Endpoint::Node(note_idx),
-                        stroke: EdgeStroke::Dotted,
-                        start_marker: EdgeMarker::None,
-                        end_marker: EdgeMarker::None,
-                        label: None,
-                        min_len: 1,
-                    });
+                    b.push_edge(
+                        sl.line_no,
+                        FcEdge {
+                            from: Endpoint::Node(target),
+                            to: Endpoint::Node(note_idx),
+                            stroke: EdgeStroke::Dotted,
+                            start_marker: EdgeMarker::None,
+                            end_marker: EdgeMarker::None,
+                            label: None,
+                            min_len: 1,
+                        },
+                    )?;
                 }
             } else {
                 pending_note = Some((sl.line_no, Vec::new()));

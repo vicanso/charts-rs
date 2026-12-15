@@ -53,6 +53,9 @@ jobs:
       run: cargo doc --no-deps --all-features
       env:
         RUSTDOCFLAGS: -D warnings
+    - name: Check SVG gallery
+      if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
+      run: python3 ./scripts/export_gallery.py --check
     - name: Build
       run: cargo build --verbose
     # Raster export renders with resvg + system fonts, which are platform
@@ -86,3 +89,13 @@ jobs:
         tool: cargo-audit
     - name: Security audit
       run: cargo audit
+
+  worst-case:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Run worst-case latency budget tests (release)
+      env:
+        CHARTS_RS_PERF_FACTOR: "2.0"
+      run: cargo test --release --all-features --test worst_case -- --ignored --nocapture

@@ -1,0 +1,16 @@
+{
+    "width": 640,
+    "height": 400,
+    "theme": "shadcn",
+    "title_text": "Gateway SLO Scorecard",
+    "sub_title_text": "Rolling 30-day percentile budgets",
+    "label_show": true,
+    "range_colors": ["#e2e8f0", "#cbd5e1", "#94a3b8"],
+    "bullets": [
+        {"name": "Availability (%)", "value": 99.96, "target": 99.95, "ranges": [99.5, 99.9, 100.0], "min": 99.0, "max": 100.0},
+        {"name": "P50 Latency (ms)", "value": 11, "target": 15, "ranges": [15, 25, 40], "max": 40},
+        {"name": "P95 Latency (ms)", "value": 34, "target": 40, "ranges": [35, 50, 80], "max": 80},
+        {"name": "P99 Latency (ms)", "value": 76, "target": 85, "ranges": [70, 95, 120], "max": 120},
+        {"name": "Cache Hit (%)", "value": 94, "target": 90, "ranges": [70, 85, 100], "max": 100}
+    ]
+}

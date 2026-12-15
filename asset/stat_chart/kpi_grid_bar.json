@@ -1,0 +1,41 @@
+{
+    "width": 720,
+    "theme": "shadcn",
+    "columns": 2,
+    "gap": 14,
+    "title_text": "Cluster Edge Operations",
+    "title_align": "left",
+    "sparkline_type": "bar",
+    "items": [
+        {
+            "label": "Active Tenants",
+            "value": 14820,
+            "delta": 8.4,
+            "delta_label": "7d growth",
+            "sparkline": [112, 118, 121, 126, 132, 139, 148]
+        },
+        {
+            "label": "Peak RPS",
+            "value": 92450,
+            "delta": 14.2,
+            "delta_label": "vs baseline",
+            "sparkline": [64, 71, 69, 78, 84, 88, 92]
+        },
+        {
+            "label": "Error Budget Burn",
+            "value": 0.14,
+            "unit": "%",
+            "delta": -18.5,
+            "delta_label": "improvement",
+            "sparkline": [0.24, 0.22, 0.19, 0.21, 0.17, 0.15, 0.14]
+        },
+        {
+            "label": "P99 Render Time",
+            "value": 38,
+            "unit": "ms",
+            "delta": -11.6,
+            "delta_label": "post-tuning",
+            "sparkline": [48, 46, 45, 43, 41, 39, 38]
+        }
+    ]
+}

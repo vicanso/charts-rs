@@ -21,6 +21,7 @@ pub(crate) use super::super::diagram::sequence::{
     SeqParticipant, SequenceOptions,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::preprocess::{MermaidInitConfig, SourceLine};
 use super::style::parse_css_color;
@@ -43,7 +44,8 @@ impl ParsedSequence {
         label: Option<&str>,
         kind: Option<ParticipantKind>,
         box_idx: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         if let Some(&idx) = self.participant_map.get(id) {
             let p = &mut self.participants[idx];
             if let Some(l) = label {
@@ -55,8 +57,9 @@ impl ParsedSequence {
             if p.box_idx.is_none() && box_idx.is_some() {
                 p.box_idx = box_idx;
             }
-            return idx;
+            return Ok(idx);
         }
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid participant")?;
         let idx = self.participants.len();
         self.participant_map.insert(id.to_string(), idx);
         self.participants.push(SeqParticipant {
@@ -70,7 +73,7 @@ impl ParsedSequence {
         {
             self.boxes[b_idx].members.push(idx);
         }
-        idx
+        Ok(idx)
     }
 }
 
@@ -300,6 +303,13 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
         if let Some(rest) = text.strip_prefix("box")
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))
         {
+            check_nesting_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                frames.len() + 1,
+                "Mermaid frame",
+            )?;
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid participant")?;
             let (color, title) = parse_box_header(rest);
             let box_idx = seq.boxes.len();
             seq.boxes.push(SeqBox {
@@ -330,7 +340,8 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 label.as_deref(),
                 Some(ParticipantKind::Participant),
                 current_box,
-            );
+                sl.line_no,
+            )?;
             if is_create {
                 seq.participants[idx].created = true;
                 seq.events.push(SeqEvent::Create(idx));
@@ -346,7 +357,8 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 label.as_deref(),
                 Some(ParticipantKind::Actor),
                 current_box,
-            );
+                sl.line_no,
+            )?;
             if is_create {
                 seq.participants[idx].created = true;
                 seq.events.push(SeqEvent::Create(idx));
@@ -358,7 +370,7 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
             && rest.starts_with(char::is_whitespace)
         {
             let id = rest.trim();
-            let idx = seq.ensure_participant(id, None, None, None);
+            let idx = seq.ensure_participant(id, None, None, None, sl.line_no)?;
             seq.events.push(SeqEvent::Destroy(idx));
             continue;
         }
@@ -367,7 +379,7 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
             && rest.starts_with(char::is_whitespace)
         {
             let id = rest.trim();
-            let idx = seq.ensure_participant(id, None, None, None);
+            let idx = seq.ensure_participant(id, None, None, None, sl.line_no)?;
             seq.events.push(SeqEvent::Activate(idx));
             continue;
         }
@@ -375,7 +387,7 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
             && rest.starts_with(char::is_whitespace)
         {
             let id = rest.trim();
-            let idx = seq.ensure_participant(id, None, None, None);
+            let idx = seq.ensure_participant(id, None, None, None, sl.line_no)?;
             seq.events.push(SeqEvent::Deactivate(idx));
             continue;
         }
@@ -418,8 +430,8 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 Some((a, b)) => (a.trim(), b.trim()),
                 None => (target_str, target_str),
             };
-            let from = seq.ensure_participant(from_id, None, None, None);
-            let to = seq.ensure_participant(to_id, None, None, None);
+            let from = seq.ensure_participant(from_id, None, None, None, sl.line_no)?;
+            let to = seq.ensure_participant(to_id, None, None, None, sl.line_no)?;
             seq.events.push(SeqEvent::Note {
                 pos,
                 from,
@@ -454,6 +466,12 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                 } else {
                     rest.to_string()
                 };
+                check_nesting_diagram(
+                    "mermaid",
+                    Some(sl.line_no),
+                    frames.len() + 1,
+                    "Mermaid frame",
+                )?;
                 frames.push(OpenFrame::Block(kind, sl.line_no));
                 seq.events.push(SeqEvent::BlockStart {
                     kind,
@@ -522,8 +540,9 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
                     message: "missing receiver participant in message".to_string(),
                 });
             }
-            let from = seq.ensure_participant(from_id, None, None, None);
-            let to = seq.ensure_participant(to_raw, None, None, None);
+            let from = seq.ensure_participant(from_id, None, None, None, sl.line_no)?;
+            let to = seq.ensure_participant(to_raw, None, None, None, sl.line_no)?;
+            charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid message")?;
             seq.events.push(SeqEvent::Message {
                 from,
                 to,

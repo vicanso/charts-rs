@@ -15,6 +15,7 @@
 use super::super::diagram::er as diag_er;
 pub(crate) use super::super::diagram::er::{ErAttr, ErRelation, ParsedErDiagram};
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::draw::EdgeMarker;
 use super::preprocess::{Direction, SourceLine, StyleDirective, try_parse_style_directive};
@@ -232,6 +233,20 @@ fn try_parse_er_relation(trimmed: &str) -> Option<ParsedErRel<'_>> {
     None
 }
 
+fn ensure_er_entity(
+    er: &mut ParsedErDiagram,
+    raw_id: &str,
+    display: Option<String>,
+    line_no: usize,
+) -> Result<usize> {
+    let existed = er.entities.len();
+    let idx = er.ensure_entity(raw_id, display);
+    if er.entities.len() > existed {
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid entity")?;
+    }
+    Ok(idx)
+}
+
 fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
     let mut er = ParsedErDiagram::new();
     let mut open_entity: Option<(usize, usize)> = None; // (entity_idx, open_line)
@@ -293,7 +308,7 @@ fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
                 }
                 StyleDirective::ClassAssign { ids, classes } => {
                     for id in ids {
-                        let idx = er.ensure_entity(&id, None);
+                        let idx = ensure_er_entity(&mut er, &id, None, sl.line_no)?;
                         for cls in &classes {
                             if !er.entities[idx].classes.contains(cls) {
                                 er.entities[idx].classes.push(cls.clone());
@@ -303,7 +318,7 @@ fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
                 }
                 StyleDirective::NodeStyle { ids, props } => {
                     for id in ids {
-                        let idx = er.ensure_entity(&id, None);
+                        let idx = ensure_er_entity(&mut er, &id, None, sl.line_no)?;
                         er.entities[idx].inline_style.merge_from(&props);
                     }
                 }
@@ -313,14 +328,16 @@ fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
 
         if let Some(header) = trimmed.strip_suffix('{') {
             let (id_part, display_opt) = parse_entity_header(header, sl.line_no)?;
-            let idx = er.ensure_entity(id_part, display_opt);
+            check_nesting_diagram("mermaid", Some(sl.line_no), 1, "Mermaid ER block")?;
+            let idx = ensure_er_entity(&mut er, id_part, display_opt, sl.line_no)?;
             open_entity = Some((idx, sl.line_no));
             continue;
         }
 
         if let Some(rel) = try_parse_er_relation(trimmed) {
-            let from = er.ensure_entity(rel.left_ent, None);
-            let to = er.ensure_entity(rel.right_ent, None);
+            let from = ensure_er_entity(&mut er, rel.left_ent, None, sl.line_no)?;
+            let to = ensure_er_entity(&mut er, rel.right_ent, None, sl.line_no)?;
+            charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid relation")?;
             er.relations.push(ErRelation {
                 from,
                 to,
@@ -335,12 +352,12 @@ fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
         if trimmed.contains('[') && trimmed.ends_with(']') && !trimmed.contains(char::is_whitespace)
         {
             let (id_part, display_opt) = parse_entity_header(trimmed, sl.line_no)?;
-            er.ensure_entity(id_part, display_opt);
+            ensure_er_entity(&mut er, id_part, display_opt, sl.line_no)?;
             continue;
         }
 
         if !trimmed.contains(char::is_whitespace) {
-            er.ensure_entity(trimmed, None);
+            ensure_er_entity(&mut er, trimmed, None, sl.line_no)?;
             continue;
         }
 

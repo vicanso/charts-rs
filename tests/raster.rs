@@ -139,3 +139,142 @@ fn svg_to_rgba_matches_decoded_svg_to_png() {
     assert_eq!((scaled_decoded.width(), scaled_decoded.height()), (sw, sh));
     assert_eq!(scaled_decoded.as_raw().as_slice(), scaled_rgba.as_slice());
 }
+
+#[test]
+fn raster_options_enforces_max_pixels_scale_and_background() {
+    use charts_rs::{Color, RasterOptions, svg_to_rgba_with};
+
+    // 8192x8192 at scale 4.0 (~1.07B pixels) is rejected before allocation.
+    let huge_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8192" height="8192"></svg>"#;
+    let mut huge_opts = RasterOptions::default();
+    huge_opts.scale = 4.0;
+    let err = svg_to_rgba_with(huge_svg, &huge_opts).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::LimitExceeded {
+                limit: "max_pixels",
+                ..
+            }
+        ),
+        "unexpected {err:?}"
+    );
+    assert_eq!(err.code(), "limit_exceeded");
+
+    // Exact boundary check on max_pixels.
+    let box_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>"#;
+    let mut exact = RasterOptions::default();
+    exact.max_pixels = 100;
+    assert!(svg_to_rgba_with(box_svg, &exact).is_ok());
+
+    exact.max_pixels = 99;
+    let err = svg_to_rgba_with(box_svg, &exact).unwrap_err();
+    assert_eq!(err.code(), "limit_exceeded");
+
+    // Invalid scales are rejected with Error::Params.
+    for bad in [0.0, -1.0, 4.01, f32::NAN, f32::INFINITY] {
+        let mut opts = RasterOptions::default();
+        opts.scale = bad;
+        let err = svg_to_rgba_with(box_svg, &opts).unwrap_err();
+        assert!(matches!(err, Error::Params { .. }), "scale={bad}: {err:?}");
+    }
+
+    // Scale 2.0 doubles dimensions and combines with explicit width while preserving aspect ratio.
+    let rect_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"></svg>"#;
+    let mut scaled = RasterOptions::default();
+    scaled.scale = 2.0;
+    let (w, h, _) = svg_to_rgba_with(rect_svg, &scaled).unwrap();
+    assert_eq!((w, h), (200, 100));
+
+    scaled.width = Some(300);
+    let (w, h, _) = svg_to_rgba_with(rect_svg, &scaled).unwrap();
+    assert_eq!((w, h), (600, 300));
+
+    // Background color fills transparent regions before SVG rendering.
+    let mut bg_opts = RasterOptions::default();
+    bg_opts.background = Some(Color::from((255, 0, 0)));
+    let (w, h, rgba) = svg_to_rgba_with(box_svg, &bg_opts).unwrap();
+    assert_eq!((w, h), (10, 10));
+    assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+    let last = ((10 * 10) - 1) * 4;
+    assert_eq!(&rgba[last..last + 4], &[255, 0, 0, 255]);
+}
+
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
+#[test]
+fn per_format_with_encoders_respect_raster_options() {
+    use charts_rs::RasterOptions;
+
+    let svg = sample_bar_svg();
+    let mut opts = RasterOptions::default();
+    opts.width = Some(320);
+    opts.scale = 1.5;
+
+    let (expected_w, expected_h, _) = charts_rs::svg_to_rgba_with(&svg, &opts).unwrap();
+    assert_eq!(expected_w, 480);
+    assert!(expected_h > 0);
+
+    #[cfg(feature = "png")]
+    {
+        let png = charts_rs::svg_to_png_with(&svg, &opts).unwrap();
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (expected_w, expected_h)
+        );
+    }
+    #[cfg(feature = "jpeg")]
+    {
+        let jpg = charts_rs::svg_to_jpeg_with(&svg, &opts).unwrap();
+        let decoded = image::load_from_memory_with_format(&jpg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (expected_w, expected_h)
+        );
+    }
+    #[cfg(feature = "webp")]
+    {
+        let webp = charts_rs::svg_to_webp_with(&svg, &opts).unwrap();
+        let decoded = image::load_from_memory_with_format(&webp, image::ImageFormat::WebP).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (expected_w, expected_h)
+        );
+    }
+    #[cfg(feature = "avif")]
+    {
+        let avif = charts_rs::svg_to_avif_with(&svg, &opts).unwrap();
+        assert!(avif.len() > 12 && &avif[4..12] == b"ftypavif");
+    }
+
+    let mut capped = opts;
+    capped.max_pixels = 100;
+    #[cfg(feature = "png")]
+    assert_eq!(
+        charts_rs::svg_to_png_with(&svg, &capped)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+    #[cfg(feature = "jpeg")]
+    assert_eq!(
+        charts_rs::svg_to_jpeg_with(&svg, &capped)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+    #[cfg(feature = "webp")]
+    assert_eq!(
+        charts_rs::svg_to_webp_with(&svg, &capped)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+    #[cfg(feature = "avif")]
+    assert_eq!(
+        charts_rs::svg_to_avif_with(&svg, &capped)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+}

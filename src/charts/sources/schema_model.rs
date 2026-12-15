@@ -18,7 +18,12 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
-use super::common::{IdRegistry, escape_mermaid_quoted, sanitize_class_field_type};
+use super::SourceFormat;
+use super::common::{
+    IdRegistry, charge_source_edges, charge_source_nodes, check_source_nesting,
+    escape_mermaid_quoted, sanitize_class_field_type,
+};
+use crate::Result;
 
 #[derive(Clone, Debug)]
 struct SchemaField {
@@ -52,25 +57,45 @@ struct ClassSpec {
     enum_values: Vec<String>,
 }
 
-#[derive(Default)]
 pub(crate) struct ClassModel {
+    format: SourceFormat,
     classes: BTreeMap<String, ClassSpec>,
     edges: BTreeSet<SchemaEdge>,
     root_name: Option<String>,
 }
 
 impl ClassModel {
+    pub(crate) fn new(format: SourceFormat) -> Self {
+        Self {
+            format,
+            classes: BTreeMap::new(),
+            edges: BTreeSet::new(),
+            root_name: None,
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.classes.is_empty()
     }
 
-    fn ensure_class(&mut self, name: &str) -> &mut ClassSpec {
-        self.classes
+    fn ensure_class(&mut self, name: &str) -> Result<&mut ClassSpec> {
+        if !self.classes.contains_key(name) {
+            charge_source_nodes(self.format, Some(1), 1, "schema class")?;
+        }
+        Ok(self
+            .classes
             .entry(name.to_string())
             .or_insert_with(|| ClassSpec {
                 display_name: name.to_string(),
                 ..Default::default()
-            })
+            }))
+    }
+
+    fn insert_edge(&mut self, edge: SchemaEdge) -> Result<()> {
+        if self.edges.insert(edge) {
+            charge_source_edges(self.format, Some(1), 1, "schema relation")?;
+        }
+        Ok(())
     }
 
     pub(crate) fn add_schema_object(
@@ -78,17 +103,27 @@ impl ClassModel {
         class_name: &str,
         schema: &Value,
         inline_depth: usize,
-    ) {
-        self.ensure_class(class_name);
+    ) -> Result<()> {
+        self.add_schema_object_inner(class_name, schema, inline_depth, 0)
+    }
+
+    fn add_schema_object_inner(
+        &mut self,
+        class_name: &str,
+        schema: &Value,
+        inline_depth: usize,
+        recursion_depth: usize,
+    ) -> Result<()> {
+        self.ensure_class(class_name)?;
         let Some(obj) = schema.as_object() else {
-            return;
+            return Ok(());
         };
 
         // Enum-only schema
         if let Some(arr) = obj.get("enum").and_then(Value::as_array)
             && !obj.contains_key("properties")
         {
-            let spec = self.ensure_class(class_name);
+            let spec = self.ensure_class(class_name)?;
             spec.annotation = Some("<<enumeration>>");
             for item in arr {
                 let text = match item {
@@ -100,7 +135,7 @@ impl ClassModel {
                 };
                 spec.enum_values.push(sanitize_class_field_type(&text));
             }
-            return;
+            return Ok(());
         }
 
         let mut required_names: BTreeSet<String> = BTreeSet::new();
@@ -118,15 +153,15 @@ impl ClassModel {
             for entry in all_of {
                 if let Some(ref_str) = entry.get("$ref").and_then(Value::as_str) {
                     let target = self.resolve_ref_name(ref_str);
-                    self.ensure_class(&target);
-                    self.edges.insert(SchemaEdge {
+                    self.ensure_class(&target)?;
+                    self.insert_edge(SchemaEdge {
                         from: target,
                         to: class_name.to_string(),
                         kind: RelKind::Inherit,
                         label: None,
                         card_left: None,
                         card_right: None,
-                    });
+                    })?;
                 } else if let Some(entry_obj) = entry.as_object() {
                     collect_required(entry_obj, &mut required_names);
                     if let Some(props) = entry_obj.get("properties").and_then(Value::as_object) {
@@ -143,15 +178,15 @@ impl ClassModel {
                 for variant in variants {
                     if let Some(ref_str) = variant.get("$ref").and_then(Value::as_str) {
                         let target = self.resolve_ref_name(ref_str);
-                        self.ensure_class(&target);
-                        self.edges.insert(SchemaEdge {
+                        self.ensure_class(&target)?;
+                        self.insert_edge(SchemaEdge {
                             from: class_name.to_string(),
                             to: target,
                             kind: RelKind::DashedAssoc,
                             label: Some(kw.to_string()),
                             card_left: None,
                             card_right: None,
-                        });
+                        })?;
                     }
                 }
             }
@@ -159,15 +194,15 @@ impl ClassModel {
 
         if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) {
             let target = self.resolve_ref_name(ref_str);
-            self.ensure_class(&target);
-            self.edges.insert(SchemaEdge {
+            self.ensure_class(&target)?;
+            self.insert_edge(SchemaEdge {
                 from: class_name.to_string(),
                 to: target,
                 kind: RelKind::DashedAssoc,
                 label: Some("ref".to_string()),
                 card_left: None,
                 card_right: None,
-            });
+            })?;
         }
 
         // Handle top-level array schema (e.g. root JSON Schema of type array)
@@ -175,15 +210,21 @@ impl ClassModel {
             && is_array_schema(obj)
             && let Some(items) = obj.get("items")
         {
-            let elem_ty =
-                self.resolve_type_and_edges(class_name, "items", items, true, inline_depth);
-            let spec = self.ensure_class(class_name);
+            let elem_ty = self.resolve_type_and_edges(
+                class_name,
+                "items",
+                items,
+                true,
+                inline_depth,
+                recursion_depth,
+            )?;
+            let spec = self.ensure_class(class_name)?;
             spec.fields.push(SchemaField {
                 name: "items".to_string(),
                 ty: format!("List~{elem_ty}~"),
                 required: true,
             });
-            return;
+            return Ok(());
         }
 
         for (prop_name, prop_schema) in merged_props {
@@ -194,8 +235,9 @@ impl ClassModel {
                 prop_schema,
                 false,
                 inline_depth,
-            );
-            let spec = self.ensure_class(class_name);
+                recursion_depth,
+            )?;
+            let spec = self.ensure_class(class_name)?;
             spec.fields.push(SchemaField {
                 name: prop_name,
                 ty,
@@ -209,7 +251,7 @@ impl ClassModel {
             .get(class_name)
             .is_some_and(|c| c.fields.is_empty() && c.enum_values.is_empty());
         if needs_fallback && let Some(scalar_ty) = describe_scalar_type(obj) {
-            let spec = self.ensure_class(class_name);
+            let spec = self.ensure_class(class_name)?;
             spec.annotation = Some("<<type>>");
             spec.fields.push(SchemaField {
                 name: "value".to_string(),
@@ -217,6 +259,7 @@ impl ClassModel {
                 required: true,
             });
         }
+        Ok(())
     }
 
     pub(crate) fn set_root_name(&mut self, root_name: &str) {
@@ -255,34 +298,43 @@ impl ClassModel {
         schema: &Value,
         in_array: bool,
         inline_depth: usize,
-    ) -> String {
+        recursion_depth: usize,
+    ) -> Result<String> {
+        check_source_nesting(self.format, Some(1), recursion_depth, "schema type")?;
         let Some(obj) = schema.as_object() else {
             if schema.as_bool() == Some(true) {
-                return "any".to_string();
+                return Ok("any".to_string());
             }
-            return "unknown".to_string();
+            return Ok("unknown".to_string());
         };
 
         if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) {
             let target = self.resolve_ref_name(ref_str);
-            self.ensure_class(&target);
-            self.edges.insert(SchemaEdge {
+            self.ensure_class(&target)?;
+            self.insert_edge(SchemaEdge {
                 from: owner.to_string(),
                 to: target.clone(),
                 kind: RelKind::Assoc,
                 label: Some(prop_name.to_string()),
                 card_left: Some("1"),
                 card_right: Some(if in_array { "*" } else { "0..1" }),
-            });
-            return target;
+            })?;
+            return Ok(target);
         }
 
         // Array schema
         if is_array_schema(obj)
             && let Some(items) = obj.get("items")
         {
-            let inner = self.resolve_type_and_edges(owner, prop_name, items, true, inline_depth);
-            return format!("List~{inner}~");
+            let inner = self.resolve_type_and_edges(
+                owner,
+                prop_name,
+                items,
+                true,
+                inline_depth,
+                recursion_depth + 1,
+            )?;
+            return Ok(format!("List~{inner}~"));
         }
 
         // Composed unions (`oneOf` / `anyOf` / `allOf`)
@@ -294,8 +346,8 @@ impl ClassModel {
                         parts.push("null".to_string());
                     } else if let Some(ref_str) = v.get("$ref").and_then(Value::as_str) {
                         let target = self.resolve_ref_name(ref_str);
-                        self.ensure_class(&target);
-                        self.edges.insert(SchemaEdge {
+                        self.ensure_class(&target)?;
+                        self.insert_edge(SchemaEdge {
                             from: owner.to_string(),
                             to: target.clone(),
                             kind: if kw == "allOf" && !in_array {
@@ -306,14 +358,14 @@ impl ClassModel {
                             label: Some(prop_name.to_string()),
                             card_left: Some("1"),
                             card_right: Some(if in_array { "*" } else { "0..1" }),
-                        });
+                        })?;
                         parts.push(target);
                     } else if let Some(scalar) = v.as_object().and_then(describe_scalar_type) {
                         parts.push(scalar);
                     }
                 }
                 if !parts.is_empty() {
-                    return parts.join(" | ");
+                    return Ok(parts.join(" | "));
                 }
             }
         }
@@ -322,8 +374,15 @@ impl ClassModel {
         if let Some(addl) = obj.get("additionalProperties")
             && addl.is_object()
         {
-            let val_ty = self.resolve_type_and_edges(owner, prop_name, addl, true, inline_depth);
-            return format!("Map~string, {val_ty}~");
+            let val_ty = self.resolve_type_and_edges(
+                owner,
+                prop_name,
+                addl,
+                true,
+                inline_depth,
+                recursion_depth + 1,
+            )?;
+            return Ok(format!("Map~string, {val_ty}~"));
         }
 
         // Inline nested object with properties -> extract child class up to depth 2
@@ -334,18 +393,23 @@ impl ClassModel {
         {
             if inline_depth < 2 {
                 let sub_name = format!("{}_{}", owner, prop_name);
-                self.add_schema_object(&sub_name, schema, inline_depth + 1);
-                self.edges.insert(SchemaEdge {
+                self.add_schema_object_inner(
+                    &sub_name,
+                    schema,
+                    inline_depth + 1,
+                    recursion_depth + 1,
+                )?;
+                self.insert_edge(SchemaEdge {
                     from: owner.to_string(),
                     to: sub_name.clone(),
                     kind: RelKind::Assoc,
                     label: Some(prop_name.to_string()),
                     card_left: Some("1"),
                     card_right: Some(if in_array { "*" } else { "1" }),
-                });
-                return sub_name;
+                })?;
+                return Ok(sub_name);
             }
-            return "object".to_string();
+            return Ok("object".to_string());
         }
 
         if let Some(arr) = obj.get("enum").and_then(Value::as_array) {
@@ -360,11 +424,11 @@ impl ClassModel {
                 .collect();
             if !vals.is_empty() {
                 let suffix = if arr.len() > 4 { ", ..." } else { "" };
-                return format!("enum[{}{suffix}]", vals.join(" | "));
+                return Ok(format!("enum[{}{suffix}]", vals.join(" | ")));
             }
         }
 
-        describe_scalar_type(obj).unwrap_or_else(|| "any".to_string())
+        Ok(describe_scalar_type(obj).unwrap_or_else(|| "any".to_string()))
     }
 
     pub(crate) fn to_mermaid_class_diagram(&self) -> String {

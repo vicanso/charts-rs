@@ -497,6 +497,7 @@ fn skinparam_warning(line_no: usize, key: &str) -> DiagramIssue {
             "supported skinparam keys: backgroundColor, handwritten, monochrome, defaultFontName, defaultFontSize, titleFontSize"
                 .to_string(),
         ),
+        feature: Some("plantuml.ignored_skinparam"),
     }
 }
 
@@ -535,6 +536,7 @@ fn apply_allowlisted_skinparam(
                     suggestion: Some(
                         "use a valid CSS/hex color such as `#FFFFFF` or `transparent`".to_string(),
                     ),
+                    feature: Some("plantuml.ignored_skinparam"),
                 });
             }
             true

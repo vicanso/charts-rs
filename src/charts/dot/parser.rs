@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::super::error::{Error, Result};
+use super::super::limits;
 
 const MAX_DOT_NODES: usize = 4_000;
 const MAX_DOT_EDGES: usize = 16_000;
@@ -474,6 +475,14 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
                     }
                     b'<' => {
                         depth += 1;
+                        if limits::is_active() {
+                            limits::check_nesting_diagram(
+                                "dot",
+                                Some(tok_line),
+                                depth,
+                                "DOT HTML label",
+                            )?;
+                        }
                         html.push('<');
                     }
                     b'>' => {
@@ -652,7 +661,9 @@ impl<'a> Parser<'a> {
             }
             idx
         } else {
-            if self.nodes.len() >= MAX_DOT_NODES {
+            if limits::is_active() {
+                limits::charge_nodes_diagram("dot", Some(line), 1, "DOT node")?;
+            } else if self.nodes.len() >= MAX_DOT_NODES {
                 return Err(dot_err(
                     line,
                     format!("node count exceeds maximum supported limit ({MAX_DOT_NODES})"),
@@ -698,7 +709,9 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(());
             }
-            if self.edges.len() >= MAX_DOT_EDGES {
+            if limits::is_active() {
+                limits::charge_edges_diagram("dot", Some(line), 1, "DOT edge")?;
+            } else if self.edges.len() >= MAX_DOT_EDGES {
                 return Err(dot_err(
                     line,
                     format!("edge count exceeds maximum supported limit ({MAX_DOT_EDGES})"),
@@ -718,7 +731,9 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
 
-        if self.edges.len() >= MAX_DOT_EDGES {
+        if limits::is_active() {
+            limits::charge_edges_diagram("dot", Some(line), 1, "DOT edge")?;
+        } else if self.edges.len() >= MAX_DOT_EDGES {
             return Err(dot_err(
                 line,
                 format!("edge count exceeds maximum supported limit ({MAX_DOT_EDGES})"),
@@ -950,7 +965,14 @@ impl<'a> Parser<'a> {
 
     fn parse_subgraph(&mut self, force_cluster: bool) -> Result<EdgeEndpoint> {
         let start_line = self.peek().map_or_else(|| self.last_line(), |t| t.line);
-        if self.scopes.len() >= MAX_SUBGRAPH_DEPTH {
+        if limits::is_active() {
+            limits::check_nesting_diagram(
+                "dot",
+                Some(start_line),
+                self.scopes.len(),
+                "DOT subgraph",
+            )?;
+        } else if self.scopes.len() >= MAX_SUBGRAPH_DEPTH {
             return Err(dot_err(
                 start_line,
                 format!("subgraph nesting exceeds limit ({MAX_SUBGRAPH_DEPTH})"),

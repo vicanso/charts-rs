@@ -1,0 +1,24 @@
+{
+  "packages": [
+    {"name": "charts-web", "version": "2.7.0", "id": "ws#charts-web@2.7.0"},
+    {"name": "charts-rs", "version": "2.6.1", "id": "ws#charts-rs@2.6.1"},
+    {"name": "axum", "version": "0.8.1", "id": "reg#axum@0.8.1"},
+    {"name": "serde_json", "version": "1.0.154", "id": "reg#serde_json@1.0.154"},
+    {"name": "resvg", "version": "0.50.0", "id": "reg#resvg@0.50.0"},
+    {"name": "ttf-parser", "version": "0.25.1", "id": "reg#ttf-parser@0.25.1"},
+    {"name": "tokio", "version": "1.44.0", "id": "reg#tokio@1.44.0"}
+  ],
+  "workspace_members": ["ws#charts-web@2.7.0", "ws#charts-rs@2.6.1"],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "ws#charts-web@2.7.0",
+        "dependencies": ["ws#charts-rs@2.6.1", "reg#axum@0.8.1", "reg#tokio@1.44.0"]
+      },
+      {
+        "id": "ws#charts-rs@2.6.1",
+        "dependencies": ["reg#serde_json@1.0.154", "reg#resvg@0.50.0", "reg#ttf-parser@0.25.1"]
+      }
+    ]
+  }
+}

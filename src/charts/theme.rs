@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Default canvas width.
 pub static DEFAULT_WIDTH: f32 = 600.0;
@@ -1138,6 +1139,8 @@ static THEME_MAP: LazyLock<ArcSwap<Themes>> = LazyLock::new(|| {
     ArcSwap::from_pointee(m)
 });
 
+static THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 /// Add theme of charts
 pub fn add_theme(name: &str, data: Theme) {
     let data = Arc::new(data);
@@ -1148,6 +1151,30 @@ pub fn add_theme(name: &str, data: Theme) {
         m.insert(name.to_string(), data.clone());
         m
     });
+    THEME_GENERATION.fetch_add(1, Ordering::Release);
+}
+
+#[inline]
+pub(crate) fn theme_generation() -> u64 {
+    THEME_GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn theme_registry_digest() -> (u64, u64) {
+    let _ = &*THEME_MAP;
+    // Read generation before snapshot so a concurrent write never tags stale
+    // data with a newer generation.
+    let generation = theme_generation();
+    let themes = THEME_MAP.load();
+    let mut entries: Vec<(&str, &Arc<Theme>)> =
+        themes.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut w = super::fingerprint::DigestWriter::new();
+    for (name, theme) in entries {
+        w.write_str(name);
+        let bytes = serde_json::to_vec(theme.as_ref()).unwrap_or_default();
+        w.write_bytes(&bytes);
+    }
+    (generation, w.finish())
 }
 
 /// Get the theme of charts

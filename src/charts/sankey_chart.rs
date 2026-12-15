@@ -262,7 +262,11 @@ impl SankeyChart {
 
     /// Builds the laid-out nodes and links, or `None` when there is nothing to
     /// draw. `cw`/`ch` are the plotting area dimensions.
-    fn layout(&self, cw: f32, ch: f32) -> Option<(Vec<LayoutNode>, Vec<LayoutLink>)> {
+    fn layout(
+        &self,
+        cw: f32,
+        ch: f32,
+    ) -> canvas::Result<Option<(Vec<LayoutNode>, Vec<LayoutLink>)>> {
         // Collect node names, preserving explicit order then link order.
         let mut names: Vec<String> = vec![];
         let mut explicit_color: Vec<Option<Color>> = vec![];
@@ -285,8 +289,12 @@ impl SankeyChart {
                     explicit_color.push(None);
                 }
             }
-            let source = index_of(&names, &link.source)?;
-            let target = index_of(&names, &link.target)?;
+            let Some(source) = index_of(&names, &link.source) else {
+                return Ok(None);
+            };
+            let Some(target) = index_of(&names, &link.target) else {
+                return Ok(None);
+            };
             if source == target {
                 continue;
             }
@@ -300,8 +308,11 @@ impl SankeyChart {
             });
         }
         if links.is_empty() || names.is_empty() {
-            return None;
+            return Ok(None);
         }
+
+        super::limits::charge_nodes(names.len())?;
+        super::limits::charge_edges(links.len())?;
 
         let node_count = names.len();
         let mut nodes: Vec<LayoutNode> = names
@@ -342,12 +353,15 @@ impl SankeyChart {
         // relaxation still makes progress on the `node_count`-th pass, the
         // graph contains a cycle and cannot be laid out as a Sankey DAG.
         for pass in 0..node_count {
+            if pass > 0 && !super::limits::charge_work(links.len().max(1) as u64) {
+                break;
+            }
             let mut changed = false;
             for link in &links {
                 let want = nodes[link.source].layer + 1;
                 if nodes[link.target].layer < want {
                     if pass + 1 == node_count {
-                        return None;
+                        return Ok(None);
                     }
                     nodes[link.target].layer = want;
                     changed = true;
@@ -373,6 +387,9 @@ impl SankeyChart {
             Some("right") => {
                 let mut backward = vec![0usize; node_count];
                 for _ in 0..node_count {
+                    if !super::limits::charge_work(links.len().max(1) as u64) {
+                        break;
+                    }
                     let mut changed = false;
                     for link in &links {
                         let want = backward[link.target] + 1;
@@ -386,7 +403,7 @@ impl SankeyChart {
                     }
                 }
                 for (i, node) in nodes.iter_mut().enumerate() {
-                    node.layer = (layer_count - 1) - backward[i];
+                    node.layer = (layer_count - 1).saturating_sub(backward[i]);
                 }
             }
             _ => {}
@@ -416,12 +433,12 @@ impl SankeyChart {
             }
             let avail = ch - (layer.len() as f32 - 1.0) * self.node_gap;
             if avail <= 0.0 {
-                return None;
+                return Ok(None);
             }
             ky = ky.min(avail / sum);
         }
         if !ky.is_finite() || ky <= 0.0 {
-            return None;
+            return Ok(None);
         }
 
         for node in nodes.iter_mut() {
@@ -448,6 +465,9 @@ impl SankeyChart {
         // Relaxation to reduce crossings (deterministic, fixed iterations).
         let mut alpha = 1.0_f32;
         for _ in 0..RELAX_ITERATIONS {
+            if !super::limits::charge_work(((nodes.len() + links.len()) * 2).max(1) as u64) {
+                break;
+            }
             alpha *= 0.99;
             relax(&mut nodes, &links, &layers_nodes, alpha, true);
             resolve_collisions(
@@ -495,7 +515,7 @@ impl SankeyChart {
             }
         }
 
-        Some((nodes, links))
+        Ok(Some((nodes, links)))
     }
 
     /// Renders the chart to an SVG string.
@@ -527,9 +547,9 @@ impl SankeyChart {
             .as_deref()
             .is_some_and(|orient| orient.eq_ignore_ascii_case("vertical"));
         let layout = if vertical {
-            self.layout(ch, cw)
+            self.layout(ch, cw)?
         } else {
-            self.layout(cw, ch)
+            self.layout(cw, ch)?
         };
         let Some((nodes, links)) = layout else {
             return Ok(c);
@@ -813,6 +833,9 @@ fn order_layers_by_barycenter(
     update_pos(layers_nodes, &mut pos);
 
     for sweep in 0..4 {
+        if !super::limits::charge_work((nodes.len() + links.len()).max(1) as u64) {
+            break;
+        }
         let forward = sweep % 2 == 0;
         let indices: Vec<usize> = if forward {
             (1..layers_nodes.len()).collect()

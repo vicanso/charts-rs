@@ -14,6 +14,7 @@
 //! disambiguation for svgbob ASCII/Unicode diagrams.
 
 use super::super::error::{Error, Result};
+use super::super::limits;
 
 const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_ROWS: usize = 400;
@@ -288,7 +289,7 @@ impl DiagramGrid {
 /// Validates svgbob input and builds a classified terminal-column grid.
 pub(crate) fn parse_and_classify(source: &str) -> Result<DiagramGrid> {
     let grid = parse_raw_grid(source)?;
-    Ok(classify_grid(grid))
+    classify_grid(grid)
 }
 
 /// Lightweight syntax/bounds validation without extracting SVG geometry.
@@ -506,6 +507,22 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
 
     let effective_cols = max_cols.saturating_sub(min_indent);
     let rows = row_cells.len();
+    if let Some(lim) = limits::active_limits() {
+        let max_cells = lim.max_nodes.saturating_mul(40);
+        if rows * effective_cols > max_cells {
+            return Err(diagram_err(
+                Some(start_row + rows),
+                "limit_exceeded",
+                format!(
+                    "svgbob grid ({effective_cols}x{rows} = {} cells) exceeds max_nodes cell limit ({max_cells})",
+                    rows * effective_cols
+                ),
+                format!(
+                    "Reduce total diagram dimensions so rows * columns <= {max_cells} or increase `RenderLimits::max_nodes`."
+                ),
+            ));
+        }
+    }
     if rows * effective_cols > MAX_CELLS {
         return Err(diagram_err(
             Some(start_row + rows),
@@ -834,9 +851,15 @@ pub(crate) fn unicode_box_role(ch: char) -> Option<CellRole> {
     Some(role)
 }
 
-fn classify_grid(mut grid: DiagramGrid) -> DiagramGrid {
+fn classify_grid(mut grid: DiagramGrid) -> Result<DiagramGrid> {
     let rows = grid.rows;
     let cols = grid.cols;
+    limits::charge_constructive_work_diagram(
+        "svgbob",
+        None,
+        (rows as u64).saturating_mul(cols as u64).saturating_mul(12),
+        "svgbob grid classification",
+    )?;
 
     // Pass 1: Empty cells and unambiguous Unicode box/arrow/marker glyphs.
     for r in 0..rows {
@@ -875,7 +898,7 @@ fn classify_grid(mut grid: DiagramGrid) -> DiagramGrid {
     // Pass 4: Revert any orphan 1-cell `.` / `'` / `-` that failed to attach.
     cleanup_orphan_marks(&mut grid);
 
-    grid
+    Ok(grid)
 }
 
 fn is_potential_horiz_anchor(ch: Option<char>, role: CellRole) -> bool {

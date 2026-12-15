@@ -16,6 +16,7 @@ use std::collections::HashSet;
 
 use super::super::color::parse_css_color;
 use super::super::error::{Error, Result};
+use super::super::limits;
 
 /// Parsed DBML document AST.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1021,6 +1022,8 @@ impl Parser {
             }
             Some(TokenKind::LBrace) | Some(TokenKind::Newline) => {
                 let open_line = self.expect_lbrace("Note")?;
+                let depth = if in_block { 2 } else { 1 };
+                limits::check_nesting_diagram("dbml", Some(open_line), depth, "DBML block")?;
                 self.skip_newlines();
                 let (text, _) = self.parse_string_literal("Note")?;
                 self.expect_rbrace(open_line, "Note")?;
@@ -1125,6 +1128,12 @@ impl Parser {
                                     "give each table a unique name (or qualify with distinct schema names)",
                                 ));
                             }
+                            limits::charge_nodes_diagram(
+                                "dbml",
+                                Some(table.line),
+                                1,
+                                "DBML element",
+                            )?;
                             doc.tables.push(table);
                         }
                         "enum" => {
@@ -1141,10 +1150,12 @@ impl Parser {
                                     "rename or merge duplicate Enum definitions",
                                 ));
                             }
+                            limits::charge_nodes_diagram("dbml", Some(en.line), 1, "DBML element")?;
                             doc.enums.push(en);
                         }
                         "tablegroup" => {
                             let tg = self.parse_table_group()?;
+                            limits::charge_nodes_diagram("dbml", Some(tg.line), 1, "DBML element")?;
                             doc.table_groups.push(tg);
                         }
                         "ref" => {
@@ -1153,6 +1164,12 @@ impl Parser {
                         }
                         "note" => {
                             let note = self.parse_top_note()?;
+                            limits::charge_nodes_diagram(
+                                "dbml",
+                                Some(note.line),
+                                1,
+                                "DBML element",
+                            )?;
                             doc.notes.push(note);
                         }
                         "tablepartial" => {
@@ -1248,6 +1265,7 @@ impl Parser {
             None
         };
         let open_line = self.expect_lbrace("Project")?;
+        limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
         let mut database_type = None;
         let mut note = None;
 
@@ -1385,6 +1403,7 @@ impl Parser {
         }
 
         let open_line = self.expect_lbrace(&format!("Table `{name}`"))?;
+        limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
         let mut columns = Vec::new();
         let mut indexes = Vec::new();
         let mut seen_cols: HashSet<String> = HashSet::new();
@@ -1488,6 +1507,7 @@ impl Parser {
                     "remove or rename the duplicate column",
                 ));
             }
+            limits::charge_edges_diagram("dbml", Some(col.line), 1, "DBML column or ref")?;
             columns.push(col);
         }
 
@@ -1670,7 +1690,15 @@ impl Parser {
                 }
             }
             match tok.kind {
-                TokenKind::LParen => paren_depth += 1,
+                TokenKind::LParen => {
+                    paren_depth += 1;
+                    limits::check_nesting_diagram(
+                        "dbml",
+                        Some(tok.line),
+                        1 + paren_depth + angle_depth,
+                        "DBML block",
+                    )?;
+                }
                 TokenKind::RParen => {
                     if paren_depth == 0 {
                         return Err(syntax_err(
@@ -1681,7 +1709,15 @@ impl Parser {
                     }
                     paren_depth -= 1;
                 }
-                TokenKind::Lt => angle_depth += 1,
+                TokenKind::Lt => {
+                    angle_depth += 1;
+                    limits::check_nesting_diagram(
+                        "dbml",
+                        Some(tok.line),
+                        1 + paren_depth + angle_depth,
+                        "DBML block",
+                    )?;
+                }
                 TokenKind::Gt => angle_depth = angle_depth.saturating_sub(1),
                 TokenKind::Newline if paren_depth > 0 => {
                     self.pos += 1;
@@ -1820,6 +1856,12 @@ impl Parser {
                     p.expect_colon(kw_line, "ref")?;
                     let op = p.parse_ref_op()?;
                     let target = p.parse_endpoint()?;
+                    limits::charge_edges_diagram(
+                        "dbml",
+                        Some(kw_line),
+                        1,
+                        "DBML column or ref",
+                    )?;
                     col.inline_refs.push(DbmlInlineRef {
                         op,
                         target,
@@ -1928,6 +1970,12 @@ impl Parser {
                         match tok.kind {
                             TokenKind::LParen => {
                                 depth += 1;
+                                limits::check_nesting_diagram(
+                                    "dbml",
+                                    Some(tok.line),
+                                    1 + depth,
+                                    "DBML block",
+                                )?;
                                 out.push('(');
                                 self.pos += 1;
                             }
@@ -2190,6 +2238,7 @@ impl Parser {
     fn parse_indexes_block(&mut self) -> Result<Vec<DbmlIndex>> {
         let _kw = self.eat().expect("indexes keyword");
         let open_line = self.expect_lbrace("indexes")?;
+        limits::check_nesting_diagram("dbml", Some(open_line), 2, "DBML block")?;
         let mut out = Vec::new();
 
         loop {
@@ -2351,6 +2400,7 @@ impl Parser {
         let enum_tok = self.eat().expect("enum keyword");
         let (schema, name, _) = self.parse_qualified_name("Enum name")?;
         let open_line = self.expect_lbrace(&format!("Enum `{name}`"))?;
+        limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
         let mut values = Vec::new();
 
         loop {
@@ -2457,6 +2507,7 @@ impl Parser {
         }
 
         let open_line = self.expect_lbrace(&format!("TableGroup `{name}`"))?;
+        limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
         let mut tables = Vec::new();
 
         loop {
@@ -2529,11 +2580,13 @@ impl Parser {
             Some(TokenKind::Colon) => {
                 self.pos += 1;
                 let r = self.parse_ref_body(name, ref_tok.line)?;
+                limits::charge_edges_diagram("dbml", Some(r.line), 1, "DBML column or ref")?;
                 self.consume_stmt_end("Ref")?;
                 Ok(vec![r])
             }
             Some(TokenKind::LBrace) => {
                 let open_line = self.eat().unwrap().line;
+                limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
                 let mut refs = Vec::new();
                 loop {
                     self.skip_block_separators();
@@ -2544,6 +2597,7 @@ impl Parser {
                         break;
                     }
                     let r = self.parse_ref_body(name.clone(), self.current_line())?;
+                    limits::charge_edges_diagram("dbml", Some(r.line), 1, "DBML column or ref")?;
                     self.consume_block_stmt_end("Ref entry")?;
                     refs.push(r);
                 }
@@ -2654,6 +2708,7 @@ impl Parser {
             }
             Some(TokenKind::LBrace) | Some(TokenKind::Newline) => {
                 let open_line = self.expect_lbrace("Note")?;
+                limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
                 self.skip_newlines();
                 let (content, _) = self.parse_string_literal("Note")?;
                 self.expect_rbrace(open_line, "Note")?;
@@ -2667,6 +2722,7 @@ impl Parser {
             _ => {
                 let (name, _) = self.parse_ident_name("Note name")?;
                 let open_line = self.expect_lbrace(&format!("Note `{name}`"))?;
+                limits::check_nesting_diagram("dbml", Some(open_line), 1, "DBML block")?;
                 self.skip_newlines();
                 let (content, _) = self.parse_string_literal("Note")?;
                 self.expect_rbrace(open_line, &format!("Note `{name}`"))?;

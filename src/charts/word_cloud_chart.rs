@@ -200,6 +200,7 @@ impl WordCloudChart {
             .enumerate()
             .filter(|(_, w)| !w.name.trim().is_empty() && w.value.is_finite() && w.value > 0.0)
             .collect();
+        super::limits::charge_nodes(valid.len())?;
 
         let mut categories: Vec<&str> = Vec::new();
         for &(_, item) in &valid {
@@ -284,8 +285,12 @@ impl WordCloudChart {
         let avail_w = ((cw - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
         let avail_h = ((ch - 2.0 * EDGE_PADDING) * 0.92).max(1.0);
         let default_weight = self.font_weight.as_deref();
+        let mut work_exhausted = false;
 
         for (rank, &(_, item)) in valid.iter().enumerate() {
+            if work_exhausted {
+                break;
+            }
             let t = if hi > lo {
                 ((item.value - lo) / (hi - lo)).clamp(0.0, 1.0)
             } else {
@@ -344,11 +349,15 @@ impl WordCloudChart {
                 &placed,
                 &grid,
                 &mut scratch,
+                &mut work_exhausted,
             );
             if let Some(word) = placed_word {
                 let idx = placed.len();
                 grid.insert(&word, idx);
                 placed.push(word);
+            }
+            if work_exhausted {
+                break;
             }
         }
 
@@ -641,6 +650,7 @@ fn try_place_word<'a>(
     placed: &[PlacedWord<'_>],
     grid: &SpatialGrid,
     scratch: &mut PlacementScratch,
+    work_exhausted: &mut bool,
 ) -> Option<PlacedWord<'a>> {
     scratch.spiral_pts.clear();
     if let Some(word) = spiral_search(
@@ -659,8 +669,12 @@ fn try_place_word<'a>(
         grid,
         scratch,
         true,
+        work_exhausted,
     ) {
         return Some(word);
+    }
+    if *work_exhausted {
+        return None;
     }
     let mut cur_fs = fs;
     for _ in 0..6 {
@@ -691,8 +705,12 @@ fn try_place_word<'a>(
             grid,
             scratch,
             false,
+            work_exhausted,
         ) {
             return Some(word);
+        }
+        if *work_exhausted {
+            return None;
         }
     }
     None
@@ -715,6 +733,7 @@ fn spiral_search<'a>(
     grid: &SpatialGrid,
     scratch: &mut PlacementScratch,
     populate_spiral: bool,
+    work_exhausted: &mut bool,
 ) -> Option<PlacedWord<'a>> {
     let (w, h) = premeasured_box.unwrap_or_else(|| {
         measure_word_box(
@@ -780,9 +799,13 @@ fn spiral_search<'a>(
                 grid,
                 &mut scratch.seen_stamp,
                 &mut scratch.stamp,
+                work_exhausted,
             )
         {
             return Some(candidate);
+        }
+        if *work_exhausted {
+            return None;
         }
     }
 
@@ -806,8 +829,12 @@ fn spiral_search<'a>(
                     grid,
                     &mut scratch.seen_stamp,
                     &mut scratch.stamp,
+                    work_exhausted,
                 ) {
                     return Some(candidate);
+                }
+                if *work_exhausted {
+                    return None;
                 }
             }
             let d_theta = (DS / r.max(3.5)).clamp(0.05, 0.55);
@@ -824,8 +851,12 @@ fn spiral_search<'a>(
                     grid,
                     &mut scratch.seen_stamp,
                     &mut scratch.stamp,
+                    work_exhausted,
                 ) {
                     return Some(candidate);
+                }
+                if *work_exhausted {
+                    return None;
                 }
             }
         }
@@ -848,6 +879,7 @@ fn collides(
     grid: &SpatialGrid,
     seen_stamp: &mut [u32],
     stamp: &mut u32,
+    work_exhausted: &mut bool,
 ) -> bool {
     let (c0, c1, r0, r1) = cell_range(cand);
     let multi_cell = c0 != c1 || r0 != r1;
@@ -861,11 +893,19 @@ fn collides(
     } else {
         0
     };
+    if !super::limits::charge_work(1) {
+        *work_exhausted = true;
+        return true;
+    }
     for col in c0..=c1 {
         for row in r0..=r1 {
             let Some(bucket) = grid.get_bucket(col, row) else {
                 continue;
             };
+            if !super::limits::charge_work(bucket.len() as u64) {
+                *work_exhausted = true;
+                return true;
+            }
             for &idx in bucket {
                 if multi_cell {
                     if seen_stamp[idx] == cur_stamp {

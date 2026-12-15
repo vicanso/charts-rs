@@ -1,0 +1,6 @@
+{
+    "theme": "dark",
+    "title_text": "Observability Trace Store",
+    "sub_title_text": "Telemetry services, spans, and alert routing schema",
+    "source": "Project telemetry_store {\n  database_type: 'ClickHouse / PostgreSQL'\n}\n\nEnum severity_level {\n  info\n  warn\n  critical\n}\n\nTable services [headercolor: #3B82F6] {\n  id uuid [pk]\n  name varchar(100) [unique, not null]\n  owner_team varchar(80) [not null]\n}\n\nTable traces [headercolor: #10B981] {\n  trace_id uuid [pk]\n  service_id uuid [not null, ref: > services.id]\n  started_at timestamp [not null]\n  duration_ms double [not null]\n}\n\nTable spans {\n  span_id uuid [pk]\n  trace_id uuid [not null, ref: > traces.trace_id]\n  parent_span_id uuid [null, ref: > spans.span_id]\n  operation varchar(120) [not null]\n  status_code int [not null, default: 0]\n}\n\nTable alert_rules [headercolor: #F59E0B] {\n  id int [pk, increment]\n  service_id uuid [not null, ref: > services.id]\n  severity severity_level [not null]\n  threshold_ms int [not null]\n}\n\nTableGroup ingest {\n  services\n  traces\n  spans\n}"
+}

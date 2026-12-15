@@ -20,6 +20,7 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
+use super::super::limits;
 use super::super::util::{Box as MarginBox, Point};
 use super::DiagramRenderContext;
 use super::draw::{
@@ -820,7 +821,9 @@ pub(crate) fn render(
             &leaf_parent,
             &scope_parent,
         );
-        if polyline_hits_obstacles(&pts, &obstacles, 2.0) {
+        if limits::charge_work(obstacles.len().max(1) as u64)
+            && polyline_hits_obstacles(&pts, &obstacles, 2.0)
+        {
             deferred_detours.push((edge_idx, edge, sr, dr, pts, obstacles, label_ft));
             continue;
         }
@@ -1440,6 +1443,9 @@ fn detour_grid_edge(
             } else {
                 continue;
             };
+            if !limits::charge_work((obstacles.len() + placed_segments.len()).max(1) as u64) {
+                return best.map(|(_, pts)| pts);
+            }
             let cand = vec![
                 Point::from((xa, exit_y)),
                 Point::from((xa, lane_y)),
@@ -1470,6 +1476,9 @@ fn detour_grid_edge(
             } else {
                 continue;
             };
+            if !limits::charge_work((obstacles.len() + placed_segments.len()).max(1) as u64) {
+                return best.map(|(_, pts)| pts);
+            }
             let cand = vec![
                 Point::from((exit_x, ya)),
                 Point::from((lane_x, ya)),
@@ -1545,6 +1554,9 @@ fn hanan_grid_detour(
     };
 
     for (ix, &x) in xs.iter().enumerate() {
+        if !limits::charge_work(ny.saturating_mul(obstacles.len().max(1)).max(1) as u64) {
+            return None;
+        }
         for (iy, &y) in ys.iter().enumerate() {
             let p = Point::from((x, y));
             if !inside_any(p) {
@@ -1597,6 +1609,9 @@ fn hanan_grid_detour(
     };
 
     for ix in 0..nx {
+        if !limits::charge_work(ny.saturating_mul(obstacles.len().max(1)).max(1) as u64) {
+            return None;
+        }
         for iy in 0..ny {
             let Some(u) = grid_to_node[ix][iy] else {
                 continue;
@@ -1626,6 +1641,14 @@ fn hanan_grid_detour(
         .flatten()
         .map(|&id| (id, points[id]))
         .collect();
+    if !limits::charge_work(
+        grid_nodes
+            .len()
+            .saturating_mul(obstacles.len().max(1))
+            .max(1) as u64,
+    ) {
+        return None;
+    }
     for &(sid, sp) in &starts {
         for &(gid, gp) in &grid_nodes {
             let same_x = (sp.x - gp.x).abs() < 0.5;
@@ -1664,6 +1687,9 @@ fn hanan_grid_detour(
 
     let mut end_state = None;
     while let Some(State { cost, node, dir }) = heap.pop() {
+        if !limits::charge_work(adj[node].len().max(1) as u64) {
+            return None;
+        }
         if cost > dist[node][dir as usize] + 1e-4 {
             continue;
         }

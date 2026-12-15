@@ -21,6 +21,7 @@ pub(crate) use super::super::diagram::architecture::{
     PortSide, ResolvedEdge,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::draw::{EdgeMarker, EdgeStroke};
 use super::preprocess::{MermaidInitConfig, SourceLine};
@@ -444,6 +445,7 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
                         message: format!("duplicate architecture identifier `{}`", decl.id),
                     });
                 }
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid architecture item")?;
                 let gidx = groups.len();
                 let target = ArchTarget::Group(gidx);
                 targets.insert(decl.id.clone(), target);
@@ -469,6 +471,7 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
                         message: format!("duplicate architecture identifier `{}`", decl.id),
                     });
                 }
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid architecture item")?;
                 let sidx = services.len();
                 targets.insert(decl.id.clone(), ArchTarget::Service(sidx));
                 services.push(ArchService {
@@ -490,6 +493,7 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
                         message: format!("duplicate architecture identifier `{}`", decl.id),
                     });
                 }
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid architecture item")?;
                 let jidx = junctions.len();
                 targets.insert(decl.id.clone(), ArchTarget::Junction(jidx));
                 junctions.push(ArchJunction { parent: 0 });
@@ -536,6 +540,7 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
                 };
                 let (rhs_part_a, rhs_a_group_mod) = strip_group_modifier(rhs_a_raw, sl.line_no)?;
                 let (rhs_part_b, rhs_b_group_mod) = strip_group_modifier(rhs_b_raw, sl.line_no)?;
+                charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid architecture edge")?;
                 raw_edges.push(RawEdge {
                     line_no: sl.line_no,
                     lhs_id,
@@ -589,6 +594,7 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
         groups[gidx].parent = p;
     }
     // Check group containment cycles (`group a in b`, `group b in a`, or self-parent).
+    let mut group_depths = vec![0usize; groups.len()];
     for gidx in 1..groups.len() {
         let mut seen = HashSet::new();
         let mut cur = gidx;
@@ -601,12 +607,40 @@ fn parse_architecture(lines: &[SourceLine]) -> Result<ParsedArchitecture> {
             }
             cur = groups[cur].parent;
         }
+        let depth = seen.len();
+        group_depths[gidx] = depth;
+        check_nesting_diagram(
+            "mermaid",
+            Some(groups[gidx].line_no),
+            depth,
+            "Mermaid architecture group",
+        )?;
     }
     for sidx in 0..services.len() {
-        services[sidx].parent = resolve_parent(service_parent_ids[sidx].as_ref())?;
+        let p = resolve_parent(service_parent_ids[sidx].as_ref())?;
+        services[sidx].parent = p;
+        if p != 0 {
+            let line_no = service_parent_ids[sidx].as_ref().map(|&(_, l)| l);
+            check_nesting_diagram(
+                "mermaid",
+                line_no,
+                group_depths[p],
+                "Mermaid architecture group",
+            )?;
+        }
     }
     for jidx in 0..junctions.len() {
-        junctions[jidx].parent = resolve_parent(junction_parent_ids[jidx].as_ref())?;
+        let p = resolve_parent(junction_parent_ids[jidx].as_ref())?;
+        junctions[jidx].parent = p;
+        if p != 0 {
+            let line_no = junction_parent_ids[jidx].as_ref().map(|&(_, l)| l);
+            check_nesting_diagram(
+                "mermaid",
+                line_no,
+                group_depths[p],
+                "Mermaid architecture group",
+            )?;
+        }
     }
 
     // Build ordered children lists matching declaration order: groups, services, junctions.

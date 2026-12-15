@@ -16,7 +16,7 @@
 use serde_json::Value;
 
 use super::SourceFormat;
-use super::common::{diagram_err, json_parse_err, prepare_input};
+use super::common::{check_json_depth, diagram_err, json_parse_err, prepare_input};
 use super::schema_model::ClassModel;
 use crate::Result;
 
@@ -31,6 +31,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Provide a valid JSON Schema object.",
         )
     })?;
+    check_json_depth(SourceFormat::JsonSchema, &doc)?;
 
     let Some(root) = doc.as_object() else {
         return Err(diagram_err(
@@ -77,7 +78,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         .unwrap_or("Root")
         .to_string();
 
-    let mut model = ClassModel::default();
+    let mut model = ClassModel::new(SourceFormat::JsonSchema);
     model.set_root_name(&root_name);
 
     let root_has_body = root.contains_key("properties")
@@ -90,13 +91,13 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         || root.contains_key("type");
 
     if root_has_body {
-        model.add_schema_object(&root_name, &doc, 0);
+        model.add_schema_object(&root_name, &doc, 0)?;
     }
 
     for defs_key in ["$defs", "definitions"] {
         if let Some(defs) = root.get(defs_key).and_then(Value::as_object) {
             for (name, schema) in defs {
-                model.add_schema_object(name, schema, 0);
+                model.add_schema_object(name, schema, 0)?;
             }
         }
     }

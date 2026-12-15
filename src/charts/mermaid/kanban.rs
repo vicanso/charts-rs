@@ -16,6 +16,7 @@ use super::super::color::Color;
 use super::super::component::{RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::text_ellipsis;
+use super::super::limits::{charge_nodes_diagram, check_nesting_diagram};
 use super::super::timeline_chart::wrap_text;
 use super::super::util::format_float;
 use super::MermaidChart;
@@ -220,6 +221,7 @@ fn parse_kanban(lines: &[SourceLine]) -> Result<Vec<KanbanColumn>> {
         let col_ind = *column_indent.get_or_insert(sl.indent);
         let (label, meta) = parse_item(trimmed, sl.line_no)?;
         if sl.indent <= col_ind {
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid kanban item")?;
             columns.push(KanbanColumn {
                 title: label,
                 cards: Vec::new(),
@@ -231,6 +233,8 @@ fn parse_kanban(lines: &[SourceLine]) -> Result<Vec<KanbanColumn>> {
                 (None, None, None)
             };
             if let Some(col) = columns.last_mut() {
+                check_nesting_diagram("mermaid", Some(sl.line_no), 1, "Mermaid kanban card")?;
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid kanban item")?;
                 col.cards.push(KanbanCard {
                     label,
                     ticket,

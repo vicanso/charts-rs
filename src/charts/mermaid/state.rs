@@ -20,6 +20,7 @@ pub(crate) use super::super::diagram::state::{
     ParsedStateDiagram, StateEdge, StateEndpoint, StateKind, StateNode, StateSubgraph,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::layout::NoteSide;
 use super::preprocess::{Direction, SourceLine, StyleDirective, try_parse_style_directive};
 use super::style::{StyleProps, split_inline_classes, unquote_text};
@@ -57,11 +58,13 @@ impl ParsedStateDiagram {
         label: Option<String>,
         kind: Option<StateKind>,
         current_sg: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let (clean_id, classes) = split_inline_classes(raw_id);
         let idx = if let Some(&existing) = self.node_map.get(clean_id) {
             existing
         } else {
+            charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid state")?;
             let new_idx = self.nodes.len();
             self.node_map.insert(clean_id.to_string(), new_idx);
             self.nodes.push(StateNode {
@@ -93,18 +96,24 @@ impl ParsedStateDiagram {
         if n.subgraph.is_none() && current_sg.is_some() {
             n.subgraph = current_sg;
         }
-        idx
+        Ok(idx)
     }
 
-    fn ensure_pseudo_star(&mut self, is_start: bool, current_sg: Option<usize>) -> usize {
+    fn ensure_pseudo_star(
+        &mut self,
+        is_start: bool,
+        current_sg: Option<usize>,
+        line_no: usize,
+    ) -> Result<usize> {
         let map = if is_start {
             &mut self.region_starts
         } else {
             &mut self.region_ends
         };
         if let Some(&idx) = map.get(&current_sg) {
-            return idx;
+            return Ok(idx);
         }
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid state")?;
         let idx = self.nodes.len();
         let tag = match current_sg {
             Some(sg) => format!("sg_{sg}"),
@@ -131,7 +140,7 @@ impl ParsedStateDiagram {
             inline_style: StyleProps::default(),
         });
         map.insert(current_sg, idx);
-        idx
+        Ok(idx)
     }
 
     fn push_note_node(
@@ -140,7 +149,9 @@ impl ParsedStateDiagram {
         subgraph: Option<usize>,
         attach_to: Option<(usize, NoteSide)>,
         attach_to_sg: Option<(usize, NoteSide)>,
-    ) {
+        line_no: usize,
+    ) -> Result<()> {
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid state")?;
         let note_idx = self.nodes.len();
         self.nodes.push(StateNode {
             id: format!("__note_{note_idx}"),
@@ -153,6 +164,7 @@ impl ParsedStateDiagram {
             classes: Vec::new(),
             inline_style: StyleProps::default(),
         });
+        Ok(())
     }
 
     fn resolve_subgraph(&self, raw_id: &str) -> Option<usize> {
@@ -168,11 +180,12 @@ impl ParsedStateDiagram {
         raw_tok: &str,
         is_source: bool,
         current_sg: Option<usize>,
+        line_no: usize,
     ) -> Result<StateEndpoint> {
         let (clean, classes) = split_inline_classes(raw_tok);
         if clean == "[*]" {
             return Ok(StateEndpoint::Node(
-                self.ensure_pseudo_star(is_source, current_sg),
+                self.ensure_pseudo_star(is_source, current_sg, line_no)?,
             ));
         }
         if classes.is_empty()
@@ -181,7 +194,7 @@ impl ParsedStateDiagram {
             return Ok(StateEndpoint::Subgraph(sg_idx));
         }
         Ok(StateEndpoint::Node(
-            self.ensure_state(raw_tok, None, None, current_sg),
+            self.ensure_state(raw_tok, None, None, current_sg, line_no)?,
         ))
     }
 }
@@ -322,6 +335,7 @@ struct PendingTransition {
     label: Option<String>,
     dashed: bool,
     sg_at_stmt: Option<usize>,
+    line_no: usize,
 }
 
 struct PendingNote {
@@ -329,6 +343,7 @@ struct PendingNote {
     target_raw: String,
     body: String,
     sg_at_stmt: Option<usize>,
+    line_no: usize,
 }
 
 enum PendingStyle {
@@ -336,11 +351,13 @@ enum PendingStyle {
         ids: Vec<String>,
         classes: Vec<String>,
         sg_at_stmt: Option<usize>,
+        line_no: usize,
     },
     NodeStyle {
         ids: Vec<String>,
         props: StyleProps,
         sg_at_stmt: Option<usize>,
+        line_no: usize,
     },
 }
 
@@ -388,6 +405,7 @@ fn collect_composite_ids(lines: &[SourceLine]) -> HashSet<String> {
     ids
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_note_stmt(
     st: &mut ParsedStateDiagram,
     composite_ids: &HashSet<String>,
@@ -396,7 +414,8 @@ fn record_note_stmt(
     target_raw: &str,
     body: String,
     current_sg: Option<usize>,
-) {
+    line_no: usize,
+) -> Result<()> {
     let (clean_target, _) = split_inline_classes(target_raw);
     let is_composite =
         composite_ids.contains(clean_target) || composite_ids.contains(&unquote_text(clean_target));
@@ -406,12 +425,14 @@ fn record_note_stmt(
             target_raw: target_raw.to_string(),
             body,
             sg_at_stmt: current_sg,
+            line_no,
         });
     } else {
-        let target_idx = st.ensure_state(target_raw, None, None, current_sg);
+        let target_idx = st.ensure_state(target_raw, None, None, current_sg, line_no)?;
         let note_sg = st.nodes[target_idx].subgraph;
-        st.push_note_node(body, note_sg, Some((target_idx, side)), None);
+        st.push_note_node(body, note_sg, Some((target_idx, side)), None, line_no)?;
     }
+    Ok(())
 }
 
 fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
@@ -441,7 +462,8 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                     &target_raw,
                     note_lines.join("\n"),
                     current_sg,
-                );
+                    start_line,
+                )?;
             } else {
                 note_lines.push(sl.text.trim().to_string());
                 pending_note = Some((side, target_raw, start_line, note_lines));
@@ -482,15 +504,23 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
         }
 
         if trimmed == "--" {
-            let Some(top) = frames.last_mut() else {
+            if frames.is_empty() {
                 return Err(Error::Mermaid {
                     line: Some(sl.line_no),
                     message:
                         "concurrent divider `--` must appear inside a composite state `{ ... }`"
                             .to_string(),
                 });
-            };
+            }
+            check_nesting_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                frames.len() + 1,
+                "Mermaid composite state",
+            )?;
+            let top = frames.last_mut().unwrap();
             if !top.has_concurrent_regions {
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid state")?;
                 // Move existing items directly under `composite_sg` into region 0.
                 let r0_idx = st.subgraphs.len();
                 st.subgraphs.push(StateSubgraph {
@@ -534,6 +564,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                 top.has_concurrent_regions = true;
                 top.region_count = 1;
             }
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid state")?;
             let r_idx = st.subgraphs.len();
             st.subgraphs.push(StateSubgraph {
                 title: String::new(),
@@ -573,6 +604,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                         ids,
                         classes,
                         sg_at_stmt: current_sg,
+                        line_no: sl.line_no,
                     });
                 }
                 StyleDirective::NodeStyle { ids, props } => {
@@ -580,6 +612,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                         ids,
                         props,
                         sg_at_stmt: current_sg,
+                        line_no: sl.line_no,
                     });
                 }
             }
@@ -596,7 +629,8 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                     target_raw,
                     unquote_text(body),
                     current_sg,
-                );
+                    sl.line_no,
+                )?;
             } else {
                 pending_note = Some((side, target_raw.to_string(), sl.line_no, Vec::new()));
             }
@@ -609,6 +643,13 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
             let rest = rest.trim();
             if let Some(before_brace) = rest.strip_suffix('{') {
                 let (id, title) = parse_composite_header(before_brace, sl.line_no)?;
+                check_nesting_diagram(
+                    "mermaid",
+                    Some(sl.line_no),
+                    frames.len() + 1,
+                    "Mermaid composite state",
+                )?;
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid state")?;
                 let sg_idx = st.subgraphs.len();
                 st.subgraph_map.insert(id, sg_idx);
                 st.subgraphs.push(StateSubgraph {
@@ -649,15 +690,15 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                         message: "expected state id before stereotype".to_string(),
                     });
                 }
-                st.ensure_state(id_part, None, Some(kind), current_sg);
+                st.ensure_state(id_part, None, Some(kind), current_sg, sl.line_no)?;
                 continue;
             }
             if let Some((desc_raw, alias_raw)) = split_as_keyword(rest) {
                 let label = unquote_text(desc_raw);
-                st.ensure_state(alias_raw, Some(label), None, current_sg);
+                st.ensure_state(alias_raw, Some(label), None, current_sg, sl.line_no)?;
                 continue;
             }
-            st.ensure_state(rest, None, None, current_sg);
+            st.ensure_state(rest, None, None, current_sg, sl.line_no)?;
             continue;
         }
 
@@ -677,12 +718,14 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                     message: format!("missing target state in `{trimmed}`"),
                 });
             }
+            charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid transition")?;
             pending_transitions.push(PendingTransition {
                 lhs: lhs.to_string(),
                 rhs: rhs.to_string(),
                 label: label_opt.filter(|l| !l.is_empty()).map(unquote_text),
                 dashed: false,
                 sg_at_stmt: current_sg,
+                line_no: sl.line_no,
             });
             continue;
         }
@@ -703,7 +746,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                     }
                 }
             } else {
-                let idx = st.ensure_state(head, None, None, current_sg);
+                let idx = st.ensure_state(head, None, None, current_sg, sl.line_no)?;
                 if !desc.is_empty() {
                     st.nodes[idx].descriptions.push(unquote_text(desc));
                 }
@@ -712,7 +755,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
         }
 
         if !trimmed.contains(char::is_whitespace) {
-            st.ensure_state(trimmed, None, None, current_sg);
+            st.ensure_state(trimmed, None, None, current_sg, sl.line_no)?;
             continue;
         }
 
@@ -737,8 +780,8 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
 
     // Pass 2: resolve transition and style targets now that all composite state blocks are known.
     for tr in pending_transitions {
-        let from = st.resolve_endpoint(&tr.lhs, true, tr.sg_at_stmt)?;
-        let to = st.resolve_endpoint(&tr.rhs, false, tr.sg_at_stmt)?;
+        let from = st.resolve_endpoint(&tr.lhs, true, tr.sg_at_stmt, tr.line_no)?;
+        let to = st.resolve_endpoint(&tr.rhs, false, tr.sg_at_stmt, tr.line_no)?;
         st.edges.push(StateEdge {
             from,
             to,
@@ -752,6 +795,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                 ids,
                 classes,
                 sg_at_stmt,
+                line_no,
             } => {
                 for id in ids {
                     if let Some(&sg_idx) = st.subgraph_map.get(&id) {
@@ -761,7 +805,7 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                             }
                         }
                     } else {
-                        let idx = st.ensure_state(&id, None, None, sg_at_stmt);
+                        let idx = st.ensure_state(&id, None, None, sg_at_stmt, line_no)?;
                         for cls in &classes {
                             if !st.nodes[idx].classes.contains(cls) {
                                 st.nodes[idx].classes.push(cls.clone());
@@ -774,12 +818,13 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                 ids,
                 props,
                 sg_at_stmt,
+                line_no,
             } => {
                 for id in ids {
                     if let Some(&sg_idx) = st.subgraph_map.get(&id) {
                         st.subgraphs[sg_idx].inline_style.merge_from(&props);
                     } else {
-                        let idx = st.ensure_state(&id, None, None, sg_at_stmt);
+                        let idx = st.ensure_state(&id, None, None, sg_at_stmt, line_no)?;
                         st.nodes[idx].inline_style.merge_from(&props);
                     }
                 }
@@ -793,11 +838,19 @@ fn parse_state_diagram(lines: &[SourceLine]) -> Result<ParsedStateDiagram> {
                 st.subgraphs[sg_idx].parent,
                 None,
                 Some((sg_idx, pn.side)),
-            );
+                pn.line_no,
+            )?;
         } else {
-            let target_idx = st.ensure_state(&pn.target_raw, None, None, pn.sg_at_stmt);
+            let target_idx =
+                st.ensure_state(&pn.target_raw, None, None, pn.sg_at_stmt, pn.line_no)?;
             let note_sg = st.nodes[target_idx].subgraph;
-            st.push_note_node(pn.body, note_sg, Some((target_idx, pn.side)), None);
+            st.push_note_node(
+                pn.body,
+                note_sg,
+                Some((target_idx, pn.side)),
+                None,
+                pn.line_no,
+            )?;
         }
     }
 

@@ -65,7 +65,12 @@ pub(crate) fn density_grid_2d(
     x: (f64, f64),
     y: (f64, f64),
     cells: usize,
-) -> Vec<f64> {
+) -> super::canvas::Result<Vec<f64>> {
+    let nodes_sq = (cells as u64)
+        .saturating_add(1)
+        .saturating_mul((cells as u64).saturating_add(1));
+    let work = (samples.len() as u64).saturating_mul(nodes_sq);
+    super::limits::charge_constructive_work(work, "scatter 2D KDE")?;
     let nodes = cells + 1;
     let mut grid = vec![0.0; nodes * nodes];
     let (hx, hy) = bandwidths_2d(samples, x.1 - x.0, y.1 - y.0, cells);
@@ -112,7 +117,7 @@ pub(crate) fn density_grid_2d(
             }
         }
     }
-    grid
+    Ok(grid)
 }
 
 /// Linearly interpolated quantile at `p` in `0.0..=1.0` over a non-empty,
@@ -154,11 +159,13 @@ pub(crate) fn density_1d(
     range: (f64, f64),
     cells: usize,
     bandwidth_override: Option<f64>,
-) -> Vec<f64> {
+) -> super::canvas::Result<Vec<f64>> {
     let span = range.1 - range.0;
     if span <= 0.0 || sorted_samples.is_empty() || cells == 0 {
-        return vec![0.0; cells + 1];
+        return Ok(vec![0.0; cells + 1]);
     }
+    let work = (sorted_samples.len() as u64).saturating_mul((cells as u64).saturating_add(1));
+    super::limits::charge_constructive_work(work, "violin 1D KDE")?;
     let min_h = span / cells as f64;
     let h = bandwidth_override
         .filter(|b| b.is_finite() && *b > 0.0)
@@ -181,5 +188,5 @@ pub(crate) fn density_1d(
             }
         }
     }
-    grid
+    Ok(grid)
 }

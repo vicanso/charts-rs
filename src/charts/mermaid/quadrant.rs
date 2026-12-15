@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect, Text};
 use super::super::error::{Error, Result};
+use super::super::limits::charge_nodes_diagram;
 use super::super::util::format_float;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
@@ -336,6 +337,7 @@ fn parse_quadrant(lines: &[SourceLine]) -> Result<ParsedQuadrant> {
             parse_point_attrs(trailing_attrs, sl.line_no)?
         };
 
+        charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid quadrant point")?;
         q.points.push(QuadrantPoint {
             label,
             x,

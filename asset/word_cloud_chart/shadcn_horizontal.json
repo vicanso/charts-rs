@@ -1,0 +1,28 @@
+{
+    "width": 640,
+    "height": 400,
+    "theme": "shadcn",
+    "title_text": "LLM Serving Runtime Topics",
+    "sub_title_text": "Horizontal layout with categorical legend",
+    "min_font_size": 13,
+    "max_font_size": 42,
+    "word_gap": 7,
+    "rotation_angles": [0],
+    "seed": 88,
+    "words": [
+        {"name": "KV-Cache", "value": 98, "category": "Memory"},
+        {"name": "Speculative", "value": 84, "category": "Decoding"},
+        {"name": "Quantization", "value": 78, "category": "Weights"},
+        {"name": "FlashAttn", "value": 72, "category": "Kernels"},
+        {"name": "Prefill", "value": 64, "category": "Decoding"},
+        {"name": "PagedAttention", "value": 60, "category": "Memory"},
+        {"name": "FP8", "value": 55, "category": "Weights"},
+        {"name": "TensorParallel", "value": 50, "category": "Runtime"},
+        {"name": "ContinuousBatch", "value": 46, "category": "Runtime"},
+        {"name": "CUDA-Graph", "value": 42, "category": "Kernels"},
+        {"name": "LoRA", "value": 38, "category": "Weights"},
+        {"name": "PrefixSharing", "value": 34, "category": "Memory"},
+        {"name": "RingAllReduce", "value": 30, "category": "Runtime"},
+        {"name": "RoPE", "value": 27, "category": "Kernels"}
+    ]
+}

@@ -33,3 +33,28 @@ _Avoid_: Mermaid 引擎、renderer
 **转译器（Transpiler）**：
 把一种源格式确定性转换为某种图语言文本的部分。
 _Avoid_: converter、adapter
+
+### 托管与资源
+**结构上限（Structural Limit）**：
+通过 `RenderLimits`（及光栅侧 `RasterOptions`）对输入规模、节点数、边数、嵌套深度、工作量与输出体积施加的确定性硬边界，用以取代墙钟超时并保证同输入同输出。
+_Avoid_: 超时、deadline、限流
+
+**工作量预算（Work Budget）**：
+纯整数计数的布局与计算步骤上限，耗尽时优化型循环（如交叉最小化、力导向、松弛迭代）确定性地提前停止并继续输出当前布局，不直接报错；仅构造型超限才返回 `limit_exceeded`。
+_Avoid_: 时间预算、尽力降级
+
+**修复模式（Repair Mode）**：
+仅修复无歧义机械错误（如可严格解析的数字字符串、裸 hex 颜色缺 `#`、唯一 typo 键名、源码围栏与 BOM/CRLF）并返回 `applied_fixes` 记录的可选前置步骤，默认渲染路径永不自动改写输入。
+_Avoid_: 宽松模式、静默容错
+
+**feature 标签（Feature Tag）**：
+挂载在 `ValidationIssue` / `DiagramIssue` 上、遵循 `<语言或域>.<构造>` 命名且纳入 semver 契约的稳定机器可读标识，供托管服务在不保存原文的前提下统计高频失败语法。
+_Avoid_: 错误详情、自定义 tag
+
+**渲染指纹（Render Fingerprint）**：
+由 crate 版本与已注册字体、主题、GeoJSON 地图哈希拼接而成的确定性标识（不写入 SVG 输出），供服务端拼入 HTTP `ETag` 与缓存键以在升级或资源变更后自动失效缓存。
+_Avoid_: SVG 元数据版本号
+
+**内联主题（Inline Theme）**：
+以 `{"extends": "...", ...}` 形式传入当次请求的临时主题覆写对象，仅作用于本次渲染且不写入全局主题注册表。
+_Avoid_: 动态注册主题、租户主题持久化

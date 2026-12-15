@@ -81,27 +81,54 @@ pub(crate) fn lighten(c: Color, factor: f32) -> Color {
     }
 }
 
-pub(crate) fn parse_node(value: &serde_json::Value) -> Option<SunburstData> {
+pub(crate) fn validate_tree_limits(roots: &[SunburstData]) -> canvas::Result<()> {
+    let Some(limits) = super::limits::active_limits() else {
+        return Ok(());
+    };
+    let mut stack: Vec<(&SunburstData, usize)> = roots.iter().rev().map(|n| (n, 0)).collect();
+    let mut count = 0usize;
+    while let Some((node, depth)) = stack.pop() {
+        super::limits::check_nesting(depth)?;
+        count = count.saturating_add(1);
+        if count > limits.max_nodes {
+            return super::limits::charge_nodes(count);
+        }
+        for child in node.children.iter().rev() {
+            stack.push((child, depth + 1));
+        }
+    }
+    super::limits::charge_nodes(count)
+}
+
+pub(crate) fn parse_node_with_depth(
+    value: &serde_json::Value,
+    depth: usize,
+) -> canvas::Result<Option<SunburstData>> {
+    super::limits::check_nesting(depth)?;
     let name = get_string_from_value(value, "name").unwrap_or_default();
     let val = get_f32_from_value(value, "value").unwrap_or_default();
     let color = get_color_from_value(value, "color");
     let mut children = vec![];
     if let Some(arr) = value.get("children").and_then(|v| v.as_array()) {
         for item in arr.iter() {
-            if let Some(node) = parse_node(item) {
+            if let Some(node) = parse_node_with_depth(item, depth + 1)? {
                 children.push(node);
             }
         }
     }
     if name.is_empty() && children.is_empty() && val == 0.0 {
-        return None;
+        return Ok(None);
     }
-    Some(SunburstData {
+    Ok(Some(SunburstData {
         name,
         value: val,
         children,
         color,
-    })
+    }))
+}
+
+pub(crate) fn parse_node(value: &serde_json::Value) -> canvas::Result<Option<SunburstData>> {
+    parse_node_with_depth(value, 0)
 }
 
 /// Geometry and totals shared by every ring while drawing the hierarchy.
@@ -175,7 +202,13 @@ impl SunburstChart {
             c.base
                 .fill_option(json, &mut c.y_axis_configs, super::schema::SUNBURST_FIELDS)?;
         if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            c.series_data = arr.iter().filter_map(parse_node).collect();
+            let mut series_data = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(node) = parse_node(item)? {
+                    series_data.push(node);
+                }
+            }
+            c.series_data = series_data;
         }
         if let Some(v) = get_f32_from_value(&value, "radius") {
             c.radius = v;
@@ -443,6 +476,7 @@ impl SunburstChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        validate_tree_limits(&self.series_data)?;
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);

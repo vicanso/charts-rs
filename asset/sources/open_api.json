@@ -1,0 +1,49 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Hosted Charts API",
+    "version": "2.7.0"
+  },
+  "components": {
+    "schemas": {
+      "RenderRequest": {
+        "type": "object",
+        "required": ["chart_type", "options"],
+        "properties": {
+          "chart_type": {"type": "string"},
+          "format": {"$ref": "#/components/schemas/OutputFormat"},
+          "limits": {"$ref": "#/components/schemas/LimitsProfile"}
+        }
+      },
+      "RenderResponse": {
+        "type": "object",
+        "required": ["etag", "content_type"],
+        "properties": {
+          "etag": {"type": "string"},
+          "content_type": {"type": "string"},
+          "issues": {"type": "array", "items": {"$ref": "#/components/schemas/DiagnosticIssue"}}
+        }
+      },
+      "DiagnosticIssue": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string"},
+          "feature": {"type": "string"},
+          "message": {"type": "string"}
+        }
+      },
+      "LimitsProfile": {
+        "type": "object",
+        "properties": {
+          "max_nodes": {"type": "integer"},
+          "max_edges": {"type": "integer"}
+        }
+      },
+      "OutputFormat": {
+        "type": "string",
+        "enum": ["svg", "png", "webp", "avif"]
+      }
+    }
+  }
+}

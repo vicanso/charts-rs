@@ -23,6 +23,7 @@ use super::super::diagram::c4::{
 };
 use super::super::error::{Error, Result};
 use super::super::layout::LayoutDirection;
+use super::super::limits;
 
 pub(crate) fn c4_err(
     line: Option<usize>,
@@ -382,6 +383,7 @@ impl C4MacroBuilder {
                 Some(format!("rename `{id}` to a unique identifier")),
             ));
         }
+        limits::charge_nodes_diagram("c4", Some(line), 1, "C4 element")?;
         let idx = self.diagram.elements.len();
         let link_obj = link.map(|href| ClickLink {
             href,
@@ -416,6 +418,12 @@ impl C4MacroBuilder {
         tags: Vec<String>,
         link: Option<String>,
     ) -> Result<()> {
+        limits::check_nesting_diagram(
+            "c4",
+            Some(line),
+            self.boundary_stack.len() + 1,
+            "C4 boundary",
+        )?;
         if id.is_empty() {
             return Err(c4_err(
                 Some(line),
@@ -435,6 +443,7 @@ impl C4MacroBuilder {
                 Some(format!("rename `{id}` to a unique identifier")),
             ));
         }
+        limits::charge_nodes_diagram("c4", Some(line), 1, "C4 element")?;
         let idx = self.diagram.boundaries.len();
         let link_obj = link.map(|href| ClickLink {
             href,
@@ -743,6 +752,7 @@ impl C4MacroBuilder {
                 explicit_index
             };
 
+            limits::charge_edges_diagram("c4", Some(line), 1, "C4 relationship")?;
             self.pending_rels.push(PendingMacroRel {
                 line,
                 from_id,

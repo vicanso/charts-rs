@@ -980,6 +980,10 @@ pub struct ValidationIssue {
     /// 1-based source line number for Mermaid syntax errors.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Stable machine-readable construct or limit tag (e.g. `"mermaid.journey"`,
+    /// `"plantuml.legacy_activity"`, `"limit.max_nodes"`), when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -1069,6 +1073,7 @@ impl IssueSink<'_> {
                 expected: Some(what_str),
                 suggestion: None,
                 line: None,
+                feature: None,
             }
         });
     }
@@ -1105,7 +1110,7 @@ pub(crate) fn validate(value: &serde_json::Value, tables: &[&[Field]]) -> Result
             issues: &mut issues,
             limit: 1,
         };
-        collect_object(value, all_tables, &mut path, &mut sink);
+        collect_object(value, all_tables, &mut path, &mut sink, 0, 0);
     });
     match issues.into_iter().next() {
         Some(issue) => Err(params(issue.message)),
@@ -1128,13 +1133,52 @@ fn lookup<'a>(tables: &[&'a [Field]], key: &str) -> Option<&'a Field> {
     None
 }
 
+fn check_collection_nesting(
+    path: &[PathPart<'_>],
+    sink: &mut IssueSink<'_>,
+    tree_depth: usize,
+    json_depth: usize,
+) -> bool {
+    let Some(lim) = super::limits::active_limits() else {
+        return false;
+    };
+    let max_nesting = lim.max_nesting_depth;
+    let max_json_depth = max_nesting.saturating_mul(2).saturating_add(8);
+    if tree_depth > max_nesting || json_depth > max_json_depth {
+        if sink.is_probe() {
+            sink.mark_failed();
+        } else {
+            let observed = if tree_depth > max_nesting {
+                tree_depth
+            } else {
+                json_depth
+            };
+            sink.push_raw(|| ValidationIssue {
+                code: "limit_exceeded",
+                path: format_path(path),
+                message: format!(
+                    "nesting depth ({observed}) exceeds max_nesting_depth ({max_nesting})"
+                ),
+                expected: Some(format!("<= {max_nesting}")),
+                suggestion: None,
+                line: None,
+                feature: Some("limit.max_nesting_depth"),
+            });
+        }
+        return true;
+    }
+    false
+}
+
 fn collect_object<'a>(
     value: &'a serde_json::Value,
     tables: &[&[Field]],
     path: &mut Vec<PathPart<'a>>,
     sink: &mut IssueSink<'_>,
+    tree_depth: usize,
+    json_depth: usize,
 ) {
-    if sink.is_full() {
+    if sink.is_full() || check_collection_nesting(path, sink, tree_depth, json_depth) {
         return;
     }
     let Some(obj) = value.as_object() else {
@@ -1154,6 +1198,7 @@ fn collect_object<'a>(
                 expected: Some("a JSON object".to_string()),
                 suggestion: None,
                 line: None,
+                feature: None,
             }
         });
         return;
@@ -1178,6 +1223,7 @@ fn collect_object<'a>(
                     expected: None,
                     suggestion,
                     line: None,
+                    feature: None,
                 }
             });
             continue;
@@ -1187,9 +1233,23 @@ fn collect_object<'a>(
         }
         path.push(PathPart::Key(key.as_str()));
         if let Kind::SelfArray = field.kind {
-            collect_array_of(v, tables, path, sink);
+            collect_array_of(
+                v,
+                tables,
+                path,
+                sink,
+                tree_depth.saturating_add(1),
+                json_depth.saturating_add(1),
+            );
         } else {
-            collect_value(v, field.kind, path, sink);
+            collect_value(
+                v,
+                field.kind,
+                path,
+                sink,
+                tree_depth,
+                json_depth.saturating_add(1),
+            );
         }
         path.pop();
     }
@@ -1200,8 +1260,10 @@ fn collect_array_of<'a>(
     tables: &[&[Field]],
     path: &mut Vec<PathPart<'a>>,
     sink: &mut IssueSink<'_>,
+    tree_depth: usize,
+    json_depth: usize,
 ) {
-    if sink.is_full() {
+    if sink.is_full() || check_collection_nesting(path, sink, tree_depth, json_depth) {
         return;
     }
     let Some(items) = v.as_array() else {
@@ -1214,6 +1276,7 @@ fn collect_array_of<'a>(
                 expected: Some("an array of objects".to_string()),
                 suggestion: None,
                 line: None,
+                feature: None,
             }
         });
         return;
@@ -1223,7 +1286,14 @@ fn collect_array_of<'a>(
             break;
         }
         path.push(PathPart::Index(i));
-        collect_object(item, tables, path, sink);
+        collect_object(
+            item,
+            tables,
+            path,
+            sink,
+            tree_depth,
+            json_depth.saturating_add(1),
+        );
         path.pop();
     }
 }
@@ -1255,8 +1325,10 @@ fn collect_value<'a>(
     kind: Kind,
     path: &mut Vec<PathPart<'a>>,
     sink: &mut IssueSink<'_>,
+    tree_depth: usize,
+    json_depth: usize,
 ) {
-    if sink.is_full() {
+    if sink.is_full() || check_collection_nesting(path, sink, tree_depth, json_depth) {
         return;
     }
     match kind {
@@ -1357,6 +1429,7 @@ fn collect_value<'a>(
                             expected: Some(list),
                             suggestion: None,
                             line: None,
+                            feature: None,
                         }
                     });
                 }
@@ -1396,7 +1469,14 @@ fn collect_value<'a>(
         Kind::Margin => {
             if v.is_number() {
             } else if v.is_object() {
-                collect_object(v, &[MARGIN_FIELDS], path, sink);
+                collect_object(
+                    v,
+                    &[MARGIN_FIELDS],
+                    path,
+                    sink,
+                    tree_depth,
+                    json_depth.saturating_add(1),
+                );
             } else {
                 sink.push_expect("invalid_type", path, || {
                     "a number or {left, top, right, bottom}".to_string()
@@ -1419,6 +1499,8 @@ fn collect_value<'a>(
                     ]],
                     path,
                     sink,
+                    tree_depth,
+                    json_depth.saturating_add(1),
                 ),
                 _ => sink.push_expect("invalid_type", path, || {
                     "\"linear\", \"log\", \"log2\", \"log10\" or {type, base}".to_string()
@@ -1479,6 +1561,7 @@ fn collect_value<'a>(
                             expected: Some(expected),
                             suggestion: None,
                             line: None,
+                            feature: None,
                         }
                     });
                 }
@@ -1496,7 +1579,14 @@ fn collect_value<'a>(
                         break;
                     }
                     path.push(PathPart::Index(i));
-                    collect_value(item, *item_kind, path, sink);
+                    collect_value(
+                        item,
+                        *item_kind,
+                        path,
+                        sink,
+                        tree_depth,
+                        json_depth.saturating_add(1),
+                    );
                     path.pop();
                 }
             }
@@ -1509,7 +1599,14 @@ fn collect_value<'a>(
                         break;
                     }
                     path.push(PathPart::Index(i));
-                    collect_value(item, *item_kind, path, sink);
+                    collect_value(
+                        item,
+                        *item_kind,
+                        path,
+                        sink,
+                        tree_depth,
+                        json_depth.saturating_add(1),
+                    );
                     path.pop();
                 }
             }
@@ -1520,7 +1617,7 @@ fn collect_value<'a>(
         Kind::AnyOf(variants) => {
             let matched = variants.iter().any(|&k| {
                 let mut probe = IssueSink::Probe { failed: false };
-                collect_value(v, k, path, &mut probe);
+                collect_value(v, k, path, &mut probe, tree_depth, json_depth);
                 !probe.is_full()
             });
             if matched {
@@ -1552,7 +1649,7 @@ fn collect_value<'a>(
                 None
             };
             if let Some(branch) = preferred {
-                collect_value(v, *branch, path, sink);
+                collect_value(v, *branch, path, sink, tree_depth, json_depth);
             } else {
                 sink.push_expect("invalid_type", path, || {
                     let mut out = String::new();
@@ -1615,8 +1712,22 @@ fn collect_value<'a>(
                 "an array of colors (null keeps the default)".to_string()
             }),
         },
-        Kind::Object(fields) => collect_object(v, &[fields], path, sink),
-        Kind::ArrayOf(fields) => collect_array_of(v, &[fields], path, sink),
+        Kind::Object(fields) => collect_object(
+            v,
+            &[fields],
+            path,
+            sink,
+            tree_depth,
+            json_depth.saturating_add(1),
+        ),
+        Kind::ArrayOf(fields) => collect_array_of(
+            v,
+            &[fields],
+            path,
+            sink,
+            tree_depth,
+            json_depth.saturating_add(1),
+        ),
         // Resolved by `collect_object`, which knows the enclosing tables.
         Kind::SelfArray => {}
         Kind::ScalarMap => match v.as_object() {
@@ -1641,6 +1752,7 @@ fn collect_value<'a>(
                                 expected: Some("a string, number, or boolean".to_string()),
                                 suggestion: None,
                                 line: None,
+                                feature: None,
                             }
                         });
                         path.pop();
@@ -2899,6 +3011,42 @@ pub fn validate_chart_json(
     chart_type: &str,
     options: &serde_json::Value,
 ) -> Result<Vec<ValidationIssue>> {
+    validate_chart_json_inner(chart_type, options, None)
+}
+
+#[allow(dead_code)]
+fn max_source_bytes_for(chart_type: &str, limits: &RenderLimits) -> Option<usize> {
+    match chart_type {
+        "mermaid" => Some(limits.max_mermaid_source),
+        "dot" => Some(limits.max_dot_source),
+        "wavedrom" => Some(limits.max_wavedrom_source),
+        "svgbob" => Some(limits.max_svgbob_source),
+        "c4" => Some(limits.max_c4_source),
+        "dbml" => Some(limits.max_dbml_source),
+        "plantuml" => Some(limits.max_plantuml_source),
+        "d2" => Some(limits.max_d2_source),
+        _ => None,
+    }
+}
+
+fn validate_chart_json_inner(
+    chart_type: &str,
+    options: &serde_json::Value,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "c4",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )),
+        allow(unused_variables)
+    )]
+    limits: Option<&RenderLimits>,
+) -> Result<Vec<ValidationIssue>> {
     let meta = chart_schema_meta(chart_type)?;
     let mut issues = Vec::new();
     let mut path = Vec::new();
@@ -2907,7 +3055,7 @@ pub fn validate_chart_json(
             issues: &mut issues,
             limit: MAX_VALIDATION_ISSUES,
         };
-        collect_object(options, tables, &mut path, &mut sink);
+        collect_object(options, tables, &mut path, &mut sink, 0, 0);
     });
 
     if let Some(obj) = options.as_object() {
@@ -2923,6 +3071,7 @@ pub fn validate_chart_json(
                     expected: None,
                     suggestion: None,
                     line: None,
+                    feature: None,
                 });
             }
         }
@@ -2943,7 +3092,7 @@ pub fn validate_chart_json(
                     issues: &mut issues,
                     limit: MAX_VALIDATION_ISSUES,
                 };
-                collect_object(child, &[], &mut path, &mut sink);
+                collect_object(child, &[], &mut path, &mut sink, 0, 0);
                 continue;
             };
             let child_type = match obj.get("type") {
@@ -2954,6 +3103,21 @@ pub fn validate_chart_json(
                         path.push(PathPart::Key("type"));
                         let type_path = format_path(&path);
                         let valid = CHILD_CHART_TYPES.join(", ");
+                        let feature = if matches!(
+                            s.as_str(),
+                            "mermaid"
+                                | "dot"
+                                | "dbml"
+                                | "wavedrom"
+                                | "svgbob"
+                                | "plantuml"
+                                | "c4"
+                                | "d2"
+                        ) {
+                            "chart.feature_disabled"
+                        } else {
+                            "chart.unknown_type"
+                        };
                         issues.push(ValidationIssue {
                             code: "invalid_enum",
                             message: format!("field `{type_path}` must be one of {valid}"),
@@ -2961,6 +3125,7 @@ pub fn validate_chart_json(
                             expected: Some(valid),
                             suggestion: None,
                             line: None,
+                            feature: Some(feature),
                         });
                         continue;
                     }
@@ -2976,6 +3141,7 @@ pub fn validate_chart_json(
                         expected: Some("a string".to_string()),
                         suggestion: None,
                         line: None,
+                        feature: None,
                     });
                     continue;
                 }
@@ -2989,7 +3155,7 @@ pub fn validate_chart_json(
                         issues: &mut issues,
                         limit: MAX_VALIDATION_ISSUES,
                     };
-                    collect_object(child, child_tables, &mut path, &mut sink);
+                    collect_object(child, child_tables, &mut path, &mut sink, 0, 0);
                 },
             );
             for &req in child_meta.required {
@@ -3005,6 +3171,7 @@ pub fn validate_chart_json(
                         expected: None,
                         suggestion: None,
                         line: None,
+                        feature: None,
                     });
                     path.pop();
                 }
@@ -3013,6 +3180,7 @@ pub fn validate_chart_json(
             if child_type == "mermaid"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_mermaid_source)
                 && let Err(err) = super::mermaid::mermaid_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3028,6 +3196,7 @@ pub fn validate_chart_json(
             if child_type == "dot"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_dot_source)
                 && let Err(err) = super::dot::dot_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3038,6 +3207,7 @@ pub fn validate_chart_json(
             if child_type == "wavedrom"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_wavedrom_source)
                 && let Err(err) = super::wavedrom::wavedrom_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3053,6 +3223,7 @@ pub fn validate_chart_json(
             if child_type == "svgbob"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_svgbob_source)
                 && let Err(err) = super::svgbob::svgbob_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3068,6 +3239,7 @@ pub fn validate_chart_json(
             if child_type == "c4"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_c4_source)
                 && let Err(err) = super::c4::c4_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3078,6 +3250,7 @@ pub fn validate_chart_json(
             if child_type == "dbml"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_dbml_source)
                 && let Err(err) = super::dbml::dbml_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3088,6 +3261,7 @@ pub fn validate_chart_json(
             if child_type == "plantuml"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_plantuml_source)
                 && let Err(err) = super::plantuml::plantuml_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3103,6 +3277,7 @@ pub fn validate_chart_json(
             if child_type == "d2"
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
+                && limits.is_none_or(|lim| src.len() <= lim.max_d2_source)
                 && let Err(err) = super::d2::d2_validate(src)
             {
                 path.push(PathPart::Key("source"));
@@ -3116,6 +3291,7 @@ pub fn validate_chart_json(
     if chart_type == "mermaid"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_mermaid_source)
         && let Err(err) = super::mermaid::mermaid_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "mermaid_syntax", "source".to_string(), err);
@@ -3125,6 +3301,7 @@ pub fn validate_chart_json(
     if chart_type == "dot"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_dot_source)
         && let Err(err) = super::dot::dot_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "dot_syntax", "source".to_string(), err);
@@ -3134,6 +3311,7 @@ pub fn validate_chart_json(
     if chart_type == "wavedrom"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_wavedrom_source)
         && let Err(err) = super::wavedrom::wavedrom_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "wavedrom_syntax", "source".to_string(), err);
@@ -3143,6 +3321,7 @@ pub fn validate_chart_json(
     if chart_type == "svgbob"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_svgbob_source)
         && let Err(err) = super::svgbob::svgbob_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "svgbob_syntax", "source".to_string(), err);
@@ -3152,6 +3331,7 @@ pub fn validate_chart_json(
     if chart_type == "c4"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_c4_source)
         && let Err(err) = super::c4::c4_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "c4_syntax", "source".to_string(), err);
@@ -3161,6 +3341,7 @@ pub fn validate_chart_json(
     if chart_type == "dbml"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_dbml_source)
         && let Err(err) = super::dbml::dbml_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "dbml_syntax", "source".to_string(), err);
@@ -3170,6 +3351,7 @@ pub fn validate_chart_json(
     if chart_type == "plantuml"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_plantuml_source)
         && let Err(err) = super::plantuml::plantuml_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "plantuml_syntax", "source".to_string(), err);
@@ -3179,6 +3361,7 @@ pub fn validate_chart_json(
     if chart_type == "d2"
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        && limits.is_none_or(|lim| src.len() <= lim.max_d2_source)
         && let Err(err) = super::d2::d2_validate(src)
     {
         push_diagram_validation_issue(&mut issues, "d2_syntax", "source".to_string(), err);
@@ -3204,26 +3387,34 @@ fn push_diagram_validation_issue(
     path: String,
     err: Error,
 ) {
-    let (line, message, suggestion) = match err {
+    let (lang, inner_code, line, message, suggestion) = match err {
         #[cfg(feature = "mermaid")]
-        Error::Mermaid { line, message } => (line, message, None),
+        Error::Mermaid { line, message } => ("mermaid", "mermaid", line, message, None),
         #[cfg(feature = "dot")]
-        Error::Dot { line, message } => (line, message, None),
+        Error::Dot { line, message } => ("dot", "dot", line, message, None),
         Error::Diagram {
+            language,
+            code,
             line,
             message,
             suggestion,
-            ..
-        } => (line, message, suggestion),
-        other => (None, other.to_string(), None),
+        } => (language, code, line, message, suggestion),
+        other => ("", other.code(), None, other.to_string(), None),
     };
+    let issue_code = if inner_code == "limit_exceeded" {
+        "limit_exceeded"
+    } else {
+        code
+    };
+    let feature = super::error_codes::classify_diagram_feature(lang, inner_code, &message);
     issues.push(ValidationIssue {
-        code,
+        code: issue_code,
         path,
         message,
         expected: None,
         suggestion,
         line,
+        feature,
     });
 }
 
@@ -3301,10 +3492,11 @@ pub fn render_chart_from_value(chart_type: &str, options: &serde_json::Value) ->
 }
 
 /// Resource bounds enforced by [`render_chart_from_json_with_limits`],
-/// [`render_chart_from_value_with_limits`], and
-/// [`validate_chart_json_with_limits`].
+/// [`render_chart_from_value_with_limits`],
+/// [`validate_chart_json_with_limits`], [`render_diagram_with_limits`](crate::render_diagram_with_limits),
+/// and [`validate_diagram_with_limits`](crate::validate_diagram_with_limits).
 ///
-/// Designed for HTTP / MCP servers rendering untrusted JSON payloads.
+/// Designed for HTTP / MCP servers rendering untrusted JSON payloads and diagrams.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RenderLimits {
@@ -3331,8 +3523,25 @@ pub struct RenderLimits {
     /// Maximum D2 `source` string length in bytes (default: 64 KiB).
     pub max_d2_source: usize,
     /// Maximum diagram `source` string length in bytes for
-    /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) (default: 64 KiB).
+    /// [`render_diagram_with_limits`](crate::render_diagram_with_limits) and
+    /// [`validate_diagram_with_limits`](crate::validate_diagram_with_limits)
+    /// (default: 64 KiB).
     pub max_diagram_source: usize,
+    /// Maximum total nodes/items across charts, source transpilers, and diagram
+    /// languages (default: 2,000). Accumulated across `multi` children.
+    pub max_nodes: usize,
+    /// Maximum total edges/links across charts, source transpilers, and diagram
+    /// languages (default: 8,000). Accumulated across `multi` children.
+    pub max_edges: usize,
+    /// Maximum hierarchical nesting depth across JSON trees, containers,
+    /// subgraphs, states, and structured inputs (default: 64).
+    pub max_nesting_depth: usize,
+    /// Deterministic computational work budget (step units, never wall-clock)
+    /// shared across layout optimization and density estimation (default: 2,000,000).
+    pub max_layout_work: u64,
+    /// Maximum rendered SVG string byte length allowed from `_with_limits`
+    /// renderers (default: 16 MiB).
+    pub max_svg_bytes: usize,
 }
 
 impl Default for RenderLimits {
@@ -3350,12 +3559,28 @@ impl Default for RenderLimits {
             max_plantuml_source: 64 * 1024,
             max_d2_source: 64 * 1024,
             max_diagram_source: 64 * 1024,
+            max_nodes: 2_000,
+            max_edges: 8_000,
+            max_nesting_depth: 64,
+            max_layout_work: 2_000_000,
+            max_svg_bytes: 16 * 1024 * 1024,
         }
     }
 }
 
-fn count_data_points(value: &serde_json::Value, max: usize, count: &mut usize) {
-    if *count > max {
+fn count_data_points(
+    value: &serde_json::Value,
+    max: usize,
+    depth: usize,
+    max_depth: usize,
+    count: &mut usize,
+    depth_exceeded: &mut bool,
+) {
+    if *count > max || *depth_exceeded {
+        return;
+    }
+    if depth > max_depth {
+        *depth_exceeded = true;
         return;
     }
     match value {
@@ -3365,16 +3590,16 @@ fn count_data_points(value: &serde_json::Value, max: usize, count: &mut usize) {
                 return;
             }
             for item in items {
-                count_data_points(item, max, count);
-                if *count > max {
+                count_data_points(item, max, depth + 1, max_depth, count, depth_exceeded);
+                if *count > max || *depth_exceeded {
                     return;
                 }
             }
         }
         serde_json::Value::Object(map) => {
             for v in map.values() {
-                count_data_points(v, max, count);
-                if *count > max {
+                count_data_points(v, max, depth + 1, max_depth, count, depth_exceeded);
+                if *count > max || *depth_exceeded {
                     return;
                 }
             }
@@ -3415,6 +3640,7 @@ fn check_canvas_sides(
                 expected: Some(format!("<= {}", limits.max_canvas_side)),
                 suggestion: None,
                 line: None,
+                feature: Some("limit.max_canvas_side"),
             });
         }
     }
@@ -3463,7 +3689,484 @@ fn check_source_limit(
             expected: Some(format!("<= {max_bytes} bytes")),
             suggestion: None,
             line: None,
+            feature: Some("limit.max_source_bytes"),
         });
+    }
+}
+
+struct StructuralUsage {
+    nodes: usize,
+    edges: usize,
+    work: u64,
+}
+
+fn check_child_structural_limits(
+    chart_type: &str,
+    obj: &serde_json::Map<String, serde_json::Value>,
+    child_index: Option<usize>,
+    limits: &RenderLimits,
+    usage: &mut StructuralUsage,
+    issues: &mut Vec<ValidationIssue>,
+    limit: usize,
+) {
+    use std::collections::HashSet;
+
+    match chart_type {
+        "graph" => {
+            let mut names: HashSet<&str> = HashSet::new();
+            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
+                for node in nodes {
+                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
+                        && !name.is_empty()
+                    {
+                        names.insert(name);
+                    }
+                }
+            }
+            let mut edges = 0usize;
+            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
+                for link in links {
+                    if let (Some(src), Some(dst)) = (
+                        link.get("source").and_then(|v| v.as_str()),
+                        link.get("target").and_then(|v| v.as_str()),
+                    ) && !src.is_empty()
+                        && !dst.is_empty()
+                    {
+                        names.insert(src);
+                        names.insert(dst);
+                        if src != dst {
+                            edges += 1;
+                        }
+                    }
+                }
+            }
+            usage.nodes = usage.nodes.saturating_add(names.len());
+            usage.edges = usage.edges.saturating_add(edges);
+            if usage.nodes > limits.max_nodes && issues.len() < limit {
+                let field = if obj.contains_key("nodes") {
+                    "nodes"
+                } else {
+                    "links"
+                };
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, field),
+                    message: format!(
+                        "node count ({}) exceeds max_nodes ({})",
+                        usage.nodes, limits.max_nodes
+                    ),
+                    expected: Some(format!("<= {}", limits.max_nodes)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_nodes"),
+                });
+            }
+            if usage.edges > limits.max_edges && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "links"),
+                    message: format!(
+                        "edge count ({}) exceeds max_edges ({})",
+                        usage.edges, limits.max_edges
+                    ),
+                    expected: Some(format!("<= {}", limits.max_edges)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_edges"),
+                });
+            }
+        }
+        "sankey" => {
+            let mut names: HashSet<&str> = HashSet::new();
+            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
+                for node in nodes {
+                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
+                        && !name.is_empty()
+                    {
+                        names.insert(name);
+                    }
+                }
+            }
+            let mut edges = 0usize;
+            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
+                for link in links {
+                    if let (Some(src), Some(dst), Some(val)) = (
+                        link.get("source").and_then(|v| v.as_str()),
+                        link.get("target").and_then(|v| v.as_str()),
+                        link.get("value").and_then(|v| v.as_f64()),
+                    ) && !src.is_empty()
+                        && !dst.is_empty()
+                        && src != dst
+                        && val.is_finite()
+                        && val > 0.0
+                    {
+                        names.insert(src);
+                        names.insert(dst);
+                        edges += 1;
+                    }
+                }
+            }
+            usage.nodes = usage.nodes.saturating_add(names.len());
+            usage.edges = usage.edges.saturating_add(edges);
+            if usage.nodes > limits.max_nodes && issues.len() < limit {
+                let field = if obj.contains_key("nodes") {
+                    "nodes"
+                } else {
+                    "links"
+                };
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, field),
+                    message: format!(
+                        "node count ({}) exceeds max_nodes ({})",
+                        usage.nodes, limits.max_nodes
+                    ),
+                    expected: Some(format!("<= {}", limits.max_nodes)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_nodes"),
+                });
+            }
+            if usage.edges > limits.max_edges && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "links"),
+                    message: format!(
+                        "edge count ({}) exceeds max_edges ({})",
+                        usage.edges, limits.max_edges
+                    ),
+                    expected: Some(format!("<= {}", limits.max_edges)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_edges"),
+                });
+            }
+        }
+        "chord" => {
+            let mut names: HashSet<&str> = HashSet::new();
+            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
+                for node in nodes {
+                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
+                        && !name.is_empty()
+                    {
+                        names.insert(name);
+                    }
+                }
+            }
+            let mut edges = 0usize;
+            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
+                for link in links {
+                    if let (Some(src), Some(dst), Some(val)) = (
+                        link.get("source").and_then(|v| v.as_str()),
+                        link.get("target").and_then(|v| v.as_str()),
+                        link.get("value").and_then(|v| v.as_f64()),
+                    ) && !src.is_empty()
+                        && !dst.is_empty()
+                        && val.is_finite()
+                        && val > 0.0
+                    {
+                        names.insert(src);
+                        names.insert(dst);
+                        edges += 1;
+                    }
+                }
+            }
+            let v = names.len();
+            usage.nodes = usage.nodes.saturating_add(v);
+            usage.edges = usage.edges.saturating_add(edges);
+            let work = (v as u64)
+                .saturating_mul(edges as u64)
+                .saturating_add((v as u64).saturating_mul(v as u64))
+                .saturating_add(edges as u64);
+            usage.work = usage.work.saturating_add(work);
+            if usage.nodes > limits.max_nodes && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "nodes"),
+                    message: format!(
+                        "node count ({}) exceeds max_nodes ({})",
+                        usage.nodes, limits.max_nodes
+                    ),
+                    expected: Some(format!("<= {}", limits.max_nodes)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_nodes"),
+                });
+            }
+            if usage.edges > limits.max_edges && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "links"),
+                    message: format!(
+                        "edge count ({}) exceeds max_edges ({})",
+                        usage.edges, limits.max_edges
+                    ),
+                    expected: Some(format!("<= {}", limits.max_edges)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_edges"),
+                });
+            }
+            if usage.work > limits.max_layout_work && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "links"),
+                    message: format!(
+                        "chord layout work ({}) exceeds max_layout_work ({})",
+                        usage.work, limits.max_layout_work
+                    ),
+                    expected: Some(format!("<= {}", limits.max_layout_work)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_layout_work"),
+                });
+            }
+        }
+        "tree" | "treemap" | "sunburst" => {
+            if let Some(roots) = obj.get("series_data").and_then(|v| v.as_array()) {
+                let mut stack: Vec<(&serde_json::Value, usize)> =
+                    roots.iter().rev().map(|r| (r, 0)).collect();
+                let mut node_count = 0usize;
+                let mut reported_nesting = issues
+                    .iter()
+                    .any(|i| i.feature == Some("limit.max_nesting_depth"));
+                while let Some((node, depth)) = stack.pop() {
+                    if depth > limits.max_nesting_depth {
+                        if !reported_nesting && issues.len() < limit {
+                            issues.push(ValidationIssue {
+                                code: "limit_exceeded",
+                                path: format_child_field(child_index, "series_data"),
+                                message: format!(
+                                    "nesting depth ({depth}) exceeds max_nesting_depth ({})",
+                                    limits.max_nesting_depth
+                                ),
+                                expected: Some(format!("<= {}", limits.max_nesting_depth)),
+                                suggestion: None,
+                                line: None,
+                                feature: Some("limit.max_nesting_depth"),
+                            });
+                            reported_nesting = true;
+                        }
+                        continue;
+                    }
+                    node_count = node_count.saturating_add(1);
+                    if usage.nodes.saturating_add(node_count) > limits.max_nodes {
+                        break;
+                    }
+                    if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
+                        for child in children.iter().rev() {
+                            stack.push((child, depth + 1));
+                        }
+                    }
+                }
+                usage.nodes = usage.nodes.saturating_add(node_count);
+                if usage.nodes > limits.max_nodes && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "series_data"),
+                        message: format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.nodes, limits.max_nodes
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nodes)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nodes"),
+                    });
+                }
+            } else if chart_type == "treemap"
+                && let Some(series) = obj.get("series_list").and_then(|v| v.as_array())
+            {
+                usage.nodes = usage.nodes.saturating_add(series.len());
+                if usage.nodes > limits.max_nodes && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "series_list"),
+                        message: format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.nodes, limits.max_nodes
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nodes)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nodes"),
+                    });
+                }
+            }
+        }
+        "word_cloud" => {
+            let count = obj
+                .get("words")
+                .and_then(|v| v.as_array())
+                .map(|words| {
+                    words
+                        .iter()
+                        .filter(|w| {
+                            w.get("name")
+                                .and_then(|n| n.as_str())
+                                .is_some_and(|s| !s.trim().is_empty())
+                                && w.get("value")
+                                    .and_then(|v| v.as_f64())
+                                    .is_some_and(|v| v.is_finite() && v > 0.0)
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            usage.nodes = usage.nodes.saturating_add(count);
+            if usage.nodes > limits.max_nodes && issues.len() < limit {
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, "words"),
+                    message: format!(
+                        "node count ({}) exceeds max_nodes ({})",
+                        usage.nodes, limits.max_nodes
+                    ),
+                    expected: Some(format!("<= {}", limits.max_nodes)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_nodes"),
+                });
+            }
+        }
+        "histogram" => {
+            if let Some(bins) = obj.get("bin_count").and_then(|v| v.as_u64()) {
+                let capped = (bins as usize).min(1000);
+                usage.nodes = usage.nodes.saturating_add(capped);
+                if usage.nodes > limits.max_nodes && issues.len() < limit {
+                    issues.push(ValidationIssue {
+                        code: "limit_exceeded",
+                        path: format_child_field(child_index, "bin_count"),
+                        message: format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.nodes, limits.max_nodes
+                        ),
+                        expected: Some(format!("<= {}", limits.max_nodes)),
+                        suggestion: None,
+                        line: None,
+                        feature: Some("limit.max_nodes"),
+                    });
+                }
+            }
+        }
+        "scatter" => {
+            if let Some(contour) = obj.get("contour").and_then(|v| v.as_object()) {
+                let raw_levels =
+                    contour.get("levels").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let raw_grid = contour
+                    .get("grid_size")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let levels = if raw_levels == 0 {
+                    4
+                } else {
+                    raw_levels.min(8)
+                };
+                let cells = if raw_grid == 0 {
+                    64
+                } else {
+                    raw_grid.clamp(16, 128)
+                };
+                let stride = if obj.get("bubble").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    3usize
+                } else {
+                    2usize
+                };
+                if let Some(series_list) = obj.get("series_list").and_then(|v| v.as_array()) {
+                    let mut scatter_work = 0u64;
+                    let grid_pts = ((cells + 1) * (cells + 1)) as u64;
+                    let trace_work = (levels * cells * cells) as u64;
+                    for s in series_list {
+                        if let Some(data) = s.get("data").and_then(|v| v.as_array()) {
+                            let mut samples = 0u64;
+                            for chunk in data.chunks_exact(stride) {
+                                if chunk[0].as_f64().is_some_and(f64::is_finite)
+                                    && chunk[1].as_f64().is_some_and(f64::is_finite)
+                                {
+                                    samples += 1;
+                                }
+                            }
+                            if samples >= 8 {
+                                scatter_work = scatter_work
+                                    .saturating_add(samples.saturating_mul(grid_pts))
+                                    .saturating_add(trace_work);
+                            }
+                        }
+                    }
+                    usage.work = usage.work.saturating_add(scatter_work);
+                    if usage.work > limits.max_layout_work && issues.len() < limit {
+                        issues.push(ValidationIssue {
+                            code: "limit_exceeded",
+                            path: format_child_field(child_index, "contour"),
+                            message: format!(
+                                "scatter 2D KDE work ({}) exceeds max_layout_work ({})",
+                                usage.work, limits.max_layout_work
+                            ),
+                            expected: Some(format!("<= {}", limits.max_layout_work)),
+                            suggestion: None,
+                            line: None,
+                            feature: Some("limit.max_layout_work"),
+                        });
+                    }
+                }
+            }
+        }
+        "box_plot" => {
+            let is_violin = obj
+                .get("box_style")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("violin"));
+            let mut kde_work = 0u64;
+            if let Some(vseries) = obj.get("violin_series").and_then(|v| v.as_array()) {
+                for vs in vseries {
+                    if let Some(rows) = vs.get("data").and_then(|v| v.as_array()) {
+                        for row in rows {
+                            if let Some(vals) = row.as_array() {
+                                let count = vals
+                                    .iter()
+                                    .filter(|x| x.as_f64().is_some_and(f64::is_finite))
+                                    .count() as u64;
+                                if count >= 2 {
+                                    kde_work = kde_work.saturating_add(count.saturating_mul(65));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if is_violin && let Some(bseries) = obj.get("box_series").and_then(|v| v.as_array()) {
+                for bs in bseries {
+                    if let Some(rows) = bs.get("data").and_then(|v| v.as_array()) {
+                        kde_work =
+                            kde_work.saturating_add((rows.len() as u64).saturating_mul(9 * 65));
+                    }
+                }
+            }
+            usage.work = usage.work.saturating_add(kde_work);
+            if usage.work > limits.max_layout_work && issues.len() < limit {
+                let field = if obj
+                    .get("violin_series")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|a| !a.is_empty())
+                {
+                    "violin_series"
+                } else {
+                    "box_series"
+                };
+                issues.push(ValidationIssue {
+                    code: "limit_exceeded",
+                    path: format_child_field(child_index, field),
+                    message: format!(
+                        "violin 1D KDE work ({}) exceeds max_layout_work ({})",
+                        usage.work, limits.max_layout_work
+                    ),
+                    expected: Some(format!("<= {}", limits.max_layout_work)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_layout_work"),
+                });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -3473,6 +4176,7 @@ fn check_limits(
     limits: &RenderLimits,
     issues: &mut Vec<ValidationIssue>,
     limit: usize,
+    validate_structural: bool,
 ) {
     if let Some(obj) = value.as_object() {
         check_canvas_sides(obj, None, limits, issues, limit);
@@ -3496,8 +4200,35 @@ fn check_limits(
 
     if issues.len() < limit {
         let mut points = 0usize;
-        count_data_points(value, limits.max_data_points, &mut points);
-        if points > limits.max_data_points {
+        let mut depth_exceeded = false;
+        let max_json_depth = limits.max_nesting_depth.saturating_mul(2).saturating_add(8);
+        count_data_points(
+            value,
+            limits.max_data_points,
+            0,
+            max_json_depth,
+            &mut points,
+            &mut depth_exceeded,
+        );
+        if depth_exceeded
+            && !issues
+                .iter()
+                .any(|i| i.feature == Some("limit.max_nesting_depth"))
+        {
+            issues.push(ValidationIssue {
+                code: "limit_exceeded",
+                path: String::new(),
+                message: format!(
+                    "nesting depth exceeds max_nesting_depth ({})",
+                    limits.max_nesting_depth
+                ),
+                expected: Some(format!("<= {}", limits.max_nesting_depth)),
+                suggestion: None,
+                line: None,
+                feature: Some("limit.max_nesting_depth"),
+            });
+        }
+        if points > limits.max_data_points && issues.len() < limit {
             issues.push(ValidationIssue {
                 code: "limit_exceeded",
                 path: String::new(),
@@ -3508,20 +4239,57 @@ fn check_limits(
                 expected: Some(format!("<= {}", limits.max_data_points)),
                 suggestion: None,
                 line: None,
+                feature: Some("limit.max_data_points"),
             });
+        }
+    }
+
+    if validate_structural
+        && issues.len() < limit
+        && let Some(obj) = value.as_object()
+    {
+        let (nodes, edges, work) = super::limits::current_usage();
+        let mut usage = StructuralUsage { nodes, edges, work };
+        if chart_type == "multi" {
+            if let Some(children) = obj.get("child_charts").and_then(|v| v.as_array()) {
+                for (i, child) in children.iter().enumerate() {
+                    if issues.len() >= limit {
+                        break;
+                    }
+                    if let Some(child_obj) = child.as_object() {
+                        let child_type = match child_obj.get("type").and_then(|v| v.as_str()) {
+                            None | Some("") => "bar",
+                            Some(s) => s,
+                        };
+                        check_child_structural_limits(
+                            child_type,
+                            child_obj,
+                            Some(i),
+                            limits,
+                            &mut usage,
+                            issues,
+                            limit,
+                        );
+                    }
+                }
+            }
+        } else {
+            check_child_structural_limits(chart_type, obj, None, limits, &mut usage, issues, limit);
         }
     }
 }
 
 /// Like [`validate_chart_json`], plus [`RenderLimits`] enforcement
-/// (`max_canvas_side`, `max_data_points`, `max_mermaid_source`,
-/// `max_dot_source`), reporting violations with `code: "limit_exceeded"`.
+/// (`max_canvas_side`, `max_data_points`, `max_nodes`, `max_edges`,
+/// `max_nesting_depth`, constructive `max_layout_work`, and `max_*_source`),
+/// reporting violations with `code: "limit_exceeded"`.
 pub fn validate_chart_json_with_limits(
     chart_type: &str,
     options: &serde_json::Value,
     limits: &RenderLimits,
 ) -> Result<Vec<ValidationIssue>> {
-    let mut issues = validate_chart_json(chart_type, options)?;
+    let _guard = super::limits::LimitsGuard::enter(limits);
+    let mut issues = validate_chart_json_inner(chart_type, options, Some(limits))?;
     if issues.len() < MAX_VALIDATION_ISSUES {
         check_limits(
             chart_type,
@@ -3529,14 +4297,15 @@ pub fn validate_chart_json_with_limits(
             limits,
             &mut issues,
             MAX_VALIDATION_ISSUES,
+            true,
         );
         issues.truncate(MAX_VALIDATION_ISSUES);
     }
     Ok(issues)
 }
 
-/// Like [`render_chart_from_json`], enforcing [`RenderLimits`] before
-/// rendering.
+/// Like [`render_chart_from_json`], enforcing [`RenderLimits`] before,
+/// during, and after rendering (including `max_svg_bytes`).
 pub fn render_chart_from_json_with_limits(
     chart_type: &str,
     json: &str,
@@ -3552,15 +4321,24 @@ pub fn render_chart_from_json_with_limits(
     }
     let value: serde_json::Value = serde_json::from_str(json)?;
     let mut limit_issues = Vec::new();
-    check_limits(chart_type, &value, limits, &mut limit_issues, 1);
+    check_limits(chart_type, &value, limits, &mut limit_issues, 1, false);
     if let Some(issue) = limit_issues.into_iter().next() {
+        if issue.feature == Some("limit.max_nesting_depth") {
+            return Err(Error::LimitExceeded {
+                limit: "max_nesting_depth",
+                message: issue.message,
+            });
+        }
         return Err(params(issue.message));
     }
-    render_chart_from_json(chart_type, json)
+    let _guard = super::limits::LimitsGuard::enter(limits);
+    let svg = render_chart_from_json(chart_type, json)?;
+    super::limits::check_svg_bytes(&svg)?;
+    Ok(svg)
 }
 
-/// Like [`render_chart_from_value`], enforcing [`RenderLimits`] before
-/// rendering.
+/// Like [`render_chart_from_value`], enforcing [`RenderLimits`] before,
+/// during, and after rendering (including `max_svg_bytes`).
 pub fn render_chart_from_value_with_limits(
     chart_type: &str,
     options: &serde_json::Value,
@@ -3568,8 +4346,14 @@ pub fn render_chart_from_value_with_limits(
 ) -> Result<String> {
     chart_schema_meta(chart_type)?;
     let mut limit_issues = Vec::new();
-    check_limits(chart_type, options, limits, &mut limit_issues, 1);
+    check_limits(chart_type, options, limits, &mut limit_issues, 1, false);
     if let Some(issue) = limit_issues.into_iter().next() {
+        if issue.feature == Some("limit.max_nesting_depth") {
+            return Err(Error::LimitExceeded {
+                limit: "max_nesting_depth",
+                message: issue.message,
+            });
+        }
         return Err(params(issue.message));
     }
     let json = serde_json::to_string(options)?;
@@ -3580,7 +4364,10 @@ pub fn render_chart_from_value_with_limits(
             limits.max_json_bytes
         )));
     }
-    render_chart_from_json(chart_type, &json)
+    let _guard = super::limits::LimitsGuard::enter(limits);
+    let svg = render_chart_from_json(chart_type, &json)?;
+    super::limits::check_svg_bytes(&svg)?;
+    Ok(svg)
 }
 
 /// Catalog entry describing a chart type for discovery tools such as MCP

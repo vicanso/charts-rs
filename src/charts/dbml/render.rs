@@ -21,6 +21,7 @@ use super::super::diagram::draw::EdgeMarker;
 use super::super::diagram::er::{self as diag_er, ErAttr, ErEntity, ErRelation, ParsedErDiagram};
 use super::super::diagram::style::{DiagramPalette, StyleProps};
 use super::super::error::Result;
+use super::super::limits;
 use super::super::theme::Theme;
 use super::DbmlChart;
 use super::parser::{DbmlDocument, DbmlEndpoint, DbmlRefOp, DbmlTable};
@@ -130,12 +131,17 @@ fn ensure_table_entity(
     table_entity_indices: &[usize],
     schema: Option<&str>,
     name: &str,
-) -> usize {
+) -> Result<usize> {
     if let Some(tbl_idx) = resolver.resolve_table(schema, name) {
-        return table_entity_indices[tbl_idx];
+        return Ok(table_entity_indices[tbl_idx]);
     }
     let full = qualified_name(schema, name);
-    er.ensure_entity(&full, None)
+    let prev_len = er.entities.len();
+    let idx = er.ensure_entity(&full, None);
+    if er.entities.len() > prev_len {
+        limits::charge_nodes_diagram("dbml", None, 1, "DBML stub table")?;
+    }
+    Ok(idx)
 }
 
 fn column_is_explicitly_nullable(
@@ -376,7 +382,11 @@ fn header_style_for_color(hc: Color, palette: &DiagramPalette) -> StyleProps {
     }
 }
 
-fn lower_to_er(doc: &DbmlDocument, theme: &Theme, palette: &DiagramPalette) -> ParsedErDiagram {
+fn lower_to_er(
+    doc: &DbmlDocument,
+    theme: &Theme,
+    palette: &DiagramPalette,
+) -> Result<ParsedErDiagram> {
     let mut er = ParsedErDiagram::new();
     er.title = doc.project.as_ref().and_then(|p| p.name.clone());
 
@@ -486,7 +496,7 @@ fn lower_to_er(doc: &DbmlDocument, theme: &Theme, palette: &DiagramPalette) -> P
                     &table_entity_indices,
                     tref.schema.as_deref(),
                     &tref.name,
-                );
+                )?;
                 if !er.entities[ent_idx].classes.contains(&cls) {
                     er.entities[ent_idx].classes.push(cls.clone());
                 }
@@ -578,7 +588,7 @@ fn lower_to_er(doc: &DbmlDocument, theme: &Theme, palette: &DiagramPalette) -> P
                     &table_entity_indices,
                     iref.target.schema.as_deref(),
                     &iref.target.table,
-                );
+                )?;
                 let to_nullable = column_is_explicitly_nullable(doc, &resolver, &iref.target);
                 let from_cols = vec![col.name.clone()];
                 let rel = build_relation(
@@ -603,14 +613,14 @@ fn lower_to_er(doc: &DbmlDocument, theme: &Theme, palette: &DiagramPalette) -> P
             &table_entity_indices,
             r.left.schema.as_deref(),
             &r.left.table,
-        );
+        )?;
         let to_ent = ensure_table_entity(
             &mut er,
             &resolver,
             &table_entity_indices,
             r.right.schema.as_deref(),
             &r.right.table,
-        );
+        )?;
         let from_nullable = column_is_explicitly_nullable(doc, &resolver, &r.left);
         let to_nullable = column_is_explicitly_nullable(doc, &resolver, &r.right);
         let rel = build_relation(
@@ -626,7 +636,7 @@ fn lower_to_er(doc: &DbmlDocument, theme: &Theme, palette: &DiagramPalette) -> P
         push_relation(&mut er, &mut seen_rels, rel);
     }
 
-    er
+    Ok(er)
 }
 
 pub(crate) fn render(
@@ -653,7 +663,7 @@ pub(crate) fn render(
         }
     }
 
-    let er = lower_to_er(doc, theme, &palette);
+    let er = lower_to_er(doc, theme, &palette)?;
     let ctx = DiagramRenderContext {
         base: &effective_base,
         theme,

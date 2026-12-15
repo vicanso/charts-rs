@@ -12,9 +12,12 @@
 
 //! Mermaid `sankey-beta` diagram adapter -> [`SankeyChart`](crate::SankeyChart).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::super::error::{Error, Result};
+use super::super::super::limits::{
+    charge_edges_diagram, charge_nodes_diagram, without_structural_charge,
+};
 use super::super::super::sankey_chart::{SankeyChart, SankeyLink};
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
@@ -135,6 +138,7 @@ pub(crate) fn render(
     fm_title: Option<&str>,
     lines: &[SourceLine],
 ) -> Result<(String, f32, f32)> {
+    let mut seen_nodes: HashSet<String> = HashSet::new();
     let mut entries = Vec::new();
     for sl in lines {
         let text = sl.text.trim();
@@ -167,6 +171,13 @@ pub(crate) fn render(
                 message: format!("sankey link value must be non-negative, got `{}`", cols[2]),
             });
         }
+        if seen_nodes.insert(cols[0].clone()) {
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid sankey node")?;
+        }
+        if seen_nodes.insert(cols[1].clone()) {
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid sankey node")?;
+        }
+        charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid sankey link")?;
         entries.push((
             SankeyLink {
                 source: cols[0].clone(),
@@ -196,5 +207,6 @@ pub(crate) fn render(
     sankey.margin.top = sankey.margin.top.max(12.0);
     sankey.margin.bottom = sankey.margin.bottom.max(14.0);
     let (w, h) = (sankey.width, sankey.height);
-    Ok((sankey.svg()?, w, h))
+    let svg = without_structural_charge(|| sankey.svg())?;
+    Ok((svg, w, h))
 }

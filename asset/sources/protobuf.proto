@@ -1,0 +1,31 @@
+syntax = "proto3";
+package charts.v1;
+
+enum Format {
+  FORMAT_UNSPECIFIED = 0;
+  FORMAT_SVG = 1;
+  FORMAT_PNG = 2;
+  FORMAT_WEBP = 3;
+}
+
+message LimitsConfig {
+  uint32 max_nodes = 1;
+  uint32 max_edges = 2;
+  uint64 max_layout_work = 3;
+}
+
+message RenderRequest {
+  string language = 1;
+  string source = 2;
+  Format format = 3;
+  LimitsConfig limits = 4;
+}
+
+message RenderReply {
+  bytes payload = 1;
+  string fingerprint = 2;
+}
+
+service Renderer {
+  rpc Render(RenderRequest) returns (RenderReply);
+}

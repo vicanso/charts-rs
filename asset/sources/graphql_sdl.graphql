@@ -1,0 +1,40 @@
+enum DiagramEngine {
+  MERMAID
+  DOT
+  DBML
+  WAVEDROM
+  SVGBOB
+  PLANTUML
+  C4
+  D2
+}
+
+interface Node {
+  id: ID!
+}
+
+type RenderQuota implements Node {
+  id: ID!
+  maxNodes: Int!
+  maxEdges: Int!
+}
+
+type RenderJob implements Node {
+  id: ID!
+  engine: DiagramEngine!
+  quota: RenderQuota!
+  svgBytes: Int!
+}
+
+input RenderInput {
+  engine: DiagramEngine!
+  source: String!
+}
+
+type Query {
+  job(id: ID!): RenderJob
+}
+
+type Mutation {
+  render(input: RenderInput!): RenderJob!
+}

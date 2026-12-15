@@ -262,7 +262,13 @@ impl TreemapChart {
             c.item_gap = v;
         }
         if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            c.series_data = arr.iter().filter_map(parse_node).collect();
+            let mut series_data = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(node) = parse_node(item)? {
+                    series_data.push(node);
+                }
+            }
+            c.series_data = series_data;
         }
         c.fill_default();
         Ok(c)
@@ -275,6 +281,11 @@ impl TreemapChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        if !self.series_data.is_empty() {
+            super::sunburst_chart::validate_tree_limits(&self.series_data)?;
+        } else {
+            super::limits::charge_nodes(self.series_list.len())?;
+        }
         let mut c = self.new_canvas();
         let top = self.render_header(&mut c);
 

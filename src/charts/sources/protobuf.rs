@@ -18,8 +18,8 @@ use std::fmt::Write as _;
 
 use super::SourceFormat;
 use super::common::{
-    IdRegistry, diagram_err, escape_mermaid_quoted, prepare_input, sanitize_class_field_type,
-    sanitize_class_method_text,
+    IdRegistry, charge_source_edges, charge_source_nodes, check_source_nesting, diagram_err,
+    escape_mermaid_quoted, prepare_input, sanitize_class_field_type, sanitize_class_method_text,
 };
 use crate::Result;
 
@@ -316,25 +316,34 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
-    fn skip_until_semi(&mut self) {
+    fn skip_until_semi(&mut self) -> Result<()> {
         let mut brace_depth = 0usize;
         while let Some(tok) = self.peek() {
             match tok.kind {
-                TokKind::LBrace => brace_depth += 1,
+                TokKind::LBrace => {
+                    brace_depth += 1;
+                    check_source_nesting(
+                        SourceFormat::Protobuf,
+                        Some(tok.line),
+                        brace_depth,
+                        "Protobuf message",
+                    )?;
+                }
                 TokKind::RBrace => {
                     if brace_depth == 0 {
-                        return;
+                        return Ok(());
                     }
                     brace_depth -= 1;
                 }
                 TokKind::Semi if brace_depth == 0 => {
                     self.pos += 1;
-                    return;
+                    return Ok(());
                 }
                 _ => {}
             }
             self.pos += 1;
         }
+        Ok(())
     }
 
     fn skip_bracket_options(&mut self) -> Result<()> {
@@ -344,9 +353,23 @@ impl<'a> Parser<'a> {
         let open_line = self.peek().unwrap().line;
         self.pos += 1;
         let mut depth = 1usize;
+        check_source_nesting(
+            SourceFormat::Protobuf,
+            Some(open_line),
+            depth,
+            "Protobuf message",
+        )?;
         while let Some(tok) = self.peek() {
             match tok.kind {
-                TokKind::LBracket => depth += 1,
+                TokKind::LBracket => {
+                    depth += 1;
+                    check_source_nesting(
+                        SourceFormat::Protobuf,
+                        Some(tok.line),
+                        depth,
+                        "Protobuf message",
+                    )?;
+                }
                 TokKind::RBracket => {
                     depth -= 1;
                     self.pos += 1;
@@ -375,9 +398,23 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1;
         let mut depth = 1usize;
+        check_source_nesting(
+            SourceFormat::Protobuf,
+            Some(open.line),
+            depth,
+            "Protobuf message",
+        )?;
         while let Some(tok) = self.peek() {
             match tok.kind {
-                TokKind::LBrace => depth += 1,
+                TokKind::LBrace => {
+                    depth += 1;
+                    check_source_nesting(
+                        SourceFormat::Protobuf,
+                        Some(tok.line),
+                        depth,
+                        "Protobuf message",
+                    )?;
+                }
                 TokKind::RBrace => {
                     depth -= 1;
                     self.pos += 1;
@@ -406,18 +443,18 @@ impl<'a> Parser<'a> {
                 TokKind::Ident(ref kw) => match kw.as_str() {
                     "syntax" | "edition" | "import" | "option" => {
                         self.pos += 1;
-                        self.skip_until_semi();
+                        self.skip_until_semi()?;
                     }
                     "package" => {
                         self.pos += 1;
                         if let Ok(pkg) = self.read_dotted_name() {
                             self.model.package = Some(pkg);
                         }
-                        self.skip_until_semi();
+                        self.skip_until_semi()?;
                     }
                     "message" => {
                         self.pos += 1;
-                        self.parse_message(None)?;
+                        self.parse_message(None, 1, tok.line)?;
                     }
                     "enum" => {
                         self.pos += 1;
@@ -430,7 +467,7 @@ impl<'a> Parser<'a> {
                     "extend" => {
                         self.pos += 1;
                         let target = self.read_dotted_name()?;
-                        self.parse_message_body(&target)?;
+                        self.parse_message_body(&target, 1)?;
                     }
                     other => {
                         return Err(diagram_err(
@@ -454,12 +491,20 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn parse_message(&mut self, parent_prefix: Option<&str>) -> Result<()> {
+    fn parse_message(
+        &mut self,
+        parent_prefix: Option<&str>,
+        msg_depth: usize,
+        line: usize,
+    ) -> Result<()> {
         let name = self.expect_ident("message name")?;
         let full_name = match parent_prefix {
             Some(p) => format!("{p}.{name}"),
             None => name,
         };
+        if !self.model.entities.contains_key(&full_name) {
+            charge_source_nodes(SourceFormat::Protobuf, Some(line), 1, "Protobuf entity")?;
+        }
         self.model
             .entities
             .entry(full_name.clone())
@@ -470,10 +515,10 @@ impl<'a> Parser<'a> {
                 enum_values: Vec::new(),
                 rpcs: Vec::new(),
             });
-        self.parse_message_body(&full_name)
+        self.parse_message_body(&full_name, msg_depth)
     }
 
-    fn parse_message_body(&mut self, owner_name: &str) -> Result<()> {
+    fn parse_message_body(&mut self, owner_name: &str, msg_depth: usize) -> Result<()> {
         let open = self.peek().cloned();
         if !matches!(open.as_ref().map(|t| &t.kind), Some(TokKind::LBrace)) {
             return Err(self.err(
@@ -483,6 +528,12 @@ impl<'a> Parser<'a> {
             ));
         }
         let open_line = open.unwrap().line;
+        check_source_nesting(
+            SourceFormat::Protobuf,
+            Some(open_line),
+            msg_depth,
+            "Protobuf message",
+        )?;
         self.pos += 1;
 
         while let Some(tok) = self.peek().cloned() {
@@ -496,7 +547,7 @@ impl<'a> Parser<'a> {
             }
             if tok.is_kw("message") {
                 self.pos += 1;
-                self.parse_message(Some(owner_name))?;
+                self.parse_message(Some(owner_name), msg_depth + 1, tok.line)?;
                 continue;
             }
             if tok.is_kw("enum") {
@@ -512,16 +563,19 @@ impl<'a> Parser<'a> {
             }
             if tok.is_kw("option") || tok.is_kw("reserved") || tok.is_kw("extensions") {
                 self.pos += 1;
-                self.skip_until_semi();
+                self.skip_until_semi()?;
                 continue;
             }
             if tok.is_kw("extend") {
                 self.pos += 1;
                 let target = self.read_dotted_name()?;
-                self.parse_message_body(&target)?;
+                self.parse_message_body(&target, msg_depth + 1)?;
                 continue;
             }
             let field = self.parse_field(None)?;
+            if !self.model.entities.contains_key(owner_name) {
+                charge_source_nodes(SourceFormat::Protobuf, Some(tok.line), 1, "Protobuf entity")?;
+            }
             self.model
                 .entities
                 .entry(owner_name.to_string())
@@ -565,7 +619,7 @@ impl<'a> Parser<'a> {
             }
             if tok.is_kw("option") {
                 self.pos += 1;
-                self.skip_until_semi();
+                self.skip_until_semi()?;
                 continue;
             }
             let field = self.parse_field(Some(oneof_name))?;
@@ -641,7 +695,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
         } else {
-            self.skip_until_semi();
+            self.skip_until_semi()?;
         }
 
         Ok(ProtoField {
@@ -674,6 +728,14 @@ impl<'a> Parser<'a> {
         while let Some(tok) = self.peek().cloned() {
             if matches!(tok.kind, TokKind::RBrace) {
                 self.pos += 1;
+                if !self.model.entities.contains_key(&full_name) {
+                    charge_source_nodes(
+                        SourceFormat::Protobuf,
+                        Some(open_line),
+                        1,
+                        "Protobuf entity",
+                    )?;
+                }
                 self.model.entities.insert(
                     full_name.clone(),
                     ProtoEntity {
@@ -692,7 +754,7 @@ impl<'a> Parser<'a> {
             }
             if tok.is_kw("option") || tok.is_kw("reserved") {
                 self.pos += 1;
-                self.skip_until_semi();
+                self.skip_until_semi()?;
                 continue;
             }
             let val_name = self.expect_ident("enum constant")?;
@@ -733,6 +795,14 @@ impl<'a> Parser<'a> {
         while let Some(tok) = self.peek().cloned() {
             if matches!(tok.kind, TokKind::RBrace) {
                 self.pos += 1;
+                if !self.model.entities.contains_key(&name) {
+                    charge_source_nodes(
+                        SourceFormat::Protobuf,
+                        Some(open_line),
+                        1,
+                        "Protobuf entity",
+                    )?;
+                }
                 self.model.entities.insert(
                     name.clone(),
                     ProtoEntity {
@@ -751,7 +821,7 @@ impl<'a> Parser<'a> {
             }
             if tok.is_kw("option") {
                 self.pos += 1;
-                self.skip_until_semi();
+                self.skip_until_semi()?;
                 continue;
             }
             if tok.is_kw("rpc") {
@@ -964,6 +1034,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             && let Some(parent_id) = entity_ids.get(parent_name)
             && seen_edges.insert((parent_id.clone(), from_id.clone(), "nest".to_string()))
         {
+            charge_source_edges(SourceFormat::Protobuf, Some(1), 1, "Protobuf relation")?;
             let _ = writeln!(out, "    {parent_id} *-- {from_id} : nested");
         }
         for field in &ent.fields {
@@ -972,6 +1043,12 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                     let target_id = &entity_ids[target_name];
                     let lbl = escape_mermaid_quoted(&field.name, 36);
                     if seen_edges.insert((from_id.clone(), target_id.clone(), lbl.clone())) {
+                        charge_source_edges(
+                            SourceFormat::Protobuf,
+                            Some(1),
+                            1,
+                            "Protobuf relation",
+                        )?;
                         let card = if field.is_repeated { " \"*\"" } else { "" };
                         let _ = writeln!(out, "    {from_id} -->{card} {target_id} : \"{lbl}\"");
                     }
@@ -983,6 +1060,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                 let target_id = &entity_ids[req_target];
                 let lbl = escape_mermaid_quoted(&rpc.name, 36);
                 if seen_edges.insert((from_id.clone(), target_id.clone(), format!("req:{lbl}"))) {
+                    charge_source_edges(SourceFormat::Protobuf, Some(1), 1, "Protobuf relation")?;
                     let _ = writeln!(out, "    {from_id} ..> {target_id} : \"{lbl}\"");
                 }
             }
@@ -991,6 +1069,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                 let target_id = &entity_ids[resp_target];
                 let lbl = escape_mermaid_quoted(&format!("returns {}", rpc.resp), 36);
                 if seen_edges.insert((from_id.clone(), target_id.clone(), format!("resp:{lbl}"))) {
+                    charge_source_edges(SourceFormat::Protobuf, Some(1), 1, "Protobuf relation")?;
                     let _ = writeln!(out, "    {from_id} ..> {target_id} : \"{lbl}\"");
                 }
             }

@@ -284,6 +284,8 @@ impl GraphChart {
                 edge_values.push(link.value.max(0.0));
             }
         }
+        super::limits::charge_nodes(names.len())?;
+        super::limits::charge_edges(edges.len())?;
         // Edge widths: the base stroke, scaled up to 4x by the link value
         // when values are provided.
         let max_edge_value = edge_values.iter().copied().fold(0.0_f32, f32::max);

@@ -1,0 +1,18 @@
+{
+  "service": "charts-rs-api",
+  "runtime": {
+    "edition": "2024",
+    "worker_pool": "spawn_blocking",
+    "deterministic": true
+  },
+  "limits": {
+    "max_nodes": 2000,
+    "max_edges": 8000,
+    "max_layout_work": 2000000,
+    "max_pixels": 16777216
+  },
+  "features": {
+    "diagrams": ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2"],
+    "encoders": ["png", "jpeg", "webp", "avif"]
+  }
+}

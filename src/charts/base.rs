@@ -1695,6 +1695,9 @@ impl ChartBase {
             }
         }
         let mut has_negative = false;
+        let max_stack = super::limits::active_limits().map_or(MAX_STACK_LENGTH, |l| {
+            l.max_data_points.min(MAX_STACK_LENGTH)
+        });
         for stack in stacks.iter() {
             // What the values of the stack add up to at every category;
             // a negative value takes its share too, on the other side of 0.
@@ -1706,7 +1709,7 @@ impl ChartBase {
             {
                 for (i, value) in series.iter_values().enumerate() {
                     let index = i.saturating_add(series.start_index);
-                    if value == NIL_VALUE || index >= MAX_STACK_LENGTH {
+                    if value == NIL_VALUE || index >= max_stack {
                         continue;
                     }
                     if totals.len() <= index {

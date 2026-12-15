@@ -15,6 +15,7 @@
 use super::super::component::{Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
+use super::super::limits::charge_nodes_diagram;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
 use super::style::unquote_text;
@@ -122,6 +123,7 @@ fn parse_packet(lines: &[SourceLine]) -> Result<(Option<String>, Vec<PacketField
                 message: "packet diagram exceeds 65536 bits".to_string(),
             });
         }
+        charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid packet field")?;
         next_bit = end + 1;
         fields.push(PacketField { start, end, label });
     }

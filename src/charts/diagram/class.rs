@@ -19,6 +19,7 @@ use super::super::color::Color;
 use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_advance_family, measure_text_width_family};
+use super::super::limits;
 use super::super::util::{Box as MarginBox, Point};
 use super::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, clip_point_to_rect,
@@ -1032,6 +1033,7 @@ fn find_clear_pill_pos(
     has_cards: bool,
     placed: &[(f32, f32, f32, f32)],
     obstacles: &[(f32, f32, f32, f32)],
+    work_exhausted: &mut bool,
 ) -> Point {
     let total = polyline_total_len(pts);
     let (_, (tx0, ty0)) = point_and_tangent_at_arc(pts, total * 0.5);
@@ -1082,6 +1084,10 @@ fn find_clear_pill_pos(
     let mut best_pt = orig_mid;
     let mut best_cost = (usize::MAX, usize::MAX, f32::MAX);
     for (dist, cand) in candidates {
+        if !limits::charge_work((placed.len() + obstacles.len()).max(1) as u64) {
+            *work_exhausted = true;
+            break;
+        }
         let rect = pill_aabb(cand.x, cand.y, ft);
         let pill_hits = placed
             .iter()
@@ -1121,7 +1127,11 @@ fn resolve_class_label_positions(
     let n = labels.len();
     let mut visited = vec![false; n];
     let mut clusters: Vec<Vec<usize>> = Vec::new();
+    let mut work_exhausted = false;
     for start in 0..n {
+        if work_exhausted {
+            break;
+        }
         if visited[start] {
             continue;
         }
@@ -1129,6 +1139,10 @@ fn resolve_class_label_positions(
         let mut stack = vec![start];
         let mut comp = Vec::new();
         while let Some(u) = stack.pop() {
+            if !limits::charge_work(n.max(1) as u64) {
+                work_exhausted = true;
+                break;
+            }
             comp.push(u);
             for v in 0..n {
                 if !visited[v] && aabb_overlap_padded(init_rects[u], init_rects[v], 4.0) {
@@ -1137,6 +1151,9 @@ fn resolve_class_label_positions(
                 }
             }
         }
+        if work_exhausted {
+            break;
+        }
         comp.sort_unstable();
         clusters.push(comp);
     }
@@ -1144,13 +1161,21 @@ fn resolve_class_label_positions(
     let mut placed: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(n);
     let mut out_pts: Vec<Point> = labels.iter().map(|(_, mid, _)| *mid).collect();
 
-    let all_clear = |cands: &[Point], indices: &[usize], placed: &[(f32, f32, f32, f32)]| -> bool {
+    let all_clear = |cands: &[Point],
+                     indices: &[usize],
+                     placed: &[(f32, f32, f32, f32)],
+                     exhausted: &mut bool|
+     -> bool {
         let rects: Vec<(f32, f32, f32, f32)> = indices
             .iter()
             .zip(cands)
             .map(|(&idx, p)| pill_aabb(p.x, p.y, &labels[idx].2))
             .collect();
         for (a_i, &ra) in rects.iter().enumerate() {
+            if !limits::charge_work((placed.len() + obstacles.len()).max(1) as u64) {
+                *exhausted = true;
+                return false;
+            }
             if placed.iter().any(|&rb| aabb_overlap_padded(ra, rb, 4.0))
                 || obstacles.iter().any(|&ob| aabb_overlap_padded(ra, ob, 2.0))
             {
@@ -1165,8 +1190,14 @@ fn resolve_class_label_positions(
         true
     };
 
-    for mut comp in clusters {
+    'clusters: for mut comp in clusters {
+        if work_exhausted {
+            break 'clusters;
+        }
         if comp.len() == 1 {
+            if !limits::charge_work((placed.len() + obstacles.len()).max(1) as u64) {
+                break 'clusters;
+            }
             let i = comp[0];
             let r0 = init_rects[i];
             let pos = if !placed.iter().any(|&p| aabb_overlap_padded(r0, p, 4.0)) {
@@ -1174,10 +1205,21 @@ fn resolve_class_label_positions(
             } else {
                 let (rel_idx, orig_mid, ref ft) = labels[i];
                 let (pts, has_cards) = rels[rel_idx];
-                find_clear_pill_pos(orig_mid, ft, pts, has_cards, &placed, obstacles)
+                find_clear_pill_pos(
+                    orig_mid,
+                    ft,
+                    pts,
+                    has_cards,
+                    &placed,
+                    obstacles,
+                    &mut work_exhausted,
+                )
             };
             out_pts[i] = pos;
             placed.push(pill_aabb(pos.x, pos.y, &labels[i].2));
+            if work_exhausted {
+                break 'clusters;
+            }
             continue;
         }
 
@@ -1263,13 +1305,16 @@ fn resolve_class_label_positions(
                 }
                 cands.push(point_and_tangent_at_arc(pts, s).0);
             }
-            if fits_all && all_clear(&cands, &comp, &placed) {
+            if fits_all && all_clear(&cands, &comp, &placed, &mut work_exhausted) {
                 for (&idx, pos) in comp.iter().zip(cands) {
                     out_pts[idx] = pos;
                     placed.push(pill_aabb(pos.x, pos.y, &labels[idx].2));
                 }
                 committed = true;
                 break;
+            }
+            if work_exhausted {
+                break 'clusters;
             }
         }
         if committed {
@@ -1288,13 +1333,16 @@ fn resolve_class_label_positions(
                         Point::from((labels[idx].1.x, y))
                     })
                     .collect();
-                if all_clear(&cands, &comp, &placed) {
+                if all_clear(&cands, &comp, &placed, &mut work_exhausted) {
                     for (&idx, pos) in comp.iter().zip(cands) {
                         out_pts[idx] = pos;
                         placed.push(pill_aabb(pos.x, pos.y, &labels[idx].2));
                     }
                     committed = true;
                     break;
+                }
+                if work_exhausted {
+                    break 'clusters;
                 }
             }
         }
@@ -1304,11 +1352,25 @@ fn resolve_class_label_positions(
 
         // Strategy 3: Greedy fallback with tangent + perpendicular search.
         for idx in comp {
+            if work_exhausted {
+                break 'clusters;
+            }
             let (rel_idx, orig_mid, ref ft) = labels[idx];
             let (pts, has_cards) = rels[rel_idx];
-            let pos = find_clear_pill_pos(orig_mid, ft, pts, has_cards, &placed, obstacles);
+            let pos = find_clear_pill_pos(
+                orig_mid,
+                ft,
+                pts,
+                has_cards,
+                &placed,
+                obstacles,
+                &mut work_exhausted,
+            );
             out_pts[idx] = pos;
             placed.push(pill_aabb(pos.x, pos.y, ft));
+            if work_exhausted {
+                break 'clusters;
+            }
         }
     }
 

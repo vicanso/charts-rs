@@ -20,6 +20,7 @@ use super::super::diagram::mindmap as diag_mindmap;
 use super::super::diagram::mindmap::{MindNode, MindShape, ParsedMindmap};
 use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, normalize_puml_label, parse_puml_color, strip_kw_ci, syntax_err,
@@ -224,6 +225,7 @@ fn push_mind_node(
 ) -> Result<()> {
     let idx = nodes.len();
     let (parent, depth) = if idx == 0 {
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML mindmap node")?;
         stack.push((level, idx));
         (None, 0)
     } else {
@@ -239,6 +241,9 @@ fn push_mind_node(
         }
         let p = stack.last().unwrap().1;
         let d = nodes[p].depth + 1;
+        check_nesting_diagram("plantuml", Some(line_no), d, "PlantUML mindmap")?;
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML mindmap node")?;
+        charge_edges_diagram("plantuml", Some(line_no), 1, "PlantUML mindmap link")?;
         nodes[p].children.push(idx);
         stack.push((level, idx));
         (Some(p), d)

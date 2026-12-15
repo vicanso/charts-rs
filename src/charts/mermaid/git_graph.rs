@@ -18,6 +18,7 @@ use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
+use super::super::limits;
 use super::super::util::format_float;
 use super::MermaidChart;
 use super::preprocess::SourceLine;
@@ -194,7 +195,7 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
 
         match cmd.as_str() {
             "commit" => {
-                if commits.len() >= MAX_COMMITS {
+                if !limits::is_active() && commits.len() >= MAX_COMMITS {
                     return Err(Error::Mermaid {
                         line: Some(sl.line_no),
                         message: "gitGraph exceeds 2000 commits".to_string(),
@@ -223,7 +224,23 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
                 } else {
                     next_auto_id(&id_to_commit)
                 };
-                let parents = branches[current].head.into_iter().collect();
+                let parents: Vec<usize> = branches[current].head.into_iter().collect();
+                if limits::is_active() {
+                    limits::charge_nodes_diagram(
+                        "mermaid",
+                        Some(sl.line_no),
+                        1,
+                        "Mermaid git commit",
+                    )?;
+                    if !parents.is_empty() {
+                        limits::charge_edges_diagram(
+                            "mermaid",
+                            Some(sl.line_no),
+                            parents.len(),
+                            "Mermaid git link",
+                        )?;
+                    }
+                }
                 let idx = commits.len();
                 commits.push(Commit {
                     label: explicit_id,
@@ -282,7 +299,7 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
                 current = idx;
             }
             "merge" => {
-                if commits.len() >= MAX_COMMITS {
+                if !limits::is_active() && commits.len() >= MAX_COMMITS {
                     return Err(Error::Mermaid {
                         line: Some(sl.line_no),
                         message: "gitGraph exceeds 2000 commits".to_string(),
@@ -341,6 +358,20 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
                     parents.push(ch);
                 }
                 parents.push(src_head);
+                if limits::is_active() {
+                    limits::charge_nodes_diagram(
+                        "mermaid",
+                        Some(sl.line_no),
+                        1,
+                        "Mermaid git commit",
+                    )?;
+                    limits::charge_edges_diagram(
+                        "mermaid",
+                        Some(sl.line_no),
+                        parents.len(),
+                        "Mermaid git link",
+                    )?;
+                }
                 let idx = commits.len();
                 commits.push(Commit {
                     label: explicit_id,
@@ -354,7 +385,7 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
                 branches[current].head = Some(idx);
             }
             "cherry-pick" => {
-                if commits.len() >= MAX_COMMITS {
+                if !limits::is_active() && commits.len() >= MAX_COMMITS {
                     return Err(Error::Mermaid {
                         line: Some(sl.line_no),
                         message: "gitGraph exceeds 2000 commits".to_string(),
@@ -389,7 +420,21 @@ fn parse_git_graph(lines: &[SourceLine]) -> Result<ParsedGitGraph> {
                     });
                 }
                 let id = next_auto_id(&id_to_commit);
-                let parents = branches[current].head.into_iter().collect();
+                let parents: Vec<usize> = branches[current].head.into_iter().collect();
+                if limits::is_active() {
+                    limits::charge_nodes_diagram(
+                        "mermaid",
+                        Some(sl.line_no),
+                        1,
+                        "Mermaid git commit",
+                    )?;
+                    limits::charge_edges_diagram(
+                        "mermaid",
+                        Some(sl.line_no),
+                        parents.len() + 1,
+                        "Mermaid git link",
+                    )?;
+                }
                 let idx = commits.len();
                 commits.push(Commit {
                     label: Some(format!("cherry-pick: {x}")),

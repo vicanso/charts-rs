@@ -22,6 +22,7 @@ use crate::charts::measure_text_width_family;
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 /// Latitude beyond which a Mercator map is cut off: the poles are
@@ -188,10 +189,17 @@ pub(crate) fn regions_from_value(value: &serde_json::Value, name_property: &str)
         .collect()
 }
 
-type GeoJsonMap = HashMap<String, Arc<serde_json::Value>>;
+#[derive(Clone)]
+struct RegisteredMap {
+    data: Arc<serde_json::Value>,
+    hash: u64,
+}
+
+type GeoJsonMap = HashMap<String, RegisteredMap>;
 
 static GEO_JSON_MAP: LazyLock<ArcSwap<GeoJsonMap>> =
     LazyLock::new(|| ArcSwap::from_pointee(HashMap::new()));
+static GEO_JSON_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Registers a named GeoJSON document so [`MapChart`] and [`crate::LinesChart`] can
 /// reference it in JSON via `"geo_json": "<name>"`.
@@ -211,12 +219,19 @@ pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Res
             message: "geo_json must be a JSON object".to_string(),
         });
     }
-    let data = Arc::new(geo_json);
+    let bytes = serde_json::to_vec(&geo_json).unwrap_or_default();
+    let mut w = super::fingerprint::DigestWriter::new();
+    w.write_bytes(&bytes);
+    let entry = RegisteredMap {
+        data: Arc::new(geo_json),
+        hash: w.finish(),
+    };
     GEO_JSON_MAP.rcu(|maps| {
         let mut m: GeoJsonMap = (**maps).clone();
-        m.insert(name.to_string(), Arc::clone(&data));
+        m.insert(name.to_string(), entry.clone());
         m
     });
+    GEO_JSON_GENERATION.fetch_add(1, Ordering::Release);
     Ok(())
 }
 
@@ -228,7 +243,31 @@ pub fn list_geo_json() -> Vec<String> {
 }
 
 pub(crate) fn get_geo_json(name: &str) -> Option<Arc<serde_json::Value>> {
-    GEO_JSON_MAP.load().get(name).cloned()
+    GEO_JSON_MAP
+        .load()
+        .get(name)
+        .map(|entry| entry.data.clone())
+}
+
+#[inline]
+pub(crate) fn geo_generation() -> u64 {
+    GEO_JSON_GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn geo_registry_digest() -> (u64, u64) {
+    let _ = &*GEO_JSON_MAP;
+    // Read generation before snapshot so a concurrent write never tags stale
+    // data with a newer generation.
+    let generation = geo_generation();
+    let maps = GEO_JSON_MAP.load();
+    let mut entries: Vec<(&str, u64)> = maps.iter().map(|(k, v)| (k.as_str(), v.hash)).collect();
+    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut w = super::fingerprint::DigestWriter::new();
+    for (name, hash) in entries {
+        w.write_str(name);
+        w.write_u64(hash);
+    }
+    (generation, w.finish())
 }
 
 pub(crate) fn resolve_geo_json(value: &serde_json::Value, name_property: &str) -> Vec<MapRegion> {

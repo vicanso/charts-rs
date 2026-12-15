@@ -736,17 +736,21 @@ fn density_lines(
     y: (f64, f64),
     cells: usize,
     levels: usize,
-) -> Vec<ContourLine> {
+) -> canvas::Result<Vec<ContourLine>> {
     if samples.len() < MIN_CONTOUR_POINTS || cells < 2 || levels == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if !(x.1 > x.0 && y.1 > y.0) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let grid = super::kde::density_grid_2d(samples, x, y, cells);
+    let grid = super::kde::density_grid_2d(samples, x, y, cells)?;
+    let trace_work = (levels as u64)
+        .saturating_mul(cells as u64)
+        .saturating_mul(cells as u64);
+    super::limits::charge_constructive_work(trace_work, "scatter contour tracing")?;
     let peak = grid.iter().copied().fold(0.0_f64, f64::max);
     if peak <= 0.0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut lines = Vec::new();
     for level in 1..=levels {
@@ -759,7 +763,7 @@ fn density_lines(
             });
         }
     }
-    lines
+    Ok(lines)
 }
 
 /// A scatter chart of (x, y) point pairs.
@@ -1170,12 +1174,12 @@ impl ScatterChart {
         y_axis: &AxisValues,
         width: f32,
         height: f32,
-    ) {
+    ) -> canvas::Result<()> {
         let Some(contour) = &self.contour else {
-            return;
+            return Ok(());
         };
         let (Some(x_span), Some(y_span)) = (scale_span(x_axis), scale_span(y_axis)) else {
-            return;
+            return Ok(());
         };
         let (levels, cells) = contour.resolved();
         // (series position, series, points on the axes)
@@ -1190,14 +1194,14 @@ impl ScatterChart {
             })
             .collect();
         if prepared.is_empty() {
-            return;
+            return Ok(());
         }
         // Several series share the plot, so each is drawn lighter.
         let alpha = if prepared.len() > 1 { 140 } else { 210 };
         for (index, series, samples) in prepared {
             let series_idx = series.index.unwrap_or(index);
             let color = get_color(&self.series.colors, series_idx).with_alpha(alpha);
-            for line in density_lines(&samples, x_span, y_span, cells, levels) {
+            for line in density_lines(&samples, x_span, y_span, cells, levels)? {
                 let points = line
                     .points
                     .iter()
@@ -1218,6 +1222,7 @@ impl ScatterChart {
                 });
             }
         }
+        Ok(())
     }
     /// Returns `true` if segment `a..b` intersects the axis-aligned box `[x0, x1] x [y0, y1]`.
     fn segment_intersects_box(a: Point, b: Point, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
@@ -1464,7 +1469,7 @@ impl ScatterChart {
             &y_axis_values,
             content_width,
             content_height,
-        );
+        )?;
         let default_symbol_size = 10.0_f32;
         // Where the formulas of the fitted curves are written.
         let mut formula_boxes = LabelBoxes::new(true);
@@ -2077,7 +2082,7 @@ mod tests {
                 (0.12 * (t * 1.3).sin(), 0.12 * (t * 0.7).cos())
             })
             .collect();
-        let lines = super::density_lines(&samples, (-8.0, 8.0), (-8.0, 8.0), 32, 4);
+        let lines = super::density_lines(&samples, (-8.0, 8.0), (-8.0, 8.0), 32, 4).unwrap();
         let outer: Vec<_> = lines
             .iter()
             .filter(|line| line.level == 1 && line.closed)
@@ -2108,7 +2113,7 @@ mod tests {
             samples.push((-6.0 + 0.05 * t.sin(), 0.05 * t.cos()));
             samples.push((6.0 + 0.05 * t.sin(), 0.05 * t.cos()));
         }
-        let lines = super::density_lines(&samples, (-12.0, 12.0), (-8.0, 8.0), 48, 4);
+        let lines = super::density_lines(&samples, (-12.0, 12.0), (-8.0, 8.0), 48, 4).unwrap();
         let high: Vec<_> = lines
             .iter()
             .filter(|line| line.level == 4 && line.closed)
@@ -2124,7 +2129,7 @@ mod tests {
         // A short row in the middle of the axes: the contour stays off the
         // boundary, where it would be an open line.
         let samples: Vec<(f64, f64)> = (0..16).map(|i| (i as f64 * 0.2 - 1.5, 0.0)).collect();
-        let lines = super::density_lines(&samples, (-8.0, 8.0), (-8.0, 8.0), 16, 4);
+        let lines = super::density_lines(&samples, (-8.0, 8.0), (-8.0, 8.0), 16, 4).unwrap();
         assert!(!lines.is_empty());
         for line in &lines {
             assert!(

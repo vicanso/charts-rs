@@ -232,7 +232,7 @@ impl ChordChart {
 
     /// The arcs of the nodes and of the ends of every link, or `None` when
     /// there is nothing to draw.
-    fn layout(&self) -> Option<(Vec<LayoutNode>, Vec<LayoutLink>)> {
+    fn layout(&self) -> canvas::Result<Option<(Vec<LayoutNode>, Vec<LayoutLink>)>> {
         // Collect node names, preserving explicit order then link order.
         let mut names: Vec<&str> = vec![];
         let mut explicit_color: Vec<Option<Color>> = vec![];
@@ -266,8 +266,11 @@ impl ChordChart {
             });
         }
         if links.is_empty() {
-            return None;
+            return Ok(None);
         }
+
+        super::limits::charge_nodes(names.len())?;
+        super::limits::charge_edges(links.len())?;
 
         let count = names.len();
         let mut nodes: Vec<LayoutNode> = names
@@ -296,7 +299,7 @@ impl ChordChart {
         let active = nodes.iter().filter(|n| n.value > 0.0).count();
         let total: f32 = nodes.iter().map(|n| n.value).sum();
         if active == 0 || !total.is_finite() || total <= 0.0 {
-            return None;
+            return Ok(None);
         }
         let gap = if active > 1 && self.node_gap.is_finite() {
             self.node_gap.clamp(0.0, 180.0 / active as f32)
@@ -321,6 +324,11 @@ impl ChordChart {
         // previous node from its start, so the ribbons fan out without
         // crossing next to their node; links between the same two nodes are
         // laid in opposite orders at either end for the same reason.
+        let work = (nodes.len() as u64)
+            .saturating_mul(links.len() as u64)
+            .saturating_add((nodes.len() as u64).saturating_mul(nodes.len() as u64))
+            .saturating_add(links.len() as u64);
+        super::limits::charge_constructive_work(work, "chord layout")?;
         for (index, node) in nodes.iter().enumerate() {
             let mut ends: Vec<(usize, usize)> = links
                 .iter()
@@ -359,7 +367,7 @@ impl ChordChart {
                 }
             }
         }
-        Some((nodes, links))
+        Ok(Some((nodes, links)))
     }
 
     /// Renders the chart to an SVG string.
@@ -378,7 +386,7 @@ impl ChordChart {
         if content.width() <= 0.0 || content.height() <= 0.0 {
             return Ok(c);
         }
-        let Some((nodes, links)) = self.layout() else {
+        let Some((nodes, links)) = self.layout()? else {
             self.render_empty_text(content);
             return Ok(c);
         };
@@ -642,7 +650,7 @@ mod tests {
     fn nodes_share_the_circle() {
         let mut chart = ChordChart::new(vec![], links());
         chart.node_gap = 0.0;
-        let (nodes, links) = chart.layout().unwrap();
+        let (nodes, links) = chart.layout().unwrap().unwrap();
         // Every link counts at both of its nodes: 40 + 30 + 50 = 120.
         let arcs: Vec<(&str, f32, f32, f32)> = nodes
             .iter()
@@ -676,14 +684,14 @@ mod tests {
         let mut chart = ChordChart::new(vec![], links());
         chart.node_gap = 12.0;
         chart.start_angle = 90.0;
-        let (nodes, _) = chart.layout().unwrap();
+        let (nodes, _) = chart.layout().unwrap().unwrap();
         // 360 - 3 * 12 = 324 degrees for 120 units; half a gap before A.
         assert_eq!((96.0, 204.0), (nodes[0].start, nodes[0].end));
         assert_eq!((216.0, 297.0), (nodes[1].start, nodes[1].end));
         assert_eq!((309.0, 444.0), (nodes[2].start, nodes[2].end));
         // A gap cannot take more than half the circle from the nodes.
         chart.node_gap = 1000.0;
-        let (nodes, _) = chart.layout().unwrap();
+        let (nodes, _) = chart.layout().unwrap().unwrap();
         assert_eq!(60.0, nodes[0].end - nodes[0].start);
     }
 
@@ -693,7 +701,7 @@ mod tests {
             vec![],
             vec![("A", "B", 10.0).into(), ("B", "A", 20.0).into()],
         );
-        let (_, links) = chart.layout().unwrap();
+        let (_, links) = chart.layout().unwrap().unwrap();
         let (first, second) = (&links[0], &links[1]);
         // At A the first link comes first, at B it comes last.
         assert!(first.source_arc.0 < second.target_arc.0);

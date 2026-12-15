@@ -75,16 +75,77 @@ def _is_dark_variant(rel_path: str) -> bool:
     return any(k in low for k in ("dark", "grafana", "chalk"))
 
 
-def _find_json_rel(asset_dir: Path, svg_rel: str) -> str | None:
+def _find_json_rel(asset_dir: Path, svg_rel: str) -> tuple[str, str] | None:
     base = svg_rel[:-4]
     cand1 = base + ".json"
     if (asset_dir / cand1).is_file():
-        return cand1
+        return cand1, "JSON"
     if base.endswith("_json"):
         cand2 = base[:-5] + ".json"
         if (asset_dir / cand2).is_file():
-            return cand2
+            return cand2, "JSON"
     return None
+
+
+_SOURCE_EXTS = (".sql", ".md", ".json", ".graphql", ".proto", ".txt")
+
+
+def _find_source_rel(asset_dir: Path, svg_rel: str) -> tuple[str, str] | None:
+    base = svg_rel[:-4]
+    for ext in _SOURCE_EXTS:
+        cand = base + ext
+        if (asset_dir / cand).is_file():
+            return cand, ext[1:].upper()
+    return None
+
+
+def _render_card_html(
+    cat_key: str,
+    cat_label: str,
+    rel: str,
+    name: str,
+    dims: str,
+    iw: int,
+    ih: int,
+    size_kb: str,
+    dark: bool,
+    fixture: tuple[str, str] | None,
+) -> str:
+    dark_cls = " is-dark" if dark else ""
+    ek = html.escape(cat_key)
+    elabel = html.escape(cat_label)
+    erel = html.escape(rel)
+    ename = html.escape(name)
+    edims = html.escape(dims)
+    esize = html.escape(size_kb)
+    search_txt = html.escape(f"{cat_key} {cat_label} {name}".lower())
+    if fixture:
+        fpath, flabel = fixture
+        fixture_link = (
+            f'<a class="btn-link" href="{html.escape(fpath)}" '
+            f'target="_blank" rel="noopener">{html.escape(flabel)}</a>'
+        )
+    else:
+        fixture_link = ""
+    return (
+        f'<article class="card" data-search="{search_txt}" data-cat="{ek}">'
+        f'<button type="button" class="stage{dark_cls}" data-src="{erel}" '
+        f'data-title="{elabel} / {ename}" '
+        f'data-meta="{edims} · {esize}">'
+        f'<img src="{erel}" width="{iw}" height="{ih}" alt="{erel}" loading="lazy" decoding="async">'
+        f'</button>'
+        f'<div class="card-foot">'
+        f'<div class="card-info">'
+        f'<div class="card-title" title="{ename}">{ename}</div>'
+        f'<div class="card-meta">{edims} · {esize}</div>'
+        f'</div>'
+        f'<div class="card-actions">'
+        f'<a class="btn-link" href="{erel}" target="_blank" rel="noopener">SVG</a>'
+        f'{fixture_link}'
+        f'</div>'
+        f'</div>'
+        f'</article>'
+    )
 
 
 _CATEGORY_LABELS = {
@@ -103,7 +164,7 @@ def _pretty_cat(cat_dir: str) -> str:
 
 
 def build_gallery_html(asset_dir: Path) -> str:
-    """Scan asset/*_chart/*.svg (plus logo.svg) and render the gallery HTML."""
+    """Scan asset/*_chart/*.svg and asset/sources/*.svg (plus logo.svg) and render the gallery HTML."""
     groups: dict[str, list[dict[str, object]]] = defaultdict(list)
     svg_paths = sorted(glob.glob(os.path.join(str(asset_dir), "*_chart", "*.svg")))
     if not svg_paths:
@@ -114,7 +175,6 @@ def build_gallery_html(asset_dir: Path) -> str:
         cat_dir = rel.split("/")[0]
         dims, iw, ih = _parse_svg_dims(Path(p))
         size_kb = os.path.getsize(p) / 1024.0
-        json_rel = _find_json_rel(asset_dir, rel)
         groups[cat_dir].append(
             {
                 "rel": rel,
@@ -124,13 +184,35 @@ def build_gallery_html(asset_dir: Path) -> str:
                 "ih": ih,
                 "size_kb": f"{size_kb:.1f} KB",
                 "dark": _is_dark_variant(rel),
-                "json": json_rel,
+                "fixture": _find_json_rel(asset_dir, rel),
+            }
+        )
+
+    source_items: list[dict[str, object]] = []
+    source_svg_paths = sorted(glob.glob(os.path.join(str(asset_dir), "sources", "*.svg")))
+    for p in source_svg_paths:
+        rel = os.path.relpath(p, str(asset_dir)).replace(os.sep, "/")
+        dims, iw, ih = _parse_svg_dims(Path(p))
+        size_kb = os.path.getsize(p) / 1024.0
+        source_items.append(
+            {
+                "rel": rel,
+                "name": os.path.basename(p),
+                "dims": dims,
+                "iw": iw,
+                "ih": ih,
+                "size_kb": f"{size_kb:.1f} KB",
+                "dark": _is_dark_variant(rel),
+                "fixture": _find_source_rel(asset_dir, rel),
             }
         )
 
     cat_keys = sorted(groups.keys())
-    total_svgs = sum(len(groups[k]) for k in cat_keys)
-    total_jsons = sum(1 for k in cat_keys for item in groups[k] if item["json"])
+    chart_svgs = sum(len(groups[k]) for k in cat_keys)
+    total_svgs = chart_svgs + len(source_items)
+    total_fixtures = sum(1 for k in cat_keys for item in groups[k] if item["fixture"]) + sum(
+        1 for item in source_items if item["fixture"]
+    )
 
     logo_path = asset_dir / "logo.svg"
     logo_exists = logo_path.is_file()
@@ -146,6 +228,11 @@ def build_gallery_html(asset_dir: Path) -> str:
             f'<a class="nav-item" href="#sec-{ek}" data-cat="{ek}">'
             f'<span>{label}</span><span class="badge">{cnt}</span></a>'
         )
+    if source_items:
+        nav_items.append(
+            f'<a class="nav-item" href="#sec-sources" data-cat="sources">'
+            f'<span>Source Formats</span><span class="badge">{len(source_items)}</span></a>'
+        )
     if logo_exists:
         nav_items.append(
             '<a class="nav-item" href="#sec-brand_logo" data-cat="brand_logo">'
@@ -154,52 +241,55 @@ def build_gallery_html(asset_dir: Path) -> str:
 
     sections_html: list[str] = []
     for k in cat_keys:
-        label = html.escape(_pretty_cat(k))
+        label = _pretty_cat(k)
         ek = html.escape(k)
         items = groups[k]
-        cards: list[str] = []
-        for it in items:
-            dark_cls = " is-dark" if it["dark"] else ""
-            erel = html.escape(str(it["rel"]))
-            ename = html.escape(str(it["name"]))
-            edims = html.escape(str(it["dims"]))
-            esize = html.escape(str(it["size_kb"]))
-            iw = int(it["iw"])  # type: ignore[arg-type]
-            ih = int(it["ih"])  # type: ignore[arg-type]
-            raw_name = str(it["name"])
-            search_txt = html.escape(f"{k} {label} {raw_name}".lower())
-            jpath = it["json"]
-            if jpath:
-                ej = html.escape(str(jpath))
-                json_link = f'<a class="btn-link" href="{ej}" target="_blank" rel="noopener">JSON</a>'
-            else:
-                json_link = ""
-            cards.append(
-                f'<article class="card" data-search="{search_txt}" data-cat="{ek}">'
-                f'<button type="button" class="stage{dark_cls}" data-src="{erel}" '
-                f'data-title="{label} / {ename}" '
-                f'data-meta="{edims} · {esize}">'
-                f'<img src="{erel}" width="{iw}" height="{ih}" alt="{erel}" loading="lazy" decoding="async">'
-                f'</button>'
-                f'<div class="card-foot">'
-                f'<div class="card-info">'
-                f'<div class="card-title" title="{ename}">{ename}</div>'
-                f'<div class="card-meta">{edims} · {esize}</div>'
-                f'</div>'
-                f'<div class="card-actions">'
-                f'<a class="btn-link" href="{erel}" target="_blank" rel="noopener">SVG</a>'
-                f'{json_link}'
-                f'</div>'
-                f'</div>'
-                f'</article>'
+        cards = [
+            _render_card_html(
+                cat_key=k,
+                cat_label=label,
+                rel=str(it["rel"]),
+                name=str(it["name"]),
+                dims=str(it["dims"]),
+                iw=int(it["iw"]),  # type: ignore[arg-type]
+                ih=int(it["ih"]),  # type: ignore[arg-type]
+                size_kb=str(it["size_kb"]),
+                dark=bool(it["dark"]),
+                fixture=it["fixture"],  # type: ignore[arg-type]
             )
-        sec_cards = "".join(cards)
+            for it in items
+        ]
         sections_html.append(
             f'<section class="section" id="sec-{ek}" data-cat="{ek}">'
-            f'<div class="sec-head"><h2>{label}</h2>'
+            f'<div class="sec-head"><h2>{html.escape(label)}</h2>'
             f'<span class="sec-meta">asset/{ek} · <span class="sec-count">{len(items)}</span> SVGs</span>'
             f'</div>'
-            f'<div class="grid">{sec_cards}</div>'
+            f'<div class="grid">{"".join(cards)}</div>'
+            f'</section>'
+        )
+
+    if source_items:
+        src_cards = [
+            _render_card_html(
+                cat_key="sources",
+                cat_label="Source Formats",
+                rel=str(it["rel"]),
+                name=str(it["name"]),
+                dims=str(it["dims"]),
+                iw=int(it["iw"]),  # type: ignore[arg-type]
+                ih=int(it["ih"]),  # type: ignore[arg-type]
+                size_kb=str(it["size_kb"]),
+                dark=bool(it["dark"]),
+                fixture=it["fixture"],  # type: ignore[arg-type]
+            )
+            for it in source_items
+        ]
+        sections_html.append(
+            f'<section class="section" id="sec-sources" data-cat="sources">'
+            f'<div class="sec-head"><h2>Source Formats</h2>'
+            f'<span class="sec-meta">asset/sources · <span class="sec-count">{len(source_items)}</span> SVGs</span>'
+            f'</div>'
+            f'<div class="grid">{"".join(src_cards)}</div>'
             f'</section>'
         )
 
@@ -229,10 +319,19 @@ def build_gallery_html(asset_dir: Path) -> str:
         )
 
     logo_img = '<img class="top-logo" src="logo.svg" alt="charts-rs logo">' if logo_exists else ""
+    logo_suffix = " (+1 logo)" if logo_exists else ""
     total_all = total_svgs + (1 if logo_exists else 0)
     nav_str = "".join(nav_items)
     sec_str = "".join(sections_html)
     num_cats = len(cat_keys)
+    default_stats = (
+        f"{num_cats} chart categories + {len(source_items)} source formats"
+        f" · {total_svgs} SVGs{logo_suffix} · {total_fixtures} fixtures"
+        if source_items
+        else f"{num_cats} categories · {total_svgs} chart SVGs{logo_suffix} · {total_fixtures} JSON fixtures"
+    )
+    default_stats_html = html.escape(default_stats)
+    default_stats_js = default_stats.replace("\\", "\\\\").replace("'", "\\'")
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -535,7 +634,7 @@ def build_gallery_html(asset_dir: Path) -> str:
       {logo_img}
       <div>
         <h1>charts-rs SVG Gallery</h1>
-        <div class="stats" id="stats">{num_cats} categories · {total_svgs} chart SVGs (+1 logo) · {total_jsons} JSON fixtures</div>
+        <div class="stats" id="stats">{default_stats_html}</div>
       </div>
     </div>
     <div class="search-wrap">
@@ -615,7 +714,7 @@ def build_gallery_html(asset_dir: Path) -> str:
       empty.classList.toggle("show", visibleCards === 0);
       stats.textContent = q
         ? `${{visibleSecs}} categories · ${{visibleCards}} matching SVGs (of {total_all})`
-        : `{num_cats} categories · {total_svgs} chart SVGs (+1 logo) · {total_jsons} JSON fixtures`;
+        : '{default_stats_js}';
     }}
 
     search.addEventListener("input", applyFilter);

@@ -1,0 +1,16 @@
+{
+    "width": 640,
+    "height": 400,
+    "theme": "dark",
+    "title_text": "Q4 SaaS Revenue Targets",
+    "sub_title_text": "Actual ARR vs quarterly benchmarks",
+    "label_show": true,
+    "target_color": "#f8fafc",
+    "range_colors": ["#1e293b", "#334155", "#475569"],
+    "bullets": [
+        {"name": "Enterprise ARR ($M)", "value": 4.8, "target": 5.0, "ranges": [3.0, 4.2, 6.0], "max": 6.0},
+        {"name": "Net Retention (%)", "value": 118, "target": 115, "ranges": [95, 110, 130], "min": 80, "max": 130},
+        {"name": "Gross Margin (%)", "value": 79, "target": 80, "ranges": [65, 75, 90], "min": 50, "max": 90},
+        {"name": "New Logos", "value": 142, "target": 150, "ranges": [90, 125, 180], "max": 180}
+    ]
+}

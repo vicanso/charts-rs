@@ -73,6 +73,8 @@ mod dot;
 #[cfg(feature = "raster")]
 mod encoder;
 mod error;
+mod error_codes;
+mod fingerprint;
 mod font;
 mod funnel_chart;
 mod gantt_chart;
@@ -83,6 +85,7 @@ mod histogram_chart;
 mod horizontal_bar_chart;
 mod kde;
 pub(crate) mod layout;
+pub(crate) mod limits;
 mod line_chart;
 mod lines_chart;
 mod map_chart;
@@ -144,6 +147,8 @@ pub use component::{
 #[cfg(feature = "raster")]
 pub use encoder::*;
 pub use error::{Error, Result};
+pub use error_codes::{CodeInfo, FeatureTagInfo, error_codes, feature_tags};
+pub use fingerprint::render_fingerprint;
 
 #[cfg(feature = "c4")]
 pub use c4::{C4Chart, c4_to_svg, c4_to_svg_with_theme, c4_validate};
@@ -157,7 +162,7 @@ pub use dbml::{DbmlChart, dbml_to_svg, dbml_to_svg_with_theme, dbml_validate};
 pub use diagram_lang::{
     DiagramIssue, DiagramLanguage, DiagramLanguageInfo, DiagramRenderOptions, DiagramSeverity,
     DiagramValidation, diagram_to_svg, diagram_to_svg_with_theme, list_diagram_languages,
-    render_diagram, render_diagram_with_limits, validate_diagram,
+    render_diagram, render_diagram_with_limits, validate_diagram, validate_diagram_with_limits,
 };
 #[cfg(feature = "dot")]
 pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
@@ -209,7 +214,8 @@ pub use schema::{
 };
 #[cfg(feature = "sources")]
 pub use sources::{
-    ConvertedDiagram, SourceFormat, SourceFormatInfo, convert_and_render_source, convert_source,
+    ConvertedDiagram, SourceFormat, SourceFormatInfo, convert_and_render_source,
+    convert_and_render_source_with_limits, convert_source, convert_source_with_limits,
     list_source_formats,
 };
 pub use stat_chart::{StatChart, StatItem};

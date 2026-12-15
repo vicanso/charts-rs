@@ -1,0 +1,6 @@
+{
+    "theme": "dark",
+    "title_text": "SPI Full-Duplex Burst Transfer",
+    "sub_title_text": "Mode 0 timing waveform with CS, MOSI, MISO & edges",
+    "source": "{\n  signal: [\n    { name: 'SCLK', wave: 'p.......', node: '.a..b...' },\n    { name: 'CS_N', wave: '10.....1', node: '.c.....d' },\n    ['Data Lanes', {\n      name: 'MOSI', wave: 'x3456.xx', data: ['CMD', 'A1', 'A0', 'D0'] },\n      { name: 'MISO', wave: 'x.xx789x', data: ['ST', 'R0', 'R1'] }\n    ]\n  ],\n  edge: [\n    'c~>a setup',\n    'b~>d hold'\n  ],\n  head: { text: 'SPI Mode 0 (CPOL=0, CPHA=0)', tick: 0 },\n  config: { hscale: 1 }\n}"
+}

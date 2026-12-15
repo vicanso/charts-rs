@@ -1,0 +1,5 @@
+{
+    "title_text": "RISC-V Sv39 Page Table Entry (64-bit)",
+    "sub_title_text": "Physical page number & permission flags",
+    "source": "{\n  reg: [\n    { bits: 1, name: 'V', attr: 'Valid', type: 2 },\n    { bits: 1, name: 'R', attr: 'Read', type: 3 },\n    { bits: 1, name: 'W', attr: 'Write', type: 3 },\n    { bits: 1, name: 'X', attr: 'Exec', type: 3 },\n    { bits: 1, name: 'U', attr: 'User', type: 4 },\n    { bits: 1, name: 'G', attr: 'Global', type: 4 },\n    { bits: 1, name: 'A', attr: 'Access', type: 5 },\n    { bits: 1, name: 'D', attr: 'Dirty', type: 5 },\n    { bits: 2, name: 'RSW', attr: 'SW', type: 1 },\n    { bits: 9, name: 'PPN[0]', type: 6 },\n    { bits: 9, name: 'PPN[1]', type: 6 },\n    { bits: 26, name: 'PPN[2]', attr: '44-bit PPN', type: 7 },\n    { bits: 7, name: 0, attr: 'reserved' },\n    { bits: 2, name: 'PBMT', type: 4 },\n    { bits: 1, name: 'N', attr: 'NAPOT', type: 2 }\n  ],\n  config: {\n    bits: 64,\n    lanes: 2,\n    hspace: 760,\n    vspace: 84,\n    fontsize: 12,\n    label: { left: ['[63:32]', '[31:0]'] }\n  }\n}"
+}

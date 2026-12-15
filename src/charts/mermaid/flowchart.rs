@@ -20,6 +20,7 @@ pub(crate) use super::super::diagram::flowchart::{
     Endpoint, FcEdge, FcNode, FcSubgraph, FlowchartOptions, ParsedFlowchart,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::draw::{EdgeMarker, EdgeStroke, NodeShape};
 use super::layout::EdgeRouting;
 use super::preprocess::{Direction, EdgeCurve, MermaidInitConfig, SourceLine};
@@ -49,7 +50,8 @@ impl ParsedFlowchart {
         shape: Option<NodeShape>,
         classes: &[String],
         current_subgraph: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         if let Some(&idx) = self.node_map.get(id) {
             let n = &mut self.nodes[idx];
             if let Some(l) = label {
@@ -66,8 +68,9 @@ impl ParsedFlowchart {
             if n.subgraph.is_none() && current_subgraph.is_some() {
                 n.subgraph = current_subgraph;
             }
-            return idx;
+            return Ok(idx);
         }
+        charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid node")?;
         let idx = self.nodes.len();
         self.node_map.insert(id.to_string(), idx);
         self.nodes.push(FcNode {
@@ -78,15 +81,20 @@ impl ParsedFlowchart {
             classes: classes.to_vec(),
             inline_style: StyleProps::default(),
         });
-        idx
+        Ok(idx)
     }
 
-    fn resolve_endpoint(&mut self, token: &ParsedNodeToken, current_sg: Option<usize>) -> Endpoint {
+    fn resolve_endpoint(
+        &mut self,
+        token: &ParsedNodeToken,
+        current_sg: Option<usize>,
+        line_no: usize,
+    ) -> Result<Endpoint> {
         if token.label.is_none()
             && token.shape.is_none()
             && let Some(&sg_idx) = self.subgraph_map.get(&token.id)
         {
-            return Endpoint::Subgraph(sg_idx);
+            return Ok(Endpoint::Subgraph(sg_idx));
         }
         let idx = self.ensure_node(
             &token.id,
@@ -94,8 +102,9 @@ impl ParsedFlowchart {
             token.shape,
             &token.classes,
             current_sg,
-        );
-        Endpoint::Node(idx)
+            line_no,
+        )?;
+        Ok(Endpoint::Node(idx))
     }
 }
 
@@ -908,6 +917,13 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                 && rest.starts_with(char::is_whitespace)
             {
                 let (id, title) = parse_subgraph_header(rest, sl.line_no)?;
+                check_nesting_diagram(
+                    "mermaid",
+                    Some(sl.line_no),
+                    sg_stack.len() + 1,
+                    "Mermaid subgraph",
+                )?;
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid node")?;
                 let parent = sg_stack.last().map(|&(idx, _)| idx);
                 let sg_idx = fc.subgraphs.len();
                 fc.subgraph_map.insert(id.clone(), sg_idx);
@@ -973,7 +989,7 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                     .collect();
                 let current_sg = sg_stack.last().map(|&(idx, _)| idx);
                 for id in ids_raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    let idx = fc.ensure_node(id, None, None, &cls_names, current_sg);
+                    let idx = fc.ensure_node(id, None, None, &cls_names, current_sg, sl.line_no)?;
                     for cls in &cls_names {
                         if !fc.nodes[idx].classes.contains(cls) {
                             fc.nodes[idx].classes.push(cls.clone());
@@ -999,7 +1015,7 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                     fc.subgraphs[sg_idx].inline_style.merge_from(&props);
                 } else {
                     let current_sg = sg_stack.last().map(|&(idx, _)| idx);
-                    let idx = fc.ensure_node(id, None, None, &[], current_sg);
+                    let idx = fc.ensure_node(id, None, None, &[], current_sg, sl.line_no)?;
                     fc.nodes[idx].inline_style.merge_from(&props);
                 }
                 continue;
@@ -1045,9 +1061,10 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                 had_edge = true;
                 let rhs = scanner.parse_node_group()?;
                 for l in &lhs {
-                    let from_ep = fc.resolve_endpoint(l, current_sg);
+                    let from_ep = fc.resolve_endpoint(l, current_sg, sl.line_no)?;
                     for r in &rhs {
-                        let to_ep = fc.resolve_endpoint(r, current_sg);
+                        let to_ep = fc.resolve_endpoint(r, current_sg, sl.line_no)?;
+                        charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid edge")?;
                         fc.edges.push(FcEdge {
                             from: from_ep.clone(),
                             to: to_ep,
@@ -1064,7 +1081,7 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
 
             if !had_edge {
                 for tok in &lhs {
-                    fc.resolve_endpoint(tok, current_sg);
+                    fc.resolve_endpoint(tok, current_sg, sl.line_no)?;
                 }
             }
         }

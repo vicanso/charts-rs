@@ -13,6 +13,7 @@
 //! Mermaid `timeline` diagram adapter -> [`TimelineChart`](crate::TimelineChart).
 
 use super::super::super::error::{Error, Result};
+use super::super::super::limits::charge_nodes_diagram;
 use super::super::super::timeline_chart::{TimelineChart, TimelinePeriod};
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
@@ -106,6 +107,7 @@ pub(crate) fn render(
             for part in rest.split(':') {
                 let ev = part.trim();
                 if !ev.is_empty() {
+                    charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid timeline event")?;
                     prev.events.push(replace_br(ev));
                 }
             }
@@ -120,11 +122,20 @@ pub(crate) fn render(
                 message: "timeline period needs a label".to_string(),
             });
         }
-        let events = parts
+        let events: Vec<String> = parts
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(replace_br)
             .collect();
+        charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid timeline period")?;
+        if !events.is_empty() {
+            charge_nodes_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                events.len(),
+                "Mermaid timeline event",
+            )?;
+        }
         periods.push(TimelinePeriod {
             label: replace_br(label_raw),
             events,

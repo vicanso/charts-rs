@@ -1620,3 +1620,243 @@ fn convert_and_render_source_respects_disabled_target_language() {
         assert_eq!(err.code(), "feature_disabled");
     }
 }
+
+#[test]
+fn convert_source_with_limits_enforces_nodes_edges_nesting_and_no_double_count() {
+    use charts_rs::{
+        DiagramRenderOptions, RenderLimits, convert_and_render_source_with_limits,
+        convert_source_with_limits,
+    };
+
+    // Helper: assert exact compliant input succeeds while +1 triggers `limit_exceeded`.
+    fn assert_node_boundary(
+        format: SourceFormat,
+        ok_input: &str,
+        over_input: &str,
+        max_nodes: usize,
+    ) {
+        let mut limits = RenderLimits::default();
+        limits.max_nodes = max_nodes;
+        assert!(
+            convert_source_with_limits(format, ok_input, &limits).is_ok(),
+            "{}: ok_input should pass max_nodes={max_nodes}",
+            format.as_str()
+        );
+        let err = convert_source_with_limits(format, over_input, &limits).unwrap_err();
+        assert_eq!(err.code(), "limit_exceeded", "{}: {err}", format.as_str());
+    }
+
+    // 1. sql_ddl: 2 tables vs 3 tables; 1 FK vs 2 FKs; deep parentheses
+    assert_node_boundary(
+        SourceFormat::SqlDdl,
+        "CREATE TABLE a (id INT PRIMARY KEY);\nCREATE TABLE b (id INT PRIMARY KEY);",
+        "CREATE TABLE a (id INT PRIMARY KEY);\nCREATE TABLE b (id INT PRIMARY KEY);\nCREATE TABLE c (id INT PRIMARY KEY);",
+        2,
+    );
+    let mut edge_limits = RenderLimits::default();
+    edge_limits.max_edges = 1;
+    let sql_1_fk = "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TABLE a (id INT PRIMARY KEY, uid INT REFERENCES u(id));";
+    let sql_2_fk = "CREATE TABLE u (id INT PRIMARY KEY);\nCREATE TABLE a (id INT PRIMARY KEY, uid INT REFERENCES u(id));\nCREATE TABLE b (id INT PRIMARY KEY, uid INT REFERENCES u(id));";
+    assert!(convert_source_with_limits(SourceFormat::SqlDdl, sql_1_fk, &edge_limits).is_ok());
+    assert_eq!(
+        convert_source_with_limits(SourceFormat::SqlDdl, sql_2_fk, &edge_limits)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+
+    // 2. open_api & json_schema
+    let oa_2 = r#"{"openapi":"3.0.3","components":{"schemas":{"A":{"type":"object"},"B":{"type":"object"}}}}"#;
+    let oa_3 = r#"{"openapi":"3.0.3","components":{"schemas":{"A":{"type":"object"},"B":{"type":"object"},"C":{"type":"object"}}}}"#;
+    assert_node_boundary(SourceFormat::OpenApi, oa_2, oa_3, 2);
+
+    let js_2 = r##"{"title":"Root","type":"object","properties":{"id":{"type":"string"}},"$defs":{"A":{"type":"object"}}}"##;
+    let js_3 = r##"{"title":"Root","type":"object","properties":{"id":{"type":"string"}},"$defs":{"A":{"type":"object"},"B":{"type":"object"}}}"##;
+    assert_node_boundary(SourceFormat::JsonSchema, js_2, js_3, 2);
+
+    // 3. graphql_sdl & protobuf
+    assert_node_boundary(
+        SourceFormat::GraphqlSdl,
+        "type A { id: ID! }\ntype B { id: ID! }",
+        "type A { id: ID! }\ntype B { id: ID! }\ntype C { id: ID! }",
+        2,
+    );
+    assert_node_boundary(
+        SourceFormat::Protobuf,
+        "syntax = \"proto3\";\nmessage A { string id = 1; }\nmessage B { string id = 1; }",
+        "syntax = \"proto3\";\nmessage A { string id = 1; }\nmessage B { string id = 1; }\nmessage C { string id = 1; }",
+        2,
+    );
+
+    let mut proto_nest = RenderLimits::default();
+    proto_nest.max_nesting_depth = 2;
+    let ok_proto = "syntax = \"proto3\"; message A { message B { string x = 1; } }";
+    let deep_proto = "syntax = \"proto3\"; message A { message B { message C { string x = 1; } } }";
+    assert!(convert_source_with_limits(SourceFormat::Protobuf, ok_proto, &proto_nest).is_ok());
+    assert_eq!(
+        convert_source_with_limits(SourceFormat::Protobuf, deep_proto, &proto_nest)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+
+    // 4. cargo_metadata, go_mod_graph, package_lock
+    let cargo_2 = r#"{"packages":[{"name":"a","version":"0.1.0","id":"a#0.1.0"},{"name":"b","version":"0.1.0","id":"b#0.1.0"}]}"#;
+    let cargo_3 = r#"{"packages":[{"name":"a","version":"0.1.0","id":"a#0.1.0"},{"name":"b","version":"0.1.0","id":"b#0.1.0"},{"name":"c","version":"0.1.0","id":"c#0.1.0"}]}"#;
+    assert_node_boundary(SourceFormat::CargoMetadata, cargo_2, cargo_3, 2);
+
+    assert_node_boundary(
+        SourceFormat::GoModGraph,
+        "example.com/a example.com/b@v1.0.0",
+        "example.com/a example.com/b@v1.0.0\nexample.com/a example.com/c@v1.0.0",
+        2,
+    );
+
+    let npm_2 = r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"app","version":"1.0.0"},"node_modules/a":{"version":"1.0.0"}}}"#;
+    let npm_3 = r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"app","version":"1.0.0"},"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"1.0.0"}}}"#;
+    assert_node_boundary(SourceFormat::PackageLock, npm_2, npm_3, 2);
+
+    // 5. markdown_outline & json
+    assert_node_boundary(
+        SourceFormat::MarkdownOutline,
+        "# Root\n- A",
+        "# Root\n- A\n- B",
+        2,
+    );
+    let mut md_nest = RenderLimits::default();
+    md_nest.max_nesting_depth = 2;
+    assert!(
+        convert_source_with_limits(SourceFormat::MarkdownOutline, "# R\n- L1\n  - L2", &md_nest)
+            .is_ok()
+    );
+    assert_eq!(
+        convert_source_with_limits(
+            SourceFormat::MarkdownOutline,
+            "# R\n- L1\n  - L2\n    - L3",
+            &md_nest,
+        )
+        .unwrap_err()
+        .code(),
+        "limit_exceeded"
+    );
+
+    assert_node_boundary(SourceFormat::Json, "[1, 2]", "[1, 2, 3]", 3);
+    let mut json_nest = RenderLimits::default();
+    json_nest.max_nesting_depth = 2;
+    assert!(convert_source_with_limits(SourceFormat::Json, r#"{"a":[1]}"#, &json_nest).is_ok());
+    assert_eq!(
+        convert_source_with_limits(SourceFormat::Json, r#"{"a":{"b":{"c":1}}}"#, &json_nest)
+            .unwrap_err()
+            .code(),
+        "limit_exceeded"
+    );
+
+    // 6. Two-stage convert_and_render_source_with_limits does not double-count exact max_nodes.
+    #[cfg(feature = "dot")]
+    {
+        let mut two_stage_limits = RenderLimits::default();
+        two_stage_limits.max_nodes = 2;
+        let (_conv, svg) = convert_and_render_source_with_limits(
+            SourceFormat::CargoMetadata,
+            cargo_2,
+            &DiagramRenderOptions::default(),
+            &two_stage_limits,
+        )
+        .unwrap();
+        assert!(svg.starts_with("<svg"));
+    }
+    #[cfg(feature = "mermaid")]
+    {
+        let mut two_stage_limits = RenderLimits::default();
+        two_stage_limits.max_nodes = 2;
+        let (_conv, svg) = convert_and_render_source_with_limits(
+            SourceFormat::SqlDdl,
+            "CREATE TABLE a (id INT PRIMARY KEY);\nCREATE TABLE b (id INT PRIMARY KEY);",
+            &DiagramRenderOptions::default(),
+            &two_stage_limits,
+        )
+        .unwrap();
+        assert!(svg.starts_with("<svg"));
+    }
+}
+
+#[cfg(all(feature = "mermaid", feature = "dot"))]
+#[test]
+fn all_asset_source_fixtures_transpile_and_render() {
+    use charts_rs::{DiagramRenderOptions, RenderLimits, convert_and_render_source_with_limits};
+
+    const CASES: &[(SourceFormat, &str, &str)] = &[
+        (
+            SourceFormat::SqlDdl,
+            "asset/sources/sql_ddl.sql",
+            "asset/sources/sql_ddl.svg",
+        ),
+        (
+            SourceFormat::MarkdownOutline,
+            "asset/sources/markdown_outline.md",
+            "asset/sources/markdown_outline.svg",
+        ),
+        (
+            SourceFormat::Json,
+            "asset/sources/json_hierarchy.json",
+            "asset/sources/json_hierarchy.svg",
+        ),
+        (
+            SourceFormat::OpenApi,
+            "asset/sources/open_api.json",
+            "asset/sources/open_api.svg",
+        ),
+        (
+            SourceFormat::JsonSchema,
+            "asset/sources/json_schema.json",
+            "asset/sources/json_schema.svg",
+        ),
+        (
+            SourceFormat::GraphqlSdl,
+            "asset/sources/graphql_sdl.graphql",
+            "asset/sources/graphql_sdl.svg",
+        ),
+        (
+            SourceFormat::Protobuf,
+            "asset/sources/protobuf.proto",
+            "asset/sources/protobuf.svg",
+        ),
+        (
+            SourceFormat::CargoMetadata,
+            "asset/sources/cargo_metadata.json",
+            "asset/sources/cargo_metadata.svg",
+        ),
+        (
+            SourceFormat::GoModGraph,
+            "asset/sources/go_mod_graph.txt",
+            "asset/sources/go_mod_graph.svg",
+        ),
+        (
+            SourceFormat::PackageLock,
+            "asset/sources/package_lock.json",
+            "asset/sources/package_lock.svg",
+        ),
+    ];
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let opts = DiagramRenderOptions::default();
+    let limits = RenderLimits::default();
+    for &(fmt, rel_in, rel_svg) in CASES {
+        let input = std::fs::read_to_string(root.join(rel_in))
+            .unwrap_or_else(|e| panic!("failed to read {rel_in}: {e}"));
+        let (_converted, svg) = convert_and_render_source_with_limits(fmt, &input, &opts, &limits)
+            .unwrap_or_else(|e| panic!("failed to convert/render {rel_in}: {e}"));
+        assert!(svg.starts_with("<svg"), "{rel_in} did not render SVG");
+
+        let on_disk = std::fs::read_to_string(root.join(rel_svg))
+            .unwrap_or_else(|e| panic!("failed to read {rel_svg}: {e}"));
+        assert!(
+            on_disk.starts_with("<svg"),
+            "{rel_svg} on disk does not start with <svg"
+        );
+        assert_eq!(
+            svg, on_disk,
+            "{rel_svg} drifted from current renderer output"
+        );
+    }
+}

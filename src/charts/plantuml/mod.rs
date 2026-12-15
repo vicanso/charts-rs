@@ -521,6 +521,7 @@ pub fn plantuml_validate_with_warnings(source: &str) -> DiagramValidation {
                 suggestion: Some(
                     "wrap diagram statements in `@startuml` ... `@enduml`".to_string(),
                 ),
+                feature: None,
             }],
         };
     }
@@ -543,24 +544,29 @@ pub fn plantuml_validate_with_warnings(source: &str) -> DiagramValidation {
 fn issue_from_err(err: Error) -> DiagramIssue {
     match err {
         Error::Diagram {
+            language,
             line,
             code,
             message,
             suggestion,
-            ..
-        } => DiagramIssue {
-            severity: DiagramSeverity::Error,
-            code,
-            line,
-            message,
-            suggestion,
-        },
+        } => {
+            let feature = super::error_codes::classify_diagram_feature(language, code, &message);
+            DiagramIssue {
+                severity: DiagramSeverity::Error,
+                code,
+                line,
+                message,
+                suggestion,
+                feature,
+            }
+        }
         other => DiagramIssue {
             severity: DiagramSeverity::Error,
             code: other.code(),
             line: None,
             message: other.to_string(),
             suggestion: None,
+            feature: None,
         },
     }
 }

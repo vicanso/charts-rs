@@ -1,0 +1,490 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Crate-internal thread-local resource limits and layout work budget guard
+//! (`R-30`, `R-31`).
+//!
+//! [`LimitsGuard`] installs an active [`RenderLimits`] and cumulative
+//! counters (`nodes`, `edges`, `work`) for the lifetime of a `*_with_limits`
+//! call on the current thread. Re-entrant calls (for example, [`crate::MultiChart`]
+//! children) increment the guard depth and share the same outer limits and
+//! counters, clearing cleanly on drop (including early error returns or unwind).
+
+use std::cell::RefCell;
+
+use super::error::{Error, Result};
+use super::schema::RenderLimits;
+
+struct ActiveLimits {
+    limits: RenderLimits,
+    nodes: usize,
+    edges: usize,
+    work: u64,
+    guard_depth: usize,
+    skip_structural_charge: usize,
+}
+
+thread_local! {
+    static ACTIVE_LIMITS: RefCell<Option<ActiveLimits>> = const { RefCell::new(None) };
+}
+
+/// Re-entrant RAII scope guard activating `RenderLimits` on the current thread.
+pub(crate) struct LimitsGuard {
+    _private: (),
+}
+
+impl LimitsGuard {
+    /// Activates `limits` on the current thread, or increments the nesting
+    /// depth of an existing outer guard so cumulative budgets are shared.
+    pub(crate) fn enter(limits: &RenderLimits) -> Self {
+        ACTIVE_LIMITS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            match slot.as_mut() {
+                Some(active) => {
+                    active.guard_depth += 1;
+                }
+                None => {
+                    *slot = Some(ActiveLimits {
+                        limits: limits.clone(),
+                        nodes: 0,
+                        edges: 0,
+                        work: 0,
+                        guard_depth: 1,
+                        skip_structural_charge: 0,
+                    });
+                }
+            }
+        });
+        Self { _private: () }
+    }
+}
+
+impl Drop for LimitsGuard {
+    fn drop(&mut self) {
+        ACTIVE_LIMITS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some(active) = slot.as_mut() {
+                active.guard_depth = active.guard_depth.saturating_sub(1);
+                if active.guard_depth == 0 {
+                    *slot = None;
+                }
+            }
+        });
+    }
+}
+
+struct MeasurementRollback {
+    saved_nodes: usize,
+    saved_edges: usize,
+}
+
+impl Drop for MeasurementRollback {
+    fn drop(&mut self) {
+        ACTIVE_LIMITS.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.nodes = self.saved_nodes;
+                active.edges = self.saved_edges;
+            }
+        });
+    }
+}
+
+/// Runs `f` as a measurement pre-pass: structural limits still apply against
+/// current budgets, `work` remains permanently charged, and `nodes`/`edges`
+/// counters roll back on completion (or panic) so the subsequent render pass
+/// does not double-count the same elements.
+pub(crate) fn with_measurement_pass<T>(f: impl FnOnce() -> T) -> T {
+    let saved = ACTIVE_LIMITS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|active| (active.nodes, active.edges))
+    });
+    let _rollback = saved.map(|(saved_nodes, saved_edges)| MeasurementRollback {
+        saved_nodes,
+        saved_edges,
+    });
+    f()
+}
+
+struct SkipStructuralGuard;
+
+impl Drop for SkipStructuralGuard {
+    fn drop(&mut self) {
+        ACTIVE_LIMITS.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.skip_structural_charge = active.skip_structural_charge.saturating_sub(1);
+            }
+        });
+    }
+}
+
+/// Suppresses `charge_nodes` and `charge_edges` inside `f` while preserving
+/// `check_nesting` and `charge_work` (used when an adapter already charged
+/// nodes and edges before delegating to a core chart renderer).
+#[allow(dead_code)]
+pub(crate) fn without_structural_charge<T>(f: impl FnOnce() -> T) -> T {
+    let entered = ACTIVE_LIMITS.with(|cell| {
+        if let Some(active) = cell.borrow_mut().as_mut() {
+            active.skip_structural_charge += 1;
+            true
+        } else {
+            false
+        }
+    });
+    let _guard = entered.then_some(SkipStructuralGuard);
+    f()
+}
+
+/// Returns `true` when a [`LimitsGuard`] is active on the current thread.
+#[allow(dead_code)]
+pub(crate) fn is_active() -> bool {
+    ACTIVE_LIMITS.with(|cell| cell.borrow().is_some())
+}
+
+/// Returns a clone of the active [`RenderLimits`], if any.
+#[allow(dead_code)]
+pub(crate) fn active_limits() -> Option<RenderLimits> {
+    ACTIVE_LIMITS.with(|cell| cell.borrow().as_ref().map(|a| a.limits.clone()))
+}
+
+/// Returns the current `(nodes, edges, work)` usage under an active guard, or
+/// `(0, 0, 0)` when no guard is active.
+pub(crate) fn current_usage() -> (usize, usize, u64) {
+    ACTIVE_LIMITS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or((0, 0, 0), |a| (a.nodes, a.edges, a.work))
+    })
+}
+
+/// Returns `limits.max_nodes` when a guard is active, or `legacy` otherwise.
+#[allow(dead_code)]
+pub(crate) fn effective_max_nodes(legacy: usize) -> usize {
+    ACTIVE_LIMITS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(legacy, |a| a.limits.max_nodes)
+    })
+}
+
+/// Returns `limits.max_edges` when a guard is active, or `legacy` otherwise.
+#[allow(dead_code)]
+pub(crate) fn effective_max_edges(legacy: usize) -> usize {
+    ACTIVE_LIMITS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(legacy, |a| a.limits.max_edges)
+    })
+}
+
+/// Returns `limits.max_nesting_depth` when a guard is active, or `legacy`
+/// otherwise.
+#[allow(dead_code)]
+pub(crate) fn effective_max_nesting(legacy: usize) -> usize {
+    ACTIVE_LIMITS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(legacy, |a| a.limits.max_nesting_depth)
+    })
+}
+
+/// Charges `count` nodes against `max_nodes` if a guard is active and
+/// structural charging is not suppressed.
+pub(crate) fn charge_nodes(count: usize) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        if active.skip_structural_charge > 0 {
+            return Ok(());
+        }
+        let next = active.nodes.saturating_add(count);
+        let max = active.limits.max_nodes;
+        if next > max {
+            return Err(Error::LimitExceeded {
+                limit: "max_nodes",
+                message: format!("node count ({next}) exceeds max_nodes ({max})"),
+            });
+        }
+        active.nodes = next;
+        Ok(())
+    })
+}
+
+/// Charges `count` edges against `max_edges` if a guard is active and
+/// structural charging is not suppressed.
+pub(crate) fn charge_edges(count: usize) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        if active.skip_structural_charge > 0 {
+            return Ok(());
+        }
+        let next = active.edges.saturating_add(count);
+        let max = active.limits.max_edges;
+        if next > max {
+            return Err(Error::LimitExceeded {
+                limit: "max_edges",
+                message: format!("edge count ({next}) exceeds max_edges ({max})"),
+            });
+        }
+        active.edges = next;
+        Ok(())
+    })
+}
+
+/// Validates `depth <= max_nesting_depth` when a guard is active.
+pub(crate) fn check_nesting(depth: usize) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let slot = cell.borrow();
+        let Some(active) = slot.as_ref() else {
+            return Ok(());
+        };
+        let max = active.limits.max_nesting_depth;
+        if depth > max {
+            return Err(Error::LimitExceeded {
+                limit: "max_nesting_depth",
+                message: format!("nesting depth ({depth}) exceeds max_nesting_depth ({max})"),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// Charges `count` diagram/source nodes against `max_nodes` if a guard is
+/// active, returning a structured [`Error::Diagram`] with `code: "limit_exceeded"`.
+#[allow(dead_code)]
+pub(crate) fn charge_nodes_diagram(
+    language: &'static str,
+    line: Option<usize>,
+    count: usize,
+    label: &str,
+) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        if active.skip_structural_charge > 0 {
+            return Ok(());
+        }
+        let next = active.nodes.saturating_add(count);
+        let max = active.limits.max_nodes;
+        if next > max {
+            return Err(Error::Diagram {
+                language,
+                line,
+                code: "limit_exceeded",
+                message: format!("{label} count ({next}) exceeds max_nodes ({max})"),
+                suggestion: Some(format!(
+                    "reduce {label} count to <= {max} or increase `RenderLimits::max_nodes`"
+                )),
+            });
+        }
+        active.nodes = next;
+        Ok(())
+    })
+}
+
+/// Charges `count` diagram/source edges against `max_edges` if a guard is
+/// active, returning a structured [`Error::Diagram`] with `code: "limit_exceeded"`.
+#[allow(dead_code)]
+pub(crate) fn charge_edges_diagram(
+    language: &'static str,
+    line: Option<usize>,
+    count: usize,
+    label: &str,
+) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        if active.skip_structural_charge > 0 {
+            return Ok(());
+        }
+        let next = active.edges.saturating_add(count);
+        let max = active.limits.max_edges;
+        if next > max {
+            return Err(Error::Diagram {
+                language,
+                line,
+                code: "limit_exceeded",
+                message: format!("{label} count ({next}) exceeds max_edges ({max})"),
+                suggestion: Some(format!(
+                    "reduce {label} count to <= {max} or increase `RenderLimits::max_edges`"
+                )),
+            });
+        }
+        active.edges = next;
+        Ok(())
+    })
+}
+
+/// Checks `depth <= max_nesting_depth` if a guard is active, returning a
+/// structured [`Error::Diagram`] with `code: "limit_exceeded"`.
+#[allow(dead_code)]
+pub(crate) fn check_nesting_diagram(
+    language: &'static str,
+    line: Option<usize>,
+    depth: usize,
+    label: &str,
+) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let slot = cell.borrow();
+        let Some(active) = slot.as_ref() else {
+            return Ok(());
+        };
+        let max = active.limits.max_nesting_depth;
+        if depth > max {
+            return Err(Error::Diagram {
+                language,
+                line,
+                code: "limit_exceeded",
+                message: format!("{label} depth ({depth}) exceeds max_nesting_depth ({max})"),
+                suggestion: Some(format!(
+                    "flatten {label} hierarchy to <= {max} or increase `RenderLimits::max_nesting_depth`"
+                )),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// Consumes `units` of deterministic layout work from the active
+/// `max_layout_work` budget. Returns `true` when no guard is active or when
+/// the budget has not been exhausted; returns `false` on exhaustion.
+#[allow(dead_code)]
+pub(crate) fn charge_work(units: u64) -> bool {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return true;
+        };
+        let max = active.limits.max_layout_work;
+        let next = active.work.saturating_add(units);
+        if next > max {
+            active.work = max;
+            false
+        } else {
+            active.work = next;
+            true
+        }
+    })
+}
+
+/// Charges constructive computation work against `max_layout_work`, failing
+/// immediately with [`Error::LimitExceeded`] when the budget is exceeded.
+#[allow(dead_code)]
+pub(crate) fn charge_constructive_work(units: u64, context: &str) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        let max = active.limits.max_layout_work;
+        let next = active.work.saturating_add(units);
+        if next > max {
+            active.work = max;
+            return Err(Error::LimitExceeded {
+                limit: "max_layout_work",
+                message: format!("{context} work ({next}) exceeds max_layout_work ({max})"),
+            });
+        }
+        active.work = next;
+        Ok(())
+    })
+}
+
+/// Charges constructive computation work for a diagram language, failing with
+/// [`Error::Diagram`] (`code: "limit_exceeded"`) when the budget is exceeded.
+#[allow(dead_code)]
+pub(crate) fn charge_constructive_work_diagram(
+    language: &'static str,
+    line: Option<usize>,
+    units: u64,
+    context: &str,
+) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Ok(());
+        };
+        let max = active.limits.max_layout_work;
+        let next = active.work.saturating_add(units);
+        if next > max {
+            active.work = max;
+            return Err(Error::Diagram {
+                language,
+                line,
+                code: "limit_exceeded",
+                message: format!("{context} work ({next}) exceeds max_layout_work ({max})"),
+                suggestion: Some(format!(
+                    "simplify the diagram or increase `RenderLimits::max_layout_work` (currently {max})"
+                )),
+            });
+        }
+        active.work = next;
+        Ok(())
+    })
+}
+
+/// Checks `svg.len() <= max_svg_bytes` when a guard is active.
+pub(crate) fn check_svg_bytes(svg: &str) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let slot = cell.borrow();
+        let Some(active) = slot.as_ref() else {
+            return Ok(());
+        };
+        let max = active.limits.max_svg_bytes;
+        if svg.len() > max {
+            return Err(Error::LimitExceeded {
+                limit: "max_svg_bytes",
+                message: format!(
+                    "rendered SVG ({} bytes) exceeds max_svg_bytes ({max})",
+                    svg.len()
+                ),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// Checks `svg.len() <= max_svg_bytes` for diagram entry points when a guard
+/// is active.
+pub(crate) fn check_svg_bytes_diagram(language: &'static str, svg: &str) -> Result<()> {
+    ACTIVE_LIMITS.with(|cell| {
+        let slot = cell.borrow();
+        let Some(active) = slot.as_ref() else {
+            return Ok(());
+        };
+        let max = active.limits.max_svg_bytes;
+        if svg.len() > max {
+            return Err(Error::Diagram {
+                language,
+                line: None,
+                code: "limit_exceeded",
+                message: format!(
+                    "rendered SVG ({} bytes) exceeds max_svg_bytes ({max})",
+                    svg.len()
+                ),
+                suggestion: Some(format!(
+                    "simplify the diagram or increase `RenderLimits::max_svg_bytes` (currently {max})"
+                )),
+            });
+        }
+        Ok(())
+    })
+}

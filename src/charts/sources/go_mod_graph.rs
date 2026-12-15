@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::SourceFormat;
-use super::common::{IdRegistry, diagram_err, escape_dot_quoted, prepare_input};
+use super::common::{
+    IdRegistry, charge_source_edges, charge_source_nodes, diagram_err, escape_dot_quoted,
+    prepare_input,
+};
 use crate::Result;
 
 const MAX_GO_NODES: usize = 3_500;
@@ -77,18 +80,30 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         if !from.contains('@') {
             root_candidates.insert(from.clone());
         }
-        nodes.insert(from.clone());
-        nodes.insert(to.clone());
-        edges.insert((from, to));
+        if crate::charts::limits::is_active() {
+            if nodes.insert(from.clone()) {
+                charge_source_nodes(SourceFormat::GoModGraph, Some(line_no), 1, "Go module")?;
+            }
+            if nodes.insert(to.clone()) {
+                charge_source_nodes(SourceFormat::GoModGraph, Some(line_no), 1, "Go module")?;
+            }
+            if edges.insert((from, to)) {
+                charge_source_edges(SourceFormat::GoModGraph, Some(line_no), 1, "Go dependency")?;
+            }
+        } else {
+            nodes.insert(from.clone());
+            nodes.insert(to.clone());
+            edges.insert((from, to));
 
-        if nodes.len() > MAX_GO_NODES {
-            return Err(diagram_err(
-                SourceFormat::GoModGraph,
-                Some(line_no),
-                "limit_exceeded",
-                format!("`go mod graph` exceeds {MAX_GO_NODES} unique module nodes"),
-                "Filter the dependency lines to a smaller subgraph before visualizing.",
-            ));
+            if nodes.len() > MAX_GO_NODES {
+                return Err(diagram_err(
+                    SourceFormat::GoModGraph,
+                    Some(line_no),
+                    "limit_exceeded",
+                    format!("`go mod graph` exceeds {MAX_GO_NODES} unique module nodes"),
+                    "Filter the dependency lines to a smaller subgraph before visualizing.",
+                ));
+            }
         }
     }
 

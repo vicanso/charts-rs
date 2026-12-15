@@ -11,6 +11,8 @@
 - [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[坡度图](#坡度图与端点标签)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)、[统一图语言 API](#统一图语言-api)、[DBML 数据库 ER 图](#dbml-数据库-er-图)、[WaveDrom 波形与寄存器位域](#wavedrom-波形与寄存器位域)、[svgbob ASCII 框图](#svgbob-ascii-框图)、[PlantUML 子集图表](#plantuml-子集图表)、[C4 架构图](#c4-架构图)、[D2 图表](#d2-图表)、[源格式转译器](#源格式转译器)
 - [命令行](#命令行)：[Markdown 文档](#markdown-文档)
 - [字体](#字体)
+- [资源上限](#资源上限)
+- [错误码与 feature 标签](#错误码与-feature-标签)
 
 ## 创建图表
 
@@ -1180,3 +1182,45 @@ add_fonts(&[&bytes]).unwrap();
 字体只保留原始字节，字形在测量文字时按需读取，因此加载大体积的中文字体也只占用字体文件本身大小的内存。
 
 **HTTP / MCP 服务端部署提示：** 如果需要渲染包含中文、日文或韩文字符的图表，请在服务启动时用 `add_font_files` / `add_font_buffers` 预加载对应字体，并用 `get_font_families()` 向客户端暴露可用字体列表；若服务自己做位图编码（如量化 PNG、WebP、AVIF），直接开启 `raster` 调用 `svg_to_rgba` 即可复用同一份字体内存；否则文字宽度测量会回退到 `Roboto` 导致排版偏差，光栅图导出（如 PNG）也可能缺字。
+
+## 资源上限
+
+在多租户 HTTP API 或云端 MCP 服务中渲染不受信任的 JSON、图语言源码或结构化源文件时，请向 `RenderLimits` 传入受限入口（`validate_chart_json_with_limits`、`render_chart_from_json_with_limits`、`render_chart_from_value_with_limits`、`validate_diagram_with_limits`、`render_diagram_with_limits`、`convert_source_with_limits`、`convert_and_render_source_with_limits`），光栅导出则调用接收 `RasterOptions` 的 `svg_to_*_with`。
+
+不带 `_with_limits` / `_with` 的既有入口（`render_chart_from_json`、`render_diagram`、`convert_source`、`<Chart>::svg`、`svg_to_png`）刻意保留各后端原有的 legacy 上限，绝不收紧既有调用方。
+
+### 默认值与映射规则
+
+| 字段 | 默认值 | 约束内容 |
+|---|---|---|
+| `max_json_bytes` | `1 MiB`（`1_048_576`） | JSON 图表请求体与 JSON 类 `sources`（`json`、`open_api`、`json_schema`、`cargo_metadata`、`package_lock`） |
+| `max_canvas_side` | `8192.0` | 图表或图语言画布 `width` / `height` 像素边长 |
+| `max_data_points` | `100_000` | JSON 数组总元素数（同时约束 `apply_stack_percent` 堆叠数组上界） |
+| `max_*_source` | `64 KiB`（`65_536`） | 内嵌在 JSON `mermaid` / `dot` / `dbml` / `wavedrom` / `svgbob` / `c4` / `plantuml` / `d2` 图表中的 `source` 字符串字节长度 |
+| `max_diagram_source` | `64 KiB`（`65_536`） | `validate_diagram_with_limits` / `render_diagram_with_limits` 源码与文本型 `sources`（`sql_ddl`、`markdown_outline`、`graphql_sdl`、`protobuf`、`go_mod_graph`） |
+| `max_nodes` | `2_000` | 节点 / 参与者 / 实体 / 块 / 任务 / 树节点 / 词云词条 / 直方图分箱 / 栅格单元格倍率预算（`multi` 多子图累计；预测量不重复计数） |
+| `max_edges` | `8_000` | 边 / 状态转移 / 类关系 / 外键引用 / DBML 列与 Ref / svgbob 非边框连线（`multi` 多子图累计） |
+| `max_nesting_depth` | `64` | 递归 JSON 树、容器、`subgraph`、复合状态、C4 边界、信号组、JSON5 与 DDL/SDL/Proto 嵌套层级 |
+| `max_layout_work` | `2_000_000` | 纯确定性整数工作量预算（严禁读系统时钟）：优化迭代型引擎提前收敛正常出图；构造型计算（KDE / `chord` / `svgbob`）超限返回 `limit_exceeded` |
+| `max_svg_bytes` | `16 MiB`（`16_777_216`） | `_with_limits` 渲染器输出 SVG 字符串的最大字节数 |
+
+各后端具体映射与超限行为（详见英文指南 [Resource limits](./guide.md#resource-limits)）：
+
+- **数据图与 `MultiChart`**：`graph`/`sankey`/`chord`/`tree`/`treemap`/`sunburst`/`word_cloud`/`histogram` 按结构元素计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`force`、`sankey` 松弛与词云螺旋碰撞在耗尽 `max_layout_work` 时确定性提前停止并出图；`scatter` 二维 KDE、`box_plot` 一维小提琴 KDE 与 `chord` 布局超限返回 `limit_exceeded`（`limit.max_layout_work`）。`MultiChart` 的测量预跑会自动回滚节点/边计数只保留工作量消耗，并跨子图累计总结构预算。
+- **10 种 `sources` 转译器**：按实际包/表/类型/模块/大纲节点/JSON 节点计入 `max_nodes` / `max_edges` / `max_nesting_depth`；`convert_and_render_source_with_limits` 在“转译阶段”与“图渲染阶段”使用独立计数范围，不重复扣减同一张图。
+- **8 种图语言**：`mermaid`（含全部 19 种图型与 C4）、`dot`、`plantuml`（全 7 个子解析器与 C4）、`dbml`、`c4`、`d2`、`wavedrom`（`signal` 通道与 `reg` 位域，且要求 `lanes * cycles <= max_nodes * 16`）、`svgbob`（图形与非边框连线，`rows * cols <= max_nodes * 40` 且栅格扫描/提取受 `max_layout_work` 构造预算保护）。`sugiyama`、`force`、`architecture` 端口布线与 `block` Hanan 绕障均在 `max_layout_work` 耗尽后确定性退化出图，不报错且两次输出逐字节一致。
+
+## 错误码与 feature 标签
+
+`charts-rs` 将机器可读的错误码（`ValidationIssue::code`、`DiagramIssue::code`、`Error::code()`）与子集外构造 / 资源上限 `feature` 标签（`ValidationIssue::feature`、`DiagramIssue::feature`）作为面向托管服务与云端 MCP 的 semver 公共契约：
+
+- 新增错误码或 `feature` 标签属于 **minor** 兼容变更；
+- 删除或改名已有错误码或 `feature` 标签属于 **major** 破坏性变更；
+- 当某项不支持语法在后续版本实现后，对应标签会设置 `retired_in` 并继续保留在 `feature_tags()` 注册表中，永不删除。
+
+通过 `error_codes()` 与 `feature_tags()` 可在运行时获取完整登记表，全量条目与英文文档 [guide.md](./guide.md#error-codes-and-feature-tags) 一致：
+
+- **错误码分类**：`core`（`params`、`json`、`font_not_found`、`parse_font`、`io`）、`validation`（JSON Schema 校验与各图语言 `*_syntax`、`limit_exceeded` 等）、`diagram`（`feature_disabled`、`language_mismatch`、`syntax_error`、`unsupported_syntax`、`legacy_activity_unsupported`、`unsafe_include`、`unsafe_import`、`nesting_limit`、`grid_too_large` 等）、`raster`（`image_size`、`image_raw`、`svg_parse`、`image_encode`）与 `source`（`yaml_unsupported`、`invalid_openapi`、`no_tables` 等共 74 个）。
+- **首批 `feature` 标签域**：`limit.*`（`max_json_bytes`、`max_canvas_side`、`max_data_points`、`max_source_bytes`、`max_nodes`、`max_edges`、`max_nesting_depth`、`max_layout_work`、`max_svg_bytes`、`max_pixels`）、`chart.*`（`unknown_type`、`feature_disabled`）、`mermaid.*`（`journey`、`requirement_diagram`、`zenuml`、`c4_disabled`、`unsupported_syntax`）、`plantuml.*`（`legacy_activity`、`timing`、`salt`、`nwdiag`、`archimate`、`ditaa_dot`、`ebnf_regex`、`json_yaml`、`preprocessor_define`、`unsafe_include`、`ignored_skinparam`、`unsupported_syntax`）、`d2.*`、`c4.*`、`dbml.*`、`wavedrom.*`、`dot.*`、`svgbob.*` 与 `sources`（`open_api.yaml_input`、`sql_ddl.unsupported_syntax`、`graphql_sdl.unsupported_syntax`、`protobuf.unsupported_syntax`）。
+
+完整条目明细见英文指南 [Error codes and feature tags](./guide.md#error-codes-and-feature-tags)。

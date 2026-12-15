@@ -1,0 +1,147 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Deterministic rendering fingerprint (`R-35`).
+//!
+//! Combines the crate version with digests of the global font, theme, and
+//! GeoJSON map registries so HTTP / MCP servers can build cache keys and
+//! `ETag`s without embedding version strings into rendered SVG output.
+
+use arc_swap::ArcSwap;
+use std::sync::{Arc, OnceLock};
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Deterministic cross-platform 64-bit digest builder (independent of
+/// `RandomState` and host endianness).
+pub(crate) struct DigestWriter(u64);
+
+impl DigestWriter {
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self(FNV_OFFSET_BASIS)
+    }
+
+    #[inline]
+    pub(crate) fn write_bytes(&mut self, bytes: &[u8]) {
+        self.write_u64(bytes.len() as u64);
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_str(&mut self, s: &str) {
+        self.write_bytes(s.as_bytes());
+    }
+
+    #[inline]
+    pub(crate) fn write_u32(&mut self, v: u32) {
+        for b in v.to_le_bytes() {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_u64(&mut self, v: u64) {
+        for b in v.to_le_bytes() {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish(self) -> u64 {
+        // SplitMix64 finalizer for strong avalanche across hex digits.
+        let mut x = self.0;
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        x
+    }
+}
+
+struct CachedFingerprint {
+    font_gen: u64,
+    theme_gen: u64,
+    geo_gen: u64,
+    value: String,
+}
+
+static FINGERPRINT_CACHE: OnceLock<ArcSwap<CachedFingerprint>> = OnceLock::new();
+
+fn compute_fingerprint() -> CachedFingerprint {
+    let (font_gen, font_digest) = super::font::font_registry_digest();
+    let (theme_gen, theme_digest) = super::theme::theme_registry_digest();
+    let (geo_gen, geo_digest) = super::map_chart::geo_registry_digest();
+
+    let version = env!("CARGO_PKG_VERSION");
+    let mut w = DigestWriter::new();
+    w.write_str(version);
+    w.write_u64(font_digest);
+    w.write_u64(theme_digest);
+    w.write_u64(geo_digest);
+    let digest = w.finish();
+
+    CachedFingerprint {
+        font_gen,
+        theme_gen,
+        geo_gen,
+        value: format!("{version}-{digest:016x}"),
+    }
+}
+
+/// Returns a deterministic rendering cache fingerprint in the form
+/// `"<crate_version>-<16_hex_chars>"`.
+///
+/// The fingerprint covers the crate version and all currently registered fonts
+/// ([`add_fonts`](crate::add_fonts), [`add_font_buffers`](crate::add_font_buffers),
+/// [`add_font_files`](crate::add_font_files)), themes
+/// ([`add_theme`](crate::add_theme)), and GeoJSON maps
+/// ([`register_geo_json`](crate::register_geo_json)). It is automatically
+/// invalidated when any registry mutates and is never embedded into rendered
+/// SVG strings.
+pub fn render_fingerprint() -> String {
+    if let Some(cell) = FINGERPRINT_CACHE.get() {
+        let cached = cell.load();
+        if cached.font_gen == super::font::font_generation()
+            && cached.theme_gen == super::theme::theme_generation()
+            && cached.geo_gen == super::map_chart::geo_generation()
+        {
+            return cached.value.clone();
+        }
+        let fresh = compute_fingerprint();
+        let value = fresh.value.clone();
+        cell.store(Arc::new(fresh));
+        return value;
+    }
+
+    let fresh = compute_fingerprint();
+    let cell = FINGERPRINT_CACHE.get_or_init(|| ArcSwap::from_pointee(fresh));
+    // Re-check once in case another thread initialized the cache with stale gens.
+    let loaded = cell.load();
+    if loaded.font_gen == super::font::font_generation()
+        && loaded.theme_gen == super::theme::theme_generation()
+        && loaded.geo_gen == super::map_chart::geo_generation()
+    {
+        return loaded.value.clone();
+    }
+    let updated = compute_fingerprint();
+    let res = updated.value.clone();
+    cell.store(Arc::new(updated));
+    res
+}

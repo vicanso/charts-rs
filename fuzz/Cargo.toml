@@ -1,0 +1,159 @@
+[package]
+name = "charts-rs-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0"
+charts-rs = { path = "..", features = [
+    "mermaid",
+    "dot",
+    "dbml",
+    "wavedrom",
+    "svgbob",
+    "plantuml",
+    "c4",
+    "d2",
+    "sources",
+] }
+
+# Prevent Cargo from treating the root repository as an enclosing workspace.
+[workspace]
+
+[[bin]]
+name = "chart_json"
+path = "fuzz_targets/chart_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mermaid"
+path = "fuzz_targets/mermaid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dot"
+path = "fuzz_targets/dot.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dbml"
+path = "fuzz_targets/dbml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wavedrom"
+path = "fuzz_targets/wavedrom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svgbob"
+path = "fuzz_targets/svgbob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plantuml"
+path = "fuzz_targets/plantuml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "c4"
+path = "fuzz_targets/c4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d2"
+path = "fuzz_targets/d2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_sql_ddl"
+path = "fuzz_targets/source_sql_ddl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_markdown_outline"
+path = "fuzz_targets/source_markdown_outline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_json"
+path = "fuzz_targets/source_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_open_api"
+path = "fuzz_targets/source_open_api.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_json_schema"
+path = "fuzz_targets/source_json_schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_graphql_sdl"
+path = "fuzz_targets/source_graphql_sdl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_protobuf"
+path = "fuzz_targets/source_protobuf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_cargo_metadata"
+path = "fuzz_targets/source_cargo_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_go_mod_graph"
+path = "fuzz_targets/source_go_mod_graph.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "source_package_lock"
+path = "fuzz_targets/source_package_lock.rs"
+test = false
+doc = false
+bench = false

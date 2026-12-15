@@ -75,6 +75,14 @@ pub enum Error {
         /// The underlying SVG parse error.
         source: resvg::usvg::Error,
     },
+    /// A resource or rasterization limit (such as [`RenderLimits::max_nodes`](crate::RenderLimits::max_nodes),
+    /// `RenderLimits::max_svg_bytes`, or `RasterOptions::max_pixels`) was exceeded.
+    LimitExceeded {
+        /// Name of the exceeded limit (e.g. `"max_nodes"`, `"max_pixels"`).
+        limit: &'static str,
+        /// Human-readable description of the violation.
+        message: String,
+    },
     /// The image encoder failed.
     #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
     Image {
@@ -131,6 +139,9 @@ impl fmt::Display for Error {
             Error::Raw { size } => write!(f, "Image from raw is fail, size:{size}"),
             #[cfg(feature = "raster")]
             Error::Parse { source } => write!(f, "Error to parse: {source}"),
+            Error::LimitExceeded { limit, message } => {
+                write!(f, "Limit exceeded ({limit}): {message}")
+            }
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { source } => write!(f, "Encode fail: {source}"),
             #[cfg(feature = "mermaid")]
@@ -192,6 +203,7 @@ impl Error {
             Error::Raw { .. } => "image_raw",
             #[cfg(feature = "raster")]
             Error::Parse { .. } => "svg_parse",
+            Error::LimitExceeded { .. } => "limit_exceeded",
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { .. } => "image_encode",
             #[cfg(feature = "mermaid")]

@@ -40,6 +40,8 @@ a word of explanation, fonts and output. Every JSON key is listed in the
   [Source-format transpilers](#source-format-transpilers)
 - [Command line](#command-line): [Markdown documents](#markdown-documents)
 - [Fonts](#fonts)
+- [Resource limits](#resource-limits)
+- [Error codes and feature tags](#error-codes-and-feature-tags)
 - [Development](#development)
 
 ## Building a chart
@@ -1548,6 +1550,230 @@ if your service runs its own encoder so it shares the same font database) and
 expose `get_font_families()` to clients or MCP tools. Without loaded CJK fonts,
 text width measurement falls back to `Roboto` (producing inaccurate label
 spacing) and raster export (`png`, etc.) may render missing glyphs.
+
+## Resource limits
+
+When rendering untrusted JSON, diagram DSLs, or structured source inputs in a multi-tenant service or MCP server, pass a [`RenderLimits`](https://docs.rs/charts-rs) to the bounded APIs (`validate_chart_json_with_limits`, `render_chart_from_json_with_limits`, `render_chart_from_value_with_limits`, `validate_diagram_with_limits`, `render_diagram_with_limits`, `convert_source_with_limits`, and `convert_and_render_source_with_limits`) and [`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_*_with`.
+
+Un-limited entry points (`render_chart_from_json`, `render_diagram`, `convert_source`, `<Chart>::svg`, and `svg_to_png`) intentionally retain each backend's legacy bounds so existing callers are never tightened.
+
+```rust
+use charts_rs::{
+    DiagramLanguage, RenderLimits, render_chart_from_value_with_limits,
+    validate_chart_json_with_limits, validate_diagram_with_limits,
+};
+
+let mut limits = RenderLimits::default();
+limits.max_nodes = 2;
+limits.max_svg_bytes = 256 * 1024;
+
+let doc = serde_json::json!({
+    "nodes": [{"name": "A"}, {"name": "B"}, {"name": "C"}],
+    "links": [{"source": "A", "target": "B"}]
+});
+let issues = validate_chart_json_with_limits("graph", &doc, &limits).unwrap();
+assert_eq!(issues[0].code, "limit_exceeded");
+assert_eq!(issues[0].feature, Some("limit.max_nodes"));
+
+assert!(render_chart_from_value_with_limits("graph", &doc, &limits).is_err());
+
+if cfg!(feature = "dot") {
+    let val = validate_diagram_with_limits(
+        DiagramLanguage::Dot,
+        "digraph G { A -> B; B -> C; }",
+        &limits,
+    );
+    assert!(!val.valid);
+    assert_eq!(val.issues[0].code, "limit_exceeded");
+    assert_eq!(val.issues[0].feature, Some("limit.max_nodes"));
+}
+```
+
+### Default `RenderLimits` & field mapping
+
+| Field | Default | What it bounds |
+|---|---|---|
+| `max_json_bytes` | `1 MiB` (`1_048_576`) | JSON chart payloads & JSON `sources` (`json`, `open_api`, `json_schema`, `cargo_metadata`, `package_lock`) |
+| `max_canvas_side` | `8192.0` | Chart or diagram `width` and `height` in pixels |
+| `max_data_points` | `100_000` | Total elements across all JSON arrays (also caps `apply_stack_percent` index vector length) |
+| `max_*_source` | `64 KiB` (`65_536`) | Embedded `source` string inside JSON `mermaid` / `dot` / `dbml` / `wavedrom` / `svgbob` / `c4` / `plantuml` / `d2` charts |
+| `max_diagram_source` | `64 KiB` (`65_536`) | Standalone diagram source (`validate_diagram_with_limits` / `render_diagram_with_limits`) and non-JSON `sources` (`sql_ddl`, `markdown_outline`, `graphql_sdl`, `protobuf`, `go_mod_graph`) |
+| `max_nodes` | `2_000` | Nodes / participants / entities / blocks / tasks / tree nodes / words / bins / pixels-per-cell budget (accumulated across `multi` child charts) |
+| `max_edges` | `8_000` | Edges / transitions / relations / refs / non-border svgbob connectors / DBML columns + refs (accumulated across `multi` child charts) |
+| `max_nesting_depth` | `64` | Hierarchical container, subgraph, composite state, boundary, signal group, JSON5/JSON tree, and DDL/SDL/Proto nesting |
+| `max_layout_work` | `2_000_000` | Deterministic integer step budget (never wall-clock): early-stop on iterative layout/placement, `limit_exceeded` on constructive KDE/chord/svgbob work |
+| `max_svg_bytes` | `16 MiB` (`16_777_216`) | Final emitted SVG string byte length across `*_with_limits` renderers |
+
+Backend-specific resource mappings:
+
+| Domain / Language | `max_nodes` | `max_edges` | `max_nesting_depth` | `max_layout_work` behavior |
+|---|---|---|---|---|
+| **Data charts & `MultiChart`** | `graph` / `sankey` / `chord` nodes, `tree` / `treemap` / `sunburst` nodes, `word_cloud` valid words, `histogram` bins (summed across `multi` children; measurement passes do not double-count) | `graph` / `sankey` / `chord` links (summed across `multi`) | Recursive JSON & `series_data` tree depth | Iterative force (`graph`) / relaxation (`sankey`) / spiral (`word_cloud`) stop early and render; constructive `scatter` 2D KDE, `box_plot` violin 1D KDE, and `chord` abort with `limit_exceeded` |
+| **`sources` (10 formats)** | Unique packages / tables / types / classes / modules / outline items / JSON values (`cargo_metadata`, `package_lock`, `go_mod_graph`, `sql_ddl`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `markdown_outline`, `json`) | Deduplicated FKs / dependencies / associations / outline links | JSON depth, bracketed types, nested Protobuf messages, outline hierarchy | Deterministic O(V + E) transpilation |
+| **`mermaid` (19 types)** | Nodes, participants, boxes, states, classes, entities, commits (`gitGraph` capped at `min(max_nodes, 2000)`), blocks, services/groups, points, slices, tasks | Edges, messages, transitions, relations, links, `after` dependencies | `subgraph`, frame (`alt`/`loop`/etc.), composite state, `namespace`, nested `block`, `architecture` group chain, `mindmap` / `treemap` depth | Sugiyama (`flowchart`/`state`/`class`/`er`) & port/Hanan routers (`architecture`/`block`) stop early and render cleanly with deterministic L/Z fallbacks |
+| **`dot`** | Declared/referenced graph nodes | Directed/undirected edges | Nested `subgraph` scope depth & HTML `<...>` label nesting | Sugiyama (`digraph`) & force boxes (`graph` / `neato`) stop optimization early and render deterministically |
+| **`plantuml`** | Participants, boxes, classes, notes, namespaces, states, activity/component nodes, mindmap/WBS nodes, Gantt tasks | Messages, relations, transitions, activity edges, mindmap links, Gantt dependencies | Frames (`alt`/`loop`/box), packages/namespaces, composite states, activity control blocks (`if`/`while`/`repeat`/`fork`), mindmap depth | Sugiyama & deterministic layout passes stop optimization early and render |
+| **`dbml`** | `Table`, `Enum`, `TableGroup`, top-level `Note`, plus undeclared stub tables | Table columns + inline `[ref: ...]` and standalone `Ref` relationships | `{ ... }` block depth (`Table`/`indexes`/`Note`) and type/setting delimiters | Sugiyama ER layout stops optimization early and renders |
+| **`c4`** | Elements + boundaries across Structurizr DSL, Mermaid C4, and PlantUML C4 | Relationships (including deployment instance lifting cap) | Boundary / Structurizr model block nesting depth | Sugiyama C4 layout stops optimization early and renders |
+| **`d2`** | Nodes + containers | Edges (expanded chains count each hop) | Combined `{ ... }` block & dotted-path (`a.b.c`) container depth | Sugiyama container layout stops optimization early and renders |
+| **`wavedrom`** | Signal lanes (also `MAX_SIGNAL_LANES = 512`), `reg` fields, and `lanes * max_eff_cycles <= max_nodes * 16` | Signal `edge` arrows | Signal group nesting depth & JSON5 container nesting | Deterministic single-pass waveform/register layout |
+| **`svgbob`** | Shapes (`boxes + polygons + markers`) and `rows * cols <= max_nodes * 40` | Non-box-border line segments + arcs | Flat grid | Constructive cell classification and geometry extraction abort with `limit_exceeded` (`limit.max_layout_work`) |
+
+## Error codes and feature tags
+
+`charts-rs` treats machine-readable error codes (`ValidationIssue::code`, `DiagramIssue::code`, `Error::code()`) and construct/limit `feature` tags (`ValidationIssue::feature`, `DiagramIssue::feature`) as a semver-governed contract for hosted APIs and MCP servers:
+
+- Adding a new code or feature tag is a **minor** change.
+- Deleting or renaming an existing code or feature tag is a **major** breaking change.
+- When an unsupported diagram construct is implemented in a later release, its tag stays in [`feature_tags()`](https://docs.rs/charts-rs) with `retired_in` set so historical telemetry and parsers never break.
+
+```rust
+use charts_rs::{error_codes, feature_tags, validate_chart_json};
+
+assert!(error_codes().iter().any(|c| c.code == "limit_exceeded"));
+assert!(feature_tags().iter().any(|t| t.tag == "mermaid.journey"));
+
+let doc = serde_json::json!({ "width": -10 });
+let issues = validate_chart_json("bar", &doc).unwrap();
+assert_eq!(issues[0].code, "out_of_range");
+```
+
+### Error codes
+
+| Code | Category | Description |
+|---|---|---|
+| `ambiguous_diagram` | diagram | WaveDrom input contains both `signal` and `reg` root keys or ambiguous mode. |
+| `c4_syntax` | validation | C4 diagram `source` failed syntax validation inside chart JSON validation. |
+| `d2_syntax` | validation | D2 diagram `source` failed syntax validation inside chart JSON validation. |
+| `dbml_syntax` | validation | DBML diagram `source` failed syntax validation inside chart JSON validation. |
+| `dot` | diagram | Graphviz DOT parser or renderer error returned from `Error::Dot`. |
+| `dot_syntax` | validation | Graphviz DOT `source` failed syntax validation inside chart JSON validation. |
+| `duplicate_id` | diagram | Duplicate element or boundary identifier in a C4 diagram. |
+| `empty_diagram` | diagram | Diagram parsed cleanly into zero renderable elements or lanes. |
+| `empty_input` | diagram | Input string is empty or contains only whitespace/comments. |
+| `feature_disabled` | diagram | Requested diagram language or integration requires an uncompiled Cargo feature. |
+| `font_not_found` | core | Requested font family is missing from the font registry. |
+| `grid_too_large` | diagram | svgbob ASCII grid dimensions or byte size exceed bounds. |
+| `ignored_skinparam` | diagram | Non-allowlisted PlantUML `skinparam` directive was ignored with a warning. |
+| `image_encode` | raster | Raster image encoder (`png`/`jpeg`/`webp`/`avif`) failed. |
+| `image_raw` | raster | RGBA pixel buffer length does not match target image dimensions. |
+| `image_size` | raster | Raster target width or height is zero or invalid. |
+| `invalid_bitfield` | diagram | WaveDrom register `reg` field definition or bit width is invalid. |
+| `invalid_cargo_metadata` | source | `cargo metadata` JSON is missing required workspace or package fields. |
+| `invalid_character` | diagram | svgbob input contains disallowed control characters. |
+| `invalid_color` | validation | Color value is not a valid hex string, CSS `rgb()`/`rgba()`, or named color. |
+| `invalid_config` | diagram | WaveDrom `config` object contains invalid properties or values. |
+| `invalid_constraint` | diagram | D2 `sql_table` or `class` member constraint is not supported. |
+| `invalid_data` | diagram | WaveDrom `data` array or wave data mapping is malformed. |
+| `invalid_dimensions` | diagram | svgbob computed SVG canvas dimensions are zero or non-finite. |
+| `invalid_direction` | diagram | D2 `direction` value is not one of `up`, `down`, `left`, `right`. |
+| `invalid_edge` | diagram | WaveDrom `edge` specification has an invalid operator or node label. |
+| `invalid_enum` | validation | JSON string value is outside the allowed enumeration for that field. |
+| `invalid_group` | diagram | WaveDrom signal group nesting or array structure is invalid. |
+| `invalid_openapi` | source | OpenAPI JSON document is missing expected version or schema objects. |
+| `invalid_option` | diagram | Diagram render option (such as `width` or `height`) is non-finite or negative. |
+| `invalid_package_lock` | source | npm `package-lock.json` is malformed or missing dependency metadata. |
+| `invalid_root` | diagram | WaveDrom root JSON5 value is not an object. |
+| `invalid_schema` | source | JSON Schema root document is not a valid schema object. |
+| `invalid_shape` | diagram | D2 `shape` property value is outside the supported shape set. |
+| `invalid_style` | diagram | D2 `style.*` property key or value is invalid or unsupported. |
+| `invalid_type` | validation | JSON or WaveDrom field has an unexpected value type. |
+| `invalid_wave_token` | diagram | WaveDrom `wave` waveform string contains an unrecognized cycle character. |
+| `io` | core | Underlying filesystem I/O error (for example reading a font file). |
+| `json` | core | Malformed JSON syntax (`serde_json::Error`). |
+| `language_mismatch` | diagram | Input syntax clearly belongs to a different `DiagramLanguage` than requested. |
+| `legacy_activity_unsupported` | diagram | PlantUML legacy `(*) -->` activity syntax is outside the supported subset. |
+| `limit_exceeded` | validation | Input, structural, layout, output, or raster pixel bound was exceeded. |
+| `mermaid` | diagram | Mermaid parser or renderer error returned from `Error::Mermaid`. |
+| `mermaid_syntax` | validation | Mermaid `source` failed syntax validation inside chart JSON validation. |
+| `missing_diagram_body` | diagram | WaveDrom root object contains neither `signal` nor `reg`. |
+| `missing_required` | validation | Required JSON field is missing or null. |
+| `nesting_limit` | diagram | Input nesting depth (such as WaveDrom JSON5 nesting) exceeded limit. |
+| `no_definitions` | source | Schema input (`graphql_sdl`/`json_schema`/`protobuf`) defines no types. |
+| `no_outline_items` | source | Markdown outline contains no headings or list items to transpile. |
+| `no_packages` | source | Dependency graph input contains no packages. |
+| `no_schemas` | source | OpenAPI document contains no `components.schemas` or `definitions`. |
+| `no_tables` | source | SQL DDL input contains no `CREATE TABLE` statements. |
+| `out_of_range` | validation | Numeric JSON field is outside its valid bounds. |
+| `params` | core | Invalid chart parameter, unknown chart type, or JSON limit error. |
+| `parse_font` | core | Font binary failed `ttf-parser` header/table parsing. |
+| `plantuml_syntax` | validation | PlantUML `source` failed syntax validation inside chart JSON validation. |
+| `svg_parse` | raster | SVG markup failed `usvg` parsing prior to rasterization. |
+| `svgbob_syntax` | validation | svgbob `source` failed syntax validation inside chart JSON validation. |
+| `syntax_error` | diagram | Diagram or source input failed syntactic parsing. |
+| `unbalanced_brace` | diagram | C4 Structurizr or macro input has unmatched `{` or `}` delimiters. |
+| `undefined_node` | diagram | WaveDrom `edge` references an undeclared node glyph. |
+| `unknown_edge` | diagram | D2 edge declaration references an invalid or malformed endpoint. |
+| `unknown_element` | diagram | C4 relationship or view references an undeclared element identifier. |
+| `unknown_field` | validation | JSON or WaveDrom object contains an unrecognized field key. |
+| `unknown_map` | validation | `geo_json` string names a map not registered with `register_geo_json`. |
+| `unknown_theme` | validation | `theme` names a theme not built in or registered with `add_theme`. |
+| `unrenderable_grid` | diagram | svgbob input produced no renderable geometric elements. |
+| `unsafe_import` | diagram | D2 external `@import` or `@file` directive was rejected for sandbox safety. |
+| `unsafe_include` | diagram | Local filesystem or URL `!include` / `extends` directive was rejected. |
+| `unsupported_preprocessor` | diagram | General PlantUML preprocessor directive (`!define`, `!if`, etc.) is unsupported. |
+| `unsupported_skin` | diagram | WaveDrom `config.skin` value is not in the supported skin set. |
+| `unsupported_syntax` | diagram | Valid diagram construct lies outside the declared supported subset. |
+| `wavedrom_syntax` | validation | WaveDrom `source` failed syntax validation inside chart JSON validation. |
+| `yaml_unsupported` | source | YAML OpenAPI input was rejected because `open_api` accepts JSON only. |
+
+### Feature tags
+
+| Tag | Domain | Description |
+|---|---|---|
+| `c4.unsafe_include` | c4 | External C4 `!include` or Structurizr `workspace extends` reference rejected. |
+| `c4.unsupported_syntax` | c4 | C4 Structurizr or macro directive outside the supported static subset. |
+| `c4.unsupported_view` | c4 | Structurizr view statement outside the supported view types. |
+| `chart.feature_disabled` | chart | Chart or diagram language requires an optional Cargo feature not enabled in this build. |
+| `chart.unknown_type` | chart | `MultiChart` child specifies an unrecognized chart type. |
+| `d2.layers` | d2 | D2 multi-board `layers` block rejected (outside supported subset). |
+| `d2.scenarios` | d2 | D2 multi-board `scenarios` block rejected (outside supported subset). |
+| `d2.steps` | d2 | D2 multi-board `steps` block rejected (outside supported subset). |
+| `d2.unsafe_import` | d2 | D2 `@import` or `@file` external file reference rejected. |
+| `d2.unsupported_constraint` | d2 | D2 `sql_table` or `class` constraint outside supported subset. |
+| `d2.unsupported_shape` | d2 | D2 `shape` value outside the supported shape list. |
+| `d2.unsupported_style` | d2 | D2 `style.*` property or value outside supported subset. |
+| `d2.unsupported_syntax` | d2 | D2 spread (`...`), glob selector (`*`/`&`), or other unsupported construct. |
+| `d2.vars` | d2 | D2 `vars` block or `${...}` variable substitution rejected. |
+| `dbml.records` | dbml | DBML `Records` data block rejected (schema definitions only). |
+| `dbml.table_partial` | dbml | DBML `TablePartial` or `~partial` reuse rejected. |
+| `dbml.unsupported_syntax` | dbml | Other DBML construct or setting outside the supported subset. |
+| `dot.unsupported_syntax` | dot | Graphviz DOT construct outside the supported pure-Rust subset. |
+| `graphql_sdl.unsupported_syntax` | graphql_sdl | GraphQL SDL statement outside supported schema definitions. |
+| `limit.max_canvas_side` | limit | Canvas `width` or `height` exceeds `RenderLimits::max_canvas_side`. |
+| `limit.max_data_points` | limit | Total JSON array elements exceed `RenderLimits::max_data_points`. |
+| `limit.max_edges` | limit | Diagram or chart edge/link count exceeds `RenderLimits::max_edges`. |
+| `limit.max_json_bytes` | limit | Input JSON byte length exceeds `RenderLimits::max_json_bytes`. |
+| `limit.max_layout_work` | limit | Constructive layout or density computation exceeds `RenderLimits::max_layout_work`. |
+| `limit.max_nesting_depth` | limit | Input or container nesting depth exceeds `RenderLimits::max_nesting_depth`. |
+| `limit.max_nodes` | limit | Diagram or chart node/item count exceeds `RenderLimits::max_nodes`. |
+| `limit.max_pixels` | limit | Raster pixel output exceeds `RasterOptions::max_pixels`. |
+| `limit.max_source_bytes` | limit | Diagram source byte length exceeds `RenderLimits::max_*_source`. |
+| `limit.max_svg_bytes` | limit | Rendered SVG byte size exceeds `RenderLimits::max_svg_bytes`. |
+| `mermaid.c4_disabled` | mermaid | Mermaid `C4*` header used when the `c4` feature is disabled. |
+| `mermaid.journey` | mermaid | Mermaid `journey` diagram type rejected (not yet implemented). |
+| `mermaid.requirement_diagram` | mermaid | Mermaid `requirementDiagram` type rejected (not yet implemented). |
+| `mermaid.unsupported_syntax` | mermaid | Other Mermaid diagram type or syntax outside the supported subset. |
+| `mermaid.zenuml` | mermaid | Mermaid `zenuml` diagram type rejected (non-goal). |
+| `open_api.yaml_input` | open_api | YAML OpenAPI specification rejected (`open_api` requires JSON). |
+| `plantuml.archimate` | plantuml | PlantUML `archimate` or `@startarchimate` diagram rejected. |
+| `plantuml.ditaa_dot` | plantuml | PlantUML `ditaa` or `@startditaa` diagram rejected (use `svgbob`). |
+| `plantuml.ebnf_regex` | plantuml | PlantUML `regex`/`ebnf` or `@startregex`/`@startebnf` diagram rejected. |
+| `plantuml.ignored_skinparam` | plantuml | Non-allowlisted PlantUML `skinparam` key ignored with warning. |
+| `plantuml.json_yaml` | plantuml | PlantUML `@startjson` or `@startyaml` diagram rejected (use `sources`). |
+| `plantuml.legacy_activity` | plantuml | Legacy PlantUML `(*) -->` activity diagram syntax rejected. |
+| `plantuml.nwdiag` | plantuml | PlantUML `nwdiag` or `@startnwdiag` diagram rejected. |
+| `plantuml.preprocessor_define` | plantuml | PlantUML `!define`, `!procedure`, `!if`, or `!theme` preprocessor rejected. |
+| `plantuml.salt` | plantuml | PlantUML `salt` or `@startsalt` UI wireframe rejected. |
+| `plantuml.timing` | plantuml | PlantUML timing keywords (`robust`/`concise`/`clock`/`binary`/`analog`) rejected. |
+| `plantuml.unsafe_include` | plantuml | PlantUML local file or URL `!include` directive rejected. |
+| `plantuml.unsupported_syntax` | plantuml | Other PlantUML block header, `<style>`, or statement outside subset. |
+| `protobuf.unsupported_syntax` | protobuf | Protobuf `.proto` construct outside supported subset. |
+| `sql_ddl.unsupported_syntax` | sql_ddl | Non-DDL or unsupported SQL statement rejected by `sql_ddl` transpiler. |
+| `svgbob.grid_too_large` | svgbob | svgbob ASCII art grid rows, columns, cells, or bytes exceeded bounds. |
+| `wavedrom.assign` | wavedrom | WaveDrom `assign` combinational schematic rejected. |
+| `wavedrom.unsupported_skin` | wavedrom | WaveDrom `config.skin` value outside supported skin names. |
+| `wavedrom.unsupported_syntax` | wavedrom | WaveDrom JsonML array markup or unsupported syntax rejected. |
 
 ## Development
 

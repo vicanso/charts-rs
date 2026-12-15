@@ -19,7 +19,10 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use super::SourceFormat;
-use super::common::{IdRegistry, diagram_err, escape_dot_quoted, json_parse_err, prepare_input};
+use super::common::{
+    IdRegistry, charge_source_edges, charge_source_nodes, check_json_depth, diagram_err,
+    escape_dot_quoted, json_parse_err, prepare_input,
+};
 use crate::Result;
 
 const MAX_CARGO_PACKAGES: usize = 3_500;
@@ -49,6 +52,16 @@ fn format_cargo_pkg_label(pkg: &PkgInfo) -> String {
     }
 }
 
+fn insert_cargo_edge(
+    edges: &mut BTreeSet<(String, String, DepEdgeKind)>,
+    edge: (String, String, DepEdgeKind),
+) -> Result<()> {
+    if edges.insert(edge) {
+        charge_source_edges(SourceFormat::CargoMetadata, Some(1), 1, "Cargo dependency")?;
+    }
+    Ok(())
+}
+
 /// Transpiles `cargo metadata --format-version 1` JSON into Graphviz DOT `digraph`.
 pub(crate) fn transpile(input: &str) -> Result<String> {
     let clean = prepare_input(SourceFormat::CargoMetadata, input)?;
@@ -59,6 +72,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Provide valid JSON produced by `cargo metadata --format-version 1`.",
         )
     })?;
+    check_json_depth(SourceFormat::CargoMetadata, &doc)?;
 
     let Some(root) = doc.as_object() else {
         return Err(diagram_err(
@@ -90,7 +104,14 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         ));
     }
 
-    if packages_arr.len() > MAX_CARGO_PACKAGES {
+    if crate::charts::limits::is_active() {
+        charge_source_nodes(
+            SourceFormat::CargoMetadata,
+            Some(1),
+            packages_arr.len(),
+            "Cargo package",
+        )?;
+    } else if packages_arr.len() > MAX_CARGO_PACKAGES {
         return Err(diagram_err(
             SourceFormat::CargoMetadata,
             Some(1),
@@ -203,14 +224,17 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                     } else {
                         DepEdgeKind::DevOrBuild
                     };
-                    edges.insert((from_id.to_string(), to_id.to_string(), kind));
+                    insert_cargo_edge(&mut edges, (from_id.to_string(), to_id.to_string(), kind))?;
                 }
             } else if let Some(dep_ids) = node.get("dependencies").and_then(Value::as_array) {
                 for dep_id in dep_ids {
                     if let Some(to_id) = dep_id.as_str()
                         && packages.contains_key(to_id)
                     {
-                        edges.insert((from_id.to_string(), to_id.to_string(), DepEdgeKind::Normal));
+                        insert_cargo_edge(
+                            &mut edges,
+                            (from_id.to_string(), to_id.to_string(), DepEdgeKind::Normal),
+                        )?;
                     }
                 }
             }
@@ -231,7 +255,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
                     };
                     if let Some(targets) = name_to_ids.get(dep_name) {
                         for to_id in targets {
-                            edges.insert((from_id.clone(), to_id.clone(), kind));
+                            insert_cargo_edge(&mut edges, (from_id.clone(), to_id.clone(), kind))?;
                         }
                     }
                 }

@@ -21,6 +21,7 @@ use super::{
     EdgeRouting, LayeredGraph, LayeredLayout, LayeredNodeInput, LayoutDirection, NoteSide,
     PositionedNode, RoutedEdge, SubgraphBox,
 };
+use crate::charts::limits;
 
 const CANVAS_PAD: f32 = 24.0;
 const BASE_RANK_SEP: f32 = 54.0;
@@ -197,8 +198,9 @@ fn assign_ranks(n: usize, dag_edges: &[DagEdge], same_rank_groups: &[Vec<usize>]
     if !same_rank_groups.is_empty() {
         let mut reaches_member = vec![false; n];
         let passes = same_rank_groups.len().clamp(1, 4);
-        for _ in 0..passes {
-            let mut changed = false;
+        let mut changed = false;
+        'group_passes: for _ in 0..passes {
+            changed = false;
             for group in same_rank_groups {
                 let mut members: Vec<usize> = group.iter().copied().filter(|&u| u < n).collect();
                 members.sort_unstable();
@@ -215,6 +217,9 @@ fn assign_ranks(n: usize, dag_edges: &[DagEdge], same_rank_groups: &[Vec<usize>]
                     seen.insert(start);
                     q.push_back(start);
                     while let Some(u) = q.pop_front() {
+                        if !limits::charge_work(out_edges[u].len().max(1) as u64) {
+                            break 'group_passes;
+                        }
                         for &(v, _) in &out_edges[u] {
                             if in_group.contains(&v) {
                                 reaches_member[start] = true;
@@ -247,9 +252,13 @@ fn assign_ranks(n: usize, dag_edges: &[DagEdge], same_rank_groups: &[Vec<usize>]
             }
             if changed {
                 propagate_forward(&mut rank);
+                changed = false;
             } else {
                 break;
             }
+        }
+        if changed {
+            propagate_forward(&mut rank);
         }
     }
 
@@ -1323,6 +1332,9 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                 let max_passes = roots.len() * roots.len() + 1;
                 for _ in 0..max_passes {
                     let order = sorted_roots(sg_boxes);
+                    if !limits::charge_work((order.len() * order.len()).max(1) as u64) {
+                        break;
+                    }
                     let mut shifted = false;
                     for i in 0..order.len() {
                         let ra = order[i];
@@ -1354,6 +1366,9 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
 
         let max_node_passes = (roots.len() + n).max(2) * 2;
         for _ in 0..max_node_passes {
+            if !limits::charge_work((roots.len() * n).max(1) as u64) {
+                break;
+            }
             let order = sorted_roots(&sg_boxes);
             let mut any_moved = false;
             let mut member_moved = false;
@@ -1854,7 +1869,10 @@ fn reduce_crossings(
     };
 
     let mut stale = 0;
-    for iter in 0..max_sweeps {
+    'sweep: for iter in 0..max_sweeps {
+        if !limits::charge_work(total_items.max(1) as u64) {
+            break 'sweep;
+        }
         let downward = iter % 2 == 0;
         if downward {
             for layer in ranks.iter_mut().skip(1) {
@@ -1879,6 +1897,11 @@ fn reduce_crossings(
                     let (u, v) = (layer[i], layer[i + 1]);
                     if group(u) != group(v) {
                         continue;
+                    }
+                    let units = ((up[u].len() * up[v].len() + down[u].len() * down[v].len()) * 2)
+                        .max(1) as u64;
+                    if !limits::charge_work(units) {
+                        break 'sweep;
                     }
                     if pair_cross(v, u, &pos) < pair_cross(u, v, &pos) {
                         layer.swap(i, i + 1);
@@ -1984,6 +2007,9 @@ fn brandes_kopf(
             }
         }
         for i in 0..inner_segs.len() {
+            if !limits::charge_work(inner_segs.len().saturating_sub(i + 1).max(1) as u64) {
+                break;
+            }
             let (pu1, pv1, _, _) = inner_segs[i];
             for &(pu2, pv2, u2, v2) in &inner_segs[(i + 1)..] {
                 if (pu1 < pu2 && pv1 > pv2) || (pu1 > pu2 && pv1 < pv2) {
@@ -2469,7 +2495,7 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
             false
         };
 
-        for slot in 0..slots {
+        'straighten: for slot in 0..slots {
             let ch = &inp.edge_chains[slot];
             if is_hidden(slot) || ch.len() < 2 || side_exit.contains_key(&slot) {
                 continue;
@@ -2521,6 +2547,9 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
                     let orig_c = item_c(id);
                     let r = inp.item_rank[id];
                     let (lo_c, hi_c) = (orig_c.min(t), orig_c.max(t));
+                    if !limits::charge_work(inp.ranks[r].len().max(1) as u64) {
+                        break 'straighten;
+                    }
                     for &other in &inp.ranks[r] {
                         if other == id {
                             continue;
@@ -2675,15 +2704,28 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
                 .then(x.4.cmp(&y.4))
         });
         let mut idx = 0;
+        let mut track_budget_exhausted = false;
         while idx < jogs.len() {
             let r = jogs[idx].0;
             let mut end = idx;
             while end < jogs.len() && jogs[end].0 == r {
                 end += 1;
             }
+            let (top, bottom) = gap_bounds(r);
+            if track_budget_exhausted {
+                for j in &jogs[idx..end] {
+                    track_y.insert((j.3, j.4), (top + bottom) * 0.5);
+                }
+                idx = end;
+                continue;
+            }
             let mut tracks: Vec<Vec<(f32, f32)>> = Vec::new();
             let mut assigned: Vec<usize> = Vec::with_capacity(end - idx);
             for j in &jogs[idx..end] {
+                if !limits::charge_work(tracks.len().max(1) as u64) {
+                    track_budget_exhausted = true;
+                    break;
+                }
                 let lo = j.1.min(j.2) - TRACK_CLEARANCE;
                 let hi = j.1.max(j.2) + TRACK_CLEARANCE;
                 let t = tracks
@@ -2696,26 +2738,30 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
                 tracks[t].push((lo, hi));
                 assigned.push(t);
             }
-            let (top, bottom) = gap_bounds(r);
-            let count = tracks.len();
-            let label_xs = straight_labels.get(&r);
-            let crosses_label = |tr: &[(f32, f32)]| -> bool {
-                label_xs.is_some_and(|xs| {
-                    xs.iter().any(|&lx| {
-                        tr.iter()
-                            .any(|&(lo, hi)| lx >= lo - 30.0 && lx <= hi + 30.0)
+            if !assigned.is_empty() {
+                let count = tracks.len();
+                let label_xs = straight_labels.get(&r);
+                let crosses_label = |tr: &[(f32, f32)]| -> bool {
+                    label_xs.is_some_and(|xs| {
+                        xs.iter().any(|&lx| {
+                            tr.iter()
+                                .any(|&(lo, hi)| lx >= lo - 30.0 && lx <= hi + 30.0)
+                        })
                     })
-                })
-            };
-            let any_crosses = (0..count).any(|t| crosses_label(&tracks[t]));
-            for (j, &t) in jogs[idx..end].iter().zip(&assigned) {
-                let frac = if any_crosses && count <= 2 {
-                    if count == 1 || t == 0 { 0.24 } else { 0.76 }
-                } else {
-                    (t as f32 + 1.0) / (count as f32 + 1.0)
                 };
-                let y = top + (bottom - top) * frac;
-                track_y.insert((j.3, j.4), y);
+                let any_crosses = (0..count).any(|t| crosses_label(&tracks[t]));
+                for (j, &t) in jogs[idx..end].iter().zip(&assigned) {
+                    let frac = if any_crosses && count <= 2 {
+                        if count == 1 || t == 0 { 0.24 } else { 0.76 }
+                    } else {
+                        (t as f32 + 1.0) / (count as f32 + 1.0)
+                    };
+                    let y = top + (bottom - top) * frac;
+                    track_y.insert((j.3, j.4), y);
+                }
+            }
+            for j in &jogs[idx + assigned.len()..end] {
+                track_y.insert((j.3, j.4), (top + bottom) * 0.5);
             }
             idx = end;
         }

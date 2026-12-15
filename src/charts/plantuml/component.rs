@@ -24,6 +24,7 @@ use super::super::diagram::flowchart::{
 use super::super::diagram::layout::{EdgeRouting, LayoutDirection};
 use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, extract_stereo_and_color, normalize_puml_label, split_as_alias,
@@ -71,7 +72,8 @@ impl CompBuilder {
         shape: Option<NodeShape>,
         color: Option<Color>,
         current_sg: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let id = unquote(raw_id.trim());
         let idx = if let Some(&existing) = self
             .fc
@@ -81,6 +83,7 @@ impl CompBuilder {
         {
             existing
         } else {
+            charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML component")?;
             let new_idx = self.fc.nodes.len();
             self.fc.node_map.insert(id.clone(), new_idx);
             self.fc.nodes.push(FcNode {
@@ -108,7 +111,7 @@ impl CompBuilder {
         if n.subgraph.is_none() && current_sg.is_some() {
             n.subgraph = current_sg;
         }
-        idx
+        Ok(idx)
     }
 
     fn resolve_token(
@@ -127,7 +130,7 @@ impl CompBuilder {
         {
             return Ok(Endpoint::Subgraph(sg_idx));
         }
-        let idx = self.ensure_node(&id, label, shape, color, current_sg);
+        let idx = self.ensure_node(&id, label, shape, color, current_sg, line_no)?;
         Ok(Endpoint::Node(idx))
     }
 }
@@ -649,11 +652,18 @@ pub(crate) fn parse(
                         b.next_note_id += 1;
                         id
                     });
-                    let n_idx =
-                        b.ensure_node(&note_id, Some(body), Some(NodeShape::Doc), None, current_sg);
+                    let n_idx = b.ensure_node(
+                        &note_id,
+                        Some(body),
+                        Some(NodeShape::Doc),
+                        None,
+                        current_sg,
+                        note_blk.start_line,
+                    )?;
                     if let Some(target_raw) = note_blk.target {
                         let target_ep =
                             b.resolve_token(&target_raw, current_sg, note_blk.start_line)?;
+                        charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML relation")?;
                         b.fc.edges.push(FcEdge {
                             from: Endpoint::Node(n_idx),
                             to: target_ep,
@@ -698,6 +708,12 @@ pub(crate) fn parse(
         if let Some(rest) = strip_kw_ci(trimmed, "together")
             && rest.trim_start().starts_with('{')
         {
+            check_nesting_diagram(
+                "plantuml",
+                Some(sl.line_no),
+                scopes.len() + 1,
+                "PlantUML package",
+            )?;
             scopes.push(Scope::Together {
                 open_line: sl.line_no,
             });
@@ -735,9 +751,11 @@ pub(crate) fn parse(
                     Some(NodeShape::Doc),
                     None,
                     current_sg,
-                );
+                    sl.line_no,
+                )?;
                 if let Some(target_raw) = target_opt {
                     let target_ep = b.resolve_token(target_raw, current_sg, sl.line_no)?;
+                    charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML relation")?;
                     b.fc.edges.push(FcEdge {
                         from: Endpoint::Node(n_idx),
                         to: target_ep,
@@ -768,7 +786,8 @@ pub(crate) fn parse(
                     Some(NodeShape::Doc),
                     None,
                     current_sg,
-                );
+                    sl.line_no,
+                )?;
                 continue;
             }
             if let Some(alias_raw) = strip_kw_ci(rest, "as") {
@@ -825,6 +844,13 @@ pub(crate) fn parse(
                     keyword_shape(kw).unwrap_or(NodeShape::Rect),
                     sl.line_no,
                 )?;
+                check_nesting_diagram(
+                    "plantuml",
+                    Some(sl.line_no),
+                    scopes.len() + 1,
+                    "PlantUML package",
+                )?;
+                charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML component")?;
                 let sg_idx = b.fc.subgraphs.len();
                 let mut style = StyleProps::default();
                 if let Some(c) = color {
@@ -853,7 +879,7 @@ pub(crate) fn parse(
                     keyword_shape(kw).unwrap_or(NodeShape::Rect),
                     sl.line_no,
                 )?;
-                b.ensure_node(&id, Some(label), Some(shape), color, current_sg);
+                b.ensure_node(&id, Some(label), Some(shape), color, current_sg, sl.line_no)?;
                 continue;
             }
         }
@@ -877,6 +903,7 @@ pub(crate) fn parse(
             } else {
                 (lhs_ep, rhs_ep, m.start_marker, m.end_marker)
             };
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML relation")?;
             b.fc.edges.push(FcEdge {
                 from,
                 to,
@@ -895,7 +922,7 @@ pub(crate) fn parse(
             || (trimmed.starts_with(':') && trimmed[1..].contains(':'))
         {
             let (id, label, shape, color) = parse_inline_node_token(trimmed, sl.line_no)?;
-            b.ensure_node(&id, label, shape, color, current_sg);
+            b.ensure_node(&id, label, shape, color, current_sg, sl.line_no)?;
             continue;
         }
 

@@ -159,7 +159,7 @@ impl SvgbobChart {
     /// Renders the svgbob diagram and returns `(svg, width, height)`.
     pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
         let grid = grid::parse_and_classify(&self.source)?;
-        let scene = extract::extract_scene(&grid);
+        let scene = extract::extract_scene(&grid)?;
         let theme_name = self
             .theme_name
             .clone()
@@ -213,7 +213,13 @@ impl SvgbobChart {
 /// containing `code`, `line` (when applicable), and `suggestion`.
 #[cfg_attr(docsrs, doc(cfg(feature = "svgbob")))]
 pub fn svgbob_validate(source: &str) -> Result<()> {
-    grid::validate_source(source)
+    if super::limits::is_active() {
+        let grid = grid::parse_and_classify(source)?;
+        let _ = extract::extract_scene(&grid)?;
+        Ok(())
+    } else {
+        grid::validate_source(source)
+    }
 }
 
 /// Renders an svgbob ASCII/Unicode diagram directly to SVG using the default

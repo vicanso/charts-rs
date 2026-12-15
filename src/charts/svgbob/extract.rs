@@ -14,6 +14,8 @@
 //! and polygons, merged lines/diagonals, rounded arcs/bridges, 4-way arrows,
 //! markers, and column-aware text fragments.
 
+use super::super::error::Result;
+use super::super::limits;
 use super::grid::{
     ArmStyle, ArrowDir, ArrowStyle, CellRole, CornerKind, DiagramGrid, MarkerKind, SideArcKind,
     is_wide_codepoint,
@@ -127,20 +129,80 @@ pub(crate) struct Scene {
     pub(crate) texts: Vec<TextElem>,
 }
 
-pub(crate) fn extract_scene(grid: &DiagramGrid) -> Scene {
-    let boxes = detect_boxes(grid);
-    let (polygons, pointed_diamonds) = detect_closed_polygons(grid);
+fn charge_work_step(work: &mut u64, threshold: u64) -> Result<()> {
+    if *work >= threshold {
+        let units = std::mem::take(work);
+        limits::charge_constructive_work_diagram(
+            "svgbob",
+            None,
+            units,
+            "svgbob geometry extraction",
+        )?;
+    }
+    Ok(())
+}
+
+fn is_box_border_segment(seg: &LineSegment, boxes: &[BoxShape]) -> bool {
+    const EPS: f32 = 0.01;
+    boxes.iter().any(|b| {
+        let left = b.c0 as f32 + 0.5;
+        let right = b.c1 as f32 + 0.5;
+        let top = b.r0 as f32 + 0.5;
+        let bot = b.r1 as f32 + 0.5;
+        if seg.horizontal && (seg.y1 - seg.y2).abs() < EPS {
+            let on_top_or_bot = (seg.y1 - top).abs() < EPS || (seg.y1 - bot).abs() < EPS;
+            let min_x = seg.x1.min(seg.x2);
+            let max_x = seg.x1.max(seg.x2);
+            return on_top_or_bot && min_x >= left - EPS && max_x <= right + EPS;
+        }
+        if seg.vertical && (seg.x1 - seg.x2).abs() < EPS {
+            let on_left_or_right = (seg.x1 - left).abs() < EPS || (seg.x1 - right).abs() < EPS;
+            let min_y = seg.y1.min(seg.y2);
+            let max_y = seg.y1.max(seg.y2);
+            return on_left_or_right && min_y >= top - EPS && max_y <= bot + EPS;
+        }
+        false
+    })
+}
+
+pub(crate) fn extract_scene(grid: &DiagramGrid) -> Result<Scene> {
+    let boxes = detect_boxes(grid)?;
+    let (polygons, pointed_diamonds) = detect_closed_polygons(grid)?;
+    limits::charge_constructive_work_diagram(
+        "svgbob",
+        None,
+        (grid.rows as u64).saturating_mul(grid.cols as u64),
+        "svgbob geometry extraction",
+    )?;
     let mut lines = Vec::new();
     extract_horizontal_lines(grid, &boxes, &mut lines);
     let vert_stems = extract_vertical_lines(grid, &mut lines);
     extract_diagonal_lines(grid, &mut lines);
     let arcs = extract_arcs(grid);
-    let arrows = extract_arrows(grid, &boxes, &vert_stems);
+    let arrows = extract_arrows(grid, &boxes, &vert_stems)?;
     let markers = extract_markers(grid);
-    let mut texts = extract_texts(grid, &boxes);
-    center_pointed_diamond_texts(&mut texts, &pointed_diamonds);
+    let mut texts = extract_texts(grid, &boxes)?;
+    center_pointed_diamond_texts(&mut texts, &pointed_diamonds)?;
 
-    Scene {
+    for b in &boxes {
+        limits::charge_nodes_diagram("svgbob", Some(b.r0 + 1), 1, "svgbob box")?;
+    }
+    for _ in &polygons {
+        limits::charge_nodes_diagram("svgbob", None, 1, "svgbob polygon")?;
+    }
+    for _ in &markers {
+        limits::charge_nodes_diagram("svgbob", None, 1, "svgbob marker")?;
+    }
+    let edge_count = lines
+        .iter()
+        .filter(|seg| !is_box_border_segment(seg, &boxes))
+        .count()
+        .saturating_add(arcs.len());
+    if edge_count > 0 {
+        limits::charge_edges_diagram("svgbob", None, edge_count, "svgbob connector")?;
+    }
+
+    Ok(Scene {
         cols: grid.cols,
         rows: grid.rows,
         boxes,
@@ -150,7 +212,7 @@ pub(crate) fn extract_scene(grid: &DiagramGrid) -> Scene {
         arrows,
         markers,
         texts,
-    }
+    })
 }
 
 fn is_horiz_border_cell(role: CellRole) -> bool {
@@ -161,10 +223,12 @@ fn is_vert_border_cell(role: CellRole) -> bool {
     role.has_north() && role.has_south() && !matches!(role, CellRole::Arrow(_, _))
 }
 
-fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
+fn detect_boxes(grid: &DiagramGrid) -> Result<Vec<BoxShape>> {
     let rows = grid.rows;
     let cols = grid.cols;
     let mut found: Vec<BoxShape> = Vec::new();
+    let mut work = (rows as u64).saturating_mul(cols as u64);
+    charge_work_step(&mut work, 1024)?;
 
     for r0 in 0..rows {
         for c0 in 0..cols {
@@ -177,6 +241,7 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
             // Trace East along row r0 to find all candidate right corners c1.
             let mut c1 = c0 + 1;
             while c1 < cols {
+                work += 1;
                 let tr = grid.role_at(r0 as isize, c1 as isize);
                 if c1 >= c0 + 2
                     && tr.connects_west_to_left()
@@ -186,6 +251,7 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
                     // Trace South along c0 and c1 simultaneously.
                     let mut r1 = r0 + 1;
                     while r1 < rows {
+                        work += 1;
                         let bl = grid.role_at(r1 as isize, c0 as isize);
                         let br = grid.role_at(r1 as isize, c1 as isize);
                         let min_h = if matches!(tl, CellRole::RoundCorner(_))
@@ -205,6 +271,7 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
                             && !matches!(bl, CellRole::Arrow(_, _) | CellRole::Marker(_))
                             && !matches!(br, CellRole::Arrow(_, _) | CellRole::Marker(_))
                         {
+                            work += (c1 - c0) as u64;
                             let bottom_ok = (c0 + 1..c1).all(|cc| {
                                 is_horiz_border_cell(grid.role_at(r1 as isize, cc as isize))
                             });
@@ -222,12 +289,14 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
                                 });
                             }
                         }
+                        charge_work_step(&mut work, 1024)?;
                         if !is_vert_border_cell(bl) || !is_vert_border_cell(br) {
                             break;
                         }
                         r1 += 1;
                     }
                 }
+                charge_work_step(&mut work, 1024)?;
                 if !is_horiz_border_cell(tr) {
                     break;
                 }
@@ -242,9 +311,15 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
     let mut keep = vec![true; len];
     for i in 0..len {
         let (r0, c0, r1, c1) = (found[i].r0, found[i].c0, found[i].r1, found[i].c1);
-        let encloses_inner = (0..len).any(|j| {
-            i != j && found[j].r0 > r0 && found[j].r1 < r1 && found[j].c0 > c0 && found[j].c1 < c1
-        });
+        let mut encloses_inner = false;
+        for (j, bj) in found.iter().enumerate() {
+            work += 1;
+            if i != j && bj.r0 > r0 && bj.r1 < r1 && bj.c0 > c0 && bj.c1 < c1 {
+                encloses_inner = true;
+                break;
+            }
+        }
+        charge_work_step(&mut work, 1024)?;
         found[i].is_container = encloses_inner;
 
         if !encloses_inner {
@@ -261,8 +336,11 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
             if sliced_vert || sliced_horiz {
                 keep[i] = false;
             }
+            work += ((c1 - c0) + (r1 - r0)) as u64;
+            charge_work_step(&mut work, 1024)?;
         }
     }
+    charge_work_step(&mut work, 1)?;
 
     let mut filtered: Vec<BoxShape> = found
         .into_iter()
@@ -278,7 +356,7 @@ fn detect_boxes(grid: &DiagramGrid) -> Vec<BoxShape> {
             .then_with(|| a.r0.cmp(&b.r0))
             .then_with(|| a.c0.cmp(&b.c0))
     });
-    filtered
+    Ok(filtered)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -291,11 +369,13 @@ struct PointedDiamond {
 
 /// Detects symmetric closed ASCII/Unicode diamonds (`/\` ... `\/`) and
 /// bottom-lined triangles/trapezoids (`/___\`) for clean themed fill.
-fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<PointedDiamond>) {
+fn detect_closed_polygons(grid: &DiagramGrid) -> Result<(Vec<PolygonShape>, Vec<PointedDiamond>)> {
     let mut polys = Vec::new();
     let mut pointed_diamonds = Vec::new();
     let rows = grid.rows;
     let cols = grid.cols;
+    let mut work = (rows as u64).saturating_mul(cols as u64);
+    charge_work_step(&mut work, 1024)?;
 
     // 1. Symmetric diamonds: top apex `/\` at (r0, c_l, c_r = c_l + 1), or flat top `/--\`
     for r0 in 0..rows {
@@ -313,6 +393,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
             {
                 flat_top_dash = true;
                 cr += 1;
+                work += 1;
             }
             if cr == cl + 1 && r0 > 0 {
                 // Check for flat `____` top on row `r0 - 1`: `/<text>\` on row `r0`
@@ -321,6 +402,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                     && grid.role_at(r0 as isize - 1, probe as isize) == CellRole::BottomLine
                 {
                     probe += 1;
+                    work += 1;
                 }
                 if probe > cl + 1
                     && probe < cols
@@ -330,6 +412,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                     flat_top_under = true;
                 }
             }
+            charge_work_step(&mut work, 1024)?;
             if cr >= cols || grid.role_at(r0 as isize, cr as isize) != CellRole::DiagBackslash {
                 continue;
             }
@@ -344,6 +427,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                     == CellRole::DiagBackslash
             {
                 k += 1;
+                work += 1;
             }
             let mid_r = r0 + k;
             let left_c = cl - k;
@@ -358,6 +442,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
             };
 
             // Check triangle/trapezoid closed by BottomLine `_` on mid_r.
+            work += right_c.saturating_sub(left_c) as u64;
             if (left_c + 1..right_c)
                 .all(|cc| grid.role_at(mid_r as isize, cc as isize) == CellRole::BottomLine)
             {
@@ -372,6 +457,7 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                 pts.push((right_c as f32 + 1.0, bot_y));
                 pts.push((left_c as f32, bot_y));
                 polys.push(PolygonShape { points: pts });
+                charge_work_step(&mut work, 1024)?;
                 continue;
             }
 
@@ -385,9 +471,13 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                     == CellRole::DiagSlash
             {
                 d += 1;
+                work += 1;
             }
             if d == k + 1 {
                 let bot_r = mid_r + d;
+                if flat_top {
+                    work += cr.saturating_sub(cl) as u64;
+                }
                 let bot_flat = flat_top
                     && (cl + 1..cr)
                         .all(|cc| is_horiz_border_cell(grid.role_at(bot_r as isize, cc as isize)));
@@ -424,10 +514,12 @@ fn detect_closed_polygons(grid: &DiagramGrid) -> (Vec<PolygonShape>, Vec<Pointed
                     }
                 }
             }
+            charge_work_step(&mut work, 1024)?;
         }
     }
+    charge_work_step(&mut work, 1)?;
 
-    (polys, pointed_diamonds)
+    Ok((polys, pointed_diamonds))
 }
 
 fn horiz_pattern_at(role: CellRole) -> Option<StrokePattern> {
@@ -1199,8 +1291,9 @@ fn extract_arrows(
     grid: &DiagramGrid,
     boxes: &[BoxShape],
     vert_stems: &[VerticalStem],
-) -> Vec<ArrowElem> {
+) -> Result<Vec<ArrowElem>> {
     let mut arrows = Vec::new();
+    let mut work = 0u64;
     for r in 0..grid.rows {
         for c in 0..grid.cols {
             let ri = r as isize;
@@ -1214,6 +1307,9 @@ fn extract_arrows(
                                 CellRole::Box(a) if a.n.is_some() || a.s.is_some()
                             ) || matches!(grid.role_at(ri, ci + 1), CellRole::RoundCorner(_));
                         let snap = !adj_wall && right_arrow_snaps_to_wall(grid, boxes, r, c);
+                        if !adj_wall {
+                            work += boxes.len() as u64;
+                        }
                         let dbl = grid.role_at(ri, ci - 1) == CellRole::DoubleHoriz;
                         (
                             adj_wall || snap,
@@ -1229,6 +1325,9 @@ fn extract_arrows(
                                 CellRole::Box(a) if a.n.is_some() || a.s.is_some()
                             ) || matches!(grid.role_at(ri, ci - 1), CellRole::RoundCorner(_));
                         let snap = !adj_wall && left_arrow_snaps_to_wall(grid, boxes, r, c);
+                        if !adj_wall {
+                            work += boxes.len() as u64;
+                        }
                         let dbl = grid.role_at(ri, ci + 1) == CellRole::DoubleHoriz;
                         (
                             adj_wall || snap,
@@ -1259,6 +1358,7 @@ fn extract_arrows(
                 };
                 let gx = match dir {
                     ArrowDir::Up | ArrowDir::Down => {
+                        work += vert_stems.len() as u64;
                         let attached_stem = match dir {
                             ArrowDir::Up => vert_stems
                                 .iter()
@@ -1303,10 +1403,12 @@ fn extract_arrows(
                     touches_bottom_line,
                     double_shaft,
                 });
+                charge_work_step(&mut work, 1024)?;
             }
         }
     }
-    arrows
+    charge_work_step(&mut work, 1)?;
+    Ok(arrows)
 }
 
 fn extract_markers(grid: &DiagramGrid) -> Vec<MarkerElem> {
@@ -1354,10 +1456,11 @@ struct TextCandidate {
     start_rem: f32,
 }
 
-fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Vec<TextElem> {
+fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Result<Vec<TextElem>> {
     let rows = grid.rows;
     let cols = grid.cols;
     let mut candidates: Vec<TextCandidate> = Vec::new();
+    let mut work = 0u64;
 
     for r in 0..rows {
         let ri = r as isize;
@@ -1412,6 +1515,8 @@ fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Vec<TextElem> {
         }
 
         for (idx, span) in row_spans.iter().enumerate() {
+            work += boxes.len() as u64;
+            charge_work_step(&mut work, 1024)?;
             // Find nearest structural borders left and right on row `r`.
             let left_wall = (0..span.col_start)
                 .rev()
@@ -1549,6 +1654,8 @@ fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Vec<TextElem> {
     // innermost BoxShape is single-span starting at `b.c0 + 2` (`pad_l == 1`)
     // and at least one line has `pad_r >= 4`, anchor all lines at `Start`.
     for (bi, b) in boxes.iter().enumerate() {
+        work += candidates.len() as u64;
+        charge_work_step(&mut work, 1024)?;
         let in_box: Vec<usize> = candidates
             .iter()
             .enumerate()
@@ -1569,11 +1676,14 @@ fn extract_texts(grid: &DiagramGrid, boxes: &[BoxShape]) -> Vec<TextElem> {
             }
         }
     }
+    charge_work_step(&mut work, 1)?;
 
-    candidates.into_iter().map(|c| c.elem).collect()
+    Ok(candidates.into_iter().map(|c| c.elem).collect())
 }
 
-fn center_pointed_diamond_texts(texts: &mut [TextElem], diamonds: &[PointedDiamond]) {
+fn center_pointed_diamond_texts(texts: &mut [TextElem], diamonds: &[PointedDiamond]) -> Result<()> {
+    let mut work = (diamonds.len() as u64).saturating_mul(texts.len() as u64);
+    charge_work_step(&mut work, 1)?;
     for d in diamonds {
         if d.bot_r <= d.r0 + 1 {
             continue;
@@ -1601,6 +1711,7 @@ fn center_pointed_diamond_texts(texts: &mut [TextElem], diamonds: &[PointedDiamo
             }
         }
     }
+    Ok(())
 }
 
 fn extract_safe_link_token(text: &str) -> Option<String> {

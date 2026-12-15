@@ -13,6 +13,7 @@
 //! Deterministic Fruchterman–Reingold force-directed and circular layout.
 
 use super::PositionedNode;
+use crate::charts::limits;
 
 const CANVAS_PAD: f32 = 24.0;
 
@@ -120,6 +121,10 @@ pub(crate) fn layout_points(
         let mut dy = vec![0.0_f32; n];
         if n <= LARGE_FORCE_THRESHOLD {
             for iter in 0..capped_iters {
+                let units = ((n * n.saturating_sub(1)) / 2 + edges.len() + n).max(1) as u64;
+                if !limits::charge_work(units) {
+                    break;
+                }
                 dx.fill(0.0);
                 dy.fill(0.0);
                 for i in 0..n {
@@ -148,7 +153,7 @@ pub(crate) fn layout_points(
             let mut write_pos: Vec<usize> = Vec::new();
             let reach = (3.0 * k).max(1.0);
             let reach2 = reach * reach;
-            for iter in 0..capped_iters {
+            'iter_loop: for iter in 0..capped_iters {
                 dx.fill(0.0);
                 dy.fill(0.0);
 
@@ -167,6 +172,9 @@ pub(crate) fn layout_points(
                 let cols = ((span_x * inv_cell).floor() as usize + 1).min(129);
                 let rows = ((span_y * inv_cell).floor() as usize + 1).min(129);
                 let num_cells = cols * rows;
+                if !limits::charge_work((n * 2 + num_cells + edges.len()).max(1) as u64) {
+                    break 'iter_loop;
+                }
 
                 counts.clear();
                 counts.resize(num_cells, 0);
@@ -208,6 +216,9 @@ pub(crate) fn layout_points(
                         for nx in x0..=x1 {
                             let nc = row_off + nx;
                             let slice = &order[offsets[nc]..offsets[nc + 1]];
+                            if !limits::charge_work(slice.len().max(1) as u64) {
+                                break 'iter_loop;
+                            }
                             for &j in slice {
                                 if j <= i {
                                     continue;
@@ -341,6 +352,9 @@ pub(crate) fn layout_boxes(
     let overlap_iters = if n > 500 { 20 } else { 48 };
     if n <= LARGE_FORCE_THRESHOLD {
         for _ in 0..overlap_iters {
+            if !limits::charge_work(((n * n.saturating_sub(1)) / 2).max(1) as u64) {
+                break;
+            }
             let mut any = false;
             for i in 0..n {
                 for j in (i + 1)..n {
@@ -358,7 +372,10 @@ pub(crate) fn layout_boxes(
         let sweep_span = (max_w + min_gap) * 2.5;
         let mut order: Vec<usize> = (0..n).collect();
         let mut snapshot_x = xs.clone();
-        for _ in 0..overlap_iters {
+        'box_iters: for _ in 0..overlap_iters {
+            if !limits::charge_work((n * 4).max(1) as u64) {
+                break 'box_iters;
+            }
             snapshot_x.copy_from_slice(&xs);
             order.sort_by(|&a, &b| snapshot_x[a].total_cmp(&snapshot_x[b]).then(a.cmp(&b)));
             let mut any = false;
@@ -368,6 +385,9 @@ pub(crate) fn layout_boxes(
                 for &j in &order[(p + 1)..] {
                     if snapshot_x[j] - xi0 > sweep_span {
                         break;
+                    }
+                    if !limits::charge_work(1) {
+                        break 'box_iters;
                     }
                     let (lo, hi) = if i < j { (i, j) } else { (j, i) };
                     if resolve_box_pair(lo, hi, &mut xs, &mut ys, sizes, min_gap) {

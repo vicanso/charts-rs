@@ -1,0 +1,44 @@
+name: fuzz
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - chart_json
+          - mermaid
+          - dot
+          - dbml
+          - wavedrom
+          - svgbob
+          - plantuml
+          - c4
+          - d2
+          - source_sql_ddl
+          - source_markdown_outline
+          - source_json
+          - source_open_api
+          - source_json_schema
+          - source_graphql_sdl
+          - source_protobuf
+          - source_cargo_metadata
+          - source_go_mod_graph
+          - source_package_lock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Run fuzz target (${{ matrix.target }})
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60 -timeout=5

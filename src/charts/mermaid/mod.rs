@@ -443,7 +443,8 @@ impl MermaidChart {
             ),
             #[cfg(feature = "c4")]
             DiagramKind::C4 => {
-                let parsed = super::c4::parse_mermaid_c4(&self.source)?;
+                let parsed =
+                    super::c4::parse_mermaid_c4(&self.source).map_err(retag_c4_err_as_mermaid)?;
                 let (resolved_theme, palette) =
                     chart_ref.resolve_theme_and_palette(&effective_theme);
                 let font_family = chart_ref.resolved_font_family(&resolved_theme);
@@ -465,7 +466,7 @@ impl MermaidChart {
                     font_family: &font_family,
                     allow_links: chart_ref.allow_links,
                 };
-                super::diagram::c4::render(&ctx, &parsed)
+                super::diagram::c4::render(&ctx, &parsed).map_err(retag_c4_err_as_mermaid)
             }
         }?;
         let svg =
@@ -649,6 +650,26 @@ impl MermaidChart {
             self.has_custom_background(),
         );
         (Arc::new(resolved), palette)
+    }
+}
+
+#[cfg(feature = "c4")]
+fn retag_c4_err_as_mermaid(err: Error) -> Error {
+    match err {
+        Error::Diagram {
+            language: "c4",
+            line,
+            code,
+            message,
+            suggestion,
+        } => Error::Diagram {
+            language: "mermaid",
+            line,
+            code,
+            message,
+            suggestion,
+        },
+        other => other,
     }
 }
 

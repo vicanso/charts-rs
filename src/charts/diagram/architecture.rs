@@ -20,6 +20,7 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::Result;
+use super::super::limits;
 use super::super::util::{Box as MarginBox, Point, write_float};
 use super::DiagramRenderContext;
 use super::block::{GridCellPlacement, pack_row_major};
@@ -430,6 +431,9 @@ fn solve_scope_recursive(
                     };
                     'ring: for radius in 1..=16_i32 {
                         for &(px, py) in &pref {
+                            if !limits::charge_work((span.0 * span.1).max(1) as u64) {
+                                break 'ring;
+                            }
                             let cx = ideal_x + px * radius;
                             let cy = ideal_y + py * radius;
                             if box_free(&occupied, cx, cy, span) {
@@ -1488,7 +1492,8 @@ fn route_port_edge(
                 .iter()
                 .any(|ob| y > ob.y - 6.0 && y < ob.y + ob.h + 6.0)
         };
-        if hits_span(lane_y) {
+        if hits_span(lane_y) && limits::charge_work((span_obs.len() * span_obs.len()).max(1) as u64)
+        {
             let mut candidates: Vec<f32> = Vec::with_capacity(span_obs.len() * 2 + 2);
             let mut min_top = f32::MAX;
             let mut max_bot = f32::MIN;
@@ -1543,7 +1548,8 @@ fn route_port_edge(
                 .iter()
                 .any(|ob| x > ob.x - 6.0 && x < ob.x + ob.w + 6.0)
         };
-        if hits_span(lane_x) {
+        if hits_span(lane_x) && limits::charge_work((span_obs.len() * span_obs.len()).max(1) as u64)
+        {
             let mut candidates: Vec<f32> = Vec::with_capacity(span_obs.len() * 2 + 2);
             let mut min_left = f32::MAX;
             let mut max_right = f32::MIN;
@@ -1836,29 +1842,29 @@ pub(crate) fn render(
             ArchTarget::Service(idx) => Some(all_svc_boxes[idx]),
             _ => None,
         };
-        let obstacles: Vec<RectF> = all_svc_boxes
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| {
-                ArchTarget::Service(*idx) != edge.from && ArchTarget::Service(*idx) != edge.to
-            })
-            .map(|(_, r)| *r)
-            .collect();
-
-        let mut pts = route_port_edge(
-            PortRouteEnd {
-                point: p0,
-                side: edge.from_side,
-                box_rect: src_box,
-            },
-            PortRouteEnd {
-                point: p1,
-                side: edge.to_side,
-                box_rect: dst_box,
-            },
-            &obstacles,
-            &all_svc_boxes,
-        );
+        let from_end = PortRouteEnd {
+            point: p0,
+            side: edge.from_side,
+            box_rect: src_box,
+        };
+        let to_end = PortRouteEnd {
+            point: p1,
+            side: edge.to_side,
+            box_rect: dst_box,
+        };
+        let mut pts = if limits::charge_work(all_svc_boxes.len().max(1) as u64) {
+            let obstacles: Vec<RectF> = all_svc_boxes
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| {
+                    ArchTarget::Service(*idx) != edge.from && ArchTarget::Service(*idx) != edge.to
+                })
+                .map(|(_, r)| *r)
+                .collect();
+            route_port_edge(from_end, to_end, &obstacles, &all_svc_boxes)
+        } else {
+            route_port_edge(from_end, to_end, &[], &[])
+        };
         trim_end_marker_on_junction(&mut pts, true, edge.from, edge.start_marker);
         trim_end_marker_on_junction(&mut pts, false, edge.to, edge.end_marker);
         for p in &pts {

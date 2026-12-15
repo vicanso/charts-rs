@@ -308,7 +308,13 @@ impl TreeChart {
             .base
             .fill_option(json, &mut c.y_axis_configs, super::schema::TREE_FIELDS)?;
         if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            c.series_data = arr.iter().filter_map(parse_node).collect();
+            let mut series_data = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(node) = parse_node(item)? {
+                    series_data.push(node);
+                }
+            }
+            c.series_data = series_data;
         }
         if let Some(s) = get_string_from_value(&value, "orient") {
             c.orient = Some(s);
@@ -333,6 +339,7 @@ impl TreeChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        super::sunburst_chart::validate_tree_limits(&self.series_data)?;
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);

@@ -39,6 +39,7 @@ struct FontFace {
     // Tells the fonts apart in the per-thread glyph cache.
     id: u64,
     data: FontData,
+    data_hash: u64,
     // Which of the faces of a collection (`.ttc`) it is; 0 otherwise.
     index: u32,
     units_per_em: f32,
@@ -64,7 +65,7 @@ struct FaceNames {
 
 impl FontFace {
     /// Reads face `index` of a font: its names and what it is measured with.
-    fn new(data: FontData, index: u32) -> Result<(FaceNames, FontFace)> {
+    fn new(data: FontData, data_hash: u64, index: u32) -> Result<(FaceNames, FontFace)> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let (names, units_per_em, ascent, new_line, ascii_glyphs) = {
             let face = Face::parse((*data).as_ref(), index).map_err(|e| Error::ParseFont {
@@ -104,6 +105,7 @@ impl FontFace {
             FontFace {
                 id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
                 data,
+                data_hash,
                 index,
                 units_per_em,
                 ascent,
@@ -578,13 +580,14 @@ fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
     // so a font-parse failure is propagated here before anything is stored.
     // The embedded font is referenced in place, not copied.
     let data: FontData = Arc::new(DEFAULT_FONT_DATA);
-    let (_, font) = FontFace::new(data.clone(), 0)?;
+    let default_hash = font_data_hash(DEFAULT_FONT_DATA);
+    let (_, font) = FontFace::new(data.clone(), default_hash, 0)?;
     let mut fonts = HashMap::new();
     fonts.insert(DEFAULT_FONT_FAMILY.to_string(), Arc::new(font));
     let registry = FontRegistry {
         fonts,
         datas: vec![data],
-        hashes: vec![font_data_hash(DEFAULT_FONT_DATA)],
+        hashes: vec![default_hash],
     };
     // A concurrent caller may have initialized first; keep whichever won.
     Ok(GLOBAL_FONTS.get_or_init(|| ArcSwap::from_pointee(registry)))
@@ -643,7 +646,7 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         let mut error = None;
         let mut faces = Vec::new();
         for index in 0..count.max(1) {
-            match FontFace::new(data.clone(), index) {
+            match FontFace::new(data.clone(), hash, index) {
                 Ok(face) => faces.push(face),
                 Err(e) => {
                     error.get_or_insert(e);
@@ -739,6 +742,34 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         super::encoder::rebuild_fontdb(&cell.load().datas);
     }
     Ok(())
+}
+
+#[inline]
+pub(crate) fn font_generation() -> u64 {
+    FONT_GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn font_registry_digest() -> (u64, u64) {
+    let Ok(cell) = global_fonts() else {
+        return (font_generation(), 0);
+    };
+    // Read generation before snapshot so a concurrent write never tags stale
+    // data with a newer generation.
+    let generation = font_generation();
+    let reg = cell.load();
+    let mut entries: Vec<(&str, u32, u64)> = reg
+        .fonts
+        .iter()
+        .map(|(name, face)| (name.as_str(), face.index, face.data_hash))
+        .collect();
+    entries.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut w = super::fingerprint::DigestWriter::new();
+    for (name, index, data_hash) in entries {
+        w.write_str(name);
+        w.write_u32(index);
+        w.write_u64(data_hash);
+    }
+    (generation, w.finish())
 }
 
 /// Registers fonts (TTF/OTF data, or a collection of them: TTC); the family

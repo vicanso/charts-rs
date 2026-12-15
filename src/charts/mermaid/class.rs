@@ -19,6 +19,7 @@ pub(crate) use super::super::diagram::class::{
     ClassMember, ClassNamespace, ClassNode, ClassRelation, ParsedClassDiagram,
 };
 use super::super::error::{Error, Result};
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::draw::EdgeMarker;
 use super::layout::NoteSide;
 use super::preprocess::{Direction, SourceLine, StyleDirective, try_parse_style_directive};
@@ -132,7 +133,8 @@ impl ParsedClassDiagram {
         raw_tok: &str,
         explicit_display: Option<String>,
         current_ns: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let (clean_tok, classes) = split_inline_classes(raw_tok);
         let formatted = format_generics(clean_tok.trim());
         let (base_id, generic_display) = strip_generic_base(clean_tok.trim());
@@ -152,6 +154,7 @@ impl ParsedClassDiagram {
         {
             base_existing
         } else {
+            charge_nodes_diagram("mermaid", Some(line_no), 1, "Mermaid class")?;
             let new_idx = self.nodes.len();
             self.node_map.insert(key.clone(), new_idx);
             if generic_display.is_some() && !self.node_map.contains_key(base_id) {
@@ -185,7 +188,7 @@ impl ParsedClassDiagram {
         if node.subgraph.is_none() && current_ns.is_some() {
             node.subgraph = current_ns;
         }
-        idx
+        Ok(idx)
     }
 }
 
@@ -489,14 +492,14 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
             let rest = rest.trim();
             if let Some(header) = rest.strip_suffix('{') {
                 let (id_raw, display_opt) = parse_class_decl_header(header, sl.line_no)?;
-                let idx = cd.ensure_class(id_raw, display_opt, current_ns);
+                let idx = cd.ensure_class(id_raw, display_opt, current_ns, sl.line_no)?;
                 scopes.push(Scope::ClassBlock {
                     idx,
                     open_line: sl.line_no,
                 });
             } else {
                 let (id_raw, display_opt) = parse_class_decl_header(rest, sl.line_no)?;
-                cd.ensure_class(id_raw, display_opt, current_ns);
+                cd.ensure_class(id_raw, display_opt, current_ns, sl.line_no)?;
             }
             continue;
         }
@@ -508,7 +511,7 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                 }
                 StyleDirective::ClassAssign { ids, classes } => {
                     for id in ids {
-                        let idx = cd.ensure_class(&id, None, current_ns);
+                        let idx = cd.ensure_class(&id, None, current_ns, sl.line_no)?;
                         for cls in &classes {
                             if !cd.nodes[idx].classes.contains(cls) {
                                 cd.nodes[idx].classes.push(cls.clone());
@@ -521,7 +524,7 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                         if let Some(&ns_idx) = cd.namespace_map.get(&id) {
                             cd.namespaces[ns_idx].inline_style.merge_from(&props);
                         } else {
-                            let idx = cd.ensure_class(&id, None, current_ns);
+                            let idx = cd.ensure_class(&id, None, current_ns, sl.line_no)?;
                             cd.nodes[idx].inline_style.merge_from(&props);
                         }
                     }
@@ -546,6 +549,17 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                     message: "empty namespace name".to_string(),
                 });
             }
+            let ns_depth = scopes
+                .iter()
+                .filter(|s| matches!(s, Scope::Namespace { .. }))
+                .count();
+            check_nesting_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                ns_depth + 1,
+                "Mermaid namespace",
+            )?;
+            charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid class")?;
             let ns_title = unquote_text(name_raw);
             let ns_idx = cd.namespaces.len();
             cd.namespace_map.insert(ns_title.clone(), ns_idx);
@@ -577,7 +591,9 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                         message: "expected `note for <ClassName> \"text\"`".to_string(),
                     });
                 };
-                let target_idx = cd.ensure_class(target_raw.trim(), None, current_ns);
+                let target_idx =
+                    cd.ensure_class(target_raw.trim(), None, current_ns, sl.line_no)?;
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid class")?;
                 let note_ns = cd.nodes[target_idx].subgraph;
                 let note_idx = cd.nodes.len();
                 cd.nodes.push(ClassNode {
@@ -594,6 +610,7 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                     inline_style: StyleProps::default(),
                 });
             } else {
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid class")?;
                 let note_idx = cd.nodes.len();
                 cd.nodes.push(ClassNode {
                     id: format!("__note_{note_idx}"),
@@ -623,14 +640,15 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                     message: "expected class name after annotation".to_string(),
                 });
             }
-            let idx = cd.ensure_class(target, None, current_ns);
+            let idx = cd.ensure_class(target, None, current_ns, sl.line_no)?;
             cd.nodes[idx].annotation = Some(ann);
             continue;
         }
 
         if let Some(rel) = try_parse_relation(trimmed) {
-            let from = cd.ensure_class(rel.left_cls, None, current_ns);
-            let to = cd.ensure_class(rel.right_cls, None, current_ns);
+            let from = cd.ensure_class(rel.left_cls, None, current_ns, sl.line_no)?;
+            let to = cd.ensure_class(rel.right_cls, None, current_ns, sl.line_no)?;
+            charge_edges_diagram("mermaid", Some(sl.line_no), 1, "Mermaid relation")?;
             cd.relations.push(ClassRelation {
                 from,
                 to,
@@ -655,7 +673,7 @@ fn parse_class_diagram(lines: &[SourceLine]) -> Result<ParsedClassDiagram> {
                     message: format!("invalid class member syntax `{trimmed}`"),
                 });
             }
-            let idx = cd.ensure_class(cls_tok, None, current_ns);
+            let idx = cd.ensure_class(cls_tok, None, current_ns, sl.line_no)?;
             if mem_raw.starts_with("<<") && mem_raw.ends_with(">>") && mem_raw.len() > 4 {
                 cd.nodes[idx].annotation = Some(mem_raw.to_string());
             } else if !mem_raw.is_empty() {

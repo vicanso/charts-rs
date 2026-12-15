@@ -19,6 +19,7 @@
 //! hexadecimal integer literals.
 
 use super::super::error::{Error, Result};
+use super::super::limits;
 
 const MAX_NESTING_DEPTH: usize = 64;
 
@@ -242,7 +243,21 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self, depth: usize) -> Result<SpannedValue> {
-        if depth > MAX_NESTING_DEPTH {
+        if limits::is_active() {
+            let max_d = limits::effective_max_nesting(MAX_NESTING_DEPTH);
+            // Allow 5 wrapper levels for valid `{ signal: [ <G groups> { data: [...] } ] }` JSON5 overhead.
+            if max_d == 0 || depth > max_d.saturating_add(5) {
+                return Err(Error::Diagram {
+                    language: "wavedrom",
+                    line: Some(self.line),
+                    code: "limit_exceeded",
+                    message: format!(
+                        "WaveDrom JSON5 depth ({depth}) exceeds max_nesting_depth ({max_d})"
+                    ),
+                    suggestion: Some("Flatten deeply nested signal groups or arrays.".to_string()),
+                });
+            }
+        } else if depth > MAX_NESTING_DEPTH {
             return Err(Error::Diagram {
                 language: "wavedrom",
                 line: Some(self.line),

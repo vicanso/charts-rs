@@ -215,6 +215,7 @@ impl HistogramChart {
             }
         }
         let bins = self.bins(min, max, largest);
+        super::limits::charge_nodes(bins.count)?;
 
         // The height of every bar: a count, or the share of the sample.
         let heights: Vec<Vec<f32>> = samples

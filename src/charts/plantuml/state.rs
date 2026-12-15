@@ -23,6 +23,7 @@ use super::super::diagram::state::{
 };
 use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
+use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::PlantUmlChart;
 use super::preprocess::{
     Preprocessed, SourceLine, extract_stereo_and_color, normalize_puml_label, split_as_alias,
@@ -44,6 +45,7 @@ struct PendingTransition {
     label: Option<String>,
     dashed: bool,
     sg_at_stmt: Option<usize>,
+    line_no: usize,
 }
 
 struct PendingNote {
@@ -51,6 +53,7 @@ struct PendingNote {
     target_raw: String,
     body: String,
     sg_at_stmt: Option<usize>,
+    line_no: usize,
 }
 
 struct StateBuilder {
@@ -85,12 +88,14 @@ impl StateBuilder {
         kind: Option<StateKind>,
         color: Option<Color>,
         current_sg: Option<usize>,
-    ) -> usize {
+        line_no: usize,
+    ) -> Result<usize> {
         let id = unquote(raw_id.trim());
         let idx =
             if let Some(&existing) = self.st.node_map.get(&id).or_else(|| self.aliases.get(&id)) {
                 existing
             } else {
+                charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML state")?;
                 let new_idx = self.st.nodes.len();
                 self.st.node_map.insert(id.clone(), new_idx);
                 self.st.nodes.push(StateNode {
@@ -121,18 +126,24 @@ impl StateBuilder {
         if n.subgraph.is_none() && current_sg.is_some() {
             n.subgraph = current_sg;
         }
-        idx
+        Ok(idx)
     }
 
-    fn ensure_pseudo_star(&mut self, is_start: bool, current_sg: Option<usize>) -> usize {
-        let map = if is_start {
-            &mut self.st.region_starts
+    fn ensure_pseudo_star(
+        &mut self,
+        is_start: bool,
+        current_sg: Option<usize>,
+        line_no: usize,
+    ) -> Result<usize> {
+        let existing = if is_start {
+            self.st.region_starts.get(&current_sg).copied()
         } else {
-            &mut self.st.region_ends
+            self.st.region_ends.get(&current_sg).copied()
         };
-        if let Some(&idx) = map.get(&current_sg) {
-            return idx;
+        if let Some(idx) = existing {
+            return Ok(idx);
         }
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML state")?;
         let idx = self.st.nodes.len();
         let tag = match current_sg {
             Some(sg) => format!("sg_{sg}"),
@@ -158,8 +169,12 @@ impl StateBuilder {
             classes: Vec::new(),
             inline_style: StyleProps::default(),
         });
-        map.insert(current_sg, idx);
-        idx
+        if is_start {
+            self.st.region_starts.insert(current_sg, idx);
+        } else {
+            self.st.region_ends.insert(current_sg, idx);
+        }
+        Ok(idx)
     }
 
     fn push_note_node(
@@ -168,7 +183,9 @@ impl StateBuilder {
         subgraph: Option<usize>,
         attach_to: Option<(usize, NoteSide)>,
         attach_to_sg: Option<(usize, NoteSide)>,
-    ) {
+        line_no: usize,
+    ) -> Result<()> {
+        charge_nodes_diagram("plantuml", Some(line_no), 1, "PlantUML state")?;
         let note_idx = self.st.nodes.len();
         self.st.nodes.push(StateNode {
             id: format!("__note_{note_idx}"),
@@ -181,6 +198,7 @@ impl StateBuilder {
             classes: Vec::new(),
             inline_style: StyleProps::default(),
         });
+        Ok(())
     }
 
     fn resolve_subgraph(&self, raw_id: &str) -> Option<usize> {
@@ -193,27 +211,33 @@ impl StateBuilder {
         raw_tok: &str,
         is_source: bool,
         current_sg: Option<usize>,
-    ) -> StateEndpoint {
+        line_no: usize,
+    ) -> Result<StateEndpoint> {
         let t = raw_tok.trim();
         if t == "[*]" {
-            return StateEndpoint::Node(self.ensure_pseudo_star(is_source, current_sg));
+            return Ok(StateEndpoint::Node(
+                self.ensure_pseudo_star(is_source, current_sg, line_no)?,
+            ));
         }
         let clean = unquote(t);
         if let Some(&sg_idx) = self.st.subgraph_map.get(&clean) {
-            return StateEndpoint::Subgraph(sg_idx);
+            return Ok(StateEndpoint::Subgraph(sg_idx));
         }
         // Handle history `[H]` / `[H*]` or entry/exit pins cleanly.
         if clean == "[H]" || clean == "[H*]" {
             let label = clean.trim_matches(['[', ']']).to_string();
-            return StateEndpoint::Node(self.ensure_state(
+            return Ok(StateEndpoint::Node(self.ensure_state(
                 &clean,
                 Some(label),
                 Some(StateKind::Choice),
                 None,
                 current_sg,
-            ));
+                line_no,
+            )?));
         }
-        StateEndpoint::Node(self.ensure_state(&clean, None, None, None, current_sg))
+        Ok(StateEndpoint::Node(self.ensure_state(
+            &clean, None, None, None, current_sg, line_no,
+        )?))
     }
 }
 
@@ -435,6 +459,7 @@ fn find_transition_op(line: &str) -> Option<MatchedTransition> {
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_note_stmt(
     builder: &mut StateBuilder,
     composite_ids: &HashSet<String>,
@@ -443,7 +468,8 @@ fn record_note_stmt(
     target_raw: &str,
     body: String,
     current_sg: Option<usize>,
-) {
+    line_no: usize,
+) -> Result<()> {
     let clean_target = unquote(target_raw.trim());
     if composite_ids.contains(&clean_target) {
         pending_notes.push(PendingNote {
@@ -451,12 +477,15 @@ fn record_note_stmt(
             target_raw: clean_target,
             body,
             sg_at_stmt: current_sg,
+            line_no,
         });
     } else {
-        let target_idx = builder.ensure_state(&clean_target, None, None, None, current_sg);
+        let target_idx =
+            builder.ensure_state(&clean_target, None, None, None, current_sg, line_no)?;
         let note_sg = builder.st.nodes[target_idx].subgraph;
-        builder.push_note_node(body, note_sg, Some((target_idx, side)), None);
+        builder.push_note_node(body, note_sg, Some((target_idx, side)), None, line_no)?;
     }
+    Ok(())
 }
 
 struct PendingStateNoteBlock {
@@ -511,7 +540,8 @@ pub(crate) fn parse(
                         &target_raw,
                         body,
                         current_sg,
-                    );
+                        note_blk.start_line,
+                    )?;
                 }
             } else {
                 note_blk.lines.push(normalize_puml_label(trimmed));
@@ -532,6 +562,7 @@ pub(crate) fn parse(
         }
 
         if trimmed == "--" || trimmed == "||" {
+            let depth = frames.len() + 1;
             let Some(top) = frames.last_mut() else {
                 return Err(syntax_err(
                     sl.line_no,
@@ -541,7 +572,14 @@ pub(crate) fn parse(
                     "place `--` inside a composite state block to split concurrent regions",
                 ));
             };
+            check_nesting_diagram(
+                "plantuml",
+                Some(sl.line_no),
+                depth,
+                "PlantUML composite state",
+            )?;
             if !top.has_concurrent_regions {
+                charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML state")?;
                 let r0_idx = builder.st.subgraphs.len();
                 builder.st.subgraphs.push(StateSubgraph {
                     title: String::new(),
@@ -575,6 +613,7 @@ pub(crate) fn parse(
                 top.has_concurrent_regions = true;
                 top.region_count = 1;
             }
+            charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML state")?;
             let r_idx = builder.st.subgraphs.len();
             builder.st.subgraphs.push(StateSubgraph {
                 title: String::new(),
@@ -625,7 +664,8 @@ pub(crate) fn parse(
                         target_raw,
                         normalize_puml_label(body),
                         current_sg,
-                    );
+                        sl.line_no,
+                    )?;
                 } else {
                     pending_note = Some(PendingStateNoteBlock {
                         attached: Some((side, target_raw.to_string())),
@@ -642,6 +682,13 @@ pub(crate) fn parse(
         if let Some(rest) = strip_kw_ci(trimmed, "state") {
             if let Some(before_brace) = rest.strip_suffix('{') {
                 let (id, title, color) = parse_composite_header(before_brace, sl.line_no)?;
+                check_nesting_diagram(
+                    "plantuml",
+                    Some(sl.line_no),
+                    frames.len() + 1,
+                    "PlantUML composite state",
+                )?;
+                charge_nodes_diagram("plantuml", Some(sl.line_no), 1, "PlantUML state")?;
                 let sg_idx = builder.st.subgraphs.len();
                 let mut inline_style = StyleProps::default();
                 if let Some(c) = color {
@@ -702,7 +749,7 @@ pub(crate) fn parse(
                     "provide a state name such as `state Active` or `state \"Wait\" as wait`",
                 ));
             }
-            let idx = builder.ensure_state(&id, label, kind, color, current_sg);
+            let idx = builder.ensure_state(&id, label, kind, color, current_sg, sl.line_no)?;
             if let Some(desc) = desc_opt
                 && !desc.is_empty()
             {
@@ -730,6 +777,7 @@ pub(crate) fn parse(
             } else {
                 (lhs_raw, rhs_raw)
             };
+            charge_edges_diagram("plantuml", Some(sl.line_no), 1, "PlantUML transition")?;
             pending_transitions.push(PendingTransition {
                 lhs: lhs.to_string(),
                 rhs: rhs.to_string(),
@@ -738,6 +786,7 @@ pub(crate) fn parse(
                     .map(normalize_puml_label),
                 dashed: m.dashed,
                 sg_at_stmt: current_sg,
+                line_no: sl.line_no,
             });
             continue;
         }
@@ -761,7 +810,8 @@ pub(crate) fn parse(
                     }
                 }
             } else {
-                let idx = builder.ensure_state(&clean_head, None, None, None, current_sg);
+                let idx =
+                    builder.ensure_state(&clean_head, None, None, None, current_sg, sl.line_no)?;
                 if !desc.is_empty() {
                     builder.st.nodes[idx]
                         .descriptions
@@ -795,8 +845,8 @@ pub(crate) fn parse(
 
     // Pass 2: resolve composite endpoints and composite note attachments.
     for tr in pending_transitions {
-        let from = builder.resolve_endpoint(&tr.lhs, true, tr.sg_at_stmt);
-        let to = builder.resolve_endpoint(&tr.rhs, false, tr.sg_at_stmt);
+        let from = builder.resolve_endpoint(&tr.lhs, true, tr.sg_at_stmt, tr.line_no)?;
+        let to = builder.resolve_endpoint(&tr.rhs, false, tr.sg_at_stmt, tr.line_no)?;
         builder.st.edges.push(StateEdge {
             from,
             to,
@@ -807,11 +857,30 @@ pub(crate) fn parse(
     for pn in pending_notes {
         if let Some(sg_idx) = builder.resolve_subgraph(&pn.target_raw) {
             let parent_sg = builder.st.subgraphs[sg_idx].parent;
-            builder.push_note_node(pn.body, parent_sg, None, Some((sg_idx, pn.side)));
+            builder.push_note_node(
+                pn.body,
+                parent_sg,
+                None,
+                Some((sg_idx, pn.side)),
+                pn.line_no,
+            )?;
         } else {
-            let target_idx = builder.ensure_state(&pn.target_raw, None, None, None, pn.sg_at_stmt);
+            let target_idx = builder.ensure_state(
+                &pn.target_raw,
+                None,
+                None,
+                None,
+                pn.sg_at_stmt,
+                pn.line_no,
+            )?;
             let note_sg = builder.st.nodes[target_idx].subgraph;
-            builder.push_note_node(pn.body, note_sg, Some((target_idx, pn.side)), None);
+            builder.push_note_node(
+                pn.body,
+                note_sg,
+                Some((target_idx, pn.side)),
+                None,
+                pn.line_no,
+            )?;
         }
     }
 

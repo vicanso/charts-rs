@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::super::super::common::Series;
 use super::super::super::error::{Error, Result};
+use super::super::super::limits::charge_nodes_diagram;
 use super::super::super::radar_chart::{RadarChart, RadarIndicator, RadarShape};
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
@@ -242,6 +243,7 @@ fn parse_radar(lines: &[SourceLine]) -> Result<ParsedRadar> {
                         message: format!("duplicate radar axis `{id}`"),
                     });
                 }
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid radar axis")?;
                 parsed.axes.push(RadarAxisSpec { id, label });
             }
             continue;
@@ -258,6 +260,7 @@ fn parse_radar(lines: &[SourceLine]) -> Result<ParsedRadar> {
                         message: format!("duplicate radar curve `{}`", c.id),
                     });
                 }
+                charge_nodes_diagram("mermaid", Some(sl.line_no), 1, "Mermaid radar curve")?;
                 parsed.curves.push(c);
             }
             continue;

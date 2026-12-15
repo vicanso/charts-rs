@@ -1426,3 +1426,224 @@ fn multi_and_map_schema_fixes() {
         .is_empty()
     );
 }
+
+#[test]
+fn render_limits_structural_svg_bytes_nesting_and_layout_work() {
+    use charts_rs::{
+        RenderLimits, render_chart_from_value_with_limits, validate_chart_json_with_limits,
+    };
+
+    let def = RenderLimits::default();
+    assert_eq!(def.max_nodes, 2_000);
+    assert_eq!(def.max_edges, 8_000);
+    assert_eq!(def.max_nesting_depth, 64);
+    assert_eq!(def.max_layout_work, 2_000_000);
+    assert_eq!(def.max_svg_bytes, 16 * 1024 * 1024);
+
+    // 1. MultiChart cumulative max_nodes overflow across children (each child alone <= 10).
+    let make_graph = |prefix: &str| {
+        serde_json::json!({
+            "type": "graph",
+            "nodes": [
+                {"name": format!("{prefix}1")},
+                {"name": format!("{prefix}2")},
+                {"name": format!("{prefix}3")},
+                {"name": format!("{prefix}4")}
+            ],
+            "links": [
+                {"source": format!("{prefix}1"), "target": format!("{prefix}2")}
+            ]
+        })
+    };
+    let single = make_graph("A");
+    let mut multi_limits = RenderLimits::default();
+    multi_limits.max_nodes = 10;
+    assert!(
+        validate_chart_json_with_limits("graph", &single, &multi_limits)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(render_chart_from_value_with_limits("graph", &single, &multi_limits).is_ok());
+
+    let multi_over = serde_json::json!({
+        "child_charts": [make_graph("A"), make_graph("B"), make_graph("C")]
+    });
+    let multi_issues =
+        validate_chart_json_with_limits("multi", &multi_over, &multi_limits).unwrap();
+    assert!(
+        multi_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_nodes")),
+        "{multi_issues:?}"
+    );
+    let err = render_chart_from_value_with_limits("multi", &multi_over, &multi_limits).unwrap_err();
+    assert_eq!(err.code(), "limit_exceeded", "{err:?}");
+
+    // Grid MultiChart measurement passes must not double-count total_nodes == max_nodes.
+    let mut exact_limits = RenderLimits::default();
+    exact_limits.max_nodes = 8;
+    let multi_exact_grid = serde_json::json!({
+        "columns": 2,
+        "child_charts": [make_graph("A"), make_graph("B")]
+    });
+    assert!(
+        validate_chart_json_with_limits("multi", &multi_exact_grid, &exact_limits)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(render_chart_from_value_with_limits("multi", &multi_exact_grid, &exact_limits).is_ok());
+
+    // 2. max_svg_bytes
+    let mut svg_limits = RenderLimits::default();
+    svg_limits.max_svg_bytes = 128;
+    let bar = serde_json::json!({
+        "x_axis_data": ["A", "B"],
+        "series_list": [{"name": "S", "data": [10, 20]}]
+    });
+    let svg_err = render_chart_from_value_with_limits("bar", &bar, &svg_limits).unwrap_err();
+    assert_eq!(svg_err.code(), "limit_exceeded", "{svg_err:?}");
+    assert!(svg_err.to_string().contains("max_svg_bytes"), "{svg_err}");
+
+    // 3. Deep tree / sunburst nesting depth (both moderate custom cap and 300-deep stack guard).
+    fn build_tree(depth: usize) -> serde_json::Value {
+        let mut node = serde_json::json!({"name": format!("leaf_{depth}"), "value": 10});
+        for d in (0..depth).rev() {
+            node = serde_json::json!({
+                "name": format!("n_{d}"),
+                "value": 10,
+                "children": [node]
+            });
+        }
+        serde_json::json!({"series_data": [node]})
+    }
+
+    let mut depth_limits = RenderLimits::default();
+    depth_limits.max_nesting_depth = 8;
+    let ok_tree = build_tree(8);
+    assert!(
+        validate_chart_json_with_limits("tree", &ok_tree, &depth_limits)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(render_chart_from_value_with_limits("tree", &ok_tree, &depth_limits).is_ok());
+
+    let deep_tree = build_tree(12);
+    let tree_issues = validate_chart_json_with_limits("tree", &deep_tree, &depth_limits).unwrap();
+    assert!(
+        tree_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_nesting_depth")),
+        "{tree_issues:?}"
+    );
+    let tree_err =
+        render_chart_from_value_with_limits("tree", &deep_tree, &depth_limits).unwrap_err();
+    assert_eq!(tree_err.code(), "limit_exceeded", "{tree_err:?}");
+
+    // Iterative 300-deep tree value must reject cleanly without overflowing the stack.
+    let extreme_tree = build_tree(300);
+    let extreme_issues =
+        validate_chart_json_with_limits("sunburst", &extreme_tree, &RenderLimits::default())
+            .unwrap();
+    assert!(
+        extreme_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_nesting_depth")),
+        "{extreme_issues:?}"
+    );
+    let extreme_err =
+        render_chart_from_value_with_limits("sunburst", &extreme_tree, &RenderLimits::default())
+            .unwrap_err();
+    assert_eq!(extreme_err.code(), "limit_exceeded", "{extreme_err:?}");
+
+    // 4. T6 Optimization determinism under tiny max_layout_work = 500 (never errors, byte-identical).
+    let mut opt_limits = RenderLimits::default();
+    opt_limits.max_layout_work = 500;
+
+    let graph_doc = serde_json::json!({
+        "nodes": (0..18).map(|i| serde_json::json!({"name": format!("N{i}"), "value": 10 + i})).collect::<Vec<_>>(),
+        "links": (0..30).map(|i| serde_json::json!({"source": format!("N{}", i % 18), "target": format!("N{}", (i * 5 + 3) % 18), "value": 1})).collect::<Vec<_>>()
+    });
+    let g1 = render_chart_from_value_with_limits("graph", &graph_doc, &opt_limits).unwrap();
+    let g2 = render_chart_from_value_with_limits("graph", &graph_doc, &opt_limits).unwrap();
+    assert_eq!(g1, g2);
+    assert!(!g1.contains("NaN") && !g1.contains("inf"));
+
+    let sankey_doc = serde_json::json!({
+        "nodes": [{"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}, {"name": "E"}],
+        "links": [
+            {"source": "A", "target": "C", "value": 10},
+            {"source": "B", "target": "C", "value": 8},
+            {"source": "C", "target": "D", "value": 9},
+            {"source": "C", "target": "E", "value": 9}
+        ]
+    });
+    let s1 = render_chart_from_value_with_limits("sankey", &sankey_doc, &opt_limits).unwrap();
+    let s2 = render_chart_from_value_with_limits("sankey", &sankey_doc, &opt_limits).unwrap();
+    assert_eq!(s1, s2);
+    assert!(!s1.contains("NaN") && !s1.contains("inf"));
+
+    let wc_doc = serde_json::json!({
+        "words": (0..25).map(|i| serde_json::json!({"name": format!("word_{i}_label"), "value": 100 - i})).collect::<Vec<_>>()
+    });
+    let w1 = render_chart_from_value_with_limits("word_cloud", &wc_doc, &opt_limits).unwrap();
+    let w2 = render_chart_from_value_with_limits("word_cloud", &wc_doc, &opt_limits).unwrap();
+    assert_eq!(w1, w2);
+    assert!(!w1.contains("NaN") && !w1.contains("inf"));
+
+    // 5. T6 Constructive calculations abort with limit_exceeded / limit.max_layout_work.
+    let mut work_limits = RenderLimits::default();
+    work_limits.max_layout_work = 200;
+
+    let scatter_coords: Vec<f64> = (0..20).flat_map(|i| [i as f64, (i * 2) as f64]).collect();
+    let scatter_doc = serde_json::json!({
+        "contour": {"grid_size": 32, "levels": 4},
+        "series_list": [{"name": "Pts", "data": scatter_coords}]
+    });
+    let sc_issues = validate_chart_json_with_limits("scatter", &scatter_doc, &work_limits).unwrap();
+    assert!(
+        sc_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_layout_work")),
+        "{sc_issues:?}"
+    );
+    let sc_err =
+        render_chart_from_value_with_limits("scatter", &scatter_doc, &work_limits).unwrap_err();
+    assert_eq!(sc_err.code(), "limit_exceeded", "{sc_err:?}");
+
+    let violin_vals: Vec<f64> = (0..30).map(|i| i as f64).collect();
+    let violin_doc = serde_json::json!({
+        "x_axis_data": ["G1"],
+        "violin_series": [{"name": "V", "data": [violin_vals]}]
+    });
+    let bp_issues = validate_chart_json_with_limits("box_plot", &violin_doc, &work_limits).unwrap();
+    assert!(
+        bp_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_layout_work")),
+        "{bp_issues:?}"
+    );
+    let bp_err =
+        render_chart_from_value_with_limits("box_plot", &violin_doc, &work_limits).unwrap_err();
+    assert_eq!(bp_err.code(), "limit_exceeded", "{bp_err:?}");
+
+    let chord_nodes: Vec<_> = (0..12)
+        .map(|i| serde_json::json!({"name": format!("C{i}")}))
+        .collect();
+    let chord_links: Vec<_> = (0..18)
+        .map(|i| serde_json::json!({"source": format!("C{}", i % 12), "target": format!("C{}", (i + 3) % 12), "value": 10}))
+        .collect();
+    let chord_doc = serde_json::json!({
+        "nodes": chord_nodes,
+        "links": chord_links
+    });
+    let ch_issues = validate_chart_json_with_limits("chord", &chord_doc, &work_limits).unwrap();
+    assert!(
+        ch_issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_layout_work")),
+        "{ch_issues:?}"
+    );
+    let ch_err =
+        render_chart_from_value_with_limits("chord", &chord_doc, &work_limits).unwrap_err();
+    assert_eq!(ch_err.code(), "limit_exceeded", "{ch_err:?}");
+}

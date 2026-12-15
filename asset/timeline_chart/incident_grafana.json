@@ -1,0 +1,34 @@
+{
+    "width": 900,
+    "theme": "grafana",
+    "title_text": "Incident Response Postmortem",
+    "sub_title_text": "us-west-2 cache invalidation storm (UTC)",
+    "title_align": "left",
+    "periods": [
+        {
+            "label": "14:02",
+            "section": "Detection",
+            "events": ["Canary P99 spikes above 250ms", "On-call paged"]
+        },
+        {
+            "label": "14:09",
+            "section": "Triage",
+            "events": ["Redis miss rate hits 94%", "Bad TTL config identified"]
+        },
+        {
+            "label": "14:16",
+            "section": "Mitigation",
+            "events": ["Roll back edge config", "Enable stale-while-revalidate"]
+        },
+        {
+            "label": "14:28",
+            "section": "Recovery",
+            "events": ["Error rate returns to 0.01%", "Queues drained"]
+        },
+        {
+            "label": "16:00",
+            "section": "Follow-up",
+            "events": ["Add schema bound guard on TTL"]
+        }
+    ]
+}

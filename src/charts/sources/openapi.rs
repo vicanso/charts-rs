@@ -17,7 +17,7 @@
 use serde_json::Value;
 
 use super::SourceFormat;
-use super::common::{diagram_err, json_parse_err, prepare_input};
+use super::common::{check_json_depth, diagram_err, json_parse_err, prepare_input};
 use super::schema_model::ClassModel;
 use crate::Result;
 
@@ -86,6 +86,7 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             ));
         }
     };
+    check_json_depth(SourceFormat::OpenApi, &doc)?;
 
     let Some(root) = doc.as_object() else {
         return Err(diagram_err(
@@ -129,9 +130,9 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
         ));
     }
 
-    let mut model = ClassModel::default();
+    let mut model = ClassModel::new(SourceFormat::OpenApi);
     for (name, schema) in schemas {
-        model.add_schema_object(name, schema, 0);
+        model.add_schema_object(name, schema, 0)?;
     }
 
     if model.is_empty() {

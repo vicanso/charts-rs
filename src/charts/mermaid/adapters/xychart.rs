@@ -17,6 +17,7 @@ use super::super::super::bar_chart::BarChart;
 use super::super::super::common::{AxisType, Series, SeriesCategory};
 use super::super::super::error::{Error, Result};
 use super::super::super::horizontal_bar_chart::HorizontalBarChart;
+use super::super::super::limits::charge_nodes_diagram;
 use super::super::MermaidChart;
 use super::super::preprocess::SourceLine;
 use super::apply_base_options;
@@ -189,6 +190,12 @@ pub(crate) fn render(
             bar_count += 1;
             let (name, after) = parse_optional_quoted_title(rest);
             let data = parse_number_array(after, sl.line_no)?;
+            charge_nodes_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                data.len(),
+                "Mermaid xychart point",
+            )?;
             series_list.push(Series {
                 name: name
                     .filter(|s| !s.is_empty())
@@ -205,6 +212,12 @@ pub(crate) fn render(
             line_count += 1;
             let (name, after) = parse_optional_quoted_title(rest);
             let data = parse_number_array(after, sl.line_no)?;
+            charge_nodes_diagram(
+                "mermaid",
+                Some(sl.line_no),
+                data.len(),
+                "Mermaid xychart point",
+            )?;
             series_list.push(Series {
                 name: name
                     .filter(|s| !s.is_empty())
