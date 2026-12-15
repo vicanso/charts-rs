@@ -1,0 +1,107 @@
+{
+  "title_text": "Regional Edge Routing (Inline GeoJSON)",
+  "projection": "equirectangular",
+  "curveness": 0.3,
+  "arrow": true,
+  "geo_json": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "WestZone"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                100,
+                20
+              ],
+              [
+                106,
+                20
+              ],
+              [
+                106,
+                28
+              ],
+              [
+                100,
+                28
+              ],
+              [
+                100,
+                20
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "EastZone"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                106,
+                20
+              ],
+              [
+                114,
+                20
+              ],
+              [
+                114,
+                28
+              ],
+              [
+                106,
+                28
+              ],
+              [
+                106,
+                20
+              ]
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "lines": [
+    {
+      "name": "Backbone A",
+      "value": 120,
+      "coords": [
+        [
+          102,
+          24
+        ],
+        [
+          111,
+          25
+        ]
+      ]
+    },
+    {
+      "name": "Backbone B",
+      "value": 65,
+      "coords": [
+        [
+          103,
+          22
+        ],
+        [
+          110,
+          22
+        ]
+      ]
+    }
+  ]
+}

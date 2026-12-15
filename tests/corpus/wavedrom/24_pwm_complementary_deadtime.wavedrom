@@ -1,0 +1,10 @@
+{
+  signal: [
+    { name: "PWM_HI", wave: "01..0...", node: "....a..." },
+    { name: "PWM_LO", wave: "10...1.0", node: ".....b.." },
+    { name: "FAULT", wave: "0......." }
+  ],
+  edge: ["a<->b t_dead"],
+  config: { skin: "lowkey" },
+  foot: { text: "Half-Bridge Dead-Time Window", tock: 0 }
+}

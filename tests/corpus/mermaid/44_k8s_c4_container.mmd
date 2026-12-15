@@ -1,0 +1,13 @@
+C4Container
+    title Container View - Multi-Region Telemetry Ingest
+    Person(sdk, "App SDK", "Emits OpenTelemetry spans and metrics")
+    System_Boundary(k8s, "Observability Cluster") {
+        Container(collector, "OTel Collector", "Rust / Tonic", "Receives and batches OTLP streams")
+        ContainerQueue(kafka, "Ingest Topic", "Kafka", "Buffers telemetry bursts across AZs")
+        Container(writer, "Rollup Worker", "Rust", "Aggregates spans and writes partitions")
+        ContainerDb(ch, "ClickHouse Cluster", "ClickHouse", "Columnar trace and metric store")
+    }
+    Rel(sdk, collector, "Pushes OTLP batches", "gRPC / TLS")
+    Rel(collector, kafka, "Publishes spans", "Kafka binary")
+    Rel(kafka, writer, "Consumes partitions", "Consumer group")
+    Rel(writer, ch, "Inserts columnar blocks", "HTTP / Native")

@@ -1,0 +1,12 @@
+tenants: {
+  shape: sql_table
+  id: int { constraint: primary_key }
+  slug: varchar(64) { constraint: unique }
+}
+memberships: {
+  shape: sql_table
+  tenant_id: int { constraint: [primary_key; foreign_key] }
+  user_id: int { constraint: [primary_key; foreign_key] }
+  role: varchar(32) { constraint: not_null }
+}
+memberships.tenant_id -> tenants.id

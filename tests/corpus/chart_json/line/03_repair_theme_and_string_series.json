@@ -1,0 +1,22 @@
+{
+  "theme": "Grafana",
+  "seris_smooth": "true",
+  "x_axis_data": [
+    "W1",
+    "W2",
+    "W3",
+    "W4"
+  ],
+  "series_list": [
+    {
+      "name": "Throughput",
+      "fill": "true",
+      "data": [
+        "140",
+        "175",
+        "162",
+        "210"
+      ]
+    }
+  ]
+}

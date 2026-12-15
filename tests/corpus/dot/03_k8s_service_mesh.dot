@@ -1,0 +1,24 @@
+digraph K8sMesh {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled"];
+  ingress [label="Envoy Ingress", shape=hexagon, fillcolor="#dbeafe"];
+  subgraph cluster_ns_checkout {
+    label="namespace: checkout";
+    fillcolor="#f8fafc";
+    cart [label="Cart Service", shape=component, fillcolor="#dcfce7"];
+    pay [label="Payment Adapter", shape=component, fillcolor="#dcfce7"];
+    redis [label="Redis Cache", shape=cylinder, fillcolor="#fef3c7"];
+    cart -> redis [label="GET/SET"];
+    cart -> pay [label="gRPC"];
+  }
+  subgraph cluster_ns_obs {
+    label="namespace: observability";
+    fillcolor="#f5f3ff";
+    otel [label="OTel Collector", fillcolor="#ede9fe"];
+    prom [label="Prometheus", shape=cylinder, fillcolor="#ede9fe"];
+    otel -> prom;
+  }
+  ingress -> cart [label="mTLS"];
+  cart -> otel [style=dotted, label="spans"];
+  pay -> otel [style=dotted, label="spans"];
+}

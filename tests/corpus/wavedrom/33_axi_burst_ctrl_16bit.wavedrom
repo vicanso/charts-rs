@@ -1,0 +1,10 @@
+{
+  reg: [
+    { bits: 2, name: "AxBURST", attr: "FIXED/INCR/WRAP", type: 3 },
+    { bits: 3, name: "AxSIZE", attr: "1..128B", type: 4 },
+    { bits: 8, name: "AxLEN", attr: "Beats-1", type: 5 },
+    { bits: 1, name: "AxLOCK", type: 2 },
+    { bits: 2, name: 0, attr: "Resv" }
+  ],
+  config: { bits: 16, lanes: 1 }
+}

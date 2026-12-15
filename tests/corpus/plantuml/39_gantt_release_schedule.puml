@@ -1,0 +1,13 @@
+@startgantt
+Project starts 2026-02-02
+saturday are closed
+sunday are closed
+-- Sprint 1 --
+[Spec] lasts 3 days
+[API Build] starts at [Spec]'s end and lasts 6 days
+[API Build] is colored in #3B82F6
+[API Build] is 80% complete
+-- Sprint 2 --
+[QA Verify] starts at [API Build]'s end and lasts 4 days
+[GA Launch] happens at [QA Verify]'s end
+@endgantt

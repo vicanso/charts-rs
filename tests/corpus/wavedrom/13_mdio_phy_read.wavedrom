@@ -1,0 +1,7 @@
+{
+  signal: [
+    { name: "MDC", wave: "p......." },
+    { name: "MDIO", wave: "12345z61", data: ["PRE", "ST", "OP", "PHY", "REG"] }
+  ],
+  foot: { text: "Clause 22 MDIO Read", tock: 0 }
+}

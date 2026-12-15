@@ -1,0 +1,11 @@
+@startuml
+object primary {
+  host = "db-01"
+  port = 5432
+}
+object replica {
+  host = "db-02"
+  lag_ms = 12
+}
+primary --> replica : streams WAL
+@enduml

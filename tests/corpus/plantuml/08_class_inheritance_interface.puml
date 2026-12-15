@@ -1,0 +1,15 @@
+@startuml
+interface Serializable {
+  +serialize() : String
+}
+abstract class Shape {
+  #color: String
+  +{abstract} area() : float
+}
+class Circle {
+  -radius: float
+  +area() : float
+}
+Shape <|-- Circle
+Serializable <|.. Circle
+@enduml

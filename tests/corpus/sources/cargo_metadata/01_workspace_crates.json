@@ -1,0 +1,40 @@
+{
+  "packages": [
+    {
+      "name": "cli-app",
+      "version": "0.3.0",
+      "id": "cli-app#0.3.0"
+    },
+    {
+      "name": "core-engine",
+      "version": "0.3.0",
+      "id": "core-engine#0.3.0"
+    },
+    {
+      "name": "serde",
+      "version": "1.0.210",
+      "id": "serde#1.0.210"
+    }
+  ],
+  "workspace_members": [
+    "cli-app#0.3.0",
+    "core-engine#0.3.0"
+  ],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "cli-app#0.3.0",
+        "dependencies": [
+          "core-engine#0.3.0",
+          "serde#1.0.210"
+        ]
+      },
+      {
+        "id": "core-engine#0.3.0",
+        "dependencies": [
+          "serde#1.0.210"
+        ]
+      }
+    ]
+  }
+}

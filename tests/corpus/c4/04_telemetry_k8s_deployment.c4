@@ -1,0 +1,27 @@
+workspace "Observability Platform" {
+  model {
+    agent = softwareSystem "Host Collector" "Ships metrics and traces" "External"
+    otel = softwareSystem "Telemetry Cloud" {
+      ingest = container "OTLP Ingestor" "Validates span batches" "Go"
+      clickhouse = container "Trace Warehouse" "Columnar storage" "ClickHouse" "Database"
+    }
+    agent -> otel.ingest "Streams spans" "gRPC"
+    otel.ingest -> otel.clickhouse "Bulk inserts" "HTTP"
+    prod = deploymentEnvironment "Production" {
+      deploymentNode "AWS EKS us-east-1" "" "Kubernetes 1.31" {
+        deploymentNode "Ingest Deployment" "" "Containerd" {
+          containerInstance otel.ingest
+        }
+        deploymentNode "ClickHouse StatefulSet" "" "NVMe Node" {
+          containerInstance otel.clickhouse
+        }
+      }
+    }
+  }
+  views {
+    deployment otel "Production" {
+      include *
+      autoLayout lr
+    }
+  }
+}

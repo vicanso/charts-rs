@@ -1,0 +1,30 @@
+{
+  "theme": "ant",
+  "title_text": "LLM Benchmark Dimensions",
+  "x_axis_data": [
+    "Coding",
+    "Reasoning",
+    "Speed (tok/s)",
+    "Context (k)"
+  ],
+  "series_list": [
+    {
+      "name": "Model Alpha",
+      "data": [
+        88,
+        84,
+        72,
+        200
+      ]
+    },
+    {
+      "name": "Model Beta",
+      "data": [
+        82,
+        79,
+        135,
+        128
+      ]
+    }
+  ]
+}

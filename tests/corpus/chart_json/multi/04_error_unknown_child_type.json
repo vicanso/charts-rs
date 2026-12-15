@@ -1,0 +1,21 @@
+{
+  "gap": 12,
+  "child_charts": [
+    {
+      "type": "nope",
+      "x_axis_data": [
+        "A",
+        "B"
+      ],
+      "series_list": [
+        {
+          "name": "S",
+          "data": [
+            1,
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

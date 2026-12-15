@@ -1,0 +1,3 @@
+{
+  "source": "requirementDiagram\n    requirement auth_req {\n        id: REQ-1.1\n        text: All API requests must authenticate with a valid token.\n        risk: high\n        verifymethod: test\n    }\n    functionalRequirement rate_req {\n        id: REQ-1.2\n        text: Throttle clients exceeding 100 req/s per tenant.\n        risk: medium\n        verifymethod: inspection\n    }\n    element gateway_svc {\n        type: microservice\n        docref: ARCH-GW-02\n    }\n    element test_suite {\n        type: verification\n        docref: QA-SEC-09\n    }\n    auth_req - contains -> rate_req\n    gateway_svc - satisfies -> auth_req\n    test_suite - verifies -> rate_req\n    gateway_svc <- traces - auth_req"
+}

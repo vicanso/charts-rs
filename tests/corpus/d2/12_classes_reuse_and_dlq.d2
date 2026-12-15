@@ -1,0 +1,9 @@
+classes: {
+  critical: { style.fill: "#fee2e2"; style.stroke: "#dc2626"; style.bold: true }
+  async_edge: { style.stroke-dash: 5; style.stroke: "#6366f1" }
+}
+producer: Checkout Producer
+topic: Orders Topic { shape: queue }
+dlq: Dead Letter Queue { class: critical; shape: queue }
+producer -> topic: publish
+topic -> dlq: poisoned msg { class: async_edge }

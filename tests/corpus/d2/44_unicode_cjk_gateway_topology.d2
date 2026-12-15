@@ -1,0 +1,8 @@
+direction: right
+用户: 用户端 { shape: person }
+网关: API 网关 { shape: hexagon }
+缓存: Redis 缓存 { shape: cylinder }
+数据库: 主数据库 { shape: cylinder }
+用户 -> 网关: 请求
+网关 -> 缓存: 读缓存
+网关 -> 数据库: 回源查询

@@ -1,0 +1,26 @@
+{
+  "title_text": "Daily Habit Completion (%)",
+  "category_axis": "radius",
+  "round_cap": true,
+  "y_axis_configs": [
+    {
+      "axis_max": 100
+    }
+  ],
+  "x_axis_data": [
+    "Sleep",
+    "Steps",
+    "Hydration"
+  ],
+  "series_list": [
+    {
+      "name": "Goal",
+      "data": [
+        91,
+        76,
+        64
+      ],
+      "label_show": true
+    }
+  ]
+}

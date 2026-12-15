@@ -265,30 +265,46 @@ fn diagram_validation_emits_expected_feature_tags() {
 
     #[cfg(feature = "mermaid")]
     {
-        let j = validate_diagram(DiagramLanguage::Mermaid, "journey\n  title Trip");
-        assert!(!j.valid);
-        assert_eq!(j.issues[0].code, "unsupported_syntax");
-        assert_tag(j.issues[0].feature, "mermaid.journey");
+        let journey_tag = feature_tags()
+            .iter()
+            .find(|t| t.tag == "mermaid.journey")
+            .expect("mermaid.journey must stay registered as a retired tag");
+        assert_eq!(journey_tag.retired_in, Some("2.8.0"));
+        let req_tag = feature_tags()
+            .iter()
+            .find(|t| t.tag == "mermaid.requirement_diagram")
+            .expect("mermaid.requirement_diagram must stay registered as a retired tag");
+        assert_eq!(req_tag.retired_in, Some("2.8.0"));
+
+        let j = validate_diagram(
+            DiagramLanguage::Mermaid,
+            "journey\n  title Trip\n  Make tea: 5: Me",
+        );
+        assert!(j.valid, "journey should now be valid: {:?}", j.issues);
 
         let r = validate_diagram(
             DiagramLanguage::Mermaid,
-            "requirementDiagram\n  requirement r1 {}",
+            "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: must work\n  }",
         );
-        assert!(!r.valid);
-        assert_tag(r.issues[0].feature, "mermaid.requirement_diagram");
+        assert!(
+            r.valid,
+            "requirementDiagram should now be valid: {:?}",
+            r.issues
+        );
 
         let z = validate_diagram(DiagramLanguage::Mermaid, "zenuml\n  A->B: hi");
         assert!(!z.valid);
+        assert_eq!(z.issues[0].code, "unsupported_syntax");
         assert_tag(z.issues[0].feature, "mermaid.zenuml");
 
-        let json_j = validate_chart_json_with_limits(
+        let json_z = validate_chart_json_with_limits(
             "mermaid",
-            &serde_json::json!({"source": "journey\n  title Trip"}),
+            &serde_json::json!({"source": "zenuml\n  A->B: hi"}),
             &RenderLimits::default(),
         )
         .unwrap();
-        assert_eq!(json_j[0].code, "mermaid_syntax");
-        assert_tag(json_j[0].feature, "mermaid.journey");
+        assert_eq!(json_z[0].code, "mermaid_syntax");
+        assert_tag(json_z[0].feature, "mermaid.zenuml");
     }
 
     #[cfg(not(feature = "mermaid"))]

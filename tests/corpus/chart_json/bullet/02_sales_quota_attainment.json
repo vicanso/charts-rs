@@ -1,0 +1,30 @@
+{
+  "theme": "grafana",
+  "title_text": "Regional Quota Progress ($k)",
+  "label_show": true,
+  "target_color": "#f97316",
+  "bullets": [
+    {
+      "name": "North America",
+      "value": 840,
+      "target": 800,
+      "ranges": [
+        500,
+        750,
+        1000
+      ],
+      "max": 1000
+    },
+    {
+      "name": "EMEA",
+      "value": 520,
+      "target": 600,
+      "ranges": [
+        400,
+        550,
+        750
+      ],
+      "max": 750
+    }
+  ]
+}

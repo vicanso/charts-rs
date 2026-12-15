@@ -1,0 +1,10 @@
+C4Container
+  Person(buyer, "Shopper", $descr="Purchases digital goods")
+  System_Boundary(shop, "Digital Storefront") {
+    Container(web, "Store Web", $techn="SvelteKit", $descr="Server-rendered catalog")
+    Container(api, "Checkout API", $techn="Rust / Axum", $descr="Creates orders and licenses")
+    ContainerDb(pg, "Orders DB", $techn="PostgreSQL 16", $descr="Transactional order ledger")
+  }
+  Rel(buyer, web, "Browses", $techn="HTTPS")
+  Rel(web, api, "Submits order", $techn="JSON")
+  Rel(api, pg, "Persists order", $techn="SQL")

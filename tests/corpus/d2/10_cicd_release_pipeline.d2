@@ -1,0 +1,7 @@
+direction: right
+pr: Pull Request { shape: page }
+fmt: Format & Clippy { shape: step }
+tests: Test Suite { shape: step }
+pkg: Container Image { shape: package }
+prod: Cloud Rollout { shape: cloud }
+pr -> fmt -> tests -> pkg -> prod

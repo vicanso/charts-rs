@@ -1,0 +1,29 @@
+{
+  "title_text": "Platform Roadmap 2025",
+  "periods": [
+    {
+      "label": "Q1 2025",
+      "section": "Foundation",
+      "events": [
+        "Schema v2",
+        "C4 & D2 Parsers"
+      ]
+    },
+    {
+      "label": "Q2 2025",
+      "section": "Foundation",
+      "events": [
+        "Source Transpilers",
+        "Strict Limits"
+      ]
+    },
+    {
+      "label": "Q3 2025",
+      "section": "Scale",
+      "events": [
+        "Repair API",
+        "Corpus Gate"
+      ]
+    }
+  ]
+}

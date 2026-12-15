@@ -1,0 +1,10 @@
+C4Deployment
+  Node_L(mobile, "Mobile Client", "iOS / Android") {
+    Container(app, "Field App", "Flutter", "Offline-first sync")
+  }
+  Node_R(cloud, "Azure West US", "AKS Cluster") {
+    Container(sync, "Sync API", "Rust", "Delta CRDT merge")
+    ContainerDb(pg, "Field DB", "PostgreSQL", "Synced records")
+  }
+  Rel(app, sync, "Pushes deltas", "HTTPS")
+  Rel(sync, pg, "Persists state", "SQL")

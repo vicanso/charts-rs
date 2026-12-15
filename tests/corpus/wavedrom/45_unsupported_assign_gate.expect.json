@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "error_unsupported_assign",
+  "code": "unsupported_syntax",
+  "feature": "wavedrom.assign"
+}

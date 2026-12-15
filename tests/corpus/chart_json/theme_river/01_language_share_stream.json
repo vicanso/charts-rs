@@ -1,0 +1,43 @@
+{
+  "title_text": "Ticket Volume by Category",
+  "stream_opacity": 0.85,
+  "x_axis_data": [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May"
+  ],
+  "series_list": [
+    {
+      "name": "Billing",
+      "data": [
+        18,
+        22,
+        19,
+        25,
+        21
+      ]
+    },
+    {
+      "name": "API Auth",
+      "data": [
+        12,
+        16,
+        24,
+        20,
+        17
+      ]
+    },
+    {
+      "name": "Onboarding",
+      "data": [
+        25,
+        21,
+        18,
+        15,
+        19
+      ]
+    }
+  ]
+}

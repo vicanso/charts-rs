@@ -343,6 +343,14 @@ every option is described in the [JSON reference](./json.md).
 </p>
 
 <p align="center">
+  <img src="../asset/image/mermaid-journey.png" width="98%" alt="Mermaid user journey diagram">
+</p>
+
+<p align="center">
+  <img src="../asset/image/mermaid-requirement.png" width="98%" alt="Mermaid requirement diagram">
+</p>
+
+<p align="center">
   <img src="../asset/image/mermaid-sketch.png" width="49%" alt="Mermaid hand-drawn sketch flowchart">
   <img src="../asset/image/mermaid-theme-variables.png" width="49%" alt="Mermaid flowchart customized with themeVariables">
 </p>

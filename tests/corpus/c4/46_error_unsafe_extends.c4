@@ -1,0 +1,5 @@
+workspace extends https://example.com/base.dsl {
+  model {
+    u = person "User"
+  }
+}

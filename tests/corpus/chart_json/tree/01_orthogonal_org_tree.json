@@ -1,0 +1,38 @@
+{
+  "title_text": "Compiler Pipeline AST",
+  "orient": "TB",
+  "layout": "orthogonal",
+  "edge_shape": "curve",
+  "series_data": [
+    {
+      "name": "Program",
+      "children": [
+        {
+          "name": "Lexer",
+          "children": [
+            {
+              "name": "Tokens"
+            },
+            {
+              "name": "Spans"
+            }
+          ]
+        },
+        {
+          "name": "Parser",
+          "children": [
+            {
+              "name": "IR"
+            },
+            {
+              "name": "Lowering"
+            }
+          ]
+        },
+        {
+          "name": "Emitter"
+        }
+      ]
+    }
+  ]
+}

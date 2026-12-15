@@ -1,0 +1,19 @@
+workspace "SSO Authentication" {
+  model {
+    user = person "Employee"
+    sso = softwareSystem "Identity Platform" {
+      web = container "Login Portal" "SPA" "TypeScript"
+      auth = container "OIDC Server" "Issues signed JWTs" "Rust"
+      redis = container "Session Cache" "Stores PKCE state" "Redis" "Database"
+    }
+  }
+  views {
+    dynamic sso "LoginFlow" {
+      user -> sso.web "Submits credentials"
+      sso.web -> sso.auth "POST /oauth/token" "JSON"
+      sso.auth -> sso.redis "Verifies challenge" "RESP"
+      sso.auth -> sso.web "Returns ID + access token"
+      autoLayout lr
+    }
+  }
+}

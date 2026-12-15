@@ -1,0 +1,57 @@
+{
+  "columns": 2,
+  "row_gap": 12,
+  "column_gap": 16,
+  "child_charts": [
+    {
+      "type": "stat",
+      "col_span": 2,
+      "items": [
+        {
+          "label": "Throughput",
+          "value": 4820,
+          "unit": "rps",
+          "delta": 8.4
+        },
+        {
+          "label": "P99 Latency",
+          "value": 41,
+          "unit": "ms",
+          "delta": -4.2
+        }
+      ]
+    },
+    {
+      "type": "line",
+      "title_text": "RPS Trend",
+      "x_axis_data": [
+        "10:00",
+        "10:15",
+        "10:30"
+      ],
+      "series_list": [
+        {
+          "name": "RPS",
+          "data": [
+            4100,
+            4450,
+            4820
+          ]
+        }
+      ]
+    },
+    {
+      "type": "gauge",
+      "min": 0,
+      "max": 100,
+      "series_list": [
+        {
+          "name": "CPU",
+          "data": [
+            64
+          ]
+        }
+      ]
+    }
+  ]
+}

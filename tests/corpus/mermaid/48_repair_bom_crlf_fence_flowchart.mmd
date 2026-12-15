@@ -1,0 +1,6 @@
+﻿```mermaid
+flowchart LR
+  Client[Web App] -->|HTTPS| Gateway[API Gateway]
+  Gateway --> Auth[OIDC Service]
+  Auth --> Store[(Session DB)]
+```

@@ -1,0 +1,4 @@
+api: Payment API { shape: hexagon }
+note: Idempotency key required on POST { shape: callout; near: api }
+ledger: Ledger DB { shape: cylinder }
+api -> ledger: record charge

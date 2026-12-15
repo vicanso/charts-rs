@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant Cart as Cart Service
+    participant Orch as Order Saga
+    participant Inv as Inventory
+    participant Pay as Billing
+    Cart->>+Orch: PlaceOrder(cartId)
+    create participant Escrow as Hold Worker
+    Orch->>Escrow: Reserve funds
+    par Stock & Payment
+        Orch->>+Inv: ReserveSKU(items)
+        Inv-->>-Orch: Reserved
+    and
+        Orch->>+Pay: AuthorizeCard(amount)
+        Pay-->>-Orch: AuthCode
+    end
+    opt Notification enabled
+        Orch--)Cart: Emit OrderConfirmed event
+    end
+    loop Poll settlement x2
+        Orch->Pay: CheckCaptureStatus
+    end
+    destroy Escrow
+    Escrow-->>Orch: Hold finalized
+    Orch-->>-Cart: 201 OrderCreated

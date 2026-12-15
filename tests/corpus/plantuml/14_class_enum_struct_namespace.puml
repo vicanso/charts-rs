@@ -1,0 +1,18 @@
+@startuml
+hide circle
+namespace Auth.Core {
+  enum TokenKind {
+    ACCESS
+    REFRESH
+  }
+  struct Claims {
+    +sub: String
+    +exp: u64
+  }
+  class TokenService {
+    +issue(claims: Claims) : String
+  }
+  TokenService ..> Claims : builds
+  Claims --> TokenKind
+}
+@enduml

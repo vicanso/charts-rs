@@ -1,0 +1,12 @@
+@startuml
+package Domain {
+  class Repository<T> {
+    +findById(id: String) : Option<T>
+    +saveAll(items: List<T>) : void
+  }
+  class UserRepository {
+    +findByEmail(email: String) : Option<User>
+  }
+  Repository <|-- UserRepository
+}
+@enduml

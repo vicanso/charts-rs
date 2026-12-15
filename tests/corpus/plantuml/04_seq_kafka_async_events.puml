@@ -1,0 +1,9 @@
+@startuml
+queue Kafka
+participant Producer
+participant Consumer
+participant DeadLetter
+Producer ->> Kafka : publish(OrderCreated)
+Kafka -->> Consumer : deliver(OrderCreated)
+Consumer ->x DeadLetter : drop malformed event
+@enduml

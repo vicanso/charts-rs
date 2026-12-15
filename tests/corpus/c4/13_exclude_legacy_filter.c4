@@ -1,0 +1,20 @@
+workspace "Portal Modernization" {
+  model {
+    admin = person "Operations Admin"
+    portal = softwareSystem "Admin Portal" {
+      web = container "Console UI" "React dashboard" "TypeScript"
+      api = container "Modern API" "GraphQL + REST" "Rust"
+      soap = container "Legacy SOAP Adapter" "Scheduled for sunset" "Java"
+    }
+    admin -> web "Manages tenants"
+    web -> api "Calls" "JSON"
+    api -> soap "Bridges billing" "XML"
+  }
+  views {
+    container portal {
+      include *
+      exclude portal.soap
+      autoLayout lr
+    }
+  }
+}

@@ -1,0 +1,27 @@
+Enum rr_type {
+  A
+  AAAA
+  CNAME
+  TXT
+  MX
+}
+
+Table dns_zones [headercolor: #2563EB] {
+  id uuid [pk]
+  fqdn varchar(255) [unique, not null]
+}
+
+Table dns_records {
+  id uuid [pk]
+  zone_id uuid [not null, ref: > dns_zones.id]
+  record_type rr_type [not null]
+  name varchar(255) [not null]
+  rdata text [not null]
+  ttl int [not null, default: 300]
+}
+
+Table health_checks {
+  id uuid [pk]
+  record_id uuid [not null, ref: > dns_records.id]
+  interval_sec int [not null, default: 30]
+}

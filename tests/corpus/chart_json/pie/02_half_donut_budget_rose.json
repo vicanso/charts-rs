@@ -1,0 +1,27 @@
+{
+  "theme": "walden",
+  "title_text": "Cloud Cost Breakdown",
+  "rose_type": true,
+  "start_angle": -90,
+  "end_angle": 90,
+  "series_list": [
+    {
+      "name": "Compute",
+      "data": [
+        54
+      ]
+    },
+    {
+      "name": "Storage",
+      "data": [
+        28
+      ]
+    },
+    {
+      "name": "Egress",
+      "data": [
+        18
+      ]
+    }
+  ]
+}

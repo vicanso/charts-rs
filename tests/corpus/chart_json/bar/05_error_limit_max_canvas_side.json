@@ -1,0 +1,16 @@
+{
+  "width": 20000,
+  "x_axis_data": [
+    "Q1",
+    "Q2"
+  ],
+  "series_list": [
+    {
+      "name": "Revenue",
+      "data": [
+        100,
+        150
+      ]
+    }
+  ]
+}

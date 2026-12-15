@@ -27,6 +27,7 @@ exclude = [
     # Implementation plans, roadmap, and Mermaid contributor docs.
     "docs/adr/*",
     "docs/hosted-v2.7-plan.md",
+    "docs/hosted-v2.8-plan.md",
     "docs/mcp-plan.md",
     "docs/mermaid-beautify-plan.md",
     "docs/mermaid-design.md",
@@ -66,7 +67,7 @@ webp = ["raster", "dep:image", "image/webp"]
 avif = ["raster", "dep:image", "image/avif"]
 # Backwards-compatible umbrella enabling every raster format.
 image-encoder = ["png", "jpeg", "webp", "avif"]
-# Pure-Rust Mermaid diagram rendering (19 diagram types). Zero extra dependencies.
+# Pure-Rust Mermaid diagram rendering (21 diagram types). Zero extra dependencies.
 mermaid = []
 # Pure-Rust Graphviz DOT diagram rendering (`digraph` / `graph`). Zero extra dependencies.
 dot = []

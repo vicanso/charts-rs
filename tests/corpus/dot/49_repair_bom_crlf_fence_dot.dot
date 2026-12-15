@@ -1,0 +1,10 @@
+﻿```dot
+digraph AuthSync {
+  rankdir=LR;
+  client [shape=ellipse, label="SPA Client"];
+  idp [shape=box, label="OIDC Provider"];
+  db [shape=cylinder, label="User Store"];
+  client -> idp [label="PKCE"];
+  idp -> db [label="lookup"];
+}
+```

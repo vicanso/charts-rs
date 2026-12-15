@@ -1,0 +1,10 @@
+{
+  signal: [
+    { name: "PCLK", wave: "p........" },
+    { name: "TX_VALID", wave: "01.....0." },
+    { name: "TX_SOP", wave: "010......" },
+    { name: "TX_EOP", wave: "0.....10." },
+    { name: "TX_DATA", wave: "z234567z.", data: ["STP", "DW0", "DW1", "DW2", "PAY", "ECRC"] }
+  ],
+  head: { text: "PCIe TLP Transmit Framing", tick: 0 }
+}

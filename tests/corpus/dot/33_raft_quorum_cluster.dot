@@ -1,0 +1,15 @@
+graph RaftQuorum {
+  layout=circo;
+  node [shape=hexagon, style=filled, fillcolor="#dbeafe"];
+  r1 [label="raft-1 (Leader)"];
+  r2 [label="raft-2"];
+  r3 [label="raft-3"];
+  r4 [label="raft-4"];
+  r5 [label="raft-5"];
+  r1 -- r2 -- r3 -- r4 -- r5 -- r1;
+  r1 -- r3;
+  r1 -- r4;
+  r2 -- r4;
+  r2 -- r5;
+  r3 -- r5;
+}

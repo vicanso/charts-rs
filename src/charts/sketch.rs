@@ -887,8 +887,13 @@ fn text_with_sketch_font(t: &Text, cfg: &SketchConfig) -> Text {
     }
 }
 
-pub(crate) fn write_overlay_text_sketch(out: &mut String, t: &Text, cfg: &SketchConfig) {
-    text_with_sketch_font(t, cfg).write_svg(out);
+pub(crate) fn write_overlay_text_sketch(
+    out: &mut String,
+    t: &Text,
+    cfg: &SketchConfig,
+    text_as_paths: bool,
+) {
+    text_with_sketch_font(t, cfg).write_svg_with_options(out, None, text_as_paths);
 }
 
 #[derive(Default)]
@@ -1456,6 +1461,7 @@ fn write_sketch_axis(
     a: &Axis,
     cfg: &SketchConfig,
     rng: &mut SketchRng,
+    text_as_paths: bool,
 ) -> Result<()> {
     let roughness = cfg.roughness.max(0.0);
     let super::component::AxisParts {
@@ -1489,7 +1495,7 @@ fn write_sketch_axis(
     let mut children = String::with_capacity(line_group.len() + texts.len() * 96);
     children.push_str(&line_group);
     for t in &texts {
-        text_with_sketch_font(t, cfg).write_svg(&mut children);
+        text_with_sketch_font(t, cfg).write_svg_with_options(&mut children, None, text_as_paths);
     }
     let gw = TagWriter::open(out, TAG_GROUP);
     gw.close_with(&children);
@@ -1503,6 +1509,7 @@ fn write_sketch_legend(
     cfg: &SketchConfig,
     viewport: (f32, f32),
     rng: &mut SketchRng,
+    text_as_paths: bool,
 ) {
     let roughness = cfg.roughness.max(0.0);
     let stroke_width = 2.0;
@@ -1569,7 +1576,7 @@ fn write_sketch_legend(
         y: Some(l.top + l.font_size),
         ..Default::default()
     };
-    text_with_sketch_font(&label, cfg).write_svg(&mut children);
+    text_with_sketch_font(&label, cfg).write_svg_with_options(&mut children, None, text_as_paths);
 
     let gw = TagWriter::open(out, TAG_GROUP);
     gw.close_with(&children);
@@ -1920,6 +1927,7 @@ pub(crate) fn write_component_sketch(
     cfg: &SketchConfig,
     index: usize,
     viewport: (f32, f32),
+    text_as_paths: bool,
 ) -> Result<()> {
     let roughness = if cfg.roughness.is_finite() {
         cfg.roughness.max(0.0)
@@ -2002,7 +2010,7 @@ pub(crate) fn write_component_sketch(
             }
         }
         Component::Text(t) => {
-            text_with_sketch_font(t, cfg).write_svg(out);
+            text_with_sketch_font(t, cfg).write_svg_with_options(out, None, text_as_paths);
         }
         Component::SmoothLine(s) => write_sketch_base_line(
             out,
@@ -2069,8 +2077,10 @@ pub(crate) fn write_component_sketch(
             write_sketch_smooth_band(out, b, true, roughness, &mut rng)
         }
         Component::Grid(g) => write_sketch_grid(out, g, roughness, &mut rng),
-        Component::Axis(a) => write_sketch_axis(out, a, cfg, &mut rng)?,
-        Component::Legend(l) => write_sketch_legend(out, l, grad_seen, cfg, viewport, &mut rng),
+        Component::Axis(a) => write_sketch_axis(out, a, cfg, &mut rng, text_as_paths)?,
+        Component::Legend(l) => {
+            write_sketch_legend(out, l, grad_seen, cfg, viewport, &mut rng, text_as_paths)
+        }
         Component::Pie(p) => write_sketch_pie(out, p, grad_seen, roughness, &mut rng),
         Component::Sector(s) => write_sketch_sector(out, s, grad_seen, roughness, &mut rng),
         Component::Ribbon(r) => write_sketch_ribbon(out, r, grad_seen, roughness, &mut rng),
@@ -2193,8 +2203,16 @@ mod tests {
         .enumerate()
         {
             let mut out = String::new();
-            write_component_sketch(comp, &mut out, &mut grad_seen, &cfg, idx, (200.0, 200.0))
-                .unwrap();
+            write_component_sketch(
+                comp,
+                &mut out,
+                &mut grad_seen,
+                &cfg,
+                idx,
+                (200.0, 200.0),
+                false,
+            )
+            .unwrap();
             assert!(out.contains(" C "), "component {idx} should curve: {out}");
             assert!(out.contains(" Z\""), "component {idx} should close: {out}");
             assert!(!out.contains("NaN"), "{out}");

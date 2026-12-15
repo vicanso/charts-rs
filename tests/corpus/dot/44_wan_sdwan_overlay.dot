@@ -1,0 +1,12 @@
+graph SDWAN {
+  layout=neato;
+  hq [label="HQ Hub", shape=doublecircle];
+  dc1 [label="DC East", shape=hexagon];
+  dc2 [label="DC West", shape=hexagon];
+  br1 [label="Branch Austin"];
+  br2 [label="Branch Berlin"];
+  hq -- dc1 -- dc2 -- hq [dir=none, penwidth=2.0];
+  br1 -- dc2;
+  br2 -- dc1;
+  br1 -- hq [style=dashed];
+}

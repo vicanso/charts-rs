@@ -1,0 +1,12 @@
+C4Deployment
+  Deployment_Node(cdn, "Cloudflare Edge", "Global Anycast") {
+    Container(static_ui, "Static Bundle", "HTML / JS", "Cached frontend assets")
+  }
+  Deployment_Node(vpc, "AWS eu-west-1", "Production VPC") {
+    Deployment_Node(ecs, "ECS Fargate", "Docker Runtime") {
+      Container(api, "Core API", "Rust", "Stateless container tasks")
+    }
+    ContainerDb(aurora, "Aurora Postgres", "Multi-AZ", "Primary database cluster")
+  }
+  Rel(static_ui, api, "Calls REST API", "HTTPS")
+  Rel(api, aurora, "Queries cluster", "TLS/5432")

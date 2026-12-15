@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "source_validation_error",
+  "code": "yaml_unsupported",
+  "requires_features": [
+    "sources"
+  ]
+}

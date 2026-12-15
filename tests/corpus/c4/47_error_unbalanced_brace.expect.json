@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "syntax_error",
+  "code": "unbalanced_brace"
+}

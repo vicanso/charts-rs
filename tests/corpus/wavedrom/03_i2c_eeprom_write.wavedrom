@@ -1,0 +1,7 @@
+{
+  signal: [
+    { name: 'SCL', wave: 'u.p.........u' },
+    { name: 'SDA', wave: 'u0=..0=..0=.u', data: ['DEV_ADDR', 'REG_HI', 'DATA'] },
+  ],
+  head: { text: 'I2C Open-Drain Write', tick: 0 },
+}

@@ -1083,8 +1083,64 @@ impl MapChart {
     }
 
     /// Renders the chart to an SVG string.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        let tint = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * 0.15).round() as u8;
+        let light_first = get_color(&light.series.colors, 0);
+        let light_bg = light.background_color;
+        let light_min = Color {
+            r: tint(light_first.r, light_bg.r),
+            g: tint(light_first.g, light_bg.g),
+            b: tint(light_first.b, light_bg.b),
+            a: 255,
+        };
+        let light_empty: Color = if light.is_light {
+            (235, 237, 240).into()
+        } else {
+            (60, 63, 70).into()
+        };
+        let dark_first = get_color(&dark.series.colors, 0);
+        let dark_bg = dark.background_color;
+        let dark_min = Color {
+            r: tint(dark_first.r, dark_bg.r),
+            g: tint(dark_first.g, dark_bg.g),
+            b: tint(dark_first.b, dark_bg.b),
+            a: 255,
+        };
+        let dark_empty: Color = if dark.is_light {
+            (235, 237, 240).into()
+        } else {
+            (60, 63, 70).into()
+        };
+        if dc.max_color == light_first {
+            dc.max_color = dark_first;
+        }
+        if dc.min_color == light_min {
+            dc.min_color = dark_min;
+        }
+        if dc.empty_color == light_empty {
+            dc.empty_color = dark_empty;
+        }
+        if dc.border_color == light_bg {
+            dc.border_color = dark_bg;
+        }
+        if dc.theme_label_color == Some(light.series.label.font.color) {
+            dc.theme_label_color = Some(dark.series.label.font.color);
+        }
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

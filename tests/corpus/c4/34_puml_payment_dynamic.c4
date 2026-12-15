@@ -1,0 +1,10 @@
+@startuml
+!include <C4/C4_Dynamic>
+Person(buyer, "Shopper")
+Container(fe, "Checkout UI", "TypeScript")
+Container(be, "Payment API", "Go")
+Rel(buyer, fe, "Confirms card")
+Rel(fe, be, "POST /authorize")
+SetIndex(10)
+Rel(be, fe, "200 Authorized")
+@enduml

@@ -1,0 +1,27 @@
+{
+  "title_text": "Build Time Optimization (s)",
+  "bar_style": "dumbbell",
+  "x_axis_data": [
+    "Core Crate",
+    "CLI Binary",
+    "WASM Bundle"
+  ],
+  "series_list": [
+    {
+      "name": "Before",
+      "data": [
+        48,
+        65,
+        82
+      ]
+    },
+    {
+      "name": "After",
+      "data": [
+        19,
+        28,
+        34
+      ]
+    }
+  ]
+}

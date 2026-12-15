@@ -1,0 +1,18 @@
+{
+  reg: [
+    { bits: 1, name: "V", type: 2 },
+    { bits: 1, name: "R", type: 3 },
+    { bits: 1, name: "W", type: 3 },
+    { bits: 1, name: "X", type: 3 },
+    { bits: 1, name: "U", type: 4 },
+    { bits: 1, name: "G", type: 4 },
+    { bits: 1, name: "A", type: 5 },
+    { bits: 1, name: "D", type: 5 },
+    { bits: 2, name: "RSW" },
+    { bits: 44, name: "PPN[2:0]", attr: "Physical Page Number", type: "lightblue" },
+    { bits: 7, name: 0, attr: "Reserved" },
+    { bits: 2, name: "PBMT", type: 6 },
+    { bits: 1, name: "N", type: 7 }
+  ],
+  config: { bits: 64, lanes: 2, hspace: 760 }
+}

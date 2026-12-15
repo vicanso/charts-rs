@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "error_unsupported_skin",
+  "code": "unsupported_skin",
+  "feature": "wavedrom.unsupported_skin"
+}

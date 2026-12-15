@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "gpt-4.1",
+  "prompt_category": "dependency_graph",
+  "requires_features": [
+    "sources"
+  ]
+}

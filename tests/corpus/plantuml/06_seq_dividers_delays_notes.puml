@@ -1,0 +1,13 @@
+@startuml
+hide footbox
+participant Edge
+participant Core
+== TLS Handshake ==
+Edge -> Core : ClientHello
+note right of Core : Timeout = 5s
+... 150ms later ...
+Edge <-- Core : ServerHello
+note over Edge, Core
+  Session key negotiated
+end note
+@enduml

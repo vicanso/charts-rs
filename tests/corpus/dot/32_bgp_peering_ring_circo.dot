@@ -1,0 +1,12 @@
+graph BGPPeers {
+  layout=circo;
+  node [shape=doublecircle, style=filled, fillcolor="#dcfce7"];
+  iad [label="IAD Core"];
+  fra [label="FRA Core"];
+  sin [label="SIN Core"];
+  nrt [label="NRT Core"];
+  lhr [label="LHR Core"];
+  iad -- lhr -- fra -- sin -- nrt -- iad [label="100G"];
+  iad -- fra [style=dashed, label="backup"];
+  lhr -- nrt [style=dotted];
+}

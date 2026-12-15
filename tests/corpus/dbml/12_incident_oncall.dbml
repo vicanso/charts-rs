@@ -1,0 +1,25 @@
+Enum sev_level {
+  sev1
+  sev2
+  sev3
+}
+
+Table schedules [headercolor: #DC2626] {
+  id uuid [pk]
+  team_name varchar(80) [not null]
+  timezone varchar(64) [not null]
+}
+
+Table incidents {
+  id bigint [pk, increment]
+  schedule_id uuid [not null, ref: > schedules.id]
+  severity sev_level [not null]
+  title varchar(200) [not null]
+  resolved_at timestamp [null]
+}
+
+Table postmortems {
+  incident_id bigint [pk, ref: - incidents.id]
+  root_cause text [not null]
+  published boolean [not null, default: false]
+}

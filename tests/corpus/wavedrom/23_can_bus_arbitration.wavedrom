@@ -1,0 +1,9 @@
+{
+  signal: [
+    { name: "CAN_H", wave: "10234561", data: ["ID", "RTR", "DLC", "DATA", "CRC"] },
+    { name: "CAN_L", wave: "01234560", data: ["ID", "RTR", "DLC", "DATA", "CRC"] },
+    { name: "ACK", wave: "1.....01" }
+  ],
+  config: { skin: "narrow" },
+  head: { text: "CAN Bus Frame Arbitration", tick: 0 }
+}

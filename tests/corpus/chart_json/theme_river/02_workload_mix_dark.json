@@ -1,0 +1,39 @@
+{
+  "theme": "dark",
+  "title_text": "Compute Mix Over Time",
+  "x_axis_data": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4"
+  ],
+  "series_list": [
+    {
+      "name": "Batch ETL",
+      "data": [
+        40,
+        35,
+        30,
+        28
+      ]
+    },
+    {
+      "name": "Realtime",
+      "data": [
+        20,
+        32,
+        44,
+        58
+      ]
+    },
+    {
+      "name": "Training",
+      "data": [
+        15,
+        24,
+        36,
+        42
+      ]
+    }
+  ]
+}

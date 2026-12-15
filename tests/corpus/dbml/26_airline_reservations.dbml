@@ -1,0 +1,19 @@
+Table airports [headercolor: #0369A1] {
+  iata char(3) [pk]
+  city varchar(80) [not null]
+}
+
+Table flights {
+  id uuid [pk]
+  flight_no varchar(12) [not null]
+  origin char(3) [not null, ref: > airports.iata]
+  destination char(3) [not null, ref: > airports.iata]
+  departs_at "timestamp with time zone" [not null]
+}
+
+Table boarding_passes {
+  id uuid [pk]
+  flight_id uuid [not null, ref: > flights.id]
+  seat varchar(6) [not null]
+  passenger_name varchar(120) [not null]
+}

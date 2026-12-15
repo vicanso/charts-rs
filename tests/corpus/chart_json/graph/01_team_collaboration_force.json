@@ -1,0 +1,58 @@
+{
+  "title_text": "Service Ownership Graph",
+  "layout": "force",
+  "categories": [
+    "Platform",
+    "Product",
+    "Data"
+  ],
+  "nodes": [
+    {
+      "name": "Auth",
+      "category": 0,
+      "value": 8
+    },
+    {
+      "name": "Gateway",
+      "category": 0,
+      "value": 10
+    },
+    {
+      "name": "Checkout",
+      "category": 1,
+      "value": 7
+    },
+    {
+      "name": "Search",
+      "category": 1,
+      "value": 6
+    },
+    {
+      "name": "Warehouse",
+      "category": 2,
+      "value": 9
+    }
+  ],
+  "links": [
+    {
+      "source": "Gateway",
+      "target": "Auth",
+      "value": 4
+    },
+    {
+      "source": "Gateway",
+      "target": "Checkout",
+      "value": 5
+    },
+    {
+      "source": "Checkout",
+      "target": "Warehouse",
+      "value": 3
+    },
+    {
+      "source": "Search",
+      "target": "Warehouse",
+      "value": 2
+    }
+  ]
+}

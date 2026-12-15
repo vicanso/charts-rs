@@ -1,0 +1,37 @@
+{
+  "title_text": "Conference Room Allocation",
+  "x_axis_type": "value",
+  "x_axis_min": 8,
+  "x_axis_max": 18,
+  "bar_height": 20,
+  "tasks": [
+    {
+      "name": "Architecture Sync",
+      "row": "Room A",
+      "category": "Eng",
+      "start": 9,
+      "end": 11
+    },
+    {
+      "name": "Design Critique",
+      "row": "Room A",
+      "category": "Design",
+      "start": 13,
+      "end": 15
+    },
+    {
+      "name": "Incident Retro",
+      "row": "Room B",
+      "category": "Ops",
+      "start": 10,
+      "end": 12
+    },
+    {
+      "name": "Customer Briefing",
+      "row": "Room B",
+      "category": "Sales",
+      "start": 14,
+      "end": 17
+    }
+  ]
+}

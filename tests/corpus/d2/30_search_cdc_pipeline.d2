@@ -1,0 +1,7 @@
+direction: right
+pg: Postgres { shape: cylinder }
+debezium: Debezium CDC
+kafka: Changelog Topic { shape: queue }
+indexer: Search Indexer
+os: OpenSearch { shape: cylinder }
+pg -> debezium -> kafka -> indexer -> os

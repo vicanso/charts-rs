@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "gaming_matchmaking_dbml"
+}

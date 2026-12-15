@@ -1,0 +1,7 @@
+@startuml
+!include <C4/C4_Context>
+Person(trader, "Desk Trader")
+System(feed, "Market Quote Feed")
+BiRel(trader, feed, "Streams ticks", "WebSocket")
+Rel_Back(trader, feed, "Pushes alert", "WSS")
+@enduml

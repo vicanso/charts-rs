@@ -1,0 +1,42 @@
+{
+  "theme": "westeros",
+  "title_text": "Service Mesh Call Matrix",
+  "node_width": 16,
+  "link_opacity": 0.65,
+  "nodes": [
+    {
+      "name": "Gateway"
+    },
+    {
+      "name": "Auth"
+    },
+    {
+      "name": "Orders"
+    },
+    {
+      "name": "Inventory"
+    }
+  ],
+  "links": [
+    {
+      "source": "Gateway",
+      "target": "Auth",
+      "value": 120
+    },
+    {
+      "source": "Gateway",
+      "target": "Orders",
+      "value": 90
+    },
+    {
+      "source": "Orders",
+      "target": "Inventory",
+      "value": 75
+    },
+    {
+      "source": "Orders",
+      "target": "Auth",
+      "value": 30
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "title_text": "Self-Serve Activation Funnel",
+  "series_label_position": "inside",
+  "series_list": [
+    {
+      "name": "Landing Visit",
+      "data": [
+        10000
+      ]
+    },
+    {
+      "name": "Sign Up",
+      "data": [
+        3400
+      ]
+    },
+    {
+      "name": "First Project",
+      "data": [
+        1850
+      ]
+    },
+    {
+      "name": "Paid Team",
+      "data": [
+        460
+      ]
+    }
+  ]
+}

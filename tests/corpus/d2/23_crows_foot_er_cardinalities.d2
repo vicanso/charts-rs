@@ -1,0 +1,14 @@
+departments: {
+  shape: sql_table
+  id: int { constraint: primary_key }
+  name: varchar(80)
+}
+employees: {
+  shape: sql_table
+  id: int { constraint: primary_key }
+  dept_id: int { constraint: foreign_key }
+}
+departments.id -> employees.dept_id {
+  source-arrowhead.shape: cf-one-required
+  target-arrowhead.shape: cf-many
+}

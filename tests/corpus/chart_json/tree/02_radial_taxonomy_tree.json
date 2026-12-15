@@ -1,0 +1,46 @@
+{
+  "title_text": "Chart Family Taxonomy",
+  "orient": "LR",
+  "layout": "radial",
+  "symbol_size": 10,
+  "series_data": [
+    {
+      "name": "charts-rs",
+      "children": [
+        {
+          "name": "Cartesian",
+          "children": [
+            {
+              "name": "Bar"
+            },
+            {
+              "name": "Line"
+            }
+          ]
+        },
+        {
+          "name": "Hierarchy",
+          "children": [
+            {
+              "name": "Tree"
+            },
+            {
+              "name": "Treemap"
+            }
+          ]
+        },
+        {
+          "name": "Diagram",
+          "children": [
+            {
+              "name": "C4"
+            },
+            {
+              "name": "D2"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

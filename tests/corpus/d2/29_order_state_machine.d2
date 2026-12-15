@@ -1,0 +1,8 @@
+draft: Draft { shape: oval }
+review: In Review
+approved: Approved { style.fill: "#bbf7d0"; style.stroke: "#15803d" }
+rejected: Rejected { style.fill: "#fecaca"; style.stroke: "#b91c1c" }
+draft -> review: submit
+review -> approved: approve
+review -> rejected: reject
+rejected -> draft: revise

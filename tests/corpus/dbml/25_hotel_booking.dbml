@@ -1,0 +1,19 @@
+Table properties [headercolor: #0D9488] {
+  id uuid [pk]
+  name varchar(160) [not null]
+  city varchar(80) [not null]
+}
+
+Table room_types {
+  id uuid [pk]
+  property_id uuid [not null, ref: > properties.id]
+  code varchar(32) [not null]
+  nightly_rate decimal(10, 2) [not null]
+}
+
+Table reservations {
+  id uuid [pk]
+  room_type_id uuid [not null, ref: > room_types.id]
+  check_in date [not null]
+  check_out date [not null]
+}

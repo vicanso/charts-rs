@@ -1,0 +1,16 @@
+@startuml
+autonumber
+actor User
+participant "Browser SPA" as B
+participant "Auth Server" as AS
+participant "Resource API" as API
+User -> B : Click Sign In
+B -> AS : GET /authorize
+AS --> B : Login Form
+User -> AS : Submit Credentials
+AS --> B : Authorization Code
+B -> AS : POST /token
+AS --> B : Access Token (JWT)
+B -> API : GET /me (Bearer)
+API --> B : 200 Profile JSON
+@enduml

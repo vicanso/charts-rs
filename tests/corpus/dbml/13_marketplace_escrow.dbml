@@ -1,0 +1,18 @@
+Table sellers [headercolor: #7C3AED] {
+  id uuid [pk]
+  store_slug varchar(80) [unique, not null]
+  kyc_verified boolean [not null, default: false]
+}
+
+Table listings {
+  id uuid [pk]
+  seller_id uuid [not null, ref: > sellers.id]
+  price decimal(10, 2) [not null]
+}
+
+Table escrow_holds {
+  id uuid [pk]
+  listing_id uuid [not null, ref: > listings.id]
+  amount decimal(10, 2) [not null]
+  released_at timestamp [null]
+}

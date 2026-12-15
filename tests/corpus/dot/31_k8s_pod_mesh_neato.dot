@@ -1,0 +1,11 @@
+graph PodMesh {
+  layout=neato;
+  node [shape=box, style="rounded,filled", fillcolor="#eff6ff"];
+  api1 [label="api-pod-1"];
+  api2 [label="api-pod-2"];
+  cache1 [label="redis-0", shape=cylinder, fillcolor="#fef3c7"];
+  cache2 [label="redis-1", shape=cylinder, fillcolor="#fef3c7"];
+  api1 -- cache1 -- cache2 -- api2 -- api1;
+  api1 -- cache2 [style=dashed];
+  api2 -- cache1 [style=dashed];
+}

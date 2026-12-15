@@ -880,7 +880,7 @@ pub(crate) fn render(
         .collect();
 
     let default_height = (gantt_tasks.len().max(1) as f32 * 36.0 + 130.0).clamp(240.0, 1200.0);
-    let mut gantt = GanttChart::new_with_theme(gantt_tasks, theme_name);
+    let mut gantt = GanttChart::new_with_resolved_theme(gantt_tasks, chart.base_theme(theme_name));
 
     if let Some(interval) = parsed.tick_interval {
         gantt.tick_interval = Some(interval);
@@ -907,6 +907,7 @@ pub(crate) fn render(
     gantt.y = chart.base.y;
     gantt.margin = chart.base.margin;
     gantt.compact = chart.base.compact;
+    gantt.text_as_paths = chart.base.text_as_paths;
     gantt.sketch = chart.base.sketch.clone();
 
     if !chart.base.font_family.is_empty() {

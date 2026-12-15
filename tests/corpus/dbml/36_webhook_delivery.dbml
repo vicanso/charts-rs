@@ -1,0 +1,27 @@
+Enum delivery_state {
+  pending
+  succeeded
+  retrying
+  dead_letter
+}
+
+Table endpoints [headercolor: #7C3AED] {
+  id uuid [pk]
+  target_url text [not null]
+  signing_secret_id uuid [not null]
+}
+
+Table deliveries {
+  id uuid [pk]
+  endpoint_id uuid [not null, ref: > endpoints.id]
+  event_type varchar(80) [not null]
+  state delivery_state [not null, default: 'pending']
+  attempts int [not null, default: 0]
+}
+
+Table delivery_attempts {
+  id bigint [pk, increment]
+  delivery_id uuid [not null, ref: > deliveries.id]
+  http_status int [null]
+  latency_ms int [not null]
+}

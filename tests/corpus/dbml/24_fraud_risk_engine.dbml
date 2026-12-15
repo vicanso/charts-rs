@@ -1,0 +1,23 @@
+Enum risk_action {
+  allow
+  challenge
+  block
+}
+
+Table risk_rules [headercolor: #B91C1C] {
+  id int [pk, increment]
+  code varchar(64) [unique, not null]
+  weight int [not null]
+}
+
+Table evaluations {
+  id uuid [pk]
+  payment_id uuid [not null]
+  score int [not null]
+  action risk_action [not null]
+}
+
+Table evaluation_hits {
+  evaluation_id uuid [pk, ref: > evaluations.id]
+  rule_id int [pk, ref: > risk_rules.id]
+}

@@ -1,0 +1,26 @@
+Enum deal_stage {
+  prospecting
+  qualified
+  proposal
+  closed_won
+  closed_lost
+}
+
+Table crm_accounts [headercolor: #0284C7] {
+  id uuid [pk]
+  domain varchar(180) [unique, not null]
+  arr_usd decimal(12, 2) [default: 0]
+}
+
+Table contacts {
+  id uuid [pk]
+  account_id uuid [not null, ref: > crm_accounts.id]
+  email varchar(255) [unique, not null]
+}
+
+Table deals {
+  id uuid [pk]
+  account_id uuid [not null, ref: > crm_accounts.id]
+  stage deal_stage [not null, default: 'prospecting']
+  amount_usd decimal(12, 2) [not null]
+}

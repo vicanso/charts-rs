@@ -1,0 +1,13 @@
+@startuml
+title
+  Payment Settlement
+  Sequence
+end title
+participant Client
+participant Gateway
+database Ledger
+Client -[#2563EB]-> Gateway : Charge $42
+Gateway -[#16A34A]>> Ledger : Debit Account
+Ledger --[#DC2626]>> Gateway : Insufficient Funds
+Gateway --> Client : 402 Payment Required
+@enduml

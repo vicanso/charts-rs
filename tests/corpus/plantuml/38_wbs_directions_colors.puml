@@ -1,0 +1,8 @@
+@startwbs
+* Release 2.4
+**< Legal Signoff
+**> Docs Review
+**[#DDD6FE] QA Suite
+*** Regression Tests
+*** Soak Tests
+@endwbs

@@ -1,0 +1,4 @@
+@startuml
+!include /etc/passwd
+Alice -> Bob : hi
+@enduml

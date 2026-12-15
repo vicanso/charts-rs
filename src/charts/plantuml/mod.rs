@@ -61,6 +61,7 @@ pub struct PlantUmlChart {
     /// tags. Defaults to `false`.
     pub allow_links: bool,
     theme_name: Option<String>,
+    custom_theme: Option<Arc<Theme>>,
     explicit_background: bool,
     explicit_font_family: bool,
     explicit_sketch: bool,
@@ -92,6 +93,7 @@ impl PlantUmlChart {
             source: source.into(),
             allow_links: false,
             theme_name: (!theme.is_empty()).then(|| theme.to_string()),
+            custom_theme: None,
             explicit_background: false,
             explicit_font_family: false,
             explicit_sketch: false,
@@ -104,15 +106,37 @@ impl PlantUmlChart {
         chart
     }
 
+    pub(crate) fn new_with_resolved_theme(source: impl Into<String>, theme: Arc<Theme>) -> Self {
+        let mut chart = Self {
+            base: ChartBase::default(),
+            source: source.into(),
+            allow_links: false,
+            theme_name: None,
+            custom_theme: Some(Arc::clone(&theme)),
+            explicit_background: false,
+            explicit_font_family: false,
+            explicit_sketch: false,
+        };
+        let mut y_axis_configs = vec![];
+        chart.base.fill_theme(theme, &mut y_axis_configs);
+        chart.base.width = 0.0;
+        chart.base.height = 0.0;
+        chart
+    }
+
     /// Creates a PlantUML chart from a JSON options document.
     pub fn from_json(data: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(data)?;
         super::schema::validate(&value, &[super::schema::PLANTUML_FIELDS])?;
 
-        let theme = get_string_from_value(&value, "theme").unwrap_or_default();
-        check_theme_name(&theme)?;
         let source = get_string_from_value(&value, "source").unwrap_or_default();
-        let mut chart = Self::new_with_theme(source, &theme);
+        let mut chart = if value.get("theme").is_some_and(serde_json::Value::is_object) {
+            Self::new_with_resolved_theme(source, super::theme::resolve_option_theme(&value)?)
+        } else {
+            let theme = get_string_from_value(&value, "theme").unwrap_or_default();
+            check_theme_name(&theme)?;
+            Self::new_with_theme(source, &theme)
+        };
 
         if let Some(width) = get_f32_from_value(&value, "width") {
             chart.width = width;
@@ -140,6 +164,9 @@ impl PlantUmlChart {
         if let Some(compact) = get_bool_from_value(&value, "compact") {
             chart.compact = compact;
         }
+        if let Some(text_as_paths) = get_bool_from_value(&value, "text_as_paths") {
+            chart.text_as_paths = text_as_paths;
+        }
         if let Some(allow_links) = get_bool_from_value(&value, "allow_links") {
             chart.allow_links = allow_links;
         }
@@ -155,6 +182,8 @@ impl PlantUmlChart {
         if let Some(texts) = get_texts_from_value(&value, "texts") {
             chart.texts = texts;
         }
+        let light_for_dark = chart.initial_theme();
+        chart.base.dark_theme = super::theme::resolve_option_dark_theme(&value, &light_for_dark)?;
 
         Ok(chart)
     }
@@ -169,15 +198,30 @@ impl PlantUmlChart {
         self.explicit_sketch || self.base.explicit_sketch || self.base.sketch.is_some()
     }
 
+    pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
+        self.custom_theme
+            .as_ref()
+            .map(Arc::clone)
+            .unwrap_or_else(|| get_theme(theme_name))
+    }
+
+    fn initial_theme(&self) -> Arc<Theme> {
+        self.custom_theme
+            .as_ref()
+            .map(Arc::clone)
+            .unwrap_or_else(|| {
+                self.theme_name
+                    .as_deref()
+                    .map(get_theme)
+                    .unwrap_or_else(|| get_theme(&get_default_theme_name()))
+            })
+    }
+
     pub(crate) fn has_custom_background(&self) -> bool {
         if self.explicit_background {
             return true;
         }
-        let orig_theme = self
-            .theme_name
-            .as_deref()
-            .map(get_theme)
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        let orig_theme = self.initial_theme();
         self.base.background_color != orig_theme.background_color
     }
 
@@ -185,11 +229,7 @@ impl PlantUmlChart {
         if self.explicit_font_family {
             return true;
         }
-        let orig_theme = self
-            .theme_name
-            .as_deref()
-            .map(get_theme)
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        let orig_theme = self.initial_theme();
         !self.base.font_family.is_empty() && self.base.font_family != orig_theme.font_family
     }
 
@@ -242,7 +282,7 @@ impl PlantUmlChart {
         theme_name: &str,
         skin: &SkinParamConfig,
     ) -> (Arc<Theme>, style::DiagramPalette) {
-        let base_theme = get_theme(theme_name);
+        let base_theme = self.base_theme(theme_name);
         let bg_override = if self.has_custom_background() {
             Some(self.base.background_color)
         } else {
@@ -283,8 +323,29 @@ impl PlantUmlChart {
         (Arc::new(resolved), palette)
     }
 
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<Theme>) -> Self {
+        let light = self.initial_theme();
+        let custom_bg = self.has_custom_background();
+        let mut dc = self.clone();
+        dc.custom_theme = Some(std::sync::Arc::clone(dark));
+        dc.theme_name = None;
+        super::adaptive::apply_diagram_dark_theme_delta(&mut dc.base, &light, dark, custom_bg);
+        dc
+    }
+
     /// Renders the PlantUML diagram and returns `(svg, width, height)`.
     pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
+        super::adaptive::render_diagram_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            Self::initial_theme,
+            Self::to_dark_pass,
+            Self::render_single,
+        )
+    }
+
+    fn render_single(&self) -> Result<(String, f32, f32)> {
         if self.source.trim().is_empty() {
             return Err(diagram_err(
                 None,
@@ -299,13 +360,11 @@ impl PlantUmlChart {
             .theme_name
             .clone()
             .unwrap_or_else(get_default_theme_name);
-        check_theme_name(&theme_name)?;
+        if self.custom_theme.is_none() {
+            check_theme_name(&theme_name)?;
+        }
 
-        let orig_theme = self
-            .theme_name
-            .as_deref()
-            .map(get_theme)
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        let orig_theme = self.initial_theme();
 
         let mut effective_chart = self.clone();
         if !self.has_custom_font_family()

@@ -1,0 +1,26 @@
+Table oauth_clients [headercolor: #6366F1] {
+  client_id varchar(64) [pk]
+  name varchar(120) [not null]
+  redirect_uris text[] [not null]
+}
+
+Table accounts {
+  id uuid [pk]
+  email varchar(255) [unique, not null]
+  password_hash text [not null]
+}
+
+Table auth_codes {
+  code_hash char(64) [pk]
+  client_id varchar(64) [not null, ref: > oauth_clients.client_id]
+  account_id uuid [not null, ref: > accounts.id]
+  code_challenge varchar(128) [not null]
+  expires_at timestamp [not null]
+}
+
+Table refresh_tokens {
+  id uuid [pk]
+  account_id uuid [not null, ref: > accounts.id]
+  client_id varchar(64) [not null, ref: > oauth_clients.client_id]
+  revoked_at timestamp [null]
+}

@@ -1,0 +1,7 @@
+C4Dynamic
+  Container(gw, "API Gateway", "Kong")
+  Container(auth, "Token Introspector", "Keycloak")
+  Container(orders, "Orders Service", "Rust")
+  Rel_Index(1, gw, auth, "Introspects bearer token")
+  Rel_Index(2, gw, orders, "Forwards authorized call")
+  SHOW_LEGEND()

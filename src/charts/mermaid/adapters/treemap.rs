@@ -286,7 +286,7 @@ pub(crate) fn render(
         });
     }
 
-    let mut treemap = TreemapChart::new_with_theme(vec![], theme_name);
+    let mut treemap = TreemapChart::new_with_resolved_theme(vec![], chart.base_theme(theme_name));
     // If there is a single root container with multiple top-level sections, give
     // each direct child its own palette color family (unless overridden by classDef).
     let mut series_data = series_data;

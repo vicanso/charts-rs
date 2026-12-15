@@ -1,0 +1,26 @@
+syntax = "proto3";
+package telemetry.v1;
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  INFO = 1;
+  ERROR = 2;
+}
+
+message Span {
+  string trace_id = 1;
+  string service = 2;
+  Severity severity = 3;
+}
+
+message IngestRequest {
+  repeated Span spans = 1;
+}
+
+message IngestResponse {
+  uint32 accepted = 1;
+}
+
+service CollectorService {
+  rpc Ingest(IngestRequest) returns (IngestResponse);
+}

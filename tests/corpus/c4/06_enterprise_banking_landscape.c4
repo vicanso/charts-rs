@@ -1,0 +1,27 @@
+workspace "Enterprise Architecture" {
+  model {
+    client = person "Corporate Treasurer"
+    partner = softwareSystem "SWIFT Network" "Cross-border clearing" "External"
+    enterprise "Meridian Financial" {
+      group "Core Systems" {
+        accounts = softwareSystem "Deposit Accounts" "Balances and holds"
+        treasury = softwareSystem "Wire Engine" "Initiates payouts"
+      }
+      group "Compliance" {
+        aml = softwareSystem "AML Screening" "Sanctions checks"
+        dwh = softwareSystem "Regulatory Archive" "7-year audit warehouse"
+      }
+    }
+    client -> accounts "Views liquidity" "HTTPS"
+    client -> treasury "Approves wire" "HTTPS"
+    treasury -> aml "Screens beneficiary" "gRPC"
+    treasury -> partner "Dispatches MT103" "MQ"
+    treasury -> dwh "Streams audit log" "Kafka"
+  }
+  views {
+    systemLandscape {
+      include *
+      autoLayout tb
+    }
+  }
+}

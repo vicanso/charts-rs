@@ -1,0 +1,32 @@
+{
+  "title_text": "Revenue Allocation Flow",
+  "orient": "vertical",
+  "node_align": "justify",
+  "links": [
+    {
+      "source": "Subscriptions",
+      "target": "Gross Revenue",
+      "value": 80
+    },
+    {
+      "source": "Services",
+      "target": "Gross Revenue",
+      "value": 20
+    },
+    {
+      "source": "Gross Revenue",
+      "target": "R&D",
+      "value": 35
+    },
+    {
+      "source": "Gross Revenue",
+      "target": "Cloud COGS",
+      "value": 25
+    },
+    {
+      "source": "Gross Revenue",
+      "target": "Operating Margin",
+      "value": 40
+    }
+  ]
+}

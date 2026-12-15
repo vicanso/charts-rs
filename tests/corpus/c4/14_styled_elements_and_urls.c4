@@ -1,0 +1,40 @@
+workspace "Analytics Lakehouse" {
+  model {
+    analyst = person "Data Analyst" {
+      url "https://example.com/analyst-guide"
+    }
+    bi = softwareSystem "BI Portal" {
+      description "Self-service SQL notebooks and dashboards"
+      tags "Analytics"
+    }
+    warehouse = softwareSystem "Snowflake Warehouse" {
+      description "Central analytical store"
+      tags "Database"
+    }
+    analyst -> bi "Builds dashboards" "HTTPS"
+    bi -> warehouse "Runs analytical queries" "JDBC"
+  }
+  views {
+    systemContext bi {
+      include *
+      autoLayout tb
+    }
+    styles {
+      element "Analytics" {
+        background #0f766e
+        color #ffffff
+        stroke #115e59
+        strokeWidth 2
+      }
+      element "Database" {
+        shape Cylinder
+        background #1e3a8a
+        color #ffffff
+      }
+      relationship "Relationship" {
+        color #475569
+        dashed true
+      }
+    }
+  }
+}

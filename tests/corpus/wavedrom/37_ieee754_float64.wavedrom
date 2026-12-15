@@ -1,0 +1,8 @@
+{
+  reg: [
+    { bits: 52, name: "Mantissa", attr: "52 bits", type: 4 },
+    { bits: 11, name: "Exponent", attr: "bias 1023", type: 3 },
+    { bits: 1, name: "Sign", type: 2 }
+  ],
+  config: { bits: 64, lanes: 2, label: { left: ["HI", "LO"] } }
+}

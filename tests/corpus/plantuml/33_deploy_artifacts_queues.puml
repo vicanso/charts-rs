@@ -1,0 +1,11 @@
+@startuml
+folder "Config" {
+  file "settings.toml" as cfg
+}
+artifact "worker.bin" as bin
+queue "SQS Jobs" as q
+storage "S3 Archive" as s3
+bin ..> cfg : reads
+bin --> q : enqueues
+q --> s3 : flushes
+@enduml

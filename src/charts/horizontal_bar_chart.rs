@@ -93,20 +93,27 @@ impl HorizontalBarChart {
         }
         Ok(h)
     }
-    /// Creates a horizontal bar with custom theme.
-    pub fn new_with_theme(
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
         series_list: Vec<Series>,
         x_axis_data: Vec<String>,
-        theme: &str,
+        theme: std::sync::Arc<super::theme::Theme>,
     ) -> HorizontalBarChart {
         let mut h = HorizontalBarChart {
             ..Default::default()
         };
         h.series_list = series_list;
         h.x_axis.data = x_axis_data;
-        let theme = get_theme(theme);
         h.base.fill_theme(theme, &mut h.y_axis_configs);
         h
+    }
+    /// Creates a horizontal bar with custom theme.
+    pub fn new_with_theme(
+        series_list: Vec<Series>,
+        x_axis_data: Vec<String>,
+        theme: &str,
+    ) -> HorizontalBarChart {
+        Self::new_with_resolved_theme(series_list, x_axis_data, get_theme(theme))
     }
     /// Creates a horizontal bar with default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> HorizontalBarChart {
@@ -230,8 +237,22 @@ impl HorizontalBarChart {
     }
 
     /// Converts horizontal bar chart to svg.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

@@ -11,7 +11,7 @@
 # Core pure-Rust SVG rendering (31 chart types + MultiChart, minimal deps)
 charts-rs = "2"
 
-# Add pure-Rust Mermaid rendering (19 diagram types, zero extra dependencies)
+# Add pure-Rust Mermaid rendering (21 diagram types, zero extra dependencies)
 charts-rs = { version = "2", features = ["mermaid"] }
 
 # Add unified diagram backends (any subset of the 8 zero-dependency diagram features)
@@ -25,7 +25,7 @@ charts-rs = { version = "2", features = ["mermaid", "png"] }
 ```
 
 - `default` (none): 31 core chart types + `multi` composition (32 type names), pure SVG output, JSON validation, Draft 2020-12 JSON Schema (`Essential` / `Full`), unified `DiagramLanguage` API (`list_diagram_languages`, `validate_diagram`, `render_diagram`), & unified dispatch APIs.
-- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (19 canonical diagram types + 10 aliases, zero extra dependencies).
+- `mermaid`: Pure-Rust Mermaid parser & SVG renderer (21 canonical diagram types + 10 aliases, zero extra dependencies).
 - `dot`: Pure-Rust Graphviz DOT parser & SVG renderer (`digraph` / `graph`, zero extra dependencies).
 - `dbml`: Pure-Rust DBML entity-relationship renderer (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`, zero extra dependencies).
 - `wavedrom`: Pure-Rust WaveDrom timing waveform (`signal`) & register bitfield (`reg`) renderer (zero extra dependencies).
@@ -57,18 +57,20 @@ let svg: String = chart.svg()?;
 
 ```rust
 use charts_rs::{
-    ChartInfo, RenderLimits, SchemaLevel, chart_catalog, chart_example,
-    chart_json_schema, chart_json_schema_with, get_font_families, list_chart_types,
-    list_geo_json, list_themes, register_geo_json, render_chart_from_json,
-    render_chart_from_value_with_limits, render_markdown, validate_chart_json,
-    validate_chart_json_with_limits,
+    AppliedFix, ChartInfo, DisambiguationRule, DiagramRepairOutcome, RenderLimits,
+    RepairOptions, RepairOutcome, SchemaLevel, chart_catalog, chart_disambiguation_rules,
+    chart_example, chart_json_schema, chart_json_schema_with, get_font_families,
+    list_chart_types, list_geo_json, list_themes, register_geo_json, render_chart_from_json,
+    render_chart_from_value_with_limits, render_markdown, repair_chart_json, repair_diagram,
+    resolve_dark_theme_value, resolve_theme_value, validate_chart_json, validate_chart_json_with_limits,
 };
 
 // Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
 // render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`dbml`/`wavedrom`/`svgbob`/`bob`/`plantuml`/`puml`/`c4`/`structurizr`/`d2`/`charts-rs`/`chart` fenced blocks.
 
 let types: &'static [&'static str] = list_chart_types(); // 32 default; up to 40 when all 8 diagram features are enabled
-let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, example
+let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, category, best_for, avoid_when, alternatives, primary_keys, key_options, note, example
+let rules: Vec<DisambiguationRule> = chart_disambiguation_rules(); // cross-chart selection rules from docs/json.md
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
 let fonts: Vec<String> = get_font_families()?;           // loaded font families
 
@@ -209,7 +211,7 @@ Pick the narrowest chart type whose visual encoding matches the user's question 
 
 | Type | Best used for (use cases) | Prefer alternatives when | Feature |
 |---|---|---|---|
-| `mermaid` | General software & technical docs: 19 diagram types (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `gitGraph`, `block-beta`, `architecture-beta`, `packet-beta`, `kanban`, plus lightweight chart adapters). | Use core JSON charts (`bar`, `line`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`) when you need rich axes, tooltips, formatters, or `MultiChart` precision; use `d2` for deep nested infra containers or `c4` for formal C4 views. | `mermaid` |
+| `mermaid` | General software & technical docs: 21 diagram types (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `gitGraph`, `block-beta`, `architecture-beta`, `packet-beta`, `kanban`, `journey`, `requirementDiagram`, plus lightweight chart adapters), plus `C4Context`..`C4Deployment` when `c4` is enabled. | Use core JSON charts (`bar`, `line`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`) when you need rich axes, tooltips, formatters, or `MultiChart` precision; use `d2` for deep nested infra containers or `c4` for formal C4 views. | `mermaid` |
 | `d2` | Modern declarative system architecture, nested multi-tier cloud/infrastructure containers, 21 semantic shapes (`cylinder`, `queue`, `cloud`, `person`), and mixed `sql_table` / `class` blocks with automatic styling. | Use `mermaid` when broad Markdown compatibility or sequence/state/gitGraph/kanban diagrams are needed; use `c4` for strict Structurizr C4 semantics. | `d2` |
 | `c4` | Multi-level C4 software architecture (`SystemContext`, `Container`, `Component`, `Dynamic`, `Deployment`) written in Structurizr DSL, Mermaid C4, or PlantUML C4 stdlib macros with deployment nesting and boundary legends. | Use `d2` or `mermaid` (`flowchart` / `architecture-beta`) for ad-hoc topology sketches without formal C4 element/view hierarchy. | `c4` |
 | `dot` | Complex directed graphs (`digraph`), undirected force/circular graphs (`graph` with `layout=neato|circo`), `rank=same` constraints, clustered dependency graphs, and `record`/`<table>` multi-port struct or hardware blocks. | Use `mermaid` or `d2` for clean software docs without fine-grained Graphviz rank/port control. | `dot` |
@@ -283,7 +285,7 @@ All 40 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
   - `expected` (optional): allowed values, type, or bound
   - `suggestion` (optional): full replacement path for typos (e.g. `"series_list[0].label_show"`)
   - `line` (optional): 1-based line number for diagram syntax errors
-- Recommended LLM loop: `validate_chart` -> apply all `suggestion` / `expected` / `line` fixes -> retry `render_chart`.
+- Recommended LLM loop: `validate_chart` -> apply all `suggestion` / `expected` / `line` fixes (or opt into deterministic `repair_chart_json` / `repair_diagram` -> inspect `applied_fixes` and `remaining`) -> retry `render_chart`.
 
 ## Server Deployment & Output Formats
 
@@ -297,12 +299,12 @@ All 40 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 Recommended MCP server surface backed by `charts-rs`:
 
-1. `list_chart_types()` -> returns `chart_catalog()` (`name`, `title`, `description`, `example`).
+1. `list_chart_types()` -> returns `chart_catalog()` (`name`, `title`, `description`, `category`, `best_for`, `avoid_when`, `alternatives`, `primary_keys`, `key_options`, `note`, `example`) and `chart_disambiguation_rules()`.
 2. `get_chart_schema(chart_type: string, level?: "essential" | "full")` -> calls `chart_json_schema_with(chart_type, level)` (default `SchemaLevel::Essential`, open `additionalProperties: true` with `examples`; use `Full` for advanced styling).
 3. `validate_chart(chart_type: string, options: object)` -> calls `validate_chart_json_with_limits(chart_type, &options, &limits)` returning structured `Vec<ValidationIssue>`.
-4. `render_chart(chart_type: string, options: object, format?: "svg" | "png")` -> calls `render_chart_from_value_with_limits(chart_type, &options, &limits)`, optionally rasterizing with `svg_to_png`.
+4. `render_chart(chart_type: string, options: object, format?: "svg" | "png", repair?: bool)` -> optionally calls `repair_chart_json_with_limits` first (returning `RepairOutcome::applied_fixes`), then `render_chart_from_value_with_limits`, optionally rasterizing with `svg_to_png`.
 5. `validate_diagram(language: string, source: string)` -> parses `DiagramLanguage::parse(language)` and calls `validate_diagram(lang, source)` returning `DiagramValidation` (`valid`, warnings/errors with line numbers & mismatch suggestions).
-6. `render_diagram(language: string, source: string, theme?: string, allow_links?: bool)` -> calls `render_diagram_with_limits(lang, source, &opts, &limits)` (`opts.allow_links` defaults to `false`).
+6. `render_diagram(language: string, source: string, theme?: string, allow_links?: bool, repair?: bool)` -> optionally calls `repair_diagram_with_limits` first (`strip_bom`, `normalize_crlf`, `strip_markdown_fence`), then `render_diagram_with_limits` (`opts.allow_links` defaults to `false`).
 7. `convert_source(source_format: string, input: string)` (`sources` feature) -> parses `SourceFormat::parse(source_format)` and calls `convert_source(fmt, input)` returning `{language, source}`.
 
 Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fonts` (`get_font_families()`), `charts://maps` (`list_geo_json()`), `charts://diagrams` (`list_diagram_languages()`), `charts://sources` (`list_source_formats()`), `charts://mermaid/capabilities` (`mermaid_capabilities()`), `charts://examples/{type}` (`chart_example(type)`).
@@ -319,18 +321,18 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ### 10 Built-in Themes (`list_themes()`)
 
-`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`.
+`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`).
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 
-### 19 Canonical Diagrams (`supported_diagrams`) & 10 Aliases (`diagram_aliases`)
+### 21 Canonical Diagrams (`supported_diagrams`) & 10 Aliases (`diagram_aliases`)
 
-- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`.
+- Canonical (`supported_diagrams`): `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, `requirementDiagram`.
 - Aliases (`diagram_aliases`): `graph` -> `flowchart`, `stateDiagram` -> `stateDiagram-v2`, `classDiagram-v2` -> `classDiagram`, `sankey` -> `sankey-beta`, `xychart` -> `xychart-beta`, `radar` -> `radar-beta`, `treemap` -> `treemap-beta`, `packet` -> `packet-beta`, `block` -> `block-beta`, `architecture` -> `architecture-beta`.
 
 ### Explicitly Unsupported Diagrams (`unsupported_diagrams`)
 
-Without the `c4` feature enabled, these return `Error::Mermaid`: `journey`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `requirementDiagram`, `zenuml`. When the `c4` feature IS enabled, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, and `C4Deployment` are supported directly in both `MermaidChart` and `C4Chart`, leaving only `journey`, `requirementDiagram`, and `zenuml` unsupported.
+Without the `c4` feature enabled, these return `Error::Mermaid`: `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`, `zenuml`. When the `c4` feature IS enabled, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, and `C4Deployment` are supported directly in both `MermaidChart` and `C4Chart`, leaving only `zenuml` unsupported.
 
 ### Flowchart v11 `@{ shape, label }` Names (`v11_shapes`)
 

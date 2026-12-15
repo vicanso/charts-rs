@@ -1,0 +1,13 @@
+@startuml
+cloud "AWS us-east-1" {
+  node "ALB" as lb
+  node "App Cluster" {
+    component "Nginx" as nx
+    component "Rust API" as api
+  }
+  database "PostgreSQL" as pg
+}
+lb --> nx
+nx --> api
+api --> pg
+@enduml

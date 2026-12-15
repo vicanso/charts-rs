@@ -1,0 +1,55 @@
+{
+  "theme": {
+    "extends": "dark",
+    "background_color": "#0f172a",
+    "series_colors": [
+      "#38bdf8",
+      "#a855f7",
+      "#22c55e"
+    ]
+  },
+  "title_text": "Cloud Spend by Tier",
+  "stack_percent": true,
+  "series_label_position": "inside",
+  "x_axis_data": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4"
+  ],
+  "series_list": [
+    {
+      "name": "Compute",
+      "data": [
+        42,
+        48,
+        51,
+        56
+      ],
+      "stack": "total",
+      "label_show": true
+    },
+    {
+      "name": "Storage",
+      "data": [
+        18,
+        21,
+        24,
+        26
+      ],
+      "stack": "total",
+      "label_show": true
+    },
+    {
+      "name": "Network",
+      "data": [
+        10,
+        12,
+        11,
+        14
+      ],
+      "stack": "total",
+      "label_show": true
+    }
+  ]
+}

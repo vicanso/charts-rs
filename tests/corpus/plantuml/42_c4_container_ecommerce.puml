@@ -1,0 +1,13 @@
+@startuml
+!include <C4/C4_Container.puml>
+title Commerce Platform Containers
+Person(buyer, "Buyer", "Browses catalog and places orders")
+System_Boundary(commerce, "Commerce Platform") {
+  Container(web, "Web Frontend", "TypeScript", "Renders storefront UI")
+  Container(api, "Orders API", "Rust", "Handles checkout and order state")
+  ContainerDb(db, "Orders DB", "PostgreSQL", "Persists orders and line items")
+}
+Rel(buyer, web, "Visits", "HTTPS")
+Rel(web, api, "Calls", "JSON/HTTPS")
+Rel(api, db, "Reads/writes", "SQL/TCP")
+@enduml

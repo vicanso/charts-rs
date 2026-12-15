@@ -1,0 +1,13 @@
+```structurizr
+workspace "Analytics" {
+  model {
+    analyst = person "Analyst"
+    bi = softwareSystem "BI Studio" {
+      ui = container "Dashboards" "React"
+      db = container "Warehouse" "ClickHouse" "Database"
+      ui -> db "Queries" "HTTP"
+    }
+    analyst -> bi.ui "Explores"
+  }
+}
+```

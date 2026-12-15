@@ -1,0 +1,8 @@
+@startuml
+() "REST API" as REST
+interface "gRPC" as gRPC
+[CLI] --> REST
+REST - [Gateway]
+[Gateway] -(0- [Worker]
+[Worker] ..> gRPC
+@enduml

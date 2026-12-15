@@ -1,0 +1,9 @@
+{
+  // CPOL=1, CPHA=1 SPI flash command
+  signal: [
+    { name: 'CS_n', wave: '10..........1' },
+    { name: 'SCLK', wave: '1.n.........1' },
+    { name: 'MOSI', wave: 'x.=2=3......x', data: ['CMD', 'ADDR', 'WDATA', 'CRC'] },
+  ],
+  foot: { text: 'SPI Mode 3 Frame', tock: 0, every: 2 },
+}

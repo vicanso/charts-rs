@@ -1,0 +1,8 @@
+@startuml
+participant Dispatcher
+create participant "Job Worker" as W
+Dispatcher -> W++ : execute(task_id)
+W -> W : validatePayload()
+return JobResult
+destroy W
+@enduml

@@ -1,0 +1,19 @@
+Table stations [headercolor: #16A34A] {
+  id uuid [pk]
+  site_code varchar(32) [unique, not null]
+  max_kw int [not null]
+}
+
+Table chargers {
+  id uuid [pk]
+  station_id uuid [not null, ref: > stations.id]
+  ocpp_id varchar(64) [unique, not null]
+}
+
+Table charging_sessions {
+  id uuid [pk]
+  charger_id uuid [not null, ref: > chargers.id]
+  kwh_delivered decimal(8, 3) [not null, default: 0]
+  started_at timestamp [not null]
+  ended_at timestamp [null]
+}

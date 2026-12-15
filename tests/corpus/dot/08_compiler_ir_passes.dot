@@ -1,0 +1,12 @@
+digraph CompilerPasses {
+  rankdir=TB;
+  { rank=same; ssa; cfg; }
+  ast [shape=record, label="{AST|{<expr> Expr|<stmt> Stmt}}"];
+  ssa [shape=record, label="{SSA IR|{<phi> Phi|<blocks> Blocks}}"];
+  cfg [shape=record, label="{CFG|{<dom> DomTree|<loops> Loops}}"];
+  asm [shape=Mrecord, label="{Codegen|{<isel> ISel|<ra> RegAlloc}}"];
+  ast:expr -> ssa:phi;
+  ast:stmt -> cfg:dom;
+  ssa:blocks -> asm:isel;
+  cfg:loops -> asm:ra;
+}

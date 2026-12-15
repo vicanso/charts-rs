@@ -1,0 +1,9 @@
+C4Context
+    title System Context - Treasury Settlement Platform
+    Person(treasurer, "Corporate Treasurer", "Approves wire transfers and reconciles balances")
+    System(treasury, "Treasury Core", "Executes ISO-20022 payment instructions and ledger postings")
+    System_Ext(fedwire, "Fedwire / SWIFT", "External interbank clearing network")
+    SystemDb(audit_db, "Immutable Audit Ledger", "WORM append-only compliance archive")
+    Rel(treasurer, treasury, "Submits batch payouts", "HTTPS / WebAuthn")
+    Rel(treasury, fedwire, "Transmits settlement messages", "ISO-20022 / mTLS")
+    Rel(treasury, audit_db, "Appends signed events", "gRPC")

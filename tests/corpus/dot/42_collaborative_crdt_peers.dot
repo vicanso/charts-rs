@@ -1,0 +1,10 @@
+graph CRDTPeers {
+  layout=fdp;
+  p1 [label="Browser Tab 1"];
+  p2 [label="Browser Tab 2"];
+  p3 [label="Mobile Client"];
+  p4 [label="Sync Relay", shape=hexagon];
+  { p1 p2 } -- p4 [label="WebSocket"];
+  p3 -- p4 [style=dashed, label="reconnect"];
+  p1 -- p2 [style=dotted, label="WebRTC"];
+}

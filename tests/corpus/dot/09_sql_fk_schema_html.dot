@@ -1,0 +1,28 @@
+digraph Schema {
+  rankdir=LR;
+  node [shape=none];
+  tenants [label=<
+    <table border="1" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#ffffff" color="#334155">
+      <tr><td bgcolor="#dbeafe" port="hdr"><b>tenants</b></td></tr>
+      <tr><td port="id" align="left">PK id : uuid</td></tr>
+      <tr><td port="slug" align="left">UK slug : varchar</td></tr>
+    </table>
+  >];
+  subscriptions [label=<
+    <table border="1" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#ffffff" color="#334155">
+      <tr><td bgcolor="#dcfce7" port="hdr"><b>subscriptions</b></td></tr>
+      <tr><td port="id" align="left">PK id : uuid</td></tr>
+      <tr><td port="tid" align="left">FK tenant_id : uuid</td></tr>
+      <tr><td port="plan" align="left">plan_code : varchar</td></tr>
+    </table>
+  >];
+  invoices [label=<
+    <table border="1" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#ffffff" color="#334155">
+      <tr><td bgcolor="#fef3c7" port="hdr"><b>invoices</b></td></tr>
+      <tr><td port="id" align="left">PK id : uuid</td></tr>
+      <tr><td port="sid" align="left">FK sub_id : uuid</td></tr>
+    </table>
+  >];
+  subscriptions:tid -> tenants:id [label="N:1"];
+  invoices:sid -> subscriptions:id [label="N:1"];
+}

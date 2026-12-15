@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "dbml_unclosed_table_syntax",
+  "code": "syntax_error"
+}

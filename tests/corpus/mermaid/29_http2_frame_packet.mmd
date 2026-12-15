@@ -1,0 +1,8 @@
+packet-beta
+    title HTTP/2 Binary Frame Header
+    0-23: "Length (24)"
+    24-31: "Type (8)"
+    32-39: "Flags (8)"
+    40: "R"
+    41-71: "Stream Identifier (31)"
+    72-103: "Frame Payload (Variable)"

@@ -79,7 +79,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/encoder.rs` | Raster image encoding via `resvg` + `image` (gated on `image-encoder` feature) |
 | `src/charts/diagram/` | Shared language-agnostic diagram IR & rendering engines (`flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `block`, `architecture`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
 | `src/charts/diagram_lang.rs` | Always-compiled unified diagram API (`DiagramLanguage`, `list_diagram_languages()`, `validate_diagram()`, `render_diagram()`, `diagram_to_svg()`) |
-| `src/charts/mermaid/` | `MermaidChart`, preprocessor, and front-end adapters lowering into `diagram::*` (19 diagram types), gated on `mermaid` feature |
+| `src/charts/mermaid/` | `MermaidChart`, preprocessor, and front-end adapters lowering into `diagram::*` (21 diagram types), gated on `mermaid` feature |
 | `src/charts/dot/` | `DotChart`, DOT lexer/parser, and pure-SVG Graphviz DOT renderer (Sugiyama `digraph` + force/circular `graph`), gated on `dot` feature |
 | `src/charts/dbml/` | `DbmlChart`, DBML parser & lowering into `diagram::er`, gated on `dbml` feature |
 | `src/charts/wavedrom/` | `WaveDromChart`, JSON5 timing waveform (`signal`) and register bitfield (`reg`) renderer, gated on `wavedrom` feature |
@@ -99,7 +99,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 - **Colors**: hex strings `"#345"` or `"#ffcc00"`; parsed in `color.rs`
 - **Box margins**: `left, top, right, bottom` (CSS-like padding/margin fields)
 - **`image-encoder` feature**: optional; enables PNG/JPEG/WebP/AVIF export
-- **`mermaid` feature**: optional (zero extra dependencies); enables pure-Rust SVG rendering for 19 Mermaid diagram types via `MermaidChart`, `mermaid_to_svg`, and `mermaid_to_svg_with_theme`
+- **`mermaid` feature**: optional (zero extra dependencies); enables pure-Rust SVG rendering for 21 Mermaid diagram types via `MermaidChart`, `mermaid_to_svg`, and `mermaid_to_svg_with_theme`
 - **`dot` feature**: optional (zero extra dependencies); enables pure-Rust Graphviz DOT (`digraph` / `graph`) SVG rendering via `DotChart`, `dot_to_svg`, `dot_to_svg_with_theme`, and `dot_validate`
 - **`dbml` / `wavedrom` / `svgbob` / `plantuml` / `c4` / `d2` features**: optional (zero extra dependencies); enable pure-Rust SVG rendering and validation for DBML, WaveDrom, svgbob, PlantUML subset, C4 (Structurizr / Mermaid C4 / PlantUML C4), and D2, and plug into `DiagramLanguage`, `MultiChart`, `schema`, `render_markdown`, and the CLI
 - **`sources` feature**: optional (zero extra dependencies); enables deterministic source-format transpilation (`SourceFormat`, `convert_source`, `list_source_formats`) across 10 formats (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`)

@@ -1,0 +1,28 @@
+classDiagram
+    direction LR
+    namespace CoreSDK {
+        class PluginRegistry {
+            +register(Plugin p) void
+            +resolve(String name) Plugin
+        }
+        class Plugin {
+            <<interface>>
+            +name()* String
+            +onLoad(Context ctx)* void
+        }
+    }
+    namespace Extensions {
+        class PrometheusExporter {
+            +String endpoint
+            +name() String
+            +onLoad(Context ctx) void
+        }
+        class OtelTracer {
+            +String sampler
+            +name() String
+            +onLoad(Context ctx) void
+        }
+    }
+    Plugin <|.. PrometheusExporter
+    Plugin <|.. OtelTracer
+    PluginRegistry o-- Plugin : manages

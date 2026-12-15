@@ -1,0 +1,22 @@
+{
+  "theme": {
+    "extends": "Dark",
+    "background_color": "111827"
+  },
+  "title_text": "Storage Breakdown",
+  "series_data": [
+    {
+      "name": "Buckets",
+      "children": [
+        {
+          "name": "Logs",
+          "value": "42"
+        },
+        {
+          "name": "Backups",
+          "value": "68"
+        }
+      ]
+    }
+  ]
+}

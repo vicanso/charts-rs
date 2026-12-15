@@ -1,0 +1,28 @@
+{
+  "theme": "dark",
+  "title_text": "Storage & Memory Saturation",
+  "min": 0,
+  "max": 100,
+  "multi_ring": true,
+  "show_pointer": false,
+  "series_list": [
+    {
+      "name": "RAM",
+      "data": [
+        78
+      ]
+    },
+    {
+      "name": "NVMe",
+      "data": [
+        54
+      ]
+    },
+    {
+      "name": "Swap",
+      "data": [
+        19
+      ]
+    }
+  ]
+}

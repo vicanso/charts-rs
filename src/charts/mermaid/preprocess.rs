@@ -44,6 +44,8 @@ pub(crate) enum DiagramKind {
     GitGraph,
     Block,
     Architecture,
+    Journey,
+    Requirement,
     XyChart {
         horizontal: bool,
     },
@@ -855,6 +857,24 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             };
             DiagramKind::XyChart { horizontal }
         }
+        "journey" => {
+            if let Some(tok) = parts.next() {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{tok}` in journey header"),
+                });
+            }
+            DiagramKind::Journey
+        }
+        "requirementdiagram" => {
+            if let Some(tok) = parts.next() {
+                return Err(Error::Mermaid {
+                    line: Some(first.line_no),
+                    message: format!("unexpected token `{tok}` in requirementDiagram header"),
+                });
+            }
+            DiagramKind::Requirement
+        }
         "c4context" | "c4container" | "c4component" | "c4dynamic" | "c4deployment" => {
             #[cfg(feature = "c4")]
             {
@@ -1026,6 +1046,8 @@ fn suggest_diagram_kind(keyword: &str) -> Option<&'static str> {
         "gitGraph",
         "block-beta",
         "architecture-beta",
+        "journey",
+        "requirementDiagram",
         "xychart-beta",
         #[cfg(feature = "c4")]
         "C4Context",
@@ -1173,7 +1195,7 @@ flowchart LR; A --> B %% inline comment
 
     #[test]
     fn rejects_unsupported_diagram_with_line() {
-        let err = preprocess("\n\njourney\n  title Trip").unwrap_err();
+        let err = preprocess("\n\nzenuml\n  A->B: hi").unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("line 3"), "{msg}");
         assert!(msg.contains("unsupported"), "{msg}");

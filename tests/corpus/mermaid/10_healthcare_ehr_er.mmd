@@ -1,0 +1,18 @@
+erDiagram
+    direction LR
+    PRACTITIONER ||--o{ ENCOUNTER : conducts
+    PATIENT ||--o{ ENCOUNTER : attends
+    ENCOUNTER ||--o{ OBSERVATION : records
+    PATIENT ||--o{ ALLERGY : has
+    PRACTITIONER |o--o{ PRACTITIONER : supervises
+    PATIENT {
+        uuid id PK
+        varchar mrn UK "medical record no"
+        date birth_date
+    }
+    ENCOUNTER {
+        uuid id PK
+        uuid patient_id FK
+        uuid practitioner_id FK
+        timestamp admitted_at
+    }

@@ -1,0 +1,11 @@
+openapi: 3.0.3
+info:
+  title: Orders YAML API
+  version: 1.0.0
+components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        id:
+          type: string

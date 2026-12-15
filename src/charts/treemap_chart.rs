@@ -234,15 +234,23 @@ impl TreemapChart {
         }
     }
 
-    /// Creates a treemap chart with the given theme.
-    pub fn new_with_theme(series_list: Vec<Series>, theme: &str) -> TreemapChart {
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
+        series_list: Vec<Series>,
+        theme: std::sync::Arc<super::theme::Theme>,
+    ) -> TreemapChart {
         let mut c = TreemapChart {
             ..Default::default()
         };
         c.series_list = series_list;
-        c.base.fill_theme(get_theme(theme), &mut c.y_axis_configs);
+        c.base.fill_theme(theme, &mut c.y_axis_configs);
         c.fill_default();
         c
+    }
+
+    /// Creates a treemap chart with the given theme.
+    pub fn new_with_theme(series_list: Vec<Series>, theme: &str) -> TreemapChart {
+        Self::new_with_resolved_theme(series_list, get_theme(theme))
     }
 
     /// Creates a treemap chart with the default theme.
@@ -275,8 +283,22 @@ impl TreemapChart {
     }
 
     /// Renders the chart to an SVG string.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

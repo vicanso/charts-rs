@@ -1,0 +1,12 @@
+@startuml
+|Customer|
+start
+:Submit Checkout;
+|Order Service|
+:Reserve Inventory;
+|Payment Gateway|
+:Authorize Card;
+|Customer|
+:Display Confirmation;
+stop
+@enduml

@@ -1,0 +1,31 @@
+%% Multiline Mermaid C4 declarations
+C4Container
+  Person(
+    ds,
+    "ML Researcher",
+    "Runs training experiments"
+  )
+  Container(
+    hub,
+    "Notebook Studio",
+    "JupyterHub",
+    "Interactive GPU notebooks"
+  )
+  ContainerDb(
+    mlflow,
+    "Model Registry",
+    "MLflow + S3",
+    "Stores checkpoints and metrics"
+  )
+  Rel(
+    ds,
+    hub,
+    "Authoring pipelines",
+    "HTTPS"
+  )
+  Rel(
+    hub,
+    mlflow,
+    "Logs artifacts",
+    "HTTPS"
+  )

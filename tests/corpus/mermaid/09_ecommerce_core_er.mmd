@@ -1,0 +1,25 @@
+erDiagram
+    CUSTOMER["Customer Account"] {
+        uuid id PK
+        varchar email UK "verified login"
+        varchar tier
+    }
+    ORDER {
+        uuid id PK
+        uuid customer_id FK
+        decimal total_amount
+        varchar status
+    }
+    ORDER_ITEM {
+        uuid order_id PK,FK
+        uuid sku_id PK,FK
+        int quantity
+    }
+    SKU {
+        uuid id PK
+        varchar code UK
+        int stock_on_hand
+    }
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ ORDER_ITEM : contains
+    SKU ||--o{ ORDER_ITEM : references

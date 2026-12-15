@@ -380,7 +380,7 @@ fn mermaid_explicit_language_never_auto_switches() {
 #[test]
 fn mermaid_validation_and_limits() {
     // Unsupported Mermaid diagram type
-    let val = validate_diagram(DiagramLanguage::Mermaid, "journey\n  title Workday");
+    let val = validate_diagram(DiagramLanguage::Mermaid, "zenuml\n  A->B: hi");
     assert!(!val.valid);
     assert_eq!(val.issues[0].code, "unsupported_syntax");
     assert_eq!(val.issues[0].line, Some(1));
@@ -1362,4 +1362,78 @@ architecture-beta
     )
     .unwrap_err();
     assert_eq!(bob_err.code(), "limit_exceeded");
+}
+
+#[test]
+fn custom_theme_applies_across_all_diagram_languages_without_registry_mutation() {
+    use charts_rs::{
+        DiagramLanguage, DiagramRenderOptions, list_diagram_languages, list_theme_name,
+        render_diagram, render_fingerprint, resolve_theme_value,
+    };
+    use std::sync::Arc;
+
+    let fp_before = render_fingerprint();
+    let themes_before = list_theme_name();
+
+    let custom = Arc::new(
+        resolve_theme_value(&serde_json::json!({
+            "extends": "dark",
+            "background_color": "#141923",
+            "series_colors": ["#10b981", "#f59e0b", "#60a5fa"]
+        }))
+        .unwrap(),
+    );
+
+    let mut opts = DiagramRenderOptions::default();
+    opts.theme = Some("nonexistent_when_overridden".to_string());
+    opts.custom_theme = Some(Arc::clone(&custom));
+
+    for info in list_diagram_languages() {
+        let sample = match info.language {
+            DiagramLanguage::Mermaid => "flowchart LR\n  A[Client] --> B[API]",
+            DiagramLanguage::Dot => "digraph G {\n  A -> B;\n}",
+            DiagramLanguage::Dbml => "Table users {\n  id int [pk]\n}",
+            DiagramLanguage::WaveDrom => r#"{ "signal": [{ "name": "clk", "wave": "p.." }] }"#,
+            DiagramLanguage::Svgbob => "+---+\n| A |\n+---+",
+            DiagramLanguage::PlantUml => "@startuml\nAlice -> Bob: Hi\n@enduml",
+            DiagramLanguage::C4 => {
+                "workspace {\n  model {\n    u = person \"User\"\n    s = softwareSystem \"App\"\n    u -> s \"Uses\"\n  }\n  views {\n    systemContext s {\n      include *\n    }\n  }\n}"
+            }
+            DiagramLanguage::D2 => "a -> b: calls",
+            other => panic!("unhandled language {other:?}"),
+        };
+        let svg = render_diagram(info.language, sample, &opts)
+            .unwrap_or_else(|e| panic!("custom_theme failed for {}: {e}", info.language));
+        assert!(
+            svg.contains("#141923"),
+            "{}: custom theme background #141923 missing in SVG",
+            info.language
+        );
+    }
+
+    // Mermaid themeVariables still overlay cleanly on top of custom_theme + adapters work too.
+    #[cfg(feature = "mermaid")]
+    {
+        let pie_svg = render_diagram(
+            DiagramLanguage::Mermaid,
+            "pie\n  \"A\" : 60\n  \"B\" : 40",
+            &opts,
+        )
+        .unwrap();
+        assert!(
+            pie_svg.contains("#141923") && pie_svg.contains("#10B981"),
+            "{pie_svg}"
+        );
+
+        let tv_svg = render_diagram(
+            DiagramLanguage::Mermaid,
+            "%%{init: {'themeVariables': {'primaryColor': '#ec4899'}}}%%\nflowchart LR\n  A --> B",
+            &opts,
+        )
+        .unwrap();
+        assert!(tv_svg.contains("#141923"), "{tv_svg}");
+    }
+
+    assert_eq!(themes_before, list_theme_name());
+    assert_eq!(fp_before, render_fingerprint());
 }

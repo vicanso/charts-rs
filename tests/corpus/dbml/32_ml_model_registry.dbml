@@ -1,0 +1,25 @@
+Enum model_stage {
+  staging
+  canary
+  production
+  retired
+}
+
+Table experiments [headercolor: #0284C7] {
+  id uuid [pk]
+  name varchar(120) [unique, not null]
+}
+
+Table runs {
+  id uuid [pk]
+  experiment_id uuid [not null, ref: > experiments.id]
+  params jsonb [default: '{}']
+  val_loss double [not null]
+}
+
+Table model_versions {
+  id uuid [pk]
+  run_id uuid [not null, ref: > runs.id]
+  stage model_stage [not null, default: 'staging']
+  artifact_uri text [not null]
+}

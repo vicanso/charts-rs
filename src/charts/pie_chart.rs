@@ -131,16 +131,23 @@ impl PieChart {
         }
         Ok(p)
     }
-    /// Creates a pie chart with custom theme.
-    pub fn new_with_theme(series_list: Vec<Series>, theme: &str) -> PieChart {
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
+        series_list: Vec<Series>,
+        theme: std::sync::Arc<super::theme::Theme>,
+    ) -> PieChart {
         let mut p = PieChart {
             ..Default::default()
         };
         p.series_list = series_list;
         p.fill_default();
-        p.base.fill_theme(get_theme(theme), &mut p.y_axis_configs);
+        p.base.fill_theme(theme, &mut p.y_axis_configs);
         p.fill_legend_default();
         p
+    }
+    /// Creates a pie chart with custom theme.
+    pub fn new_with_theme(series_list: Vec<Series>, theme: &str) -> PieChart {
+        Self::new_with_resolved_theme(series_list, get_theme(theme))
     }
     /// Creates a pie chart with default theme.
     pub fn new(series_list: Vec<Series>) -> PieChart {
@@ -179,8 +186,22 @@ impl PieChart {
         (left, top, right, bottom)
     }
     /// Converts pie chart to svg.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

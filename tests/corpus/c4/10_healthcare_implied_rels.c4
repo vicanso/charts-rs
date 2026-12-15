@@ -1,0 +1,19 @@
+workspace "Clinical Interoperability" {
+  !impliedRelationships true
+  model {
+    doctor = person "Attending Physician" "Reviews diagnostic labs"
+    ehr = softwareSystem "EHR Suite" {
+      portal = container "Clinician Portal" "Web chart view" "TypeScript"
+      fhir = container "FHIR Gateway" "R4 resource router" "Rust"
+    }
+    lab = softwareSystem "Reference Lab" "Delivers HL7/FHIR bundles" "External"
+    doctor -> ehr.portal "Opens patient chart" "HTTPS"
+    ehr.fhir -> lab "Polls diagnostic reports" "HL7/FHIR"
+  }
+  views {
+    systemContext ehr {
+      include *
+      autoLayout lr
+    }
+  }
+}

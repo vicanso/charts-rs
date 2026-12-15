@@ -1,0 +1,9 @@
+@startuml
+state "Idle Connection" as Idle
+state "Active Stream" as Active
+Idle : entry / clearSocketBuffers
+Active : do / pollFrames
+[*] --> Idle
+Idle --> Active : connect
+Active --> Idle : idleTimeout
+@enduml

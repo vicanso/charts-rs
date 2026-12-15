@@ -1,0 +1,15 @@
+digraph TerraformPlan {
+  rankdir=TB;
+  { rank=min; vpc; kms; }
+  { rank=sink; dns; }
+  vpc [label="aws_vpc.main", shape=box];
+  kms [label="aws_kms_key.db", shape=box];
+  subnet [label="aws_subnet.private", shape=box];
+  rds [label="aws_rds_cluster.pg", shape=cylinder];
+  eks [label="aws_eks_cluster.prod", shape=box];
+  dns [label="aws_route53_record.api", shape=ellipse];
+  vpc -> subnet -> rds;
+  kms -> rds;
+  subnet -> eks;
+  eks -> dns;
+}

@@ -1,0 +1,10 @@
+@startuml
+!include <C4/C4_Container>
+Enterprise_Boundary(ent, "Apex Bank") {
+  System_Boundary(digital, "Digital Channels") {
+    Container(mobile, "Mobile App", "Kotlin")
+    Container(bff, "API Aggregator", "GraphQL")
+  }
+}
+Rel(mobile, bff, "Fetches portfolio", "HTTPS")
+@enduml

@@ -1,0 +1,32 @@
+{
+  "title_text": "Enterprise Deal Pipeline",
+  "sort_ascending": false,
+  "funnel_gap": 4,
+  "series_label_position": "right",
+  "series_list": [
+    {
+      "name": "Qualified",
+      "data": [
+        120
+      ]
+    },
+    {
+      "name": "Demo",
+      "data": [
+        74
+      ]
+    },
+    {
+      "name": "Security Review",
+      "data": [
+        41
+      ]
+    },
+    {
+      "name": "Closed Won",
+      "data": [
+        23
+      ]
+    }
+  ]
+}

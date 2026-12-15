@@ -1,0 +1,13 @@
+digraph GitDAG {
+  rankdir=LR;
+  node [shape=circle, style=filled, fillcolor="#e0f2fe"];
+  { rank=same; c2; f1; }
+  c0 [label="c0"];
+  c1 [label="c1"];
+  c2 [label="c2"];
+  f1 [label="feat1", fillcolor="#fef3c7"];
+  f2 [label="feat2", fillcolor="#fef3c7"];
+  c3 [label="merge", shape=doublecircle, fillcolor="#dcfce7"];
+  c0 -> c1 -> c2 -> c3;
+  c1 -> f1 -> f2 -> c3;
+}

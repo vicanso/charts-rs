@@ -155,7 +155,7 @@ pub(crate) fn render(
         });
     }
 
-    let mut pie = PieChart::new_with_theme(series_list, theme_name);
+    let mut pie = PieChart::new_with_resolved_theme(series_list, chart.base_theme(theme_name));
     let n = pie.series_list.len();
     let orig_colors = pie.series.colors.clone();
     pie.rose_type = Some(false);

@@ -1,0 +1,9 @@
+{
+  signal: [
+    { name: "CS_n", wave: "10........1" },
+    { name: "SCLK", wave: "0.p.......0" },
+    { name: "MOSI", wave: "x.========x", data: ["D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0"] },
+    { name: "MISO", wave: "z.========z", data: ["Q7", "Q6", "Q5", "Q4", "Q3", "Q2", "Q1", "Q0"] }
+  ],
+  head: { text: "SPI Mode 0 Byte Transfer", tick: 0, every: 1 }
+}

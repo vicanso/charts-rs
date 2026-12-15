@@ -245,12 +245,16 @@ impl TableChart {
     fn fill_option(&mut self, data: &str) -> canvas::Result<serde_json::Value> {
         let data: serde_json::Value = serde_json::from_str(data)?;
         super::schema::validate(&data, &[super::schema::TABLE_FIELDS])?;
-        let theme = get_string_from_value(&data, "theme").unwrap_or_default();
-        super::base::check_theme_name(&theme)?;
+        let theme = super::theme::resolve_option_theme(&data)?;
         if let Some(compact) = get_bool_from_value(&data, "compact") {
             self.compact = compact;
         }
-        self.fill_theme(get_theme(&theme));
+        if let Some(text_as_paths) = get_bool_from_value(&data, "text_as_paths") {
+            self.text_as_paths = text_as_paths;
+        }
+        let dark_theme = super::theme::resolve_option_dark_theme(&data, &theme)?;
+        self.fill_theme(theme);
+        self.dark_theme = dark_theme;
 
         if let Some(width) = get_f32_from_value(&data, "width") {
             self.width = width;
@@ -476,6 +480,7 @@ impl TableChart {
         table
     }
     fn fill_theme(&mut self, t: Arc<Theme>) {
+        self.applied_theme = Some(Arc::clone(&t));
         self.font_family.clone_from(&t.font_family);
         self.width = t.width;
         self.background_color = t.background_color;
@@ -582,10 +587,94 @@ impl TableChart {
         Ok(self.layout()?.0)
     }
 
+    pub(crate) fn to_dark_pass(&self, dark: &Arc<Theme>) -> Self {
+        let light = self
+            .applied_theme
+            .clone()
+            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        let mut dc = self.clone();
+        dc.base.applied_theme = Some(Arc::clone(dark));
+        dc.is_light = dark.is_light;
+        if dc.background_color == light.background_color {
+            dc.background_color = dark.background_color;
+        }
+        if dc.title.font.color == light.title.font.color {
+            dc.title.font.color = dark.title.font.color;
+        }
+        if dc.sub_title.font.color == light.sub_title.font.color {
+            dc.sub_title.font.color = dark.sub_title.font.color;
+        }
+        if dc.series.colors == light.series.colors {
+            dc.series.colors.clone_from(&dark.series.colors);
+        }
+        if dc.header.font.color == light.sub_title.font.color {
+            dc.header.font.color = dark.sub_title.font.color;
+        }
+        if dc.header.background_color == light.table_header_color {
+            dc.header.background_color = dark.table_header_color;
+        }
+        if dc.body.font.color == light.sub_title.font.color {
+            dc.body.font.color = dark.sub_title.font.color;
+        }
+        if dc.body.background_colors == light.table_body_colors {
+            dc.body
+                .background_colors
+                .clone_from(&dark.table_body_colors);
+        }
+        if dc.border_color == light.table_border_color {
+            dc.border_color = dark.table_border_color;
+        }
+        if dc.texts.len() == light.texts.len() {
+            for (dst, (lt, dt)) in dc
+                .texts
+                .iter_mut()
+                .zip(light.texts.iter().zip(dark.texts.iter()))
+            {
+                if dst.font.color == lt.font.color {
+                    dst.font.color = dt.font.color;
+                }
+            }
+        }
+        dc
+    }
+
     /// Renders the svg and returns it with the computed (auto-sized) height.
     pub(crate) fn render(&self) -> canvas::Result<(String, f32)> {
-        let (c, height) = self.layout()?;
-        Ok((c.svg()?, height))
+        let Some(ref dark_theme) = self.dark_theme else {
+            let (c, height) = self.layout()?;
+            return Ok((c.svg()?, height));
+        };
+        if super::adaptive::in_dual_pass_mode() {
+            let (c, height) = self.layout()?;
+            return Ok((c.svg()?, height));
+        }
+
+        let light_theme = self
+            .applied_theme
+            .clone()
+            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        super::adaptive::check_themes_geometry_compatible(&light_theme, dark_theme)?;
+
+        let compact = self.compact;
+        let mut light_chart = self.clone();
+        light_chart.dark_theme = None;
+        light_chart.compact = false;
+
+        let mut dark_chart = self.to_dark_pass(dark_theme);
+        dark_chart.dark_theme = None;
+        dark_chart.compact = false;
+
+        let (light_svg, height, dark_svg) =
+            super::adaptive::with_dual_pass_mode(|| -> canvas::Result<(String, f32, String)> {
+                let (lc, lh) = light_chart.layout()?;
+                let l_svg = lc.svg()?;
+                let (dc, _dh) = dark_chart.layout()?;
+                let d_svg = dc.svg()?;
+                Ok((l_svg, lh, d_svg))
+            })?;
+
+        let merged = super::adaptive::merge_adaptive_svg(&light_svg, &dark_svg, compact)?;
+        Ok((merged, height))
     }
 
     /// Lays the table out and returns its canvas with the computed
@@ -754,7 +843,7 @@ impl TableChart {
                 height: row_height,
                 ..Default::default()
             });
-            if !self.border_color.is_transparent() {
+            if !self.border_color.is_transparent() || super::adaptive::in_dual_pass_mode() {
                 c.line(Line {
                     color: Some(self.border_color),
                     stroke_width: self.border_width.unwrap_or(1.0),

@@ -1,0 +1,9 @@
+direction: right
+user: Developer { shape: person }
+spa: Web SPA
+idp: OIDC Provider { shape: cloud }
+api: Protected API { shape: hexagon }
+user -> spa: Click Sign In
+spa -> idp: /authorize (PKCE)
+idp -> spa: Authorization Code
+spa -> api: Bearer Access Token

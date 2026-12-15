@@ -1,0 +1,3 @@
+{
+  "source": "journey\n    title Checkout User Journey\n    section Discover\n      Browse catalog: 5: Shopper\n      Filter & compare: 4: Shopper, Search\n    section Checkout\n      Enter shipping address: 3: Shopper\n      3DS verification fails: 1: Shopper, Payment\n      Retry & complete order: 5: Shopper, Payment"
+}

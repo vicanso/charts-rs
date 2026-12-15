@@ -1545,6 +1545,14 @@ fn generate_mermaid_image() {
             include_str!("../asset/mermaid_chart/architecture.json"),
         ),
         (
+            "mermaid-journey",
+            include_str!("../asset/mermaid_chart/journey.json"),
+        ),
+        (
+            "mermaid-requirement",
+            include_str!("../asset/mermaid_chart/requirement.json"),
+        ),
+        (
             "mermaid-sketch",
             include_str!("../asset/mermaid_chart/sketch_flowchart.json"),
         ),

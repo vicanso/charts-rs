@@ -1,0 +1,42 @@
+{
+  "theme": {
+    "extends": "dark",
+    "background_color": "#111827",
+    "series_colors": [
+      "#38bdf8",
+      "#f472b6",
+      "#34d399"
+    ]
+  },
+  "title_text": "Framework Adoption (2023 vs 2025)",
+  "end_label": "both",
+  "end_label_formatter": "{a} {c}%",
+  "legend_show": false,
+  "x_axis_data": [
+    "2023",
+    "2025"
+  ],
+  "series_list": [
+    {
+      "name": "Rust",
+      "data": [
+        18,
+        34
+      ]
+    },
+    {
+      "name": "Go",
+      "data": [
+        29,
+        31
+      ]
+    },
+    {
+      "name": "Python",
+      "data": [
+        44,
+        49
+      ]
+    }
+  ]
+}

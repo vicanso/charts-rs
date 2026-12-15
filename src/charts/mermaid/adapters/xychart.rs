@@ -272,7 +272,11 @@ pub(crate) fn render(
     }
 
     if horizontal {
-        let mut hbar = HorizontalBarChart::new_with_theme(series_list, x_categories, theme_name);
+        let mut hbar = HorizontalBarChart::new_with_resolved_theme(
+            series_list,
+            x_categories,
+            chart.base_theme(theme_name),
+        );
         // Mermaid xychart does not render a legend for anonymous `bar`/`line` series by default.
         hbar.legend.show = Some(show_legend.unwrap_or(false));
         if let Some(xt) = x_title {
@@ -300,7 +304,8 @@ pub(crate) fn render(
         return Ok((hbar.svg()?, w, h));
     }
 
-    let mut bar = BarChart::new_with_theme(series_list, x_categories, theme_name);
+    let mut bar =
+        BarChart::new_with_resolved_theme(series_list, x_categories, chart.base_theme(theme_name));
     // Mermaid xychart does not render a legend for anonymous `bar`/`line` series by default.
     bar.legend.show = Some(show_legend.unwrap_or(false));
     if numeric_x

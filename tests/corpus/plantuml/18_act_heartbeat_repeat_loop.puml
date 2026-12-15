@@ -1,0 +1,9 @@
+@startuml
+start
+repeat
+  :Send Keepalive Ping;
+  :Wait 5 Seconds;
+repeat while (Socket Open?) is (yes) not (closed)
+:Reconnect Socket;
+stop
+@enduml

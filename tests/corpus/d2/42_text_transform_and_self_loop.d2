@@ -1,0 +1,4 @@
+worker: retry worker { style.text-transform: uppercase; style.bold: true }
+dlq: dead letter { style.text-transform: capitalize }
+worker -> worker: exponential backoff
+worker -> dlq: max retries

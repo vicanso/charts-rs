@@ -1,0 +1,14 @@
+graph CephCluster {
+  layout=circo;
+  mon1 [label="mon-1", shape=diamond];
+  mon2 [label="mon-2", shape=diamond];
+  mon3 [label="mon-3", shape=diamond];
+  osd1 [label="osd-01", shape=cylinder];
+  osd2 [label="osd-02", shape=cylinder];
+  osd3 [label="osd-03", shape=cylinder];
+  mon1 -- mon2 -- mon3 -- mon1;
+  mon1 -- osd1;
+  mon2 -- osd2;
+  mon3 -- osd3;
+  osd1 -- osd2 -- osd3 -- osd1 [style=dashed];
+}

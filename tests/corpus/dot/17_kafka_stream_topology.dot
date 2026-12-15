@@ -1,0 +1,11 @@
+digraph KafkaStreams {
+  rankdir=LR;
+  nodesep=0.5;
+  ranksep=0.8;
+  node [shape=none];
+  raw_topic [label=<<table border="1" cellborder="1"><tr><td bgcolor="#e0f2fe" port="p"><b>clicks.raw</b></td></tr><tr><td port="p0">partition 0..7</td></tr></table>>];
+  dedup [shape=box, style="rounded,filled", fillcolor="#dcfce7", label="Window Dedup"];
+  clean_topic [label=<<table border="1" cellborder="1"><tr><td bgcolor="#fef3c7" port="p"><b>clicks.unique</b></td></tr><tr><td port="p0">partition 0..7</td></tr></table>>];
+  raw_topic:p0 -> dedup [label="consume"];
+  dedup -> clean_topic:p0 [label="produce"];
+}

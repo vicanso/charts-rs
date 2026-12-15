@@ -1,0 +1,10 @@
+flowchart TD
+    DNS@{ shape: sm-circ } --> LB@{ shape: stadium, label: "Cloud Load Balancer" }
+    LB --> Ing@{ shape: hex, label: "Ingress Controller" }
+    subgraph Cluster [Kubernetes Prod]
+        Ing -->|90% v1| CanaryA@{ shape: rect, label: "Pod v1.4" }
+        Ing -->|10% v2| CanaryB@{ shape: rounded, label: "Pod v1.5" }
+        CanaryA --> Cache@{ shape: cyl, label: "Redis Cluster" }
+        CanaryB --> Cache
+    end
+    CanaryB -.->|metrics| Prom@{ shape: doc, label: "Prometheus" }

@@ -139,26 +139,24 @@ impl RadarChart {
         // none. A radar chart keeps its own circle of radius 2 unless the
         // theme or this document sets `series_symbol`.
         if data.get("series_symbol").is_none() {
-            let theme_name =
-                get_string_from_value(&data, "theme").unwrap_or_else(get_default_theme_name);
-            if get_theme(&theme_name).series.symbol.is_none() {
+            let theme = super::theme::resolve_option_theme(&data)?;
+            if theme.series.symbol.is_none() {
                 r.series.symbol = None;
             }
         }
         Ok(r)
     }
-    /// Creates a radar chart with custom theme.
-    pub fn new_with_theme(
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
         series_list: Vec<Series>,
         indicators: Vec<RadarIndicator>,
-        theme: &str,
+        theme: std::sync::Arc<super::theme::Theme>,
     ) -> RadarChart {
         let mut r = RadarChart {
             indicators,
             ..Default::default()
         };
         r.series_list = series_list;
-        let theme = get_theme(theme);
         let theme_symbol = theme.series.symbol.clone();
         r.base.fill_theme(theme, &mut r.y_axis_configs);
         r.series.fill = true;
@@ -167,13 +165,35 @@ impl RadarChart {
         }
         r
     }
+    /// Creates a radar chart with custom theme.
+    pub fn new_with_theme(
+        series_list: Vec<Series>,
+        indicators: Vec<RadarIndicator>,
+        theme: &str,
+    ) -> RadarChart {
+        Self::new_with_resolved_theme(series_list, indicators, get_theme(theme))
+    }
     /// Creates a radar chart with default theme.
     pub fn new(series_list: Vec<Series>, indicators: Vec<RadarIndicator>) -> RadarChart {
         RadarChart::new_with_theme(series_list, indicators, &get_default_theme_name())
     }
     /// Converts bar chart to svg.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

@@ -1,0 +1,11 @@
+{
+  reg: [
+    { bits: 2, name: "MODE0", attr: "In/Out/AF", type: 3 },
+    { bits: 2, name: "MODE1", type: 3 },
+    { bits: 2, name: "PUPD0", attr: "PU/PD", type: 4 },
+    { bits: 2, name: "PUPD1", type: 4 },
+    { bits: 8, name: "AFR_LO", type: 5 },
+    { bits: 16, name: "LOCK_MASK", attr: "Keyed", type: 6 }
+  ],
+  config: { bits: 32, lanes: 2 }
+}

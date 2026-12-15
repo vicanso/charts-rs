@@ -1,0 +1,10 @@
+digraph FHIRIngest {
+  rankdir=LR;
+  ehr [label="Hospital HL7", shape=box];
+  mapper [label="FHIR R4 Mapper", shape=box, style=rounded];
+  store [label="FHIR Repository", shape=cylinder];
+  dlq [label="Quarantine Queue", shape=note];
+  ehr -> mapper [taillabel="HL7v2", headlabel="Bundle", style=bold, penwidth=2.0];
+  mapper -> store [label="valid"];
+  mapper -> dlq [label="invalid", style=dotted];
+}

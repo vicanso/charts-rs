@@ -1,0 +1,5 @@
+             ╭───► Worker-1 (w=2)
+             │
+Client ─────►├───► Worker-2 (w=1)
+             │
+             ╰───► Worker-3 (w=1)

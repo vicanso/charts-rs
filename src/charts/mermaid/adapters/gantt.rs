@@ -797,7 +797,7 @@ pub(crate) fn render(
     }
 
     let default_height = (tasks.len().max(1) as f32 * 36.0 + 130.0).clamp(240.0, 1200.0);
-    let mut gantt = GanttChart::new_with_theme(tasks, theme_name);
+    let mut gantt = GanttChart::new_with_resolved_theme(tasks, chart.base_theme(theme_name));
     gantt.vertical_markers = vertical_markers;
     if let Some(fmt) = axis_format {
         gantt.x_axis.formatter = Some(fmt);

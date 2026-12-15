@@ -67,6 +67,20 @@ const fn tag(tag: &'static str, domain: &'static str, description: &'static str)
     }
 }
 
+const fn retired_tag(
+    tag: &'static str,
+    domain: &'static str,
+    description: &'static str,
+    retired_in: &'static str,
+) -> FeatureTagInfo {
+    FeatureTagInfo {
+        tag,
+        domain,
+        description,
+        retired_in: Some(retired_in),
+    }
+}
+
 /// All registered error codes in alphabetical order.
 static ERROR_CODES: &[CodeInfo] = &[
     code(
@@ -83,6 +97,11 @@ static ERROR_CODES: &[CodeInfo] = &[
         "d2_syntax",
         "validation",
         "D2 diagram `source` failed syntax validation inside chart JSON validation.",
+    ),
+    code(
+        "dark_theme_incompatible",
+        "core",
+        "Light and dark passes produced incompatible geometry or SVG DOM trees for `dark_theme`.",
     ),
     code(
         "dbml_syntax",
@@ -593,15 +612,17 @@ static FEATURE_TAGS: &[FeatureTagInfo] = &[
         "mermaid",
         "Mermaid `C4*` header used when the `c4` feature is disabled.",
     ),
-    tag(
+    retired_tag(
         "mermaid.journey",
         "mermaid",
-        "Mermaid `journey` diagram type rejected (not yet implemented).",
+        "Historical tag for Mermaid `journey` rejections; supported since v2.8.0.",
+        "2.8.0",
     ),
-    tag(
+    retired_tag(
         "mermaid.requirement_diagram",
         "mermaid",
-        "Mermaid `requirementDiagram` type rejected (not yet implemented).",
+        "Historical tag for Mermaid `requirementDiagram` rejections; supported since v2.8.0.",
+        "2.8.0",
     ),
     tag(
         "mermaid.unsupported_syntax",

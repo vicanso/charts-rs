@@ -1,0 +1,10 @@
+digraph TrainingDAG {
+  rankdir=TB;
+  splines=polyline;
+  raw [label="Raw Event Lake", shape=cylinder, fillcolor="#e0f2fe", style=filled];
+  etl [label="Feature Transform", shape=trapezium, fillcolor="#fef3c7", style=filled];
+  train [label="GPU Distributed Train", shape=box, style="rounded,filled", fillcolor="#dcfce7"];
+  eval [label="Offline Eval Gate", shape=invtrapezium, fillcolor="#ede9fe", style=filled];
+  reg [label="Model Registry", shape=cylinder, fillcolor="#dbeafe", style=filled];
+  raw -> etl -> train -> eval -> reg;
+}

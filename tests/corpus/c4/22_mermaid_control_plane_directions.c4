@@ -1,0 +1,10 @@
+C4Container
+  Person(admin, "Cluster Admin")
+  Container(console, "Control Console", "Vue 3", "Cluster UI")
+  Container(ctrl, "Control Plane", "Go", "Reconciles desired state")
+  ContainerDb(etcd, "State Store", "etcd", "Raft key-value store")
+  Container_Ext(prom, "Prometheus", "Metrics", "Scrapes health endpoints")
+  Rel_D(admin, console, "Opens UI", "HTTPS")
+  Rel_R(console, ctrl, "Applies manifest", "gRPC")
+  Rel_D(ctrl, etcd, "Commits revision", "gRPC")
+  Rel_U(ctrl, prom, "Exposes /metrics", "HTTP")

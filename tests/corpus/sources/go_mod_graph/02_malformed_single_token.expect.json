@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "source_validation_error",
+  "code": "syntax_error",
+  "requires_features": [
+    "sources"
+  ]
+}

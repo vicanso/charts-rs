@@ -1,0 +1,24 @@
+workspace "Mobile Banking" {
+  !identifiers hierarchical
+  model {
+    customer = person "Account Holder" "Manages checking and transfers"
+    bank = softwareSystem "Digital Banking" {
+      ios = container "Mobile App" "Native mobile client" "SwiftUI"
+      bff = container "Mobile BFF" "Aggregates account APIs" "Rust / Axum"
+      ledger = container "Ledger Service" "Double-entry postings" "Go"
+      db = container "Ledger DB" "Immutable transactions" "PostgreSQL" "Database"
+      bus = container "Posting Queue" "Async settlement" "Kafka" "Queue"
+    }
+    customer -> bank.ios "Uses" "TLS"
+    bank.ios -> bank.bff "Calls" "JSON/HTTPS"
+    bank.bff -> bank.ledger "Posts transfer" "gRPC"
+    bank.ledger -> bank.db "Commits rows" "SQL"
+    bank.ledger -> bank.bus "Publishes event" "Kafka"
+  }
+  views {
+    container bank {
+      include *
+      autoLayout tb
+    }
+  }
+}

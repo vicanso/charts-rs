@@ -1,0 +1,17 @@
+digraph Workspace {
+  rankdir=LR;
+  splines=line;
+  node [shape=box, style=filled];
+  subgraph cluster_core {
+    label="Core Layer";
+    core [label="app-core", fillcolor="0.58 0.25 0.96"];
+    proto [label="app-proto", fillcolor="0.58 0.25 0.96"];
+  }
+  subgraph cluster_bin {
+    label="Binaries";
+    server [label="app-server", fillcolor="0.38 0.30 0.94"];
+    cli [label="app-cli", fillcolor="0.38 0.30 0.94"];
+  }
+  server -> core -> proto;
+  cli -> core;
+}

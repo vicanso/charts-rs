@@ -1,0 +1,23 @@
+workspace "Build & Release Automation" {
+  model {
+    dev = person "Platform Developer"
+    git = softwareSystem "Git Forge" "Hosts source repositories"
+    ci = softwareSystem "Release Pipeline" {
+      runner = container "Build Runner" "Compiles reproducible binaries" "BuildKit"
+      sbom = container "Supply Chain Scanner" "Generates SBOM and CVEs" "Syft / Grype"
+      reg = container "Artifact Registry" "Stores signed OCI images" "Harbor" "Database"
+    }
+    k8s = softwareSystem "Production Clusters" "Pulls verified digests"
+    dev -> git "Pushes signed tag" "SSH"
+    git -> ci.runner "Triggers webhook" "HTTPS"
+    ci.runner -> ci.sbom "Scans filesystem" "CLI"
+    ci.sbom -> ci.reg "Attests and pushes" "OCI"
+    k8s -> ci.reg "Pulls image by sha256" "HTTPS"
+  }
+  views {
+    container ci {
+      include *
+      autoLayout tb
+    }
+  }
+}

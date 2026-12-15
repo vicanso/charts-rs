@@ -1,0 +1,5 @@
+         Root
+        /    \
+     Left    Right
+     /  \       \
+    A    B       C

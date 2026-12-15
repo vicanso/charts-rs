@@ -1,0 +1,9 @@
+{
+  signal: [
+    { name: "clk", wave: "p......." },
+    { name: "irq_edge", wave: "lH..L.l." },
+    { name: "grant", wave: "0h..l.0." },
+    { name: "fsm_state", wave: "2345..2.", data: ["IDLE", "REQ", "WAIT", "XFER", "IDLE"] }
+  ],
+  config: { hscale: 1.5 }
+}

@@ -153,6 +153,14 @@ pub struct MultiChart {
     /// Emit compact SVG for the composition and every child; see
     /// [`compact_svg`](crate::compact_svg).
     pub compact: bool,
+    /// Convert every `<text>` element into self-contained glyph outline
+    /// `<path>` elements (wrapped in `<g aria-label="...">`) using loaded fonts.
+    pub text_as_paths: bool,
+    /// Optional dark-mode theme for adaptive SVGs emitted with
+    /// `@media (prefers-color-scheme: dark)` CSS overrides.
+    pub dark_theme: Option<std::sync::Arc<super::theme::Theme>>,
+    applied_theme: Option<std::sync::Arc<super::theme::Theme>>,
+    explicit_background: bool,
     /// Optional hand-drawn sketch configuration inherited by child charts
     /// that do not explicitly set or disable `sketch`.
     pub sketch: Option<SketchConfig>,
@@ -317,7 +325,7 @@ impl ChildChart {
                 feature = "d2"
             ))]
             {
-                let item = self.with_inherited_sketch(sketch);
+                let item = self.with_inherited_options(sketch, false);
                 match item.as_ref() {
                     #[cfg(feature = "mermaid")]
                     ChildChart::Mermaid(c, _) => {
@@ -367,24 +375,134 @@ impl ChildChart {
         })
     }
 
-    fn with_inherited_sketch<'a>(
+    fn with_inherited_options<'a>(
         &'a self,
         sketch: &Option<SketchConfig>,
+        text_as_paths: bool,
     ) -> std::borrow::Cow<'a, Self> {
-        if let Some(sk) = sketch {
-            let needs = with_child_base!(self, c, !c.explicit_sketch && c.sketch.is_none());
-            if needs {
-                let mut cloned = self.clone();
-                with_child_base!(&mut cloned, c, c.sketch = Some(sk.clone()));
-                return std::borrow::Cow::Owned(cloned);
+        let needs_sketch =
+            sketch.is_some() && with_child_base!(self, c, !c.explicit_sketch && c.sketch.is_none());
+        let needs_paths = text_as_paths && with_child_base!(self, c, !c.text_as_paths);
+        if needs_sketch || needs_paths {
+            let mut cloned = self.clone();
+            if let Some(sk) = sketch
+                && needs_sketch
+            {
+                with_child_base!(&mut cloned, c, {
+                    if !c.explicit_sketch && c.sketch.is_none() {
+                        c.sketch = Some(sk.clone());
+                    }
+                });
             }
+            if needs_paths {
+                with_child_base!(&mut cloned, c, c.text_as_paths = true);
+            }
+            return std::borrow::Cow::Owned(cloned);
         }
         std::borrow::Cow::Borrowed(self)
     }
 
-    fn measure_height(&self, width: f32, sketch: &Option<SketchConfig>) -> canvas::Result<f32> {
+    fn light_theme_for_adaptive(&self) -> std::sync::Arc<super::theme::Theme> {
+        with_child_base!(self, c, c.resolved_light_theme())
+    }
+
+    fn clear_adaptive_and_compact(&mut self) {
+        with_child_base!(self, c, {
+            c.dark_theme = None;
+            c.compact = false;
+        });
+    }
+
+    fn target_dark_theme<'a>(
+        &'a self,
+        root_dark: Option<&'a std::sync::Arc<super::theme::Theme>>,
+    ) -> Option<&'a std::sync::Arc<super::theme::Theme>> {
+        with_child_base!(self, c, c.dark_theme.as_ref()).or(root_dark)
+    }
+
+    fn check_dark_theme_compatible(
+        &self,
+        root_dark: Option<&std::sync::Arc<super::theme::Theme>>,
+    ) -> canvas::Result<()> {
+        if let Some(dark) = self.target_dark_theme(root_dark) {
+            let light = self.light_theme_for_adaptive();
+            super::adaptive::check_themes_geometry_compatible(&light, dark)?;
+        }
+        Ok(())
+    }
+
+    fn to_dark_pass(&self, root_dark: Option<&std::sync::Arc<super::theme::Theme>>) -> Self {
+        let Some(dark) = self.target_dark_theme(root_dark) else {
+            let mut cloned = self.clone();
+            cloned.clear_adaptive_and_compact();
+            return cloned;
+        };
+        macro_rules! map_dark_child {
+            ($variant:ident, $c:expr, $pos:expr) => {
+                ChildChart::$variant($c.to_dark_pass(dark), *$pos)
+            };
+        }
+        let mut out = match self {
+            ChildChart::Bar(c, pos) => map_dark_child!(Bar, c, pos),
+            ChildChart::Candlestick(c, pos) => map_dark_child!(Candlestick, c, pos),
+            ChildChart::HorizontalBar(c, pos) => map_dark_child!(HorizontalBar, c, pos),
+            ChildChart::Line(c, pos) => map_dark_child!(Line, c, pos),
+            ChildChart::Pie(c, pos) => map_dark_child!(Pie, c, pos),
+            ChildChart::Radar(c, pos) => map_dark_child!(Radar, c, pos),
+            ChildChart::Scatter(c, pos) => map_dark_child!(Scatter, c, pos),
+            ChildChart::Heatmap(c, pos) => map_dark_child!(Heatmap, c, pos),
+            ChildChart::Funnel(c, pos) => map_dark_child!(Funnel, c, pos),
+            ChildChart::Waterfall(c, pos) => map_dark_child!(Waterfall, c, pos),
+            ChildChart::Calendar(c, pos) => map_dark_child!(Calendar, c, pos),
+            ChildChart::Gauge(c, pos) => map_dark_child!(Gauge, c, pos),
+            ChildChart::Treemap(c, pos) => map_dark_child!(Treemap, c, pos),
+            ChildChart::BoxPlot(c, pos) => map_dark_child!(BoxPlot, c, pos),
+            ChildChart::Sunburst(c, pos) => map_dark_child!(Sunburst, c, pos),
+            ChildChart::Sankey(c, pos) => map_dark_child!(Sankey, c, pos),
+            ChildChart::Tree(c, pos) => map_dark_child!(Tree, c, pos),
+            ChildChart::Graph(c, pos) => map_dark_child!(Graph, c, pos),
+            ChildChart::Parallel(c, pos) => map_dark_child!(Parallel, c, pos),
+            ChildChart::ThemeRiver(c, pos) => map_dark_child!(ThemeRiver, c, pos),
+            ChildChart::Histogram(c, pos) => map_dark_child!(Histogram, c, pos),
+            ChildChart::PolarBar(c, pos) => map_dark_child!(PolarBar, c, pos),
+            ChildChart::Chord(c, pos) => map_dark_child!(Chord, c, pos),
+            ChildChart::Gantt(c, pos) => map_dark_child!(Gantt, c, pos),
+            ChildChart::Map(c, pos) => map_dark_child!(Map, c, pos),
+            ChildChart::Lines(c, pos) => map_dark_child!(Lines, c, pos),
+            ChildChart::Bullet(c, pos) => map_dark_child!(Bullet, c, pos),
+            ChildChart::Stat(c, pos) => map_dark_child!(Stat, c, pos),
+            ChildChart::Timeline(c, pos) => map_dark_child!(Timeline, c, pos),
+            ChildChart::WordCloud(c, pos) => map_dark_child!(WordCloud, c, pos),
+            ChildChart::Table(c, pos) => map_dark_child!(Table, c, pos),
+            #[cfg(feature = "mermaid")]
+            ChildChart::Mermaid(c, pos) => map_dark_child!(Mermaid, c, pos),
+            #[cfg(feature = "dot")]
+            ChildChart::Dot(c, pos) => map_dark_child!(Dot, c, pos),
+            #[cfg(feature = "wavedrom")]
+            ChildChart::WaveDrom(c, pos) => map_dark_child!(WaveDrom, c, pos),
+            #[cfg(feature = "svgbob")]
+            ChildChart::Svgbob(c, pos) => map_dark_child!(Svgbob, c, pos),
+            #[cfg(feature = "c4")]
+            ChildChart::C4(c, pos) => map_dark_child!(C4, c, pos),
+            #[cfg(feature = "dbml")]
+            ChildChart::Dbml(c, pos) => map_dark_child!(Dbml, c, pos),
+            #[cfg(feature = "plantuml")]
+            ChildChart::PlantUml(c, pos) => map_dark_child!(PlantUml, c, pos),
+            #[cfg(feature = "d2")]
+            ChildChart::D2(c, pos) => map_dark_child!(D2, c, pos),
+        };
+        out.clear_adaptive_and_compact();
+        out
+    }
+
+    fn measure_height(
+        &self,
+        width: f32,
+        sketch: &Option<SketchConfig>,
+        text_as_paths: bool,
+    ) -> canvas::Result<f32> {
         super::limits::with_measurement_pass(|| {
-            let item = self.with_inherited_sketch(sketch);
+            let item = self.with_inherited_options(sketch, text_as_paths);
             match item.as_ref() {
                 ChildChart::Timeline(c, _) => {
                     if (c.height - c.natural_height()).abs() < 0.5 {
@@ -468,8 +586,9 @@ impl ChildChart {
         y: f32,
         width: Option<f32>,
         sketch: &Option<SketchConfig>,
+        text_as_paths: bool,
     ) -> canvas::Result<ChildChartResult> {
-        let item = self.with_inherited_sketch(sketch);
+        let item = self.with_inherited_options(sketch, text_as_paths);
         macro_rules! render_regular {
             ($c:expr) => {{
                 let mut c = $c.clone();
@@ -678,6 +797,7 @@ impl MultiChart {
         // The top-level theme and sketch are inherited by children that do not set theirs.
         let theme = value.get("theme").cloned();
         let sketch_val = value.get("sketch").filter(|v| !v.is_null()).cloned();
+        let text_as_paths_val = value.get("text_as_paths").filter(|v| !v.is_null()).cloned();
         let mut multi_chart = MultiChart::new();
         if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
             multi_chart.sketch = sketch;
@@ -690,9 +810,13 @@ impl MultiChart {
         }
         if let Some(background_color) = get_color_from_value(&value, "background_color") {
             multi_chart.background_color = Some(background_color);
+            multi_chart.explicit_background = true;
         }
         if let Some(compact) = get_bool_from_value(&value, "compact") {
             multi_chart.compact = compact;
+        }
+        if let Some(text_as_paths) = get_bool_from_value(&value, "text_as_paths") {
+            multi_chart.text_as_paths = text_as_paths;
         }
         if let Some(align) = get_bool_from_value(&value, "align_plots") {
             multi_chart.align_plots = align;
@@ -714,28 +838,27 @@ impl MultiChart {
         if let Some(column_gap) = get_f32_from_value(&value, "column_gap") {
             multi_chart.column_gap = Some(column_gap);
         }
-        if multi_chart.columns > 0
-            && multi_chart.background_color.is_none()
-            && let Some(name) = theme
-                .as_ref()
-                .and_then(|t| t.as_str())
-                .filter(|s| !s.is_empty())
-        {
-            multi_chart.background_color = Some(get_theme(name).background_color);
+        let has_explicit_theme = theme
+            .as_ref()
+            .is_some_and(|t| !t.is_null() && t.as_str().is_none_or(|s| !s.is_empty()));
+        let resolved_theme = super::theme::resolve_option_theme(&value)?;
+        multi_chart.applied_theme =
+            has_explicit_theme.then(|| std::sync::Arc::clone(&resolved_theme));
+        if multi_chart.columns > 0 && multi_chart.background_color.is_none() && has_explicit_theme {
+            multi_chart.background_color = Some(resolved_theme.background_color);
         }
         // The texts are written in the font of the theme, as those of a
         // chart are, and in the color of its sub-title.
         if let Some(mut texts) = get_texts_from_value(&value, "texts") {
-            let name = theme.as_ref().and_then(|t| t.as_str()).unwrap_or_default();
-            let theme = get_theme(name);
             for text in texts.iter_mut() {
                 if text.font.color.is_zero() {
-                    text.font.color = theme.sub_title.font.color;
+                    text.font.color = resolved_theme.sub_title.font.color;
                 }
             }
-            multi_chart.font_family = theme.font_family.clone();
+            multi_chart.font_family = resolved_theme.font_family.clone();
             multi_chart.texts = texts;
         }
+        multi_chart.dark_theme = super::theme::resolve_option_dark_theme(&value, &resolved_theme)?;
         if let Some(child_charts) = value.get("child_charts")
             && let Some(values) = child_charts.as_array()
         {
@@ -783,6 +906,11 @@ impl MultiChart {
                         && !obj.contains_key("sketch")
                     {
                         obj.insert("sketch".to_string(), sk.clone());
+                    }
+                    if let Some(tap) = &text_as_paths_val
+                        && !obj.contains_key("text_as_paths")
+                    {
+                        obj.insert("text_as_paths".to_string(), tap.clone());
                     }
                 }
                 // item is a value parsed from json, so serialization will
@@ -947,7 +1075,11 @@ impl MultiChart {
                         }
                     }
                     let child_w = cell_w * span_c as f32 + cg * (span_c - 1) as f32;
-                    let height = self.charts[idx].measure_height(child_w, &self.sketch)?;
+                    let height = self.charts[idx].measure_height(
+                        child_w,
+                        &self.sketch,
+                        self.text_as_paths,
+                    )?;
                     placements[idx] = Some(GridItem {
                         row: r,
                         col: c,
@@ -1000,12 +1132,12 @@ impl MultiChart {
         let mut max_bottom = 0.0_f32;
         for (idx, item) in self.charts.iter().enumerate() {
             let result = if let Some((px, py)) = item.position() {
-                item.render_at(px, py, None, &self.sketch)?
+                item.render_at(px, py, None, &self.sketch, self.text_as_paths)?
             } else if let Some(ref p) = placements[idx] {
                 let cx = margin_left + p.col as f32 * (cell_w + cg);
                 let cy = row_ys[p.row];
                 let cw = cell_w * p.col_span as f32 + cg * (p.col_span - 1) as f32;
-                item.render_at(cx, cy, Some(cw), &self.sketch)?
+                item.render_at(cx, cy, Some(cw), &self.sketch, self.text_as_paths)?
             } else {
                 continue;
             };
@@ -1029,6 +1161,62 @@ impl MultiChart {
         Ok((total_w, total_h))
     }
 
+    fn svg_adaptive(&self) -> canvas::Result<String> {
+        let root_light = self
+            .applied_theme
+            .clone()
+            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
+        if let Some(ref dt) = self.dark_theme {
+            super::adaptive::check_themes_geometry_compatible(&root_light, dt)?;
+        }
+        for child in &self.charts {
+            child.check_dark_theme_compatible(self.dark_theme.as_ref())?;
+        }
+
+        let compact = self.compact;
+        let mut light_mc = self.clone();
+        light_mc.compact = false;
+        light_mc.dark_theme = None;
+        for ch in &mut light_mc.charts {
+            ch.clear_adaptive_and_compact();
+        }
+
+        let mut dark_mc = self.clone();
+        dark_mc.compact = false;
+        dark_mc.dark_theme = None;
+        if let Some(ref dt) = self.dark_theme {
+            dark_mc.applied_theme = Some(std::sync::Arc::clone(dt));
+            if !self.explicit_background
+                && (self.background_color == Some(root_light.background_color)
+                    || (self.columns > 0 && self.background_color.is_none()))
+            {
+                dark_mc.background_color = Some(dt.background_color);
+            }
+            for text in &mut dark_mc.texts {
+                if text.font.color == root_light.sub_title.font.color {
+                    text.font.color = dt.sub_title.font.color;
+                }
+            }
+        }
+        dark_mc.charts = self
+            .charts
+            .iter()
+            .map(|ch| ch.to_dark_pass(self.dark_theme.as_ref()))
+            .collect();
+
+        if light_mc.background_color.is_none() && dark_mc.background_color.is_some() {
+            light_mc.background_color = Some(Color::transparent());
+        } else if dark_mc.background_color.is_none() && light_mc.background_color.is_some() {
+            dark_mc.background_color = Some(Color::transparent());
+        }
+
+        let (light_svg, dark_svg) =
+            super::adaptive::with_dual_pass_mode(|| -> canvas::Result<(String, String)> {
+                Ok((light_mc.svg()?, dark_mc.svg()?))
+            })?;
+        super::adaptive::merge_adaptive_svg(&light_svg, &dark_svg, compact)
+    }
+
     /// Converts the chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
         if let Some(width) = self.width
@@ -1037,6 +1225,14 @@ impl MultiChart {
             return Err(canvas::Error::Params {
                 message: "width must be a positive finite number".to_string(),
             });
+        }
+        let has_dark = self.dark_theme.is_some()
+            || self
+                .charts
+                .iter()
+                .any(|ch| with_child_base!(ch, c, c.dark_theme.is_some()));
+        if has_dark && !super::adaptive::in_dual_pass_mode() {
+            return self.svg_adaptive();
         }
         let mut arr = vec![];
         let font_family = if self.font_family.is_empty() {
@@ -1114,6 +1310,9 @@ impl MultiChart {
                         && let Some(ref sk) = self.sketch
                     {
                         c.sketch = Some(sk.clone());
+                    }
+                    if self.text_as_paths {
+                        c.text_as_paths = true;
                     }
                     if $position.is_none() {
                         c.x = c.x.max(margin_left);
@@ -1287,11 +1486,18 @@ impl MultiChart {
         }
 
         // The texts go over the children, placed on the whole picture.
-        let color = get_theme(&get_default_theme_name()).sub_title.font.color;
+        let color = self.applied_theme.as_deref().map_or_else(
+            || get_theme(&get_default_theme_name()).sub_title.font.color,
+            |t| t.sub_title.font.color,
+        );
+        let mut text_buf = String::new();
         for text in overlay_texts(&self.texts, font_family, color) {
             if let Some(text) = text.text(x, y) {
-                arr.push(text.svg());
+                text.write_svg_with_options(&mut text_buf, None, self.text_as_paths);
             }
+        }
+        if !text_buf.is_empty() {
+            arr.push(text_buf);
         }
 
         let svg = generate_svg(x, y, 0.0, 0.0, arr.join(""));

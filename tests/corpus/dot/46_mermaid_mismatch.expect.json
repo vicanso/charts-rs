@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "dot_language_mismatch_mermaid",
+  "code": "language_mismatch"
+}

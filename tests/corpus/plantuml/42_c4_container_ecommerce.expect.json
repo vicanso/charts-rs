@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "gpt-4.1",
+  "prompt_category": "c4_plantuml_container",
+  "requires_features": [
+    "c4"
+  ]
+}

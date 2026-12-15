@@ -1,0 +1,8 @@
+@startuml
+!include <C4/C4_Context>
+Person(dispatcher, "Fleet Dispatcher", "Schedules cargo pickups")
+System(tms, "Transport Management", "Plans routes and manifests")
+System_Ext(carrier, "FedEx / UPS API", "Carrier tracking feeds")
+Rel(dispatcher, tms, "Assigns loads", "HTTPS")
+Rel(tms, carrier, "Fetches tracking", "REST")
+@enduml

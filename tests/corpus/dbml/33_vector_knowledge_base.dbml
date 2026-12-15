@@ -1,0 +1,20 @@
+Table collections [headercolor: #0D9488] {
+  id uuid [pk]
+  name varchar(100) [unique, not null]
+  dimensions int [not null]
+}
+
+Table documents {
+  id uuid [pk]
+  collection_id uuid [not null, ref: > collections.id]
+  source_uri text [not null]
+  sha256 char(64) [not null]
+}
+
+Table chunks {
+  id uuid [pk]
+  document_id uuid [not null, ref: > documents.id]
+  chunk_index int [not null]
+  content text [not null]
+  token_count int [not null]
+}

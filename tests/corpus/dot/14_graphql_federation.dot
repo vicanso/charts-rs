@@ -1,0 +1,15 @@
+digraph GraphQLFed {
+  rankdir=BT;
+  subgraph cluster_subgraphs {
+    label="Federated Subgraphs";
+    users [label="Users Subgraph", shape=parallelogram, style=filled, fillcolor="#dbeafe"];
+    orders [label="Orders Subgraph", shape=parallelogram, style=filled, fillcolor="#dcfce7"];
+    reviews [label="Reviews Subgraph", shape=parallelogram, style=filled, fillcolor="#fef3c7"];
+  }
+  router [label="Apollo Router", shape=box, style="rounded,filled", fillcolor="#ede9fe"];
+  client [label="Mobile App", shape=ellipse];
+  users -> router;
+  orders -> router;
+  reviews -> router;
+  router -> client [label="JSON"];
+}

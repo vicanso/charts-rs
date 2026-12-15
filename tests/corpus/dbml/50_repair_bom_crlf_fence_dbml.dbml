@@ -1,0 +1,16 @@
+﻿```dbml
+Project auth_service {
+  database_type: 'PostgreSQL'
+}
+
+Table users {
+  id uuid [pk]
+  email varchar(255) [unique, not null]
+}
+
+Table sessions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  expires_at timestamp [not null]
+}
+```

@@ -1,0 +1,10 @@
+```mermaid
+sequenceDiagram
+  participant App as Checkout UI
+  participant API as Orders API
+  participant Pay as Payment Svc
+  App->>+API: POST /v1/orders
+  API->>+Pay: Authorize
+  Pay-->>-API: Approved
+  API-->>-App: 201 Created
+```

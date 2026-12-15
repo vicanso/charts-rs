@@ -1,0 +1,10 @@
+---
+title: Distributed Tracing Stack
+---
+%%{init: {'theme': 'neutral'}}%%
+C4Container
+  Container(svc, "Checkout Service", "Rust", "Emits OpenTelemetry spans")
+  Container(otel, "OTel Collector", "Go", "Batches and tail-samples")
+  ContainerDb(jaeger, "Trace Storage", "Badger / S3", "Indexes trace trees")
+  Rel(svc, otel, "Pushes spans", "OTLP/gRPC")
+  Rel(otel, jaeger, "Writes chunks", "HTTP")

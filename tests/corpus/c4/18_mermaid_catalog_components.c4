@@ -1,0 +1,12 @@
+C4Component
+  Container(gateway, "API Gateway", "Envoy", "Routes authenticated traffic")
+  Container_Boundary(catalog, "Catalog Service") {
+    Component(handler, "Search Handler", "Axum Router", "Parses filter params")
+    Component(cache, "Hot Cache", "Moka", "Caches popular SKUs")
+    ComponentDb(store, "Product Store", "PostgreSQL", "Authoritative SKU records")
+    ComponentQueue(events, "Index Queue", "NATS", "Emits catalog updates")
+  }
+  Rel(gateway, handler, "Proxies GET /items", "HTTP/2")
+  Rel(handler, cache, "Checks LRU")
+  Rel(cache, store, "Loads on miss", "SQL")
+  Rel(handler, events, "Publishes update", "NATS")

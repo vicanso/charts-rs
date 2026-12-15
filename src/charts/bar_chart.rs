@@ -74,11 +74,11 @@ impl BarChart {
         }
         Ok(b)
     }
-    /// Creates a bar chart with custom theme.
-    pub fn new_with_theme(
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
         mut series_list: Vec<Series>,
         x_axis_data: Vec<String>,
-        theme: &str,
+        theme: std::sync::Arc<super::theme::Theme>,
     ) -> BarChart {
         // bar chart supports line and bar,
         // so sets the index first
@@ -99,17 +99,38 @@ impl BarChart {
             },
             ..Default::default()
         };
-        let theme = get_theme(theme);
         b.base.fill_theme(theme, &mut b.y_axis_configs);
         b
+    }
+    /// Creates a bar chart with custom theme.
+    pub fn new_with_theme(
+        series_list: Vec<Series>,
+        x_axis_data: Vec<String>,
+        theme: &str,
+    ) -> BarChart {
+        Self::new_with_resolved_theme(series_list, x_axis_data, get_theme(theme))
     }
     /// Creates a bar chart with default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> BarChart {
         BarChart::new_with_theme(series_list, x_axis_data, &get_default_theme_name())
     }
     /// Converts bar chart to svg.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Converts bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

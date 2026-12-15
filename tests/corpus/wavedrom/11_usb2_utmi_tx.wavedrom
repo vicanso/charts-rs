@@ -1,0 +1,8 @@
+{
+  signal: [
+    { name: "CLK60", wave: "p........" },
+    { name: "TXValid", wave: "01.....0." },
+    { name: "TXReady", wave: "0.1...0.." },
+    { name: "DataIn", wave: "x2.3456x.", data: ["PID", "ADDR", "ENDP", "CRC5", "EOP"] }
+  ]
+}

@@ -1,0 +1,9 @@
+TablePartial base_cols {
+  id int [pk]
+  created_at timestamp [not null]
+}
+
+Table users {
+  ~base_cols
+  email varchar(255) [unique, not null]
+}

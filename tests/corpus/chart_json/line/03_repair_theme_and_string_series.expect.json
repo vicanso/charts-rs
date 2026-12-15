@@ -1,0 +1,15 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "json_repair",
+  "code": "unknown_theme",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "normalize_enum_case",
+      "rename_field",
+      "bool_from_string",
+      "number_from_string"
+    ]
+  }
+}

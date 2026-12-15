@@ -1,0 +1,13 @@
+{
+  signal: [
+    { name: "CS_n", wave: "10......1" },
+    { name: "SCLK", wave: "0p......0" },
+    ["Quad IO",
+      { name: "IO0", wave: "z2345z..." , data: "CMD A0 D0 D4" },
+      { name: "IO1", wave: "z.345z..." , data: "A1 D1 D5" },
+      { name: "IO2", wave: "z.345z..." , data: "A2 D2 D6" },
+      { name: "IO3", wave: "z.345z..." , data: "A3 D3 D7" }
+    ]
+  ],
+  head: { text: "QSPI Quad Output Fast Read", tick: 0 }
+}

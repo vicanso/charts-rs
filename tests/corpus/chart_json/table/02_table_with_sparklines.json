@@ -1,0 +1,40 @@
+{
+  "theme": "shadcn",
+  "title_text": "Service Latency Summary",
+  "spans": [
+    0.4,
+    0.22,
+    0.38
+  ],
+  "sparkline_type": "line",
+  "sparkline_color": "#2563eb",
+  "data": [
+    [
+      "Service",
+      "P95",
+      "7d Trend"
+    ],
+    [
+      "Auth Gateway",
+      "18 ms",
+      [
+        24,
+        22,
+        21,
+        19,
+        18
+      ]
+    ],
+    [
+      "Checkout API",
+      "44 ms",
+      [
+        39,
+        41,
+        45,
+        43,
+        44
+      ]
+    ]
+  ]
+}

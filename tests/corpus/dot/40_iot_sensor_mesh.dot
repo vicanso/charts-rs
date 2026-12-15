@@ -1,0 +1,11 @@
+graph FactoryIoT {
+  layout=neato;
+  agg [label="Edge Collector", shape=cylinder, style=filled, fillcolor="#dbeafe"];
+  plc1 [label="PLC Line 1", shape=circle];
+  plc2 [label="PLC Line 2", shape=circle];
+  plc3 [label="HVAC Sensor", shape=circle];
+  plc4 [label="Power Meter", shape=circle];
+  agg -- plc1 -- plc2 -- agg;
+  agg -- plc3;
+  agg -- plc4;
+}

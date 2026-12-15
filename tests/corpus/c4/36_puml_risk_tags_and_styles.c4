@@ -1,0 +1,8 @@
+@startuml
+!include <C4/C4_Container>
+AddElementTag("critical", $bgColor="#991b1b", $fontColor="#ffffff", $borderColor="#7f1d1d", $shadowing="true")
+AddRelTag("async", $textColor="#0369a1", $lineColor="#0284c7", $lineStyle="dashed")
+Container(ingest, "Event Ingest", "Go", "Receives payment events")
+Container(risk, "Fraud Risk Engine", "Rust", "Scores transactions in <10ms", $tags="critical")
+Rel(ingest, risk, "Streams events", "Kafka", $tags="async")
+@enduml

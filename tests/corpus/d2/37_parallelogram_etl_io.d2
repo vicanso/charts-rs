@@ -1,0 +1,5 @@
+direction: right
+inp: Read CSV { shape: parallelogram }
+clean: Normalize Schema
+out: Write Parquet { shape: parallelogram }
+inp -> clean -> out

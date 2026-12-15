@@ -1,0 +1,24 @@
+Enum match_state {
+  forming
+  active
+  completed
+  aborted
+}
+
+Table players [headercolor: #9333EA] {
+  id uuid [pk]
+  gamertag varchar(48) [unique, not null]
+  mmr int [not null, default: 1200]
+}
+
+Table matches {
+  id uuid [pk]
+  region varchar(16) [not null]
+  state match_state [not null, default: 'forming']
+}
+
+Table match_participants {
+  match_id uuid [pk, ref: > matches.id]
+  player_id uuid [pk, ref: > players.id]
+  team int [not null]
+}

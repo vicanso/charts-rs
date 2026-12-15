@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "memory_qspi_quad_io"
+}

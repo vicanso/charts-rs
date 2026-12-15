@@ -1,0 +1,45 @@
+{
+  "title_text": "Datacenter Interconnect Flows",
+  "curveness": 0.25,
+  "arrow": true,
+  "min_width": 1.5,
+  "max_width": 6.0,
+  "lines": [
+    {
+      "name": "West-to-East",
+      "value": 95,
+      "from": [
+        -60,
+        10
+      ],
+      "to": [
+        60,
+        25
+      ]
+    },
+    {
+      "name": "West-to-South",
+      "value": 45,
+      "from": [
+        -60,
+        10
+      ],
+      "to": [
+        10,
+        -40
+      ]
+    },
+    {
+      "name": "South-to-East",
+      "value": 70,
+      "from": [
+        10,
+        -40
+      ],
+      "to": [
+        60,
+        25
+      ]
+    }
+  ]
+}

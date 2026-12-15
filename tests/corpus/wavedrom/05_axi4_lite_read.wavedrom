@@ -1,0 +1,19 @@
+{
+  signal: [
+    { name: "ACLK", wave: "p.......", node: ".a.b...." },
+    ["AR Channel",
+      { name: "ARVALID", wave: "01.0...." },
+      { name: "ARREADY", wave: "0.10...." },
+      { name: "ARADDR", wave: "x3.x....", data: ["0x4000_0010"] }
+    ],
+    {},
+    ["R Channel",
+      { name: "RVALID", wave: "0....10." },
+      { name: "RREADY", wave: "1......." },
+      { name: "RDATA", wave: "x....4x.", data: ["0xDEADBEEF"] },
+      { name: "RRESP", wave: "x....5x.", data: ["OKAY"] }
+    ]
+  ],
+  edge: ["a~>b AR handshake"],
+  head: { text: "AXI4-Lite Single Read", tick: 0 }
+}

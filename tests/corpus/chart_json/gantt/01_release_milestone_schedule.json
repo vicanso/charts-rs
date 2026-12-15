@@ -1,0 +1,32 @@
+{
+  "title_text": "v3.0 Release Schedule",
+  "now": "2025-05-15",
+  "label_show": true,
+  "tasks": [
+    {
+      "name": "RFC & Schema",
+      "category": "Design",
+      "start": "2025-05-01",
+      "end": "2025-05-07",
+      "progress": 1
+    },
+    {
+      "name": "Core Parser",
+      "category": "Build",
+      "start": "2025-05-06",
+      "end": "2025-05-19",
+      "progress": 0.7
+    },
+    {
+      "name": "Code Freeze",
+      "category": "Build",
+      "start": "2025-05-20"
+    },
+    {
+      "name": "GA Publish",
+      "category": "Launch",
+      "start": "2025-05-22",
+      "end": "2025-05-27"
+    }
+  ]
+}

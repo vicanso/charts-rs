@@ -1,0 +1,40 @@
+{
+  "theme": "shine",
+  "title_text": "Service Readiness Score",
+  "shape": "circle",
+  "indicators": [
+    {
+      "name": "Latency",
+      "max": 100
+    },
+    {
+      "name": "Reliability",
+      "max": 100
+    },
+    {
+      "name": "Observability",
+      "max": 100
+    },
+    {
+      "name": "Docs",
+      "max": 100
+    },
+    {
+      "name": "Security",
+      "max": 100
+    }
+  ],
+  "series_list": [
+    {
+      "name": "Payments",
+      "data": [
+        92,
+        97,
+        88,
+        79,
+        95
+      ],
+      "fill": true
+    }
+  ]
+}

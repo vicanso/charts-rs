@@ -1,0 +1,9 @@
+direction: right
+ingress: Edge Ingress
+pipeline: Inner Pipeline {
+  direction: down
+  parse -> validate -> enrich
+}
+sink: Analytical Store { shape: cylinder }
+ingress -> pipeline.parse
+pipeline.enrich -> sink

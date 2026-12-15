@@ -1,0 +1,17 @@
+digraph Provisioning {
+  rankdir=TB;
+  subgraph cluster_control {
+    label="Control Plane";
+    signup [label="Tenant Signup"];
+    alloc [label="Shard Allocator"];
+    signup -> alloc;
+  }
+  subgraph cluster_data {
+    label="Data Plane";
+    schema [shape=none, label=<<table border="1" cellborder="1"><tr><td bgcolor="#dbeafe"><b>Tenant Manifest</b></td></tr><tr><td port="db">DB Schema</td></tr><tr><td port="dns">Custom Domain</td></tr></table>>];
+    pg [label="Regional PG", shape=cylinder];
+    schema:db -> pg;
+  }
+  alloc -> schema:db;
+  alloc -> schema:dns;
+}

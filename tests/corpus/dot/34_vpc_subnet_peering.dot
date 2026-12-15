@@ -1,0 +1,18 @@
+graph VPCPeering {
+  layout=neato;
+  subgraph cluster_hub {
+    label="Transit Gateway";
+    fillcolor="#f8fafc";
+    tgw [label="TGW Core", shape=hexagon, style=filled, fillcolor="#dbeafe"];
+  }
+  subgraph cluster_spokes {
+    label="Spoke VPCs";
+    prod [label="Prod VPC"];
+    staging [label="Staging VPC"];
+    shared [label="Shared Services"];
+  }
+  tgw -- prod [penwidth=2.0];
+  tgw -- staging;
+  tgw -- shared [penwidth=2.0];
+  prod -- shared [style=dashed, label="PrivateLink"];
+}

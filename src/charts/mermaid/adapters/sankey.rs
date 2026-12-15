@@ -198,7 +198,8 @@ pub(crate) fn render(
     check_no_cycles(&entries)?;
 
     let links: Vec<SankeyLink> = entries.into_iter().map(|(l, _)| l).collect();
-    let mut sankey = SankeyChart::new_with_theme(vec![], links, theme_name);
+    let mut sankey =
+        SankeyChart::new_with_resolved_theme(vec![], links, chart.base_theme(theme_name));
     sankey.sort_by_barycenter = true;
     apply_base_options(chart, &mut sankey.base, &mut [], fm_title, 640.0, 420.0);
     // Ensure comfortable default canvas padding so edge nodes never touch the SVG border.

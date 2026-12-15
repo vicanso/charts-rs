@@ -1,0 +1,11 @@
+digraph Lineage {
+  rankdir=LR;
+  { rank=same; orders_src; users_src; }
+  orders_src [shape=Mrecord, label="{orders_raw|{<pk> id|<uid> user_id|<amt> amount}}"];
+  users_src [shape=Mrecord, label="{users_raw|{<pk> id|<tier> plan_tier}}"];
+  fct_rev [shape=Mrecord, label="{fct_revenue|{<in_o> order_fk|<in_u> user_fk|<net> net_usd}}"];
+  mart [shape=cylinder, label="BI Mart"];
+  orders_src:pk -> fct_rev:in_o [label="join"];
+  users_src:pk -> fct_rev:in_u [label="enrich"];
+  fct_rev:net -> mart [label="merge"];
+}

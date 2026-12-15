@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "network_ipv4_packet_grid"
+}

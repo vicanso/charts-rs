@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "semantic_error",
+  "code": "unknown_element"
+}

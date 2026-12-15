@@ -990,9 +990,9 @@ impl ScatterChart {
             s.contour = Some(density);
         }
         s.fill_default();
-        let theme = get_string_from_value(&value, "theme").unwrap_or_default();
         if let Some(x_axis_config) = value.get("x_axis_config") {
-            s.x_axis_config = get_y_axis_config_from_value(get_theme(&theme), x_axis_config);
+            let theme = super::theme::resolve_option_theme(&value)?;
+            s.x_axis_config = get_y_axis_config_from_value(theme, x_axis_config);
         }
         Ok(s)
     }
@@ -1269,8 +1269,44 @@ impl ScatterChart {
         ScatterChart::new_with_theme(series_list, &get_default_theme_name())
     }
     /// Converts scatter chart to svg.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        let light_y_stroke = if light.y_axis.stroke_color.is_zero() {
+            light.x_axis.stroke_color
+        } else {
+            light.y_axis.stroke_color
+        };
+        let dark_y_stroke = if dark.y_axis.stroke_color.is_zero() {
+            dark.x_axis.stroke_color
+        } else {
+            dark.y_axis.stroke_color
+        };
+        if light.y_axis.stroke_color.is_zero()
+            && let Some(y0) = dc.y_axis_configs.first_mut()
+            && y0.stroke_color == light.x_axis.stroke_color
+        {
+            y0.stroke_color = dark_y_stroke;
+        }
+        if dc.x_axis_config.font.color == light.y_axis.font.color {
+            dc.x_axis_config.font.color = dark.y_axis.font.color;
+        }
+        if dc.x_axis_config.stroke_color == light_y_stroke {
+            dc.x_axis_config.stroke_color = dark_y_stroke;
+        }
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

@@ -1,0 +1,32 @@
+{
+  "theme": "dark",
+  "background_color": "0f172a",
+  "series_colors": [
+    "38bdf8",
+    "a855f7ff",
+    "22c55e"
+  ],
+  "rose_type": "false",
+  "radius": "120",
+  "inner_radius": "55",
+  "series_list": [
+    {
+      "name": "Direct",
+      "data": [
+        "48"
+      ]
+    },
+    {
+      "name": "Organic",
+      "data": [
+        "36"
+      ]
+    },
+    {
+      "name": "Referral",
+      "data": [
+        "16"
+      ]
+    }
+  ]
+}

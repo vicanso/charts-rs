@@ -1,0 +1,8 @@
+C4Context
+  Person(merchant, "Merchant")
+  System(hub, "Settlement Hub", "Reconciles clearing batches")
+  System_Ext(bank, "Partner Clearing Bank", "ACH and FedNow rail")
+  BiRel(merchant, hub, "Syncs payouts", "HTTPS")
+  BiRel_R(hub, bank, "Exchanges clearing files", "SFTP / ISO-20022")
+  UpdateElementStyle(hub, $bgColor="#0f766e", $fontColor="#ffffff")
+  UpdateRelStyle(merchant, hub, $lineColor="#2563eb", $textColor="#1e40af")

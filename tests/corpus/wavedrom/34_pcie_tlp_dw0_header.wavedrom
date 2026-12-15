@@ -1,0 +1,15 @@
+{
+  reg: [
+    { bits: 10, name: "Length", attr: "DW count", type: 4 },
+    { bits: 2, name: "AT", type: 5 },
+    { bits: 2, name: "Attr", type: 5 },
+    { bits: 1, name: "EP", type: 2 },
+    { bits: 1, name: "TD", type: 2 },
+    { bits: 4, name: 0 },
+    { bits: 3, name: "TC", type: 3 },
+    { bits: 1, name: 0 },
+    { bits: 5, name: "Type", type: 6 },
+    { bits: 3, name: "Fmt", type: 7 }
+  ],
+  config: { bits: 32, lanes: 2, hflip: true, vflip: false }
+}

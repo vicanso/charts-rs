@@ -1,0 +1,21 @@
+Table instructors [headercolor: #10B981] {
+  id uuid [pk]
+  name varchar(120) [not null]
+}
+
+Table courses {
+  id uuid [pk]
+  instructor_id uuid [not null, ref: > instructors.id]
+  slug varchar(100) [unique, not null]
+}
+
+Table enrollments {
+  course_id uuid [pk]
+  learner_id uuid [pk]
+  enrolled_at timestamp [default: `now()`]
+  indexes {
+    (course_id, learner_id) [pk]
+  }
+}
+
+Ref: enrollments.course_id > courses.id [delete: cascade]

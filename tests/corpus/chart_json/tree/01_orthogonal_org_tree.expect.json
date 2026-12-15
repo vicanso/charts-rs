@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "gpt-4.1",
+  "prompt_category": "hierarchy_breakdown"
+}

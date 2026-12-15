@@ -1,0 +1,59 @@
+{
+  "theme": "grafana",
+  "title_text": "Deploy Frequency Matrix",
+  "x_axis_data": [
+    "Q1",
+    "Q2",
+    "Q3"
+  ],
+  "y_axis_data": [
+    "Web",
+    "API",
+    "Worker"
+  ],
+  "series": {
+    "symbol": "circle",
+    "min": 0,
+    "max": 50,
+    "min_color": "#dbeafe",
+    "max_color": "#1d4ed8",
+    "data": [
+      [
+        0,
+        14
+      ],
+      [
+        1,
+        22
+      ],
+      [
+        2,
+        31
+      ],
+      [
+        3,
+        28
+      ],
+      [
+        4,
+        39
+      ],
+      [
+        5,
+        47
+      ],
+      [
+        6,
+        10
+      ],
+      [
+        7,
+        18
+      ],
+      [
+        8,
+        25
+      ]
+    ]
+  }
+}

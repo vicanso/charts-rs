@@ -1,0 +1,50 @@
+{
+  "gap": 12,
+  "child_charts": [
+    {
+      "type": "bar",
+      "title_text": "Weekly Requests",
+      "x_axis_data": [
+        "Mon",
+        "Tue",
+        "Wed"
+      ],
+      "series_list": [
+        {
+          "name": "API",
+          "data": [
+            120,
+            145,
+            132
+          ]
+        }
+      ]
+    },
+    {
+      "type": "pie",
+      "height": 280,
+      "rose_type": false,
+      "title_text": "Status Codes",
+      "series_list": [
+        {
+          "name": "2xx",
+          "data": [
+            92
+          ]
+        },
+        {
+          "name": "4xx",
+          "data": [
+            6
+          ]
+        },
+        {
+          "name": "5xx",
+          "data": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

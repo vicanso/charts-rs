@@ -1,0 +1,11 @@
+architecture
+    title Zero-Trust Data Plane
+    group dmz(cloud)[Edge DMZ]
+    service idp(shield)[OIDC Verifier] in dmz
+    service fn(lambda)[Token Exchange] in dmz
+    group data(server)[Private Subnet]
+    service pg(aws:rds)[Ledger DB] in data
+    service archive(disk)[Immutable WORM S3] in data
+    idp:R --> L:fn
+    fn:R -.-> |mTLS| L:pg
+    pg:R <--> L:archive

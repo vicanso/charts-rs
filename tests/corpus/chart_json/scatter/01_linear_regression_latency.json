@@ -1,0 +1,29 @@
+{
+  "title_text": "Payload Size vs Latency",
+  "x_axis_title": "Payload (KB)",
+  "regression": "linear",
+  "regression_label_show": true,
+  "series_symbol_sizes": [
+    7,
+    7
+  ],
+  "series_list": [
+    {
+      "name": "POST /events",
+      "data": [
+        10,
+        18,
+        25,
+        32,
+        40,
+        46,
+        55,
+        61,
+        70,
+        74,
+        85,
+        92
+      ]
+    }
+  ]
+}

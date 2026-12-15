@@ -1,0 +1,15 @@
+/* JTAG TAP Shift-DR Waveform in JSON5 */
+{
+  signal: [
+    // TCK & TMS control
+    { name: 'TCK', wave: 'p.......', node: '.a....b.', },
+    { name: 'TMS', wave: '1011001.', },
+    ['Shift Path',
+      { name: 'TDI', wave: 'x====xxx', data: ['0', '1', '0', '1',], },
+      { name: 'TDO', wave: 'z..===zz', data: ['1', '1', '0',], },
+    ],
+  ],
+  edge: ['a-|->b IR-Scan',],
+  head: { text: 'JTAG TAP Controller', tick: +0, every: 1, },
+  config: { skin: 'dark', hscale: 1.25, },
+}

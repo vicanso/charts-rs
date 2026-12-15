@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "security_reject",
+  "code": "unsafe_include",
+  "feature": "c4.unsafe_include"
+}

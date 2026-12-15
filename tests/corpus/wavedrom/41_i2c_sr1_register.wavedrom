@@ -1,0 +1,10 @@
+{
+  reg: [
+    { bits: 1, name: "SB", attr: "Start", type: 3 },
+    { bits: 1, name: "ADDR", attr: "Match", type: 3 },
+    { bits: 1, name: "BTF", attr: "ByteDone", type: 4 },
+    { bits: 1, name: "STOPF", type: 4 },
+    { bits: 4, name: "ERR_FLAGS", type: 2 }
+  ],
+  config: { bits: 16, lanes: 1 }
+}

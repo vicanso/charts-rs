@@ -1,0 +1,8 @@
+@startmindmap
+*[#FDE68A] Core Product
+**[#BFDBFE] Search Engine
+***_ BM25 Ranking
+***_ Vector Index
+**:Multiline
+Telemetry;
+@endmindmap

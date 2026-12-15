@@ -1,0 +1,5 @@
+@startuml
+[Web SPA] --> [API Gateway] : HTTPS
+[API Gateway] --> [Auth Service] : gRPC
+[API Gateway] --> [Orders Service] : gRPC
+@enduml

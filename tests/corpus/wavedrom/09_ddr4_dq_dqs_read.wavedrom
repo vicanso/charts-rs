@@ -1,0 +1,8 @@
+{
+  signal: [
+    { name: "CK_t", wave: "p....." },
+    { name: "DQS_t", wave: "z.p...", period: 2 },
+    { name: "DQ[7:0]", wave: "z..=234567z", data: "B0 B1 B2 B3 B4 B5 B6" }
+  ],
+  head: { text: "DDR4 Dual-Edge Data Strobe", tick: 0 }
+}

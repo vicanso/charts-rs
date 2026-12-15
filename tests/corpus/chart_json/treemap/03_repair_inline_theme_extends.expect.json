@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "json_repair",
+  "code": "unknown_theme",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "normalize_enum_case",
+      "prepend_color_hash",
+      "number_from_string"
+    ]
+  }
+}

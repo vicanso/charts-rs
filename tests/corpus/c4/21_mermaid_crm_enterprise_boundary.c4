@@ -1,0 +1,14 @@
+C4Context
+  Enterprise_Boundary(corp, "Northstar Corp") {
+    Person(agent, "Support Specialist", "Handles customer escalations")
+    System_Boundary(crm_dom, "Customer Operations") {
+      System(crm, "Ticketing CRM", "Tracks SLA and case notes")
+      SystemQueue(sqs, "Notification Queue", "Buffers outbound emails")
+    }
+  }
+  Person_Ext(end_user, "End Customer", "Submits support requests")
+  System_Ext(sendgrid, "SendGrid", "Transactional email provider")
+  Rel(end_user, crm, "Opens ticket", "HTTPS")
+  Rel(agent, crm, "Resolves case", "HTTPS")
+  Rel(crm, sqs, "Enqueues alert", "SQS")
+  Rel(sqs, sendgrid, "Delivers message", "REST")

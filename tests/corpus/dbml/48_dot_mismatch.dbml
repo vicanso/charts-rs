@@ -1,0 +1,4 @@
+digraph DB {
+  users -> orders;
+  orders -> order_items;
+}

@@ -1,0 +1,10 @@
+@startuml
+!include <C4/C4_Container>
+Container(api, "API", "Go")
+Container(cache, "Cache", "Redis")
+Container(db, "Database", "Postgres")
+Lay_R(api, cache)
+Lay_D(cache, db)
+Rel(api, cache, "Reads", "RESP")
+Rel(api, db, "Fallbacks", "SQL")
+@enduml

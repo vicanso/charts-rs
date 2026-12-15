@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "error_unsafe_include",
+  "code": "unsafe_include",
+  "feature": "plantuml.unsafe_include"
+}

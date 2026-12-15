@@ -1,0 +1,11 @@
+@startuml
+!include <C4/C4_Container>
+Container(
+  worker,
+  "HLS Transcoder",
+  $techn="FFmpeg / Rust",
+  $descr="Encodes 4K uploads into adaptive bitrates"
+)
+ContainerQueue(jobs, "Transcode Queue", "RabbitMQ", "Prioritizes live streams")
+Rel(jobs, worker, "Dispatches job", "AMQP")
+@enduml

@@ -1,0 +1,10 @@
+digraph CheckoutFSM {
+  rankdir=LR;
+  init [label="Cart", shape=circle];
+  auth [label="Authorized", shape=box, style=rounded];
+  risk [label="Fraud Check", shape=diamond];
+  settled [label="Settled", shape=doublecircle];
+  init -> auth [label="reserve", arrowhead=vee];
+  auth -> risk [dir=both, arrowtail=odot, arrowhead=vee, label="verify"];
+  risk -> settled [label="capture"];
+}

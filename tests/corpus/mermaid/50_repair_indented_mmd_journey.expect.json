@@ -1,0 +1,13 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "repair_indented_mmd_journey",
+  "code": "unsupported_syntax",
+  "feature": "mermaid.unsupported_syntax",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "strip_markdown_fence"
+    ]
+  }
+}

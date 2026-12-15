@@ -1,0 +1,9 @@
+@startuml
+!include <C4/C4_Context.puml>
+title Internet Banking System Context
+Person(customer, "Personal Customer", "Checks account balances and makes payments")
+System(banking, "Internet Banking", "Provides online account management")
+System_Ext(core, "Core Banking", "Stores customer accounts and ledger entries")
+Rel(customer, banking, "Uses", "HTTPS")
+Rel(banking, core, "Reads and posts transactions", "gRPC/TLS")
+@enduml

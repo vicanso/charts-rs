@@ -700,7 +700,7 @@ pub(crate) fn render(
         + chart.base.margin.bottom;
 
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    if !palette.bg.is_transparent() {
+    if !palette.bg.is_transparent() || super::super::adaptive::in_dual_pass_mode() {
         canvas.rect(Rect {
             fill: Some(palette.bg.into()),
             left: 0.0,

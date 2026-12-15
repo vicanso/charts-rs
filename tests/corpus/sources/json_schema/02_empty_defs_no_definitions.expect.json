@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "source_validation_error",
+  "code": "no_definitions",
+  "requires_features": [
+    "sources"
+  ]
+}

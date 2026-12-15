@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "validation_error",
+  "code": "unknown_theme"
+}

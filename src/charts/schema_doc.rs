@@ -25,6 +25,10 @@
 //!   `<!-- keys: path = other -->` says `path` has the keys of `other`.
 //! - A table row is `` | `key` | type | default | description | ``.
 //! - `<!-- example: chart -->` precedes a fenced JSON example of `chart`.
+//! - `<!-- guide: chart -->` precedes bullet metadata for chart selection (`category`,
+//!   `best_for`, `avoid_when`, `alternatives`, `primary_keys`, `key_options`, `note`).
+//! - `<!-- disambiguation: topic -->` precedes bullet metadata (`chart_types`, `rule`)
+//!   helping pick between closely related charts.
 //! - The paragraph that introduces a chart starts with
 //!   `` `XxxChart::from_json` — ``.
 
@@ -41,12 +45,39 @@ pub(crate) struct Row {
     pub description: &'static str,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GuideDoc {
+    pub category: &'static str,
+    pub best_for: &'static str,
+    pub avoid_when: &'static str,
+    pub alternatives: Vec<&'static str>,
+    pub primary_keys: Vec<&'static str>,
+    pub key_options: Vec<&'static str>,
+    pub note: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DisambiguationDoc {
+    pub topic: &'static str,
+    pub chart_types: Vec<&'static str>,
+    pub rule: &'static str,
+}
+
 #[derive(Default)]
 pub(crate) struct Reference {
     sections: HashMap<&'static str, Vec<(&'static str, Row)>>,
     aliases: HashMap<&'static str, &'static str>,
     intros: HashMap<&'static str, &'static str>,
     examples: HashMap<&'static str, &'static str>,
+    guides: HashMap<&'static str, GuideDoc>,
+    disambiguations: Vec<DisambiguationDoc>,
+}
+
+fn parse_csv_idents(raw: &'static str) -> Vec<&'static str> {
+    raw.split(',')
+        .map(|s| s.trim().trim_matches('`'))
+        .filter(|s| !s.is_empty() && *s != "none")
+        .collect()
 }
 
 /// The parsed JSON reference.
@@ -59,7 +90,7 @@ fn parse(page: &'static str) -> Reference {
     let mut reference = Reference::default();
     let mut section: Option<&'static str> = None;
     let mut pending_intro: Option<&'static str> = None;
-    let mut lines = page.lines();
+    let mut lines = page.lines().peekable();
     while let Some(line) = lines.next() {
         if let Some(marker) = line
             .strip_prefix("<!-- keys: ")
@@ -79,6 +110,80 @@ fn parse(page: &'static str) -> Reference {
             if let Some(intro) = pending_intro.take() {
                 reference.intros.insert(chart_of(marker), intro);
             }
+        } else if let Some(chart) = line
+            .strip_prefix("<!-- guide: ")
+            .and_then(|l| l.strip_suffix(" -->"))
+        {
+            section = None;
+            if let Some(intro) = pending_intro.take() {
+                reference.intros.insert(chart, intro);
+            }
+            let mut guide = GuideDoc {
+                category: "",
+                best_for: "",
+                avoid_when: "",
+                alternatives: Vec::new(),
+                primary_keys: Vec::new(),
+                key_options: Vec::new(),
+                note: "",
+            };
+            while let Some(&next) = lines.peek() {
+                let trimmed = next.trim();
+                if trimmed.is_empty() {
+                    lines.next();
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix("- ")
+                    && let Some((k, v)) = rest.split_once(':')
+                {
+                    lines.next();
+                    let val = v.trim();
+                    match k.trim() {
+                        "category" => guide.category = val,
+                        "best_for" => guide.best_for = val,
+                        "avoid_when" => guide.avoid_when = val,
+                        "alternatives" => guide.alternatives = parse_csv_idents(val),
+                        "primary_keys" => guide.primary_keys = parse_csv_idents(val),
+                        "key_options" => guide.key_options = parse_csv_idents(val),
+                        "note" => guide.note = val,
+                        _ => {}
+                    }
+                } else {
+                    break;
+                }
+            }
+            reference.guides.insert(chart, guide);
+        } else if let Some(topic) = line
+            .strip_prefix("<!-- disambiguation: ")
+            .and_then(|l| l.strip_suffix(" -->"))
+        {
+            section = None;
+            let mut doc = DisambiguationDoc {
+                topic,
+                chart_types: Vec::new(),
+                rule: "",
+            };
+            while let Some(&next) = lines.peek() {
+                let trimmed = next.trim();
+                if trimmed.is_empty() {
+                    lines.next();
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix("- ")
+                    && let Some((k, v)) = rest.split_once(':')
+                {
+                    lines.next();
+                    let val = v.trim();
+                    match k.trim() {
+                        "chart_types" | "charts" => doc.chart_types = parse_csv_idents(val),
+                        "rule" => doc.rule = val,
+                        _ => {}
+                    }
+                } else {
+                    break;
+                }
+            }
+            reference.disambiguations.push(doc);
         } else if let Some(chart) = line
             .strip_prefix("<!-- example: ")
             .and_then(|l| l.strip_suffix(" -->"))
@@ -169,6 +274,22 @@ impl Reference {
     /// The JSON example of `chart`.
     pub fn example(&self, chart: &str) -> Option<&'static str> {
         self.examples.get(chart).copied()
+    }
+
+    /// Selection metadata parsed from `<!-- guide: chart -->`.
+    pub fn guide(&self, chart: &str) -> Option<&GuideDoc> {
+        self.guides.get(chart)
+    }
+
+    /// All parsed `<!-- guide: chart -->` entries.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn guides(&self) -> &HashMap<&'static str, GuideDoc> {
+        &self.guides
+    }
+
+    /// Disambiguation rules parsed from `<!-- disambiguation: topic -->` in document order.
+    pub fn disambiguations(&self) -> &[DisambiguationDoc] {
+        &self.disambiguations
     }
 }
 

@@ -1,0 +1,21 @@
+{
+  "name": "web-console",
+  "version": "1.4.0",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {
+      "name": "web-console",
+      "version": "1.4.0",
+      "dependencies": {
+        "react": "^19.0.0",
+        "zod": "^3.23.0"
+      }
+    },
+    "node_modules/react": {
+      "version": "19.0.0"
+    },
+    "node_modules/zod": {
+      "version": "3.23.8"
+    }
+  }
+}

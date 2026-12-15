@@ -1,0 +1,8 @@
+@startuml
+start
+:Checkout Source;
+:Compile Cargo Workspace;
+:Run Unit Tests;
+:Build Release Binary;
+stop
+@enduml

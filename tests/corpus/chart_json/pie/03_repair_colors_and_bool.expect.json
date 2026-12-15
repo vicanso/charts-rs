@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "json_repair",
+  "code": "invalid_color",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "prepend_color_hash",
+      "bool_from_string",
+      "number_from_string"
+    ]
+  }
+}

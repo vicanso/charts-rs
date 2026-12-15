@@ -90,6 +90,13 @@ pub enum Error {
         source: image::ImageError,
     },
 
+    /// Light and dark passes produced incompatible geometry or SVG element
+    /// structures when rendering with `dark_theme`.
+    DarkThemeIncompatible {
+        /// Human-readable description of the incompatibility.
+        message: String,
+    },
+
     /// Invalid or unsupported Mermaid diagram input.
     #[cfg(feature = "mermaid")]
     Mermaid {
@@ -141,6 +148,9 @@ impl fmt::Display for Error {
             Error::Parse { source } => write!(f, "Error to parse: {source}"),
             Error::LimitExceeded { limit, message } => {
                 write!(f, "Limit exceeded ({limit}): {message}")
+            }
+            Error::DarkThemeIncompatible { message } => {
+                write!(f, "Incompatible dark_theme: {message}")
             }
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { source } => write!(f, "Encode fail: {source}"),
@@ -204,6 +214,7 @@ impl Error {
             #[cfg(feature = "raster")]
             Error::Parse { .. } => "svg_parse",
             Error::LimitExceeded { .. } => "limit_exceeded",
+            Error::DarkThemeIncompatible { .. } => "dark_theme_incompatible",
             #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
             Error::Image { .. } => "image_encode",
             #[cfg(feature = "mermaid")]

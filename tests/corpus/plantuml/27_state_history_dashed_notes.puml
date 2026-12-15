@@ -1,0 +1,7 @@
+@startuml
+[*] --> Active
+Active -[dashed]-> Suspended : pause
+note on link : Triggered by OS sleep
+Suspended --> [H] : resume
+note right of Active : Max 4 workers
+@enduml

@@ -37,7 +37,8 @@ pub(crate) struct FormattedText {
 }
 
 /// Splits `<br>`, `<br/>`, `<br />`, `\n` and escaped `\\n` into raw lines.
-fn split_lines(raw: &str) -> Vec<String> {
+#[allow(dead_code)]
+pub(crate) fn split_lines(raw: &str) -> Vec<String> {
     let mut normalized = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
     let mut i = 0;

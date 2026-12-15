@@ -323,17 +323,24 @@ impl TimelineChart {
         TimelineChart::new_with_theme(periods, &get_default_theme_name())
     }
 
-    /// Creates a timeline chart with a custom theme.
-    pub fn new_with_theme(periods: Vec<TimelinePeriod>, theme: &str) -> TimelineChart {
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
+        periods: Vec<TimelinePeriod>,
+        theme: std::sync::Arc<super::theme::Theme>,
+    ) -> TimelineChart {
         let mut c = TimelineChart {
             periods,
             ..Default::default()
         };
-        let theme = get_theme(theme);
         c.default_border_color = theme.table_border_color;
         c.base.fill_theme(theme, &mut c.y_axis_configs);
         c.height = c.natural_height();
         c
+    }
+
+    /// Creates a timeline chart with a custom theme.
+    pub fn new_with_theme(periods: Vec<TimelinePeriod>, theme: &str) -> TimelineChart {
+        Self::new_with_resolved_theme(periods, get_theme(theme))
     }
 
     /// Creates a timeline chart from JSON.
@@ -342,8 +349,8 @@ impl TimelineChart {
         let data =
             c.base
                 .fill_option(data, &mut c.y_axis_configs, super::schema::TIMELINE_FIELDS)?;
-        let theme_name = get_string_from_value(&data, "theme").unwrap_or_default();
-        c.default_border_color = get_theme(&theme_name).table_border_color;
+        let theme = super::theme::resolve_option_theme(&data)?;
+        c.default_border_color = theme.table_border_color;
 
         if let Some(periods) = data.get("periods").and_then(|v| v.as_array()) {
             c.periods = periods
@@ -379,8 +386,26 @@ impl TimelineChart {
     }
 
     /// Renders the chart to an SVG string.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        if dc.default_border_color == light.table_border_color || dc.default_border_color.is_zero()
+        {
+            dc.default_border_color = dark.table_border_color;
+        }
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

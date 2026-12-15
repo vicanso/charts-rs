@@ -1,0 +1,8 @@
+{
+  reg: [
+    { bits: 23, name: "Fraction (Mantissa)", attr: "23 bits", type: 4 },
+    { bits: 8, name: "Exponent", attr: "bias 127", type: 3 },
+    { bits: 1, name: "S", attr: "Sign", type: 2 }
+  ],
+  config: { bits: 32, lanes: 1, hspace: 760 }
+}

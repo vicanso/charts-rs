@@ -1,0 +1,47 @@
+{
+  "title_text": "CI Build Duration Distribution (s)",
+  "box_style": "violin",
+  "inner_box_show": true,
+  "x_axis_data": [
+    "Lint",
+    "Unit",
+    "Integration"
+  ],
+  "violin_series": [
+    {
+      "name": "Main Branch",
+      "data": [
+        [
+          18,
+          20,
+          21,
+          22,
+          24,
+          25,
+          29,
+          31
+        ],
+        [
+          42,
+          46,
+          48,
+          52,
+          55,
+          58,
+          63,
+          70
+        ],
+        [
+          110,
+          125,
+          130,
+          140,
+          145,
+          160,
+          175,
+          190
+        ]
+      ]
+    }
+  ]
+}

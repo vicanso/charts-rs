@@ -1,0 +1,23 @@
+workspace "Enterprise AI Copilot" {
+  model {
+    eng = person "Support Engineer" "Queries runbooks"
+    copilot = softwareSystem "RAG Assistant" {
+      ui = container "Workspace UI" "Streaming chat frontend" "Next.js"
+      orch = container "Agent Orchestrator" "Plans tool calls and retrieval" "Python"
+      idx = container "Indexing Worker" "Chunks and embeds docs" "Rust"
+      vec = container "Vector Index" "HNSW similarity search" "Qdrant" "Database"
+    }
+    llm = softwareSystem "Foundation Model API" "Generates grounded responses" "External"
+    eng -> copilot.ui "Asks question" "HTTPS"
+    copilot.ui -> copilot.orch "Opens SSE stream" "HTTPS"
+    copilot.orch -> copilot.vec "Fetches top-8 passages" "gRPC"
+    copilot.idx -> copilot.vec "Upserts vectors" "gRPC"
+    copilot.orch -> llm "Sends prompt + citations" "HTTPS"
+  }
+  views {
+    container copilot {
+      include *
+      autoLayout lr
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  signal: [
+    { name: "CK", wave: "p..|..p.." },
+    { name: "CS_n", wave: "101|0101." },
+    { name: "CMD", wave: "232|4252.", data: ["NOP", "ACT", "NOP", "READ", "NOP", "PRE", "NOP"] },
+    { name: "DQ", wave: "z..|..34z", data: ["D0", "D1"] }
+  ],
+  head: { text: "SDRAM Activate-Read-Precharge", tick: 0, every: 2 }
+}

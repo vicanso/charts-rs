@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "error_missing_body",
+  "code": "missing_diagram_body"
+}

@@ -1,0 +1,19 @@
+Table studies [headercolor: #0D9488] {
+  id uuid [pk]
+  protocol_code varchar(48) [unique, not null]
+  phase varchar(16) [not null]
+}
+
+Table subjects {
+  id uuid [pk]
+  study_id uuid [not null, ref: > studies.id]
+  enrolled_on date [not null]
+  arm varchar(32) [not null]
+}
+
+Table visits {
+  id uuid [pk]
+  subject_id uuid [not null, ref: > subjects.id]
+  visit_no int [not null]
+  scheduled_date date [not null]
+}

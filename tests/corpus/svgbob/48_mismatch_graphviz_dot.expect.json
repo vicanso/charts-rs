@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "error_language_mismatch_dot",
+  "code": "language_mismatch"
+}

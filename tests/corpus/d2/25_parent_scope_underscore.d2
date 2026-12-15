@@ -1,0 +1,9 @@
+vpc: Cloud VPC {
+  subnet: Private Subnet {
+    worker: Background Worker
+    worker -> _.broker: publish
+    worker -> _._.metrics: scrape
+  }
+  broker: RabbitMQ { shape: queue }
+}
+metrics: Prometheus { shape: cylinder }

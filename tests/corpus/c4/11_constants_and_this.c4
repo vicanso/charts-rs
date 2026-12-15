@@ -1,0 +1,20 @@
+workspace "Constant & This Resolution" {
+  !constant RUST_STACK "Rust 1.88 / Axum"
+  !constant DB_ENGINE "SQLite WAL"
+  model {
+    caller = person "CLI User"
+    tool = softwareSystem "Local Indexer" {
+      daemon = container "Search Daemon" "Indexes workspace files" "${RUST_STACK}" {
+        this -> index_db "Reads/writes postings"
+      }
+      index_db = container "Index Store" "Embedded inverted index" "${DB_ENGINE}" "Database"
+    }
+    caller -> tool.daemon "Sends query" "Unix Socket"
+  }
+  views {
+    container tool {
+      include *
+      autoLayout lr
+    }
+  }
+}

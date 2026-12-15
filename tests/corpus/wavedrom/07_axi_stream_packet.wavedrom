@@ -1,0 +1,11 @@
+{
+  signal: [
+    { name: "aclk", wave: "p.......", node: "..a..b.." },
+    { name: "tvalid", wave: "01....0." },
+    { name: "tready", wave: "1.01...." },
+    { name: "tdata", wave: "x23.45x.", data: ["SOF", "D0", "D1", "EOF"] },
+    { name: "tlast", wave: "0....10." }
+  ],
+  edge: ["a->b backpressure"],
+  foot: { text: "AXI4-Stream Backpressure", tock: 0 }
+}

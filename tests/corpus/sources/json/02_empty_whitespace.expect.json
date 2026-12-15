@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "source_validation_error",
+  "code": "empty_input",
+  "requires_features": [
+    "sources"
+  ]
+}

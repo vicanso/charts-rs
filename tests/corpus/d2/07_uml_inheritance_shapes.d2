@@ -1,0 +1,17 @@
+Transport: {
+  shape: class
+  +endpoint: string
+  +send(payload: bytes): Result
+}
+HttpTransport: {
+  shape: class
+  -tls_verify: bool
+  +send(payload: bytes): Result
+}
+GrpcTransport: {
+  shape: class
+  -keepalive_sec: int
+  +send(payload: bytes): Result
+}
+HttpTransport -> Transport: implements
+GrpcTransport -> Transport: implements

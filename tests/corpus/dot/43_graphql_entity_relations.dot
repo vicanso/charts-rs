@@ -1,0 +1,11 @@
+graph EntityUndirected {
+  layout=neato;
+  user [shape=Mrecord, label="{User|id : uuid}"];
+  org [shape=Mrecord, label="{Org|id : uuid}"];
+  team [shape=Mrecord, label="{Team|id : uuid}"];
+  repo [shape=Mrecord, label="{Repo|id : uuid}"];
+  user -- org [label="member_of"];
+  user -- team [label="belongs_to"];
+  team -- org [label="part_of"];
+  team -- repo [label="maintains"];
+}

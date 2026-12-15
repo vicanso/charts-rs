@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "repair_fenced_puml",
+  "code": "syntax_error",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "strip_bom",
+      "normalize_crlf",
+      "strip_markdown_fence"
+    ]
+  }
+}

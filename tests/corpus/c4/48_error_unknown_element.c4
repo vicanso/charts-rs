@@ -1,0 +1,6 @@
+workspace "Orphan Link" {
+  model {
+    u = person "Operator"
+    u -> ghost "Calls"
+  }
+}

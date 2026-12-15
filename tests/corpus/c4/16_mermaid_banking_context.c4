@@ -1,0 +1,11 @@
+---
+title: Retail Banking Context
+---
+C4Context
+  Person(customer, "Banking Customer", "Checks balances and pays bills")
+  System(online, "Online Banking", "Web and mobile account portal")
+  System_Ext(core, "Core Mainframe", "System of record for ledgers")
+  System_Ext(smtp, "Email Relay", "Sends alerts and statements")
+  Rel(customer, online, "Signs in", "HTTPS")
+  Rel(online, core, "Reads accounts", "ISO-8583")
+  Rel(online, smtp, "Dispatches receipts", "SMTP/TLS")

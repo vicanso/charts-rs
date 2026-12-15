@@ -1,0 +1,9 @@
+client: Web Client { shape: person }
+router: Apollo Router { shape: hexagon }
+users: Users Subgraph
+billing: Billing Subgraph
+catalog: Catalog Subgraph
+client -> router: GraphQL
+router -> users
+router -> billing
+router -> catalog

@@ -1,0 +1,9 @@
+@startgantt
+Project starts 2026-05-04
+printscale weekly
+today is 2026-05-11
+[Schema Freeze] lasts 5 days
+[Schema Freeze] -> [Migration]
+[Migration] lasts 7 days
+then [Cutover] lasts 3 days
+@endgantt

@@ -1,0 +1,11 @@
+{
+  signal: [
+    { name: "src_clk", wave: "p......" },
+    { name: "src_pulse", wave: "01.0..." },
+    {},
+    { name: "dst_clk", wave: "p......", phase: 0.35 },
+    { name: "sync_ff1", wave: "0.x1.0." },
+    { name: "sync_ff2", wave: "0..1.0." }
+  ],
+  head: { text: "2-FF Clock Domain Crossing Synchronizer", tick: 0 }
+}

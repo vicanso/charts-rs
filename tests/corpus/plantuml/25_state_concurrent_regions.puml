@@ -1,0 +1,10 @@
+@startuml
+state CallSession {
+  [*] --> AudioOn
+  AudioOn --> AudioMuted : mute
+  --
+  [*] --> VideoOff
+  VideoOff --> VideoOn : enableCam
+}
+[*] --> CallSession
+@enduml

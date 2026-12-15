@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "api_contract",
+  "requires_features": [
+    "sources"
+  ]
+}

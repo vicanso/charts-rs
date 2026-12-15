@@ -1,0 +1,9 @@
+@startuml
+!include <C4/C4_Container>
+skinparam wrapWidth 200
+skinparam maxMessageSize 140
+HIDE_STEREOTYPE()
+Container(web, "Analytics UI", "React")
+Container(api, "Query Engine", "Rust")
+Rel(web, api, "Executes SQL", "HTTPS")
+@enduml

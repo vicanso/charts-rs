@@ -1,0 +1,17 @@
+{
+  reg: [
+    { bits: 3, name: 0 },
+    { bits: 1, name: "MIE", type: 2, rotate: -90 },
+    { bits: 3, name: 0 },
+    { bits: 1, name: "MPIE", type: 3, rotate: -90 },
+    { bits: 3, name: 0 },
+    { bits: 2, name: "MPP", type: 4 },
+    { bits: 2, name: "FS", type: 5 },
+    { bits: 17, name: "WPRI", attr: "RO0" }
+  ],
+  config: {
+    bits: 32,
+    lanes: 2,
+    label: { left: ["[31:16]", "[15:0]"], right: ["CSR", "0x300"] }
+  }
+}

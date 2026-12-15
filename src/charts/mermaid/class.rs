@@ -114,7 +114,7 @@ fn strip_generic_base(token: &str) -> (&str, Option<String>) {
 }
 
 impl ParsedClassDiagram {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             title: None,
             direction: Direction::TopBottom,

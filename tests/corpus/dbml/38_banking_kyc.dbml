@@ -1,0 +1,26 @@
+Enum kyc_decision {
+  pending
+  verified
+  manual_review
+  rejected
+}
+
+Table applicants [headercolor: #1D4ED8] {
+  id uuid [pk]
+  legal_name varchar(200) [not null]
+  country char(2) [not null]
+}
+
+Table verifications {
+  id uuid [pk]
+  applicant_id uuid [not null, ref: > applicants.id]
+  decision kyc_decision [not null, default: 'pending']
+  checked_at timestamp [default: `now()`]
+}
+
+Table identity_docs {
+  id uuid [pk]
+  verification_id uuid [not null, ref: > verifications.id]
+  doc_kind varchar(40) [not null]
+  expires_on date [null]
+}

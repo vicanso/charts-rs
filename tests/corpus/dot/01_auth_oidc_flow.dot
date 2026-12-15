@@ -1,0 +1,32 @@
+digraph AuthFlow {
+  rankdir=LR;
+  nodesep=0.45;
+  ranksep=0.7;
+  node [shape=box, style="rounded,filled", fontsize=12];
+  edge [fontsize=10];
+
+  browser [label="Web Browser", shape=ellipse, fillcolor="#eff6ff", color="#3b82f6"];
+  subgraph cluster_edge {
+    label="Edge Security";
+    style="rounded,filled";
+    fillcolor="#f8fafc";
+    color="#94a3b8";
+    gateway [label="API Gateway", fillcolor="#dbeafe", color="#2563eb"];
+    policy [label="JWT Valid?", shape=diamond, fillcolor="#fef3c7", color="#d97706"];
+    gateway -> policy [label="inspect"];
+  }
+  subgraph cluster_idp {
+    label="Identity Plane";
+    style="rounded,filled";
+    fillcolor="#ecfdf5";
+    color="#34d399";
+    oidc [label="OIDC Issuer", fillcolor="#d1fae5", color="#059669"];
+    jwks [label="JWKS Store", shape=cylinder, fillcolor="#ccfbf1", color="#0d9488"];
+    oidc -> jwks [label="sign"];
+  }
+  audit [label="Audit Log", shape=note, fillcolor="#f1f5f9", color="#64748b"];
+
+  browser -> gateway [label="HTTPS"];
+  policy -> oidc [label="refresh", style=dashed];
+  policy -> audit [label="deny 401", style=dotted, constraint=false];
+}

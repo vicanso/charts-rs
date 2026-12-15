@@ -1,0 +1,6 @@
+Client          Gateway          AuthDB
+  |                |               |
+  |--- POST / ---->|               |
+  |                |--- SELECT --->|
+  |                |<-- UserRow ---|
+  |<-- 200 OK -----|               |

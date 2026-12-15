@@ -1,0 +1,10 @@
+graph FreightNetwork {
+  layout=circo;
+  mem [label="Memphis Hub", shape=doublecircle];
+  ord [label="Chicago Hub", shape=box];
+  lax [label="LA Port", shape=box];
+  ewr [label="Newark Port", shape=box];
+  dfw [label="Dallas Crossdock", shape=box];
+  mem -- ord -- ewr -- mem;
+  mem -- dfw -- lax -- ord;
+}

@@ -221,7 +221,7 @@ pub(crate) fn render(
 
     let (mut canvas, out_w, out_h) =
         create_scaled_diagram_canvas(&chart.base, content_w, content_h);
-    if !palette.bg.is_transparent() {
+    if !palette.bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
         canvas.rect(Rect {
             fill: Some(Fill::Solid(palette.bg)),
             left: 0.0,

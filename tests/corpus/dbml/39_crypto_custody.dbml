@@ -1,0 +1,19 @@
+Table vaults [headercolor: #D97706] {
+  id uuid [pk]
+  asset_symbol varchar(16) [not null]
+  quorum_m int [not null]
+  quorum_n int [not null]
+}
+
+Table deposit_addresses {
+  address varchar(128) [pk]
+  vault_id uuid [not null, ref: > vaults.id]
+  derivation_path varchar(64) [not null]
+}
+
+Table withdrawal_requests {
+  id uuid [pk]
+  vault_id uuid [not null, ref: > vaults.id]
+  amount numeric(24, 8) [not null]
+  tx_hash varchar(128) [null]
+}

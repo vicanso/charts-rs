@@ -1,0 +1,6 @@
+﻿```plantuml
+@startuml
+Client -> Gateway : POST /orders
+Gateway --> Client : 201 Created
+@enduml
+```

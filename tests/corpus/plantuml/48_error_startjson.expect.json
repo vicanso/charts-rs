@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "error_unsupported_json",
+  "code": "unsupported_syntax",
+  "feature": "plantuml.json_yaml"
+}

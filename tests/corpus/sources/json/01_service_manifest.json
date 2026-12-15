@@ -1,0 +1,16 @@
+{
+  "service": "billing-gateway",
+  "version": "2.4.1",
+  "http": {
+    "port": 8443,
+    "tls": true
+  },
+  "replicas": [
+    "us-east-1",
+    "eu-west-1"
+  ],
+  "limits": {
+    "max_nodes": 2000,
+    "timeout_ms": 1500
+  }
+}

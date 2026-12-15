@@ -1,0 +1,12 @@
+{
+  reg: [
+    { bits: 2, name: "WLS", attr: ["5..8 bits", "RW"], type: 3 },
+    { bits: 1, name: "STB", attr: "Stop", type: 4 },
+    { bits: 1, name: "PEN", attr: "Parity", type: 5 },
+    { bits: 1, name: "EPS", type: 5 },
+    { bits: 1, name: "SP", type: 5 },
+    { bits: 1, name: "BC", type: 6 },
+    { bits: 1, name: "DLAB", attr: "Divisor Latch", type: 2 }
+  ],
+  config: { bits: 8, lanes: 1, hspace: 580 }
+}

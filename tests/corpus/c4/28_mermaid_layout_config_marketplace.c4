@@ -1,0 +1,9 @@
+C4Context
+  UpdateLayoutConfig($c4ShapeInRow="2", $c4BoundaryInRow="1")
+  Person(buyer, "Buyer", "Purchases listings")
+  Person(seller, "Seller", "Publishes inventory")
+  System(market, "Marketplace Core", "Matches orders and escrow")
+  System_Ext(escrow, "Escrow Bank", "Holds funds until delivery")
+  Rel(buyer, market, "Places bid", "HTTPS")
+  Rel(seller, market, "Lists item", "HTTPS")
+  Rel(market, escrow, "Releases funds", "REST")

@@ -1,0 +1,11 @@
+@startmindmap
+* Platform Engineering
+** Frontend
+*** TypeScript
+*** Design System
+** Backend
+*** Rust Services
+*** PostgreSQL
+** Observability
+*** OpenTelemetry
+@endmindmap

@@ -331,7 +331,7 @@ fn cli_overrides_config_precedence_and_default_theme() {
 fn cli_check_mode_reports_errors_and_respects_quiet() {
     let dir = tmp("check");
     let good = write_file(&dir.0, "good.mmd", "flowchart LR\n  A --> B\n");
-    let bad = write_file(&dir.0, "bad.mmd", "\n\njourney\n  title Trip\n");
+    let bad = write_file(&dir.0, "bad.mmd", "\n\nzenuml\n  A->B: hi\n");
     let bad_json = write_file(&dir.0, "bad.json", r#"{"type":"bar","widht":600}"#);
 
     let ok_res = bin()
@@ -527,7 +527,7 @@ fn cli_markdown_artefacts_png_inline_and_stdout() {
 fn cli_markdown_bad_doc_and_check_mode() {
     let dir = tmp("md_err");
     let good = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
-    let bad = write_file(&dir.0, "bad.md", &md_doc("journey\n  title Trip"));
+    let bad = write_file(&dir.0, "bad.md", &md_doc("zenuml\n  A->B: hi"));
     let bad_out = dir.0.join("bad_out.md");
 
     let render_bad = bin()

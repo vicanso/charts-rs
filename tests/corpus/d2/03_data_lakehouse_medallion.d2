@@ -1,0 +1,7 @@
+direction: right
+src: CDC Streams { shape: queue }
+bronze: Bronze Raw { shape: cylinder }
+silver: Silver Cleaned { shape: cylinder }
+gold: Gold Aggregates { shape: cylinder }
+bi: Executive BI { shape: page }
+src -> bronze: ingest -> silver: deduplicate -> gold: rollup -> bi: serve

@@ -1,0 +1,24 @@
+{
+  "columns": "2",
+  "up_color": "16a34a",
+  "down_color": "dc2626",
+  "items": [
+    {
+      "label": "Active Users",
+      "value": "1840",
+      "delta": "9.4",
+      "sparkline": [
+        "12",
+        "15",
+        "18",
+        "21"
+      ]
+    },
+    {
+      "label": "Error Rate",
+      "value": "0.8",
+      "unit": "%",
+      "delta": "-0.3"
+    }
+  ]
+}

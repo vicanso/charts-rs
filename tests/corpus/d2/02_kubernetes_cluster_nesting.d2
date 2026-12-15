@@ -1,0 +1,15 @@
+k8s: Production EKS Cluster {
+  ing: AWS ALB Ingress { shape: diamond }
+  ns_web: storefront namespace {
+    svc: Storefront Service
+    pods: Web Pods { style.multiple: true }
+    svc -> pods: round-robin
+  }
+  ns_data: data namespace {
+    pg: Primary Postgres { shape: cylinder }
+    cache: Redis Cache { shape: cylinder }
+  }
+  ing -> ns_web.svc: TLS
+  ns_web.pods -> ns_data.cache: session
+  ns_web.pods -> ns_data.pg: queries
+}

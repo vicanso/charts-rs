@@ -1,0 +1,11 @@
+strict graph SensorMesh {
+  layout=neato;
+  gw [label="BLE Gateway", shape=doublecircle, style=filled, fillcolor="#dcfce7"];
+  s1 [label="Temp-01"];
+  s2 [label="Temp-02"];
+  s3 [label="Humidity-01"];
+  s4 [label="Door-01"];
+  gw -- s1 -- s2 -- gw;
+  gw -- s1;
+  s2 -- s3 -- s4 -- s1;
+}

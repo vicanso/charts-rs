@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "invalid_property",
+  "code": "invalid_shape",
+  "feature": "d2.unsupported_shape"
+}

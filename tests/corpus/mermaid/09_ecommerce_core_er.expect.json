@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "ecommerce_schema_er"
+}

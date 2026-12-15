@@ -1,0 +1,16 @@
+@startuml
+start
+:Receive HTTP Request;
+if (Token Valid?) then (yes)
+  if (Cache Hit?) then (yes)
+    :Serve Cached Response;
+  elseif (Rate Limited?) then (yes)
+    :Return 429;
+  else (no)
+    :Query Primary DB;
+  endif
+else (no)
+  :Return 401 Unauthorized;
+endif
+stop
+@enduml

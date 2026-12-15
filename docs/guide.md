@@ -10,7 +10,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 - [Building a chart](#building-a-chart): [in Rust](#in-rust),
   [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json),
   [runnable examples](#runnable-examples)
-- [Output](#output): [images](#images), [compact SVG](#compact-svg)
+- [Output](#output): [images](#images), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme)
 - [Data and labels](#data-and-labels): [null points](#null-data-points),
   [label formatters](#label-formatters), [overlapping labels](#overlapping-data-labels),
   [copyright lines and watermarks](#copyright-lines-and-watermarks)
@@ -42,6 +42,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 - [Fonts](#fonts)
 - [Resource limits](#resource-limits)
 - [Error codes and feature tags](#error-codes-and-feature-tags)
+- [Deterministic input repair](#deterministic-input-repair)
 - [Development](#development)
 
 ## Building a chart
@@ -227,6 +228,83 @@ grid lines and ticks merged into single paths, shared attributes hoisted onto
 groups, defaults and long hex colors dropped. The picture is the same and the
 file is typically 20–30% smaller. The same rewrite is available as
 `charts_rs::compact_svg(&svg)` for output you already have.
+
+### Request-scoped inline themes
+
+For multi-tenant servers or one-off brand palettes where you must not mutate the
+process-global [`add_theme`](https://docs.rs/charts-rs) registry, `"theme"` in JSON accepts an inline object with optional `"extends"` plus any [`Theme`](https://docs.rs/charts-rs) override fields. In Rust, use `resolve_theme_value` or pass `DiagramRenderOptions.custom_theme` (`Arc<Theme>`):
+
+```rust
+use std::sync::Arc;
+use charts_rs::{
+    DiagramLanguage, DiagramRenderOptions, render_chart_from_value, render_diagram,
+    resolve_theme_value,
+};
+
+let bar_svg = render_chart_from_value(
+    "bar",
+    &serde_json::json!({
+        "theme": { "extends": "dark", "background_color": "#0f172a" },
+        "x_axis_data": ["A"],
+        "series_list": [{ "name": "S", "data": [10] }]
+    }),
+)
+.unwrap();
+assert!(bar_svg.contains("#0F172A") || bar_svg.contains("#0f172a"));
+
+let theme = Arc::new(resolve_theme_value(&serde_json::json!({
+    "extends": "dark",
+    "background_color": "#0f172a",
+    "series_colors": ["#38bdf8", "#a855f7"]
+})).unwrap());
+let mut opts = DiagramRenderOptions::default();
+opts.custom_theme = Some(theme);
+if cfg!(feature = "dot") {
+    let svg = render_diagram(DiagramLanguage::Dot, "digraph { A -> B }", &opts).unwrap();
+    assert!(svg.contains("#0F172A") || svg.contains("#0f172a"));
+}
+```
+
+### Self-contained glyph paths (`text_as_paths`)
+
+Set `"text_as_paths": true` in JSON (or `chart.text_as_paths = true` / `DiagramRenderOptions.text_as_paths = true`) across any core chart, `MultiChart`, or diagram language to convert every `<text>` / `<tspan>` into self-contained `<path>` outlines using the registered TTF/OTF/TTC fonts wrapped in `<g aria-label="...">` for accessibility while preserving `transform`, hover tooltip classes (`.ct-trigger` / `.ct-tip`), `role="img"`, and `<title>`. Root `font-family` attributes are omitted so clients without matching fonts render identically without fallback metrics drift.
+
+```rust
+use charts_rs::render_chart_from_value;
+
+let svg = render_chart_from_value(
+    "bar",
+    &serde_json::json!({
+        "text_as_paths": true,
+        "title_text": "Revenue & Growth",
+        "x_axis_data": ["Q1", "Q2"],
+        "series_list": [{ "name": "Sales", "data": [120, 180] }]
+    }),
+)
+.unwrap();
+assert!(!svg.contains("<text"));
+assert!(svg.contains(r#"aria-label="Revenue &amp; Growth""#));
+```
+
+### Adaptive light/dark SVGs (`dark_theme`)
+
+Pass `"dark_theme": "dark"` or a color-only override object (`{"extends": "dark", "background_color": "#0b1120", ...}`) alongside your light `theme` (or `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) to emit a single SVG containing `@media (prefers-color-scheme: dark)` CSS classes across all 31 data charts, `MultiChart`, and all 8 diagram languages. Both light and dark themes must share identical non-color geometry and layout so SVG DOM structures align 1:1 (non-color keys inside `"dark_theme"` fail validation; incompatible registered themes return `dark_theme_incompatible`). Note that raster export (`svg_to_png` / `svg_to_jpeg` / `svg_to_webp` / `svg_to_avif`) uses `resvg`'s light-mode CSS evaluation and renders in light mode, and `@media (prefers-color-scheme: dark)` responds to OS/browser preference rather than manual webpage switches.
+
+```rust
+use charts_rs::render_chart_from_value;
+
+let svg = render_chart_from_value(
+    "bar",
+    &serde_json::json!({
+        "theme": "light",
+        "dark_theme": { "extends": "dark", "background_color": "#0f172a" },
+        "x_axis_data": ["A", "B"],
+        "series_list": [{ "name": "S", "data": [10, 20] }]
+    }),
+)
+.unwrap();
+assert!(svg.contains("@media (prefers-color-scheme: dark)"));
+```
 
 ## Data and labels
 
@@ -1093,12 +1171,12 @@ let _themed_svg = chart.svg().unwrap();
 ```
 
 - **Auto-sizing & scaling**: `flowchart`, `sequenceDiagram`, `stateDiagram`,
-  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, and `architecture-beta` size automatically to fit the
+  `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, and `requirementDiagram` size automatically to fit the
   diagram when `width` and `height` are `0.0`; setting either scales
   proportionally via `viewBox`.
 - **Validation & diagnostics**: `mermaid_validate(source)` runs preprocessing,
   syntax parsing, and semantic checks (such as Sankey cycle detection and
-  all-zero Pie validation) across all 19 diagram types, returning line-numbered
+  all-zero Pie validation) across all 21 diagram types, returning line-numbered
   `Error::Mermaid` diagnostics with typo suggestions (e.g. `stateDiagram-v3` ->
   `stateDiagram-v2`, or `->>` inside a flowchart).
 - **Frontmatter & `%%{init}%%` config passthrough**: supports `title`,
@@ -1645,6 +1723,7 @@ assert_eq!(issues[0].code, "out_of_range");
 | `ambiguous_diagram` | diagram | WaveDrom input contains both `signal` and `reg` root keys or ambiguous mode. |
 | `c4_syntax` | validation | C4 diagram `source` failed syntax validation inside chart JSON validation. |
 | `d2_syntax` | validation | D2 diagram `source` failed syntax validation inside chart JSON validation. |
+| `dark_theme_incompatible` | core | Light and dark passes produced incompatible geometry or SVG DOM trees for `dark_theme`. |
 | `dbml_syntax` | validation | DBML diagram `source` failed syntax validation inside chart JSON validation. |
 | `dot` | diagram | Graphviz DOT parser or renderer error returned from `Error::Dot`. |
 | `dot_syntax` | validation | Graphviz DOT `source` failed syntax validation inside chart JSON validation. |
@@ -1751,8 +1830,8 @@ assert_eq!(issues[0].code, "out_of_range");
 | `limit.max_source_bytes` | limit | Diagram source byte length exceeds `RenderLimits::max_*_source`. |
 | `limit.max_svg_bytes` | limit | Rendered SVG byte size exceeds `RenderLimits::max_svg_bytes`. |
 | `mermaid.c4_disabled` | mermaid | Mermaid `C4*` header used when the `c4` feature is disabled. |
-| `mermaid.journey` | mermaid | Mermaid `journey` diagram type rejected (not yet implemented). |
-| `mermaid.requirement_diagram` | mermaid | Mermaid `requirementDiagram` type rejected (not yet implemented). |
+| `mermaid.journey` | mermaid | Historical tag for Mermaid `journey` rejections; supported since v2.8.0. |
+| `mermaid.requirement_diagram` | mermaid | Historical tag for Mermaid `requirementDiagram` rejections; supported since v2.8.0. |
 | `mermaid.unsupported_syntax` | mermaid | Other Mermaid diagram type or syntax outside the supported subset. |
 | `mermaid.zenuml` | mermaid | Mermaid `zenuml` diagram type rejected (non-goal). |
 | `open_api.yaml_input` | open_api | YAML OpenAPI specification rejected (`open_api` requires JSON). |
@@ -1774,6 +1853,62 @@ assert_eq!(issues[0].code, "out_of_range");
 | `wavedrom.assign` | wavedrom | WaveDrom `assign` combinational schematic rejected. |
 | `wavedrom.unsupported_skin` | wavedrom | WaveDrom `config.skin` value outside supported skin names. |
 | `wavedrom.unsupported_syntax` | wavedrom | WaveDrom JsonML array markup or unsupported syntax rejected. |
+
+## Deterministic input repair
+
+Default render and validation entrypoints never mutate inputs silently. Callers
+and hosted MCP servers can opt in explicitly via [`repair_chart_json`](https://docs.rs/charts-rs)
+(`repair_chart_json_with_limits`, `repair_chart_json_with_options`) and
+[`repair_diagram`](https://docs.rs/charts-rs) (`repair_diagram_with_limits`):
+
+- **JSON repairs**: unique typo rename (`edit_distance <= 2`, skipping ties and
+  collisions), strict string-to-number conversion (rejecting commas, `"NaN"`,
+  `"inf"`, table string cells, and date strings), `"true"`/`"false"` to
+  boolean, case-insensitive enum/theme normalization, `#` prepended onto bare
+  3/4/6/8-digit hex colors, recursive `multi` / inline `theme` / tree child
+  repair, and optional diagram `"source"` normalization (`AppliedFix` codes:
+  `rename_field`, `number_from_string`, `bool_from_string`,
+  `normalize_enum_case`, `prepend_color_hash`).
+- **Diagram source repairs**: leading UTF-8 BOM removal (`strip_bom`),
+  CRLF/CR normalization to LF (`normalize_crlf`), and safe stripping of a single
+  enclosing matching Markdown fence (`strip_markdown_fence`).
+
+```rust
+use charts_rs::{
+    DiagramLanguage, RenderLimits, render_chart_from_value_with_limits,
+    render_diagram_with_limits, repair_chart_json_with_limits,
+    repair_diagram_with_limits,
+};
+
+let limits = RenderLimits::default();
+let broken_json = serde_json::json!({
+    "theme": "Dark",
+    "widht": "480",
+    "background_color": "0f172a",
+    "title_align": "Left",
+    "x_axis_data": ["A", "B"],
+    "series_list": [{"name": "S", "lable_show": "true", "data": ["10", "20"]}]
+});
+let json_outcome = repair_chart_json_with_limits("bar", &broken_json, &limits).unwrap();
+assert!(json_outcome.remaining.is_empty());
+assert!(!json_outcome.applied_fixes.is_empty());
+let svg = render_chart_from_value_with_limits("bar", &json_outcome.value, &limits).unwrap();
+assert!(svg.starts_with("<svg"));
+
+let fenced = "\u{feff}```mermaid\r\nflowchart LR\r\n  A --> B\r\n```";
+let diag_outcome = repair_diagram_with_limits(DiagramLanguage::Mermaid, fenced, &limits);
+if cfg!(feature = "mermaid") {
+    assert!(diag_outcome.remaining.is_empty());
+    let d_svg = render_diagram_with_limits(
+        DiagramLanguage::Mermaid,
+        &diag_outcome.source,
+        &Default::default(),
+        &limits,
+    )
+    .unwrap();
+    assert!(d_svg.starts_with("<svg"));
+}
+```
 
 ## Development
 

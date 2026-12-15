@@ -1,0 +1,11 @@
+gantt
+    title Database Zero-Downtime Migration
+    dateFormat YYYY-MM-DD
+    tickInterval 1week
+    section Preparation
+        Dual-Write Proxy   :done, dw1, 2026-05-01, 7d
+        Backfill Snapshot  :active, bf1, after dw1, 10d
+    section Cutover
+        Shadow Verify      :crit, sv1, after bf1, 5d
+        Read Switchover    :vert, ro1, after sv1, 0d
+        Primary Promotion  :milestone, pp1, after sv1, 0d

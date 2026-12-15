@@ -1,0 +1,21 @@
+digraph EventBus {
+  rankdir=TB;
+  node [shape=none];
+  pub [label=<
+    <table border="1" cellborder="1" cellspacing="0" cellpadding="5" bgcolor="#ffffff">
+      <tr><td colspan="2" bgcolor="#fde68a"><b>OrderProducer</b></td></tr>
+      <tr><td port="created"><i>order.created</i></td><td port="paid"><i>order.paid</i></td></tr>
+    </table>
+  >];
+  bus [shape=box, style="rounded,filled", fillcolor="#e0f2fe", label=<<b>Kafka Topic</b><br/><font point-size="10">12 partitions</font>>];
+  cons [label=<
+    <table border="1" cellborder="1" cellspacing="0" cellpadding="5" bgcolor="#ffffff">
+      <tr><td colspan="2" bgcolor="#d1fae5"><b>Downstream Consumers</b></td></tr>
+      <tr><td port="ship">Warehouse</td><td port="mail">Mailer</td></tr>
+    </table>
+  >];
+  pub:created -> bus;
+  pub:paid -> bus;
+  bus -> cons:ship;
+  bus -> cons:mail;
+}

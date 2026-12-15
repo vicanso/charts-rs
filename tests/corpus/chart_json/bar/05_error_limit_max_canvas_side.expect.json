@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "limit_check",
+  "code": "limit_exceeded",
+  "feature": "limit.max_canvas_side"
+}

@@ -1,0 +1,16 @@
+stateDiagram-v2
+    [*] --> Detected
+    state SplitTriage <<fork>>
+    Detected --> SplitTriage : pager_alert
+    state Response {
+        [*] --> Mitigating
+        Mitigating --> Stabilized : rollback
+        --
+        [*] --> CommsDrafting
+        CommsDrafting --> StatusUpdated : publish
+    }
+    SplitTriage --> Response
+    state JoinClose <<join>>
+    Response --> JoinClose
+    JoinClose --> Postmortem : sev1_resolved
+    Postmortem --> [*]

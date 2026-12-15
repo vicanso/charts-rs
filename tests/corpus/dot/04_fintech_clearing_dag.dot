@@ -1,0 +1,12 @@
+strict digraph Clearing {
+  rankdir=LR;
+  splines=ortho;
+  node [shape=box, style=filled, fillcolor="#f8fafc"];
+  ingest [label="ISO-20022 Ingest", shape=folder, fillcolor="#e0f2fe"];
+  validate [label="Schema & Sanctions?", shape=diamond, fillcolor="#fef3c7"];
+  netting [label="Multilateral Netting", fillcolor="#dcfce7"];
+  archive [label="Compliance Vault", shape=tab, fillcolor="#f1f5f9"];
+  ingest -> validate -> netting;
+  ingest -> validate;
+  validate -> archive [label="flagged", style=dashed];
+}

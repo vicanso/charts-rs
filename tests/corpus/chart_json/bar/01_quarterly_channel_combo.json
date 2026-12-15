@@ -1,0 +1,42 @@
+{
+  "title_text": "Acquisition by Channel",
+  "sub_title_text": "Monthly signups vs paid target",
+  "radius": 4,
+  "x_axis_data": [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr"
+  ],
+  "series_list": [
+    {
+      "name": "Organic",
+      "data": [
+        140,
+        165,
+        190,
+        215
+      ],
+      "label_show": true
+    },
+    {
+      "name": "Paid",
+      "data": [
+        95,
+        110,
+        105,
+        130
+      ]
+    },
+    {
+      "name": "Target",
+      "data": [
+        220,
+        250,
+        270,
+        310
+      ],
+      "category": "line"
+    }
+  ]
+}

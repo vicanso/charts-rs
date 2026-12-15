@@ -1,0 +1,11 @@
+strict digraph DoubleEntry {
+  rankdir=LR;
+  buyer [shape=Mrecord, label="{Buyer Wallet|{<dr> Debit|<cr> Credit}}"];
+  escrow [shape=Mrecord, label="{Escrow Hold|{<in> Hold|<out> Release}}"];
+  merchant [shape=Mrecord, label="{Merchant Payout|{<cr> Settled|<fee> Fee}}"];
+  audit [label="Daily Reconcile", shape=note];
+  buyer:dr -> escrow:in [label="$100"];
+  escrow:out -> merchant:cr [label="$97"];
+  escrow:out -> merchant:fee [label="$3"];
+  merchant:cr -> audit [style=dashed, constraint=false, label="T+1"];
+}

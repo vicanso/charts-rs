@@ -1,0 +1,5 @@
+direction: right
+ingest: Collector { shape: package }
+tape: Cold Archive { shape: stored_data }
+lake: Iceberg Lake { shape: cylinder }
+ingest -> tape: archive -> lake: compact

@@ -1,0 +1,14 @@
+graph CallGraph {
+  layout=fdp;
+  node [shape=ellipse, style=filled, fillcolor="#f1f5f9"];
+  gw [label="Gateway", fillcolor="#dbeafe"];
+  auth [label="Auth"];
+  feed [label="Feed"];
+  graph_svc [label="Social Graph"];
+  cache [label="Memcached", shape=cylinder];
+  gw -- auth [penwidth=2.5, style=bold];
+  gw -- feed [penwidth=2.5, style=bold];
+  feed -- graph_svc;
+  feed -- cache;
+  auth -- cache;
+}

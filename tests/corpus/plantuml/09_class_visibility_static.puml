@@ -1,0 +1,10 @@
+@startuml
+class Account {
+  +id: UUID
+  -balance: Decimal
+  #owner: String
+  ~auditFlag: bool
+  +{static} fromJson(raw: String) : Account
+  +{abstract} monthlyFee() : Decimal
+}
+@enduml

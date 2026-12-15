@@ -182,20 +182,29 @@ impl SankeyChart {
         SankeyChart::new_with_theme(nodes, links, &get_default_theme_name())
     }
 
-    /// Creates a sankey chart with a custom theme.
-    pub fn new_with_theme(
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) fn new_with_resolved_theme(
         nodes: Vec<SankeyNode>,
         links: Vec<SankeyLink>,
-        theme: &str,
+        theme: std::sync::Arc<super::theme::Theme>,
     ) -> SankeyChart {
         let mut c = SankeyChart {
             nodes,
             links,
             ..Default::default()
         };
-        c.base.fill_theme(get_theme(theme), &mut c.y_axis_configs);
+        c.base.fill_theme(theme, &mut c.y_axis_configs);
         c.fill_default();
         c
+    }
+
+    /// Creates a sankey chart with a custom theme.
+    pub fn new_with_theme(
+        nodes: Vec<SankeyNode>,
+        links: Vec<SankeyLink>,
+        theme: &str,
+    ) -> SankeyChart {
+        Self::new_with_resolved_theme(nodes, links, get_theme(theme))
     }
 
     /// Creates a sankey chart from a JSON string.
@@ -519,8 +528,22 @@ impl SankeyChart {
     }
 
     /// Renders the chart to an SVG string.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

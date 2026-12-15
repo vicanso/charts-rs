@@ -1,0 +1,22 @@
+Table orgs [headercolor: #1F2937] {
+  id uuid [pk]
+  login varchar(64) [unique, not null]
+}
+
+Table repos {
+  id uuid [pk]
+  org_id uuid [not null, ref: > orgs.id]
+  name varchar(100) [not null]
+  default_branch varchar(64) [not null, default: 'main']
+  indexes {
+    (org_id, name) [unique]
+  }
+}
+
+Table pull_requests {
+  id bigint [pk, increment]
+  repo_id uuid [not null, ref: > repos.id]
+  number int [not null]
+  title varchar(255) [not null]
+  merged boolean [not null, default: false]
+}

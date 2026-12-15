@@ -1,0 +1,39 @@
+{
+  "title_text": "Quarterly SLA Attainment",
+  "label_show": true,
+  "bullets": [
+    {
+      "name": "Uptime (%)",
+      "value": 99.4,
+      "target": 99.9,
+      "ranges": [
+        95,
+        99,
+        100
+      ],
+      "max": 100
+    },
+    {
+      "name": "P95 Latency (ms)",
+      "value": 142,
+      "target": 150,
+      "ranges": [
+        120,
+        180,
+        250
+      ],
+      "max": 250
+    },
+    {
+      "name": "Deploy Success (%)",
+      "value": 96,
+      "target": 95,
+      "ranges": [
+        85,
+        92,
+        100
+      ],
+      "max": 100
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+Enum claim_status {
+  submitted
+  under_review
+  approved
+  denied
+  settled
+}
+
+Table policies [headercolor: #0F766E] {
+  id uuid [pk]
+  policy_number varchar(40) [unique, not null]
+  coverage_limit decimal(14, 2) [not null]
+}
+
+Table claims {
+  id uuid [pk]
+  policy_id uuid [not null, ref: > policies.id]
+  status claim_status [not null, default: 'submitted']
+  claimed_amount decimal(12, 2) [not null]
+}
+
+Table claim_notes {
+  id bigint [pk, increment]
+  claim_id uuid [not null, ref: > claims.id]
+  author varchar(120) [not null]
+  summary text [not null]
+}

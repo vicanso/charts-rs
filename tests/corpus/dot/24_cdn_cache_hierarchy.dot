@@ -1,0 +1,9 @@
+digraph CDNCache {
+  rankdir=TB;
+  edge1 [label="POP FRA"];
+  edge2 [label="POP IAD"];
+  shield [label="Origin Shield", shape=hexagon];
+  origin [label="S3 Origin", shape=cylinder];
+  { edge1 edge2 } -> shield [label="miss"];
+  shield -> origin [style=dashed, label="fetch"];
+}

@@ -1,0 +1,13 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "json_repair",
+  "code": "invalid_color",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "prepend_color_hash",
+      "number_from_string"
+    ]
+  }
+}

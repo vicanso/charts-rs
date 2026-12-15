@@ -1,0 +1,10 @@
+digraph OtelFlow {
+  rankdir=TB;
+  app [label="Rust Service", shape=box, style=filled, fillcolor="#dcfce7"];
+  agent [label="OTel Sidecar", shape=hexagon, style=filled, fillcolor="#dbeafe"];
+  ch [label="ClickHouse", shape=cylinder, style=filled, fillcolor="#fef3c7"];
+  prom [label="Prometheus", shape=cylinder, style=filled, fillcolor="#ede9fe"];
+  app -> agent [xlabel="OTLP/gRPC"];
+  agent -> ch [arrowhead=diamond, label="traces"];
+  agent -> prom [dir=both, arrowtail=odot, arrowhead=vee, label="scrape"];
+}

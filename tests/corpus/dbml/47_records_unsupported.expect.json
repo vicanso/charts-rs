@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "dbml_unsupported_records",
+  "code": "unsupported_syntax",
+  "feature": "dbml.records"
+}

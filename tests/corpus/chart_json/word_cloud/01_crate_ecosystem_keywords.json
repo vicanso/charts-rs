@@ -1,0 +1,39 @@
+{
+  "title_text": "charts-rs Feature Keywords",
+  "rotation_angles": [
+    0,
+    0,
+    -90
+  ],
+  "seed": 42,
+  "words": [
+    {
+      "name": "Rust",
+      "value": 98
+    },
+    {
+      "name": "SVG",
+      "value": 84
+    },
+    {
+      "name": "C4",
+      "value": 72
+    },
+    {
+      "name": "D2",
+      "value": 68
+    },
+    {
+      "name": "Mermaid",
+      "value": 64
+    },
+    {
+      "name": "Schema",
+      "value": 52
+    },
+    {
+      "name": "Themes",
+      "value": 44
+    }
+  ]
+}

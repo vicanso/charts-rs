@@ -1,0 +1,18 @@
+architecture-beta
+    title Multi-AZ Cloud Architecture
+    service users(internet)[External Users]
+    service waf(gateway)[Cloud WAF]
+    group vpc(cloud)[Production VPC]
+    group app(server)[EKS Cluster] in vpc
+    service api(api)[Checkout API] in app
+    service worker(queue)[Fulfillment Worker] in app
+    junction bus in vpc
+    service cache(cache)[ElastiCache] in vpc
+    service rds(database)[Aurora Postgres] in vpc
+    users:R --> L:waf
+    waf:R --> L:api
+    api:B --> T:worker
+    api:R -- L:bus
+    bus:R --> L:cache
+    bus:B --> T:rds
+    worker:R --> L:rds

@@ -1,0 +1,13 @@
+digraph FraudModel {
+  rankdir=LR;
+  tx [label="Card Event", shape=ellipse];
+  fstore [label="Redis Feature Store", shape=cylinder];
+  xgb [shape=record, label="{XGBoost|{<v> velocity|<g> geo}}"];
+  gnn [shape=Mrecord, label="{Device GNN|{<emb> graph_emb|<score> risk}}"];
+  decider [label="Policy Engine", shape=diamond];
+  tx -> fstore;
+  fstore -> xgb:v;
+  fstore -> gnn:emb;
+  xgb -> decider;
+  gnn:score -> decider;
+}

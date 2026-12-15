@@ -1,0 +1,14 @@
+digraph Escalation {
+  rankdir=TB;
+  alert [label="Alert Fired", shape=ellipse];
+  ack [label="Acked in 5m?", shape=diamond];
+  primary [label="Primary On-Call", shape=box];
+  secondary [label="Secondary On-Call", shape=box];
+  em [label="Eng Manager", shape=box];
+  runbook [label="Runbook RB-104", shape=note];
+  alert -> ack;
+  ack -> primary [label="yes"];
+  ack -> secondary [label="timeout", style=dashed];
+  secondary -> em [label="15m"];
+  primary -> runbook [style=dotted];
+}

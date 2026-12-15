@@ -1,0 +1,12 @@
+gantt
+    title v2.8 Production Release Train
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    weekday monday
+    section Planning & API
+        RFC & Schema Freeze :done, rfc1, 2026-04-01, 4d
+        Contract Tests      :active, ct1, after rfc1, 3d
+    section Implementation
+        Core Engine         :crit, eng1, after ct1, 6d
+        Canary Deploy       :after eng1, 3d
+        GA Cutover          :milestone, ga1, after eng1, 0d

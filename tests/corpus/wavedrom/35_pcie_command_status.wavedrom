@@ -1,0 +1,12 @@
+{
+  reg: [
+    { bits: 1, name: "IO", type: 3 },
+    { bits: 1, name: "MEM", type: 3 },
+    { bits: 1, name: "BM", type: 3 },
+    { bits: 7, name: "CMD_LO", type: 4 },
+    { bits: 1, name: "INT_DIS", type: 2 },
+    { bits: 5, name: 0 },
+    { bits: 16, name: "STATUS", attr: "RO/RW1C", type: 5 }
+  ],
+  config: { bits: 32, lanes: 2 }
+}

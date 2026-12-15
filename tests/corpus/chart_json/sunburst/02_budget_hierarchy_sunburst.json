@@ -1,0 +1,33 @@
+{
+  "theme": "vintage",
+  "title_text": "Annual R&D Allocation",
+  "inner_radius": 35,
+  "series_data": [
+    {
+      "name": "Platform",
+      "children": [
+        {
+          "name": "Core Engine",
+          "value": 40
+        },
+        {
+          "name": "Tooling",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "name": "Cloud",
+      "children": [
+        {
+          "name": "Compute",
+          "value": 25
+        },
+        {
+          "name": "Observability",
+          "value": 15
+        }
+      ]
+    }
+  ]
+}

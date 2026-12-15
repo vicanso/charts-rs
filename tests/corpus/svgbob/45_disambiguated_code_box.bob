@@ -1,0 +1,5 @@
++-----------------------------------------+
+| service: my-service (v1.2.3)            |
+| proto:   HTTP/2 & https://api.test.dev  |
+| cli:     charts-rs --check              |
++-----------------------------------------+

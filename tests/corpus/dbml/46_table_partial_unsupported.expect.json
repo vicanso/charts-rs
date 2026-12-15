@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "dbml_unsupported_table_partial",
+  "code": "unsupported_syntax",
+  "feature": "dbml.table_partial"
+}

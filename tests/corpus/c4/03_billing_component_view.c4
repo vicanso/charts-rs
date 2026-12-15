@@ -1,0 +1,26 @@
+workspace "Invoicing Engine" {
+  !identifiers hierarchical
+  model {
+    gw = softwareSystem "API Gateway"
+    billing = softwareSystem "Billing Suite" {
+      api = container "Invoice API" "REST service" "Rust" {
+        ctrl = component "Invoice Controller" "Validates HTTP requests" "Axum"
+        tax = component "VAT Calculator" "Computes regional tax rules" "Rust"
+        pdf = component "PDF Renderer" "Builds printable statements" "Typst"
+        repo = component "Invoice Repository" "Persists line items" "SQLx"
+      }
+      pg = container "Billing DB" "Stores invoices" "PostgreSQL" "Database"
+    }
+    gw -> billing.api.ctrl "POST /v1/invoices" "HTTPS"
+    billing.api.ctrl -> billing.api.tax "Calculates tax"
+    billing.api.ctrl -> billing.api.pdf "Renders PDF"
+    billing.api.ctrl -> billing.api.repo "Saves invoice"
+    billing.api.repo -> billing.pg "Executes INSERT" "TCP/5432"
+  }
+  views {
+    component billing.api {
+      include *
+      autoLayout lr
+    }
+  }
+}

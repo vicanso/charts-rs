@@ -1,0 +1,8 @@
+laptop: Engineer Laptop { shape: person }
+ztna: Policy Proxy { shape: diamond }
+mesh: Service Mesh {
+  envoy: Envoy Sidecar
+  svc: Internal API
+  envoy -> svc: mTLS
+}
+laptop -> ztna -> mesh.envoy

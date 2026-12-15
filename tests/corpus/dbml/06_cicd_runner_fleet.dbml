@@ -1,0 +1,26 @@
+Enum job_status {
+  queued
+  running
+  passed
+  failed
+}
+
+Table pipelines [headercolor: #16A34A] {
+  id bigint [pk, increment]
+  repo varchar(200) [not null]
+  commit_sha char(40) [not null]
+}
+
+Table runners {
+  id uuid [pk]
+  arch varchar(16) [not null]
+  labels text[]
+}
+
+Table jobs {
+  id bigint [pk, increment]
+  pipeline_id bigint [not null, ref: > pipelines.id]
+  runner_id uuid [null, ref: > runners.id]
+  stage varchar(64) [not null]
+  status job_status [not null, default: 'queued']
+}

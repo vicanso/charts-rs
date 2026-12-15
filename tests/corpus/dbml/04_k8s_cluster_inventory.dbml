@@ -1,0 +1,32 @@
+Enum pod_phase {
+  Pending
+  Running
+  Succeeded
+  Failed
+}
+
+Table clusters [headercolor: #0284C7] {
+  id uuid [pk]
+  name varchar(120) [unique, not null]
+  region varchar(32) [not null]
+}
+
+Table namespaces {
+  id uuid [pk]
+  cluster_id uuid [not null, ref: > clusters.id]
+  name varchar(63) [not null]
+}
+
+Table pods {
+  id uuid [pk]
+  namespace_id uuid [not null, ref: > namespaces.id]
+  name varchar(253) [not null]
+  phase pod_phase [not null, default: 'Pending']
+  node_name varchar(120) [null]
+}
+
+TableGroup kubernetes {
+  clusters
+  namespaces
+  pods
+}

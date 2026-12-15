@@ -1,0 +1,14 @@
+digraph InvoiceFSM {
+  rankdir=LR;
+  draft [label="Draft", shape=circle];
+  open [label="Open"];
+  retrying [label="Dunning Retry"];
+  paid [label="Paid", shape=doublecircle];
+  voided [label="Uncollectible", shape=doublecircle];
+  draft -> open [label="finalize"];
+  open -> paid [label="charge_ok"];
+  open -> retrying [label="card_fail"];
+  retrying -> retrying [label="backoff 24h"];
+  retrying -> paid [label="recovered"];
+  retrying -> voided [label="exhausted", style=dashed];
+}

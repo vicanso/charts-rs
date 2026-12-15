@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "repair_crlf_fenced_sequence",
+  "code": "unsupported_syntax",
+  "feature": "mermaid.unsupported_syntax",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "normalize_crlf",
+      "strip_markdown_fence"
+    ]
+  }
+}

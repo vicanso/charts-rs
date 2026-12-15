@@ -1,0 +1,27 @@
+Enum shipment_state {
+  manifested
+  in_transit
+  out_for_delivery
+  delivered
+}
+
+Table warehouses [headercolor: #D97706] {
+  id int [pk, increment]
+  code varchar(16) [unique, not null]
+  city varchar(80) [not null]
+}
+
+Table shipments {
+  id uuid [pk]
+  tracking_no varchar(48) [unique, not null]
+  origin_wh_id int [not null, ref: > warehouses.id]
+  dest_wh_id int [not null, ref: > warehouses.id]
+  state shipment_state [not null, default: 'manifested']
+}
+
+Table tracking_events {
+  id bigint [pk, increment]
+  shipment_id uuid [not null, ref: > shipments.id]
+  scanned_at timestamp [not null]
+  location varchar(120) [not null]
+}

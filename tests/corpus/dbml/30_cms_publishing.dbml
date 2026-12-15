@@ -1,0 +1,26 @@
+Enum pub_state {
+  draft
+  in_review
+  published
+  archived
+}
+
+Table articles [headercolor: #059669] {
+  id uuid [pk]
+  slug varchar(160) [unique, not null]
+  state pub_state [not null, default: 'draft']
+}
+
+Table article_revisions {
+  id bigint [pk, increment]
+  article_id uuid [not null, ref: > articles.id]
+  markdown text [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table tags {
+  id uuid [pk]
+  name varchar(64) [unique, not null]
+}
+
+Ref: articles.id <> tags.id

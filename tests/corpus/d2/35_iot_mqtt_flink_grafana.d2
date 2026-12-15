@@ -1,0 +1,6 @@
+devices: Field Sensors { style.multiple: true }
+mqtt: MQTT Broker { shape: queue }
+flink: Flink CEP
+tsdb: TimescaleDB { shape: cylinder }
+dash: Grafana { shape: page }
+devices -> mqtt -> flink -> tsdb -> dash

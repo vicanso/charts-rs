@@ -1,0 +1,9 @@
+block
+    columns 3
+    ingest(["Webhook Ingress"]):2 dec{"Schema Valid?"}
+    space:1 queue[("SQS Dead-Letter")] down<["Retry"]>(down)
+    worker["Async Processor"]:2 audit["Audit Store"]
+    ingest --> dec
+    dec -. "invalid" .-> queue
+    dec ==> worker
+    worker --> audit

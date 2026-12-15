@@ -1,0 +1,9 @@
+@startuml
+class Customer
+class Order
+class OrderItem
+class Product
+Customer "1" --> "0..*" Order : places
+Order "1" *-- "1..*" OrderItem : contains
+OrderItem "0..*" o-- "1" Product : references
+@enduml

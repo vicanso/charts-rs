@@ -1,0 +1,22 @@
+{
+  "theme": "chalk",
+  "title_text": "Crate Binary Size (KB)",
+  "series_data": [
+    {
+      "name": "resvg",
+      "value": 640
+    },
+    {
+      "name": "fonts",
+      "value": 310
+    },
+    {
+      "name": "diagrams",
+      "value": 220
+    },
+    {
+      "name": "charts",
+      "value": 190
+    }
+  ]
+}

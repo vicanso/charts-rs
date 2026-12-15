@@ -1,0 +1,7 @@
+﻿```puml
+@startuml
+[*] --> Idle
+Idle --> Running : start
+Running --> [*]
+@enduml
+```

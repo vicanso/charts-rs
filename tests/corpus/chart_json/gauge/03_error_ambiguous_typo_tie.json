@@ -1,0 +1,12 @@
+{
+  "mix": 10,
+  "max": 100,
+  "series_list": [
+    {
+      "name": "CPU",
+      "data": [
+        72
+      ]
+    }
+  ]
+}

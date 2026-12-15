@@ -1,0 +1,15 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "repair_bom_crlf_fenced_flowchart",
+  "code": "unsupported_syntax",
+  "feature": "mermaid.unsupported_syntax",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "strip_bom",
+      "normalize_crlf",
+      "strip_markdown_fence"
+    ]
+  }
+}

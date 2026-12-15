@@ -1,0 +1,8 @@
+﻿```d2 {.diagram}
+direction: right
+gw: Gateway { shape: hexagon }
+api: Orders API
+db: Orders DB { shape: cylinder }
+gw -> api: HTTPS
+api -> db: SQL
+```

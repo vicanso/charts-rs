@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "source_validation_error",
+  "code": "invalid_package_lock",
+  "requires_features": [
+    "sources"
+  ]
+}

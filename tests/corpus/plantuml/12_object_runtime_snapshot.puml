@@ -1,0 +1,11 @@
+@startuml
+object alice {
+  id = 101
+  role = "admin"
+}
+object session42 {
+  token = "tok_9f8a"
+  active = true
+}
+alice --> session42 : owns
+@enduml

@@ -1,0 +1,9 @@
+﻿```json5
+{
+  signal: [
+    { name: 'sclk', wave: 'p.....' },
+    { name: 'mosi', wave: 'x2345x', data: ['C0', 'A1', 'D2', 'D3'] }
+  ],
+  head: { text: 'Fenced JSON5 Repair', tick: 0 }
+}
+```

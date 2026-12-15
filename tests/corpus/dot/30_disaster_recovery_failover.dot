@@ -1,0 +1,17 @@
+digraph DRFailover {
+  rankdir=LR;
+  subgraph cluster_primary {
+    label="us-east-1 (Active)";
+    p_lb [label="ALB Primary"];
+    p_db [label="Aurora Writer", shape=cylinder];
+    p_lb -> p_db;
+  }
+  subgraph cluster_standby {
+    label="us-west-2 (Warm Standby)";
+    s_lb [label="ALB Standby"];
+    s_db [label="Aurora Global Replica", shape=cylinder];
+    s_lb -> s_db;
+  }
+  p_lb -> s_lb [style=invis];
+  p_db -> s_db [style=dashed, label="async < 1s"];
+}

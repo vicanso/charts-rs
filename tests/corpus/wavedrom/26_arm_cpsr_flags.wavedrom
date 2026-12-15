@@ -1,0 +1,16 @@
+{
+  reg: [
+    { bits: 5, name: "M[4:0]", attr: "Mode", type: 4 },
+    { bits: 1, name: "T", rotate: -90 },
+    { bits: 1, name: "F", rotate: -90 },
+    { bits: 1, name: "I", rotate: -90 },
+    { bits: 1, name: "A", rotate: -90 },
+    { bits: 1, name: "E", rotate: -90 },
+    { bits: 18, name: 0, attr: "reserved" },
+    { bits: 1, name: "V", rotate: -90, type: 2 },
+    { bits: 1, name: "C", rotate: -90, type: 3 },
+    { bits: 1, name: "Z", rotate: -90, type: 3 },
+    { bits: 1, name: "N", rotate: -90, type: 2 }
+  ],
+  config: { bits: 32, lanes: 2 }
+}

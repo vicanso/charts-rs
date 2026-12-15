@@ -1,0 +1,8 @@
+{
+  signal: [
+    { name: "clk", wave: "p......", phase: 0.5 },
+    { name: "async_rst_n", wave: "0.1...." },
+    { name: "rst_sync_n", wave: "0...1.." },
+    { name: "q_out", wave: "0....10" }
+  ]
+}

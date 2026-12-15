@@ -1,0 +1,41 @@
+{
+  "theme": {
+    "extends": "dark",
+    "background_color": "#0b1120",
+    "title_font_color": "#f8fafc"
+  },
+  "title_text": "SaaS Revenue Metrics",
+  "columns": 2,
+  "sparkline_type": "bar",
+  "items": [
+    {
+      "label": "MRR",
+      "value": 128400,
+      "delta": 11.4,
+      "delta_label": "MoM",
+      "sparkline": [
+        98,
+        106,
+        115,
+        128
+      ]
+    },
+    {
+      "label": "Net Retention",
+      "value": 114,
+      "unit": "%",
+      "delta": 2.1
+    },
+    {
+      "label": "Active Orgs",
+      "value": 912,
+      "delta": 6.8
+    },
+    {
+      "label": "Churn",
+      "value": 1.4,
+      "unit": "%",
+      "delta": -0.3
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+Table channels [headercolor: #4F46E5] {
+  id uuid [pk]
+  workspace_id uuid [not null]
+  slug varchar(80) [not null]
+  is_private boolean [not null, default: false]
+}
+
+Table messages {
+  id uuid [pk]
+  channel_id uuid [not null, ref: > channels.id]
+  sender_id uuid [not null]
+  thread_root_id uuid [null, ref: > messages.id]
+  body text [not null]
+  sent_at timestamp [default: `now()`]
+}
+
+Table reactions {
+  message_id uuid [pk, ref: > messages.id]
+  user_id uuid [pk]
+  emoji varchar(32) [pk]
+}

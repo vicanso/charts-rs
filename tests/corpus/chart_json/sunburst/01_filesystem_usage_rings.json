@@ -1,0 +1,36 @@
+{
+  "title_text": "Repository Size Breakdown",
+  "inner_radius": 28,
+  "series_data": [
+    {
+      "name": "src",
+      "children": [
+        {
+          "name": "charts",
+          "value": 45
+        },
+        {
+          "name": "diagram",
+          "value": 32
+        },
+        {
+          "name": "sources",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "name": "tests",
+      "children": [
+        {
+          "name": "corpus",
+          "value": 24
+        },
+        {
+          "name": "snapshots",
+          "value": 16
+        }
+      ]
+    }
+  ]
+}

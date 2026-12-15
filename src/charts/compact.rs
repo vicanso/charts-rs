@@ -48,44 +48,44 @@ pub fn compact_svg(svg: &str) -> String {
 }
 
 #[derive(Debug, Clone)]
-enum Node<'a> {
+pub(crate) enum Node<'a> {
     Element(Element<'a>),
     /// Raw markup between tags (already escaped and trimmed), kept verbatim.
-    Text(&'a str),
+    Text(Cow<'a, str>),
 }
 
 #[derive(Debug, Clone)]
-struct Element<'a> {
-    name: Cow<'a, str>,
-    attrs: Vec<(Cow<'a, str>, Cow<'a, str>)>,
-    children: Vec<Node<'a>>,
+pub(crate) struct Element<'a> {
+    pub(crate) name: Cow<'a, str>,
+    pub(crate) attrs: Vec<(Cow<'a, str>, Cow<'a, str>)>,
+    pub(crate) children: Vec<Node<'a>>,
 }
 
 impl<'a> Element<'a> {
-    fn attr(&self, name: &str) -> Option<&str> {
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
             .find(|(k, _)| k.as_ref() == name)
             .map(|(_, v)| v.as_ref())
     }
-    fn remove_attr(&mut self, name: &str) -> Option<Cow<'a, str>> {
+    pub(crate) fn remove_attr(&mut self, name: &str) -> Option<Cow<'a, str>> {
         let pos = self.attrs.iter().position(|(k, _)| k.as_ref() == name)?;
         Some(self.attrs.remove(pos).1)
     }
-    fn set_attr(&mut self, name: &'static str, value: Cow<'a, str>) {
+    pub(crate) fn set_attr(&mut self, name: &'static str, value: Cow<'a, str>) {
         if let Some(slot) = self.attrs.iter_mut().find(|(k, _)| k.as_ref() == name) {
             slot.1 = value;
         } else {
             self.attrs.push((Cow::Borrowed(name), value));
         }
     }
-    fn child_elements(&self) -> impl Iterator<Item = &Element<'a>> {
+    pub(crate) fn child_elements(&self) -> impl Iterator<Item = &Element<'a>> {
         self.children.iter().filter_map(|c| match c {
             Node::Element(e) => Some(e),
             Node::Text(_) => None,
         })
     }
-    fn is_only_elements(&self) -> bool {
+    pub(crate) fn is_only_elements(&self) -> bool {
         self.children.iter().all(|c| matches!(c, Node::Element(_)))
     }
 }
@@ -93,7 +93,7 @@ impl<'a> Element<'a> {
 // ---------------------------------------------------------------------------
 // Parsing: just enough XML for the markup this crate produces.
 
-fn parse(svg: &str) -> Option<Element<'_>> {
+pub(crate) fn parse(svg: &str) -> Option<Element<'_>> {
     let mut stack: Vec<Element<'_>> = Vec::with_capacity(16);
     stack.push(Element {
         name: Cow::Borrowed(""),
@@ -107,7 +107,10 @@ fn parse(svg: &str) -> Option<Element<'_>> {
             let end = svg[i..].find('<').map(|p| i + p).unwrap_or(bytes.len());
             let trimmed = svg[i..end].trim();
             if !trimmed.is_empty() {
-                stack.last_mut()?.children.push(Node::Text(trimmed));
+                stack
+                    .last_mut()?
+                    .children
+                    .push(Node::Text(Cow::Borrowed(trimmed)));
             }
             i = end;
             continue;
@@ -185,7 +188,7 @@ fn parse(svg: &str) -> Option<Element<'_>> {
     }
 }
 
-fn serialize(element: &Element<'_>, out: &mut String) {
+pub(crate) fn serialize(element: &Element<'_>, out: &mut String) {
     out.push('<');
     out.push_str(element.name.as_ref());
     for (k, v) in element.attrs.iter() {
@@ -203,7 +206,7 @@ fn serialize(element: &Element<'_>, out: &mut String) {
     for child in element.children.iter() {
         match child {
             Node::Element(e) => serialize(e, out),
-            Node::Text(t) => out.push_str(t),
+            Node::Text(t) => out.push_str(t.as_ref()),
         }
     }
     out.push_str("</");

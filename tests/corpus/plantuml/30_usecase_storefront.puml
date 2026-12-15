@@ -1,0 +1,13 @@
+@startuml
+left to right direction
+actor Shopper
+actor Operator
+rectangle "Online Storefront" {
+  usecase "Search Catalog" as UC1
+  usecase "Place Order" as UC2
+  usecase "Update Inventory" as UC3
+}
+Shopper --> UC1
+Shopper --> UC2
+Operator --> UC3
+@enduml

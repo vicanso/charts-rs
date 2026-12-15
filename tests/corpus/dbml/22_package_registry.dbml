@@ -1,0 +1,22 @@
+Table crates [headercolor: #EA580C] {
+  id bigint [pk, increment]
+  name varchar(64) [unique, not null]
+  downloads bigint [not null, default: 0]
+}
+
+Table crate_versions {
+  id bigint [pk, increment]
+  crate_id bigint [not null, ref: > crates.id]
+  semver varchar(48) [not null]
+  yanked boolean [not null, default: false]
+  checksum char(64) [not null]
+  indexes {
+    (crate_id, semver) [unique]
+  }
+}
+
+Table crate_deps {
+  version_id bigint [not null, ref: > crate_versions.id]
+  dep_crate_id bigint [not null, ref: > crates.id]
+  req varchar(64) [not null]
+}

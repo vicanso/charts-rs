@@ -1,0 +1,11 @@
+direction: right
+client: Browser Client { shape: person }
+gw: API Gateway { shape: hexagon }
+auth: Auth Service
+orders: Orders Service
+pay: Payments Service
+bus: Event Bus { shape: queue }
+client -> gw: HTTPS
+gw -> auth: Verify JWT
+gw -> orders: Create Order
+orders -> bus -> pay: OrderCreated

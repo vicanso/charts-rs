@@ -1,0 +1,15 @@
+mindmap
+  root((Observability<br/>Stack))
+    {{Metrics}}
+      [Prometheus]
+      [Alertmanager]
+      (Golden Signals)
+    {{Logs}}
+      [Loki / OpenSearch]
+      )Structured JSON(
+    {{Traces}}
+      [OpenTelemetry SDK]
+      ((Tempo / Jaeger))
+    ))SLO Burn Alerts((:::crit
+      [Error Budget Policy]
+  classDef crit fill:#ef4444,color:#ffffff,stroke:#991b1b

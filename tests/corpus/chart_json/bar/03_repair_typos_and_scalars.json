@@ -1,0 +1,20 @@
+{
+  "widht": "640",
+  "height": "400",
+  "x_axis_data": [
+    "Q1",
+    "Q2",
+    "Q3"
+  ],
+  "series_list": [
+    {
+      "name": "Revenue",
+      "lable_show": "True",
+      "data": [
+        "120",
+        "185.5",
+        "-12"
+      ]
+    }
+  ]
+}

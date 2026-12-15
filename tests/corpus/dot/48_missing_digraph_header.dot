@@ -1,0 +1,3 @@
+api [shape=box, label="API Gateway"];
+db [shape=cylinder, label="Postgres"];
+api -> db [label="SQL"];

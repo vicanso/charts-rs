@@ -1,0 +1,39 @@
+{
+  "title_text": "Daily Active Developers",
+  "series_smooth": true,
+  "x_axis_data": [
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri"
+  ],
+  "series_list": [
+    {
+      "name": "Web IDE",
+      "data": [
+        420,
+        465,
+        null,
+        510,
+        540
+      ],
+      "mark_lines": [
+        {
+          "category": "average"
+        }
+      ]
+    },
+    {
+      "name": "CLI",
+      "data": [
+        310,
+        350,
+        390,
+        415,
+        460
+      ],
+      "fill": true
+    }
+  ]
+}

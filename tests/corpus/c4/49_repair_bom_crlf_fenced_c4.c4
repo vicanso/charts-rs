@@ -1,0 +1,15 @@
+﻿```c4
+workspace "Payments" {
+  model {
+    user = person "Shopper"
+    pay = softwareSystem "Payment Gateway"
+    user -> pay "Authorizes" "HTTPS"
+  }
+  views {
+    systemContext pay {
+      include *
+      autoLayout lr
+    }
+  }
+}
+```

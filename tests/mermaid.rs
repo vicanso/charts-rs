@@ -313,7 +313,7 @@ fn errors_report_line_numbers() {
     let empty_err = mermaid_to_svg("   \n  ").unwrap_err().to_string();
     assert!(empty_err.contains("empty"), "{empty_err}");
 
-    let unsupported = mermaid_to_svg("\n\njourney\n  title Trip")
+    let unsupported = mermaid_to_svg("\n\nzenuml\n  A->B: hi")
         .unwrap_err()
         .to_string();
     assert!(unsupported.contains("line 3"), "{unsupported}");
@@ -861,6 +861,8 @@ fn rasterizes_mermaid_diagrams_to_png() {
         "quadrantChart\n  x-axis Low --> High\n  y-axis Low --> High\n  P: [0.4, 0.7]",
         "radar-beta\n  axis a, b, c\n  curve s{10, 20, 30}",
         "treemap-beta\n  \"A\"\n    \"B\": 10",
+        "journey\n  title Trip\n  section Day 1\n    Pack bags: 5: Alice\n    Board train: 3: Alice, Bob",
+        "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: must work\n    risk: high\n    verifymethod: test\n  }\n  element e1 {\n    type: service\n  }\n  e1 - satisfies -> r1",
     ];
     for src in samples {
         let svg = mermaid_to_svg(src).unwrap();
@@ -1040,6 +1042,17 @@ fn mermaid_snapshots() {
     common::assert_snapshot!(
         "mermaid_chart/architecture_json.svg",
         architecture.svg().unwrap()
+    );
+
+    let journey =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/journey.json")).unwrap();
+    common::assert_snapshot!("mermaid_chart/journey_json.svg", journey.svg().unwrap());
+
+    let requirement =
+        MermaidChart::from_json(include_str!("../asset/mermaid_chart/requirement.json")).unwrap();
+    common::assert_snapshot!(
+        "mermaid_chart/requirement_json.svg",
+        requirement.svg().unwrap()
     );
 }
 
@@ -3684,4 +3697,148 @@ fn mermaid_c4_without_c4_feature_reports_helpful_feature_disabled_hint() {
                 .is_some_and(|s| s.contains("c4"))
         );
     }
+}
+
+#[test]
+fn journey_diagram_full_features() {
+    use charts_rs::{RenderLimits, list_themes, render_chart_from_json_with_limits};
+
+    let src = r##"
+---
+title: Onboarding Flow
+config:
+  themeVariables:
+    primaryColor: "#2563eb"
+---
+journey
+    accTitle: Onboarding Journey
+    accDescr: Step-by-step satisfaction scores across two roles
+    Sign up: 5: User
+    section Setup
+      Connect repo: 4: User, Admin
+      Configure SSO: 2: Admin
+      Initial deploy: 1: DevOps
+      Verify rollout: 3: DevOps, Admin, Lead, QA
+"##;
+    mermaid_validate(src).unwrap();
+    let svg = mermaid_to_svg(src).unwrap();
+    assert_valid_svg(&svg);
+    assert!(svg.contains("Onboarding Flow"));
+    assert!(svg.contains("Sign up"));
+    assert!(svg.contains("Connect repo"));
+    assert!(svg.contains("DevOps"));
+    assert!(svg.contains("<title id=\"mermaid-title\">Onboarding Journey</title>"));
+    assert!(!svg.contains('😀') && !svg.contains('😐') && !svg.contains('😞'));
+
+    for theme_name in list_themes() {
+        let themed = mermaid_to_svg_with_theme(src, theme_name)
+            .unwrap_or_else(|e| panic!("journey failed on theme `{theme_name}`: {e}"));
+        assert_valid_svg(&themed);
+    }
+
+    let mut sketch = MermaidChart::new(src);
+    sketch.sketch = Some(Default::default());
+    assert_valid_svg(&sketch.svg().unwrap());
+
+    let mut limits = RenderLimits::default();
+    limits.max_nodes = 3;
+    let err = render_chart_from_json_with_limits(
+        "mermaid",
+        &serde_json::json!({ "source": src }).to_string(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!("limit_exceeded", err.code());
+
+    let bad = mermaid_validate("journey\n  section Empty\n    Oops: 9: Me").unwrap_err();
+    assert!(bad.to_string().contains("line 3"), "{bad}");
+}
+
+#[test]
+fn requirement_diagram_full_features() {
+    use charts_rs::{RenderLimits, list_themes, render_chart_from_json_with_limits};
+
+    let src = r#"
+requirementDiagram
+    direction LR
+    requirement sys_req {
+        id: 1
+        text: System shall respond under 50ms p99 under peak load with full auditability enabled.
+        risk: high
+        verifymethod: test
+    }
+    functionalRequirement f_req {
+        id: 1.1
+        text: Parse token
+        risk: medium
+        verifymethod: inspection
+    }
+    interfaceRequirement i_req {
+        id: 1.2
+        text: HTTP JSON endpoint
+        risk: low
+        verifymethod: analysis
+    }
+    performanceRequirement p_req {
+        id: 1.3
+        text: 10k RPS
+        risk: high
+        verifymethod: demonstration
+    }
+    physicalRequirement ph_req {
+        id: 1.4
+        text: ARM64 compatible
+        risk: low
+        verifymethod: inspection
+    }
+    designConstraint dc_req {
+        id: 1.5
+        text: Zero runtime deps
+        risk: medium
+        verifymethod: analysis
+    }
+    element svc_el {
+        type: Rust Service
+        docref: ADR-007
+    }
+    sys_req - contains -> f_req
+    f_req - derives -> i_req
+    i_req - copies -> p_req
+    p_req - refines -> ph_req
+    dc_req <- traces - ph_req
+    svc_el - satisfies -> sys_req
+    svc_el - verifies -> f_req
+"#;
+    mermaid_validate(src).unwrap();
+    let svg = mermaid_to_svg(src).unwrap();
+    assert_valid_svg(&svg);
+    assert!(svg.contains("«Requirement»"));
+    assert!(svg.contains("«Design Constraint»"));
+    assert!(svg.contains("«Element»"));
+    assert!(svg.contains("«satisfies»"));
+    assert!(svg.contains("«traces»"));
+
+    for theme_name in list_themes() {
+        let themed = mermaid_to_svg_with_theme(src, theme_name)
+            .unwrap_or_else(|e| panic!("requirementDiagram failed on theme `{theme_name}`: {e}"));
+        assert_valid_svg(&themed);
+    }
+
+    let mut sketch = MermaidChart::new(src);
+    sketch.sketch = Some(Default::default());
+    assert_valid_svg(&sketch.svg().unwrap());
+
+    let mut limits = RenderLimits::default();
+    limits.max_nodes = 2;
+    let err = render_chart_from_json_with_limits(
+        "mermaid",
+        &serde_json::json!({ "source": src }).to_string(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!("limit_exceeded", err.code());
+
+    let bad = mermaid_validate("requirementDiagram\n  requirement R {\n    risk: invalid\n  }")
+        .unwrap_err();
+    assert!(bad.to_string().contains("line 3"), "{bad}");
 }

@@ -1,0 +1,37 @@
+{
+  "theme": "dark",
+  "title_text": "Top Telemetry Tags",
+  "min_font_size": 12,
+  "max_font_size": 44,
+  "rotation_angles": [
+    0
+  ],
+  "seed": 7,
+  "words": [
+    {
+      "name": "us-east-1",
+      "value": 90,
+      "color": "#38bdf8"
+    },
+    {
+      "name": "timeout",
+      "value": 66,
+      "color": "#f97316"
+    },
+    {
+      "name": "cache-miss",
+      "value": 54,
+      "color": "#a855f7"
+    },
+    {
+      "name": "retry",
+      "value": 41,
+      "color": "#22c55e"
+    },
+    {
+      "name": "tls-handshake",
+      "value": 33,
+      "color": "#eab308"
+    }
+  ]
+}

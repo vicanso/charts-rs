@@ -1,0 +1,42 @@
+{
+  "title_text": "Wind Speed by Compass Sector",
+  "category_axis": "angle",
+  "x_axis_data": [
+    "N",
+    "NE",
+    "E",
+    "SE",
+    "S",
+    "SW",
+    "W",
+    "NW"
+  ],
+  "series_list": [
+    {
+      "name": "Sustained",
+      "data": [
+        12,
+        18,
+        14,
+        9,
+        11,
+        22,
+        25,
+        16
+      ]
+    },
+    {
+      "name": "Gusts",
+      "data": [
+        19,
+        26,
+        21,
+        14,
+        17,
+        31,
+        34,
+        24
+      ]
+    }
+  ]
+}

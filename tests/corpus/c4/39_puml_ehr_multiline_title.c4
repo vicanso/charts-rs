@@ -1,0 +1,11 @@
+@startuml
+' Healthcare context with block comments and multiline title
+/' Reviewed by clinical architecture board '/
+!include <C4/C4_Context>
+title
+  Clinical Records Context
+end title
+Person(clinician, "Clinician")
+System(ehr, "Patient Chart", "Unified inpatient record")
+Rel(clinician, ehr, "Updates notes", "HTTPS")
+@enduml

@@ -1,0 +1,7 @@
+@startuml
+[*] --> Draft
+Draft --> Review : submit
+Review --> Published : approve
+Review --> Draft : request changes
+Published --> [*]
+@enduml

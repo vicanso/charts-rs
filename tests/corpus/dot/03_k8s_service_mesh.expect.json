@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "k8s_service_mesh_dot"
+}

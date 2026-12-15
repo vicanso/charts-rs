@@ -1,0 +1,27 @@
+Project saas_iam {
+  database_type: 'PostgreSQL'
+}
+
+Table auth.tenants [headercolor: #4F46E5] {
+  id uuid [pk]
+  slug varchar(80) [unique, not null]
+  plan varchar(32) [not null, default: 'pro']
+}
+
+Table auth.users {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  email varchar(255) [not null]
+  manager_id uuid [null, ref: > auth.users.id]
+  indexes {
+    (tenant_id, email) [unique]
+  }
+}
+
+Table auth.roles {
+  id uuid [pk]
+  tenant_id uuid [not null, ref: > auth.tenants.id]
+  role_name varchar(64) [not null]
+}
+
+Ref: auth.users.tenant_id > auth.tenants.id [delete: cascade]

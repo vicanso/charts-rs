@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "gpt-4.1",
+  "prompt_category": "api_contract",
+  "requires_features": [
+    "sources"
+  ]
+}

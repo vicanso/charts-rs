@@ -1,0 +1,5 @@
+primary: Primary Region { shape: cloud; style.fill: "#dbeafe" }
+replica: DR Region { shape: cloud; style.fill: "#e0e7ff" }
+primary <-> replica: async WAL replication { style.stroke-dash: 3 }
+witness <- primary: heartbeat
+replica -- cold_backup: snapshot

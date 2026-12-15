@@ -1,0 +1,12 @@
+@startuml
+!include <C4/C4_Component>
+Container(gw, "Edge Gateway", "Nginx")
+Container_Boundary(order_svc, "Order Fulfillment") {
+  Component(ctrl, "Order Handler", "Axum", "Validates payload")
+  Component(inv, "Inventory Reservation", "Rust", "Locks stock")
+  Component(repo, "Order Repo", "SQLx", "Persists order aggregate")
+}
+Rel(gw, ctrl, "Routes POST /orders")
+Rel(ctrl, inv, "Reserves stock")
+Rel(ctrl, repo, "Writes order")
+@enduml

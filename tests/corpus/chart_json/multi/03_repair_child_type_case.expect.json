@@ -1,0 +1,16 @@
+{
+  "expect": "error",
+  "model": "gemini-2.5-pro",
+  "prompt_category": "json_repair",
+  "code": "invalid_enum",
+  "feature": "chart.unknown_type",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "normalize_enum_case",
+      "rename_field",
+      "number_from_string",
+      "bool_from_string"
+    ]
+  }
+}

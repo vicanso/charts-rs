@@ -1,0 +1,26 @@
+Table patients [headercolor: #0D9488] {
+  id uuid [pk]
+  mrn varchar(64) [unique, not null]
+  full_name varchar(160) [not null]
+  dob date [not null]
+}
+
+Table practitioners {
+  id uuid [pk]
+  npi varchar(20) [unique, not null]
+  specialty varchar(80) [not null]
+}
+
+Table encounters {
+  id uuid [pk]
+  patient_id uuid [not null, ref: > patients.id]
+  practitioner_id uuid [not null, ref: > practitioners.id]
+  admitted_at "timestamp with time zone" [not null]
+}
+
+Table prescriptions {
+  id uuid [pk]
+  encounter_id uuid [not null, ref: > encounters.id]
+  rx_code varchar(40) [not null]
+  dosage varchar(64) [not null]
+}

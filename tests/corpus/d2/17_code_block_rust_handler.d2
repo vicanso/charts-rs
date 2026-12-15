@@ -1,0 +1,7 @@
+router: Axum Router { shape: hexagon }
+handler: |rust
+  pub async fn health() -> &'static str {
+      "ok"
+  }
+| { shape: code }
+router -> handler: GET /health

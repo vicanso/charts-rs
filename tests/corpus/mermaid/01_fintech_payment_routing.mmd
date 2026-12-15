@@ -1,0 +1,17 @@
+---
+title: "Card Authorization & Settlement Flow"
+---
+flowchart LR
+    Client([Mobile Checkout]) -->|TLS 1.3| Edge[API Gateway]
+    Edge --> Fraud{Risk Score < 70?}
+    subgraph Processors [Acquirer Routing]
+        direction TB
+        Primary[[Stripe Gateway]]
+        Backup[[Adyen Fallback]]
+        Primary -.->|timeout| Backup
+    end
+    Fraud -->|Allow| Primary
+    Fraud -->|Block| Decline([403 Declined]):::alert
+    Primary --> Ledger[(Settlement Ledger)]
+    Backup --> Ledger
+    classDef alert fill:#fee2e2,stroke:#dc2626,color:#7f1d1d

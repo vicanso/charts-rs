@@ -1,0 +1,14 @@
+gitGraph
+    commit id: "base-init"
+    commit id: "core-api" tag: "v1.0.0"
+    branch release/1.1
+    commit id: "feat-webhooks"
+    branch feat/pkce
+    commit id: "pkce-flow" type: HIGHLIGHT
+    checkout release/1.1
+    merge feat/pkce id: "merge-pkce"
+    checkout main
+    commit id: "sec-patch" type: REVERSE
+    merge release/1.1 id: "ship-1.1" tag: "v1.1.0"
+    checkout feat/pkce
+    cherry-pick id: "sec-patch"

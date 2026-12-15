@@ -1,0 +1,10 @@
+@startuml
+start
+:Open Result Cursor;
+while (Has Next Batch?) is (yes)
+  :Transform Records;
+  :Flush Chunk;
+endwhile (eof)
+:Close Cursor;
+stop
+@enduml

@@ -1,0 +1,5 @@
+{
+  "expect": "ok",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "ecommerce_event_bus_html_dot"
+}

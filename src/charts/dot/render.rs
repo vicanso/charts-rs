@@ -1895,7 +1895,7 @@ pub(crate) fn render(
     } else {
         theme.background_color
     };
-    if !canvas_bg.is_transparent() {
+    if !canvas_bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
         canvas.rect(Rect {
             fill: Some(Fill::Solid(canvas_bg)),
             left: 0.0,

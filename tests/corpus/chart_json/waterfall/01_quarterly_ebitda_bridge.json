@@ -1,0 +1,34 @@
+{
+  "title_text": "Q2 Operating Profit Bridge ($k)",
+  "label_show": true,
+  "connector_line_show": true,
+  "x_axis_data": [
+    "Revenue",
+    "COGS",
+    "R&D",
+    "S&M",
+    "Operating Profit"
+  ],
+  "data": [
+    [
+      1200,
+      false
+    ],
+    [
+      -380,
+      false
+    ],
+    [
+      -290,
+      false
+    ],
+    [
+      -210,
+      false
+    ],
+    [
+      0,
+      true
+    ]
+  ]
+}

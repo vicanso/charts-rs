@@ -1,0 +1,26 @@
+{
+  "title_text": "Cross-Region Bandwidth (Gbps)",
+  "link_gradient": true,
+  "links": [
+    {
+      "source": "NA-East",
+      "target": "EU-Central",
+      "value": 85
+    },
+    {
+      "source": "NA-East",
+      "target": "AP-Tokyo",
+      "value": 52
+    },
+    {
+      "source": "EU-Central",
+      "target": "AP-Tokyo",
+      "value": 44
+    },
+    {
+      "source": "NA-West",
+      "target": "AP-Tokyo",
+      "value": 68
+    }
+  ]
+}

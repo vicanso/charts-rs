@@ -1,0 +1,23 @@
+Table frameworks [headercolor: #0F172A] {
+  id varchar(32) [pk]
+  title varchar(120) [not null]
+}
+
+Table controls {
+  id uuid [pk]
+  framework_id varchar(32) [not null, ref: > frameworks.id]
+  code varchar(32) [not null]
+}
+
+Table evidence_items {
+  id uuid [pk]
+  control_id uuid [not null, ref: > controls.id]
+  collected_at timestamp [default: `now()`]
+  artifact_url text [not null]
+}
+
+Note compliance_note {
+  '''
+    Controls map SOC2 and ISO-27001 evidence artifacts with timestamps.
+  '''
+}

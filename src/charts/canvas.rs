@@ -53,6 +53,9 @@ pub struct Canvas {
     pub margin: Box,
     /// Emit compact SVG (see [`compact_svg`](crate::compact_svg)).
     pub compact: bool,
+    /// Convert all text labels into SVG `<path>` outlines wrapped in
+    /// `<g aria-label="...">`.
+    pub text_as_paths: bool,
     /// Optional hand-drawn sketch rendering configuration.
     pub(crate) sketch: Option<super::common::SketchConfig>,
     /// Logical `viewBox` dimensions when viewport `width`/`height` are scaled.
@@ -134,6 +137,7 @@ impl Canvas {
             components: Rc::new(RefCell::new(vec![])),
             margin: Box::default(),
             compact: false,
+            text_as_paths: false,
             sketch: None,
             view_box: None,
             default_font_family: None,
@@ -166,6 +170,7 @@ impl Canvas {
             x: self.x,
             y: self.y,
             compact: self.compact,
+            text_as_paths: self.text_as_paths,
             sketch: self.sketch.clone(),
             view_box: self.view_box,
             default_font_family: self.default_font_family.clone(),
@@ -188,6 +193,7 @@ impl Canvas {
             x: self.x,
             y: self.y,
             compact: self.compact,
+            text_as_paths: self.text_as_paths,
             sketch: self.sketch.clone(),
             view_box: self.view_box,
             default_font_family: self.default_font_family.clone(),
@@ -600,7 +606,9 @@ impl Canvas {
     fn svg_with_prefix(&self, prefix: &str) -> Result<String> {
         let components = self.components.borrow();
         let mut out = String::with_capacity(estimate_svg_capacity(&components, prefix.len()));
+        let fallback_font = self.default_font_family.as_deref();
         let root_font = self.resolve_root_font(&components);
+        let text_default_font = root_font.or(fallback_font);
         write_svg_open_with_view_box_and_font(
             &mut out,
             self.width,
@@ -622,22 +630,47 @@ impl Canvas {
                     cfg,
                     i,
                     (vb_w, vb_h),
+                    self.text_as_paths,
+                )?;
+            }
+        } else if super::adaptive::in_dual_pass_mode() {
+            for c in components.iter() {
+                write_component_with_options(
+                    c,
+                    &mut out,
+                    &mut grad_seen,
+                    text_default_font,
+                    self.text_as_paths,
                 )?;
             }
         } else {
-            write_components_grouped(&components, &mut out, &mut grad_seen, root_font)?;
+            write_components_grouped(
+                &components,
+                &mut out,
+                &mut grad_seen,
+                root_font,
+                text_default_font,
+                self.text_as_paths,
+            )?;
         }
         // The texts over the chart come last, on top of everything else.
         for text in self.texts.iter() {
             if let Some(text) = text.text(vb_w, vb_h) {
                 match &self.sketch {
-                    Some(cfg) => super::sketch::write_overlay_text_sketch(&mut out, &text, cfg),
-                    None => text.write_svg_with_font(&mut out, root_font),
+                    Some(cfg) => super::sketch::write_overlay_text_sketch(
+                        &mut out,
+                        &text,
+                        cfg,
+                        self.text_as_paths,
+                    ),
+                    None => {
+                        text.write_svg_with_options(&mut out, text_default_font, self.text_as_paths)
+                    }
                 }
             }
         }
         write_svg_close(&mut out);
-        if self.compact {
+        if self.compact && !super::adaptive::in_dual_pass_mode() {
             return Ok(super::compact::compact_svg(&out));
         }
         Ok(out)
@@ -648,7 +681,7 @@ impl Canvas {
     }
 
     fn resolve_root_font<'a>(&'a self, components: &'a [Component]) -> Option<&'a str> {
-        if self.sketch.is_some() {
+        if self.sketch.is_some() || self.text_as_paths {
             return None;
         }
         if let Some(df) = self.default_font_family.as_deref() {
@@ -778,7 +811,19 @@ struct TextGroupStyle<'a> {
 }
 
 impl<'a> TextGroupStyle<'a> {
-    fn from_text(t: &'a Text, root_font: Option<&str>) -> Self {
+    fn from_text(t: &'a Text, root_font: Option<&str>, text_as_paths: bool) -> Self {
+        if text_as_paths {
+            return Self {
+                font_size: None,
+                font_color: t.font_color,
+                font_weight: None,
+                font_style: None,
+                font_family: None,
+                dominant_baseline: None,
+                text_anchor: None,
+                alignment_baseline: None,
+            };
+        }
         Self {
             font_size: t.font_size,
             font_color: t.font_color,
@@ -860,7 +905,15 @@ fn same_line_paint(a: &Line, b: &Line) -> bool {
         && eff_dash(a.stroke_dash_array.as_ref()) == eff_dash(b.stroke_dash_array.as_ref())
 }
 
-fn same_legend_text_style(a: &Legend, b: &Legend, root_font: Option<&str>) -> bool {
+fn same_legend_text_style(
+    a: &Legend,
+    b: &Legend,
+    root_font: Option<&str>,
+    text_as_paths: bool,
+) -> bool {
+    if text_as_paths {
+        return a.font_color == b.font_color && a.font_color.is_some();
+    }
     a.font_size == b.font_size
         && a.font_color == b.font_color
         && eff_normal(a.font_weight.as_ref()) == eff_normal(b.font_weight.as_ref())
@@ -910,6 +963,8 @@ fn write_components_grouped(
     out: &mut String,
     grad_seen: &mut HashSet<String>,
     root_font: Option<&str>,
+    text_default_font: Option<&str>,
+    text_as_paths: bool,
 ) -> Result<()> {
     let mut i = 0;
     let len = components.len();
@@ -919,13 +974,13 @@ fn write_components_grouped(
             && is_trigger_with_fill(&components[i])
             && let Some(first_tip) = is_tip_text(&components[i + 1])
         {
-            let first_style = TextGroupStyle::from_text(first_tip, root_font);
+            let first_style = TextGroupStyle::from_text(first_tip, root_font, text_as_paths);
             if first_style.has_any() {
                 let mut j = i + 2;
                 while j + 1 < len
                     && is_trigger_with_fill(&components[j])
                     && let Some(tip) = is_tip_text(&components[j + 1])
-                    && TextGroupStyle::from_text(tip, root_font) == first_style
+                    && TextGroupStyle::from_text(tip, root_font, text_as_paths) == first_style
                 {
                     j += 2;
                 }
@@ -933,9 +988,20 @@ fn write_components_grouped(
                     first_style.open_group(out);
                     let mut k = i;
                     while k < j {
-                        write_component_with_font(&components[k], out, grad_seen, root_font)?;
+                        write_component_with_options(
+                            &components[k],
+                            out,
+                            grad_seen,
+                            text_default_font,
+                            text_as_paths,
+                        )?;
                         if let Component::Text(tip) = &components[k + 1] {
-                            tip.write_svg_in_group(out);
+                            tip.write_svg_in_group_with_options(
+                                out,
+                                false,
+                                text_default_font,
+                                text_as_paths,
+                            );
                         }
                         k += 2;
                     }
@@ -989,14 +1055,14 @@ fn write_components_grouped(
             Component::Text(first)
                 if text_has_content(first) && !is_tooltip_class(first.class.as_ref()) =>
             {
-                let first_style = TextGroupStyle::from_text(first, root_font);
+                let first_style = TextGroupStyle::from_text(first, root_font, text_as_paths);
                 if first_style.has_any() {
                     let mut j = i + 1;
                     while j < len
                         && let Component::Text(next) = &components[j]
                         && text_has_content(next)
                         && !is_tooltip_class(next.class.as_ref())
-                        && TextGroupStyle::from_text(next, root_font) == first_style
+                        && TextGroupStyle::from_text(next, root_font, text_as_paths) == first_style
                     {
                         j += 1;
                     }
@@ -1004,7 +1070,12 @@ fn write_components_grouped(
                         first_style.open_group(out);
                         for c in &components[i..j] {
                             if let Component::Text(t) = c {
-                                t.write_svg_in_group(out);
+                                t.write_svg_in_group_with_options(
+                                    out,
+                                    false,
+                                    text_default_font,
+                                    text_as_paths,
+                                );
                             }
                         }
                         out.push_str("</g>");
@@ -1130,33 +1201,37 @@ fn write_components_grouped(
             }
             // 7. Consecutive Legends with uniform text style and self-filled markers.
             Component::Legend(first)
-                if !first.text.is_empty() && legend_marker_sets_fill(first) =>
+                if !first.text.is_empty()
+                    && legend_marker_sets_fill(first)
+                    && (!text_as_paths || first.font_color.is_some()) =>
             {
                 let mut j = i + 1;
                 while j < len
                     && let Component::Legend(next) = &components[j]
                     && !next.text.is_empty()
                     && legend_marker_sets_fill(next)
-                    && same_legend_text_style(first, next, root_font)
+                    && same_legend_text_style(first, next, root_font, text_as_paths)
                 {
                     j += 1;
                 }
                 if j - i >= 2 {
                     let mut w = TagWriter::open(out, TAG_GROUP);
-                    w.float(ATTR_FONT_SIZE, first.font_size);
-                    if let Some(weight) = eff_normal(first.font_weight.as_ref()) {
-                        w.text(ATTR_FONT_WEIGHT, weight);
-                    }
-                    if !first.font_family.is_empty()
-                        && Some(first.font_family.as_str()) != root_font
-                    {
-                        w.text(ATTR_FONT_FAMILY, &first.font_family);
+                    if !text_as_paths {
+                        w.float(ATTR_FONT_SIZE, first.font_size);
+                        if let Some(weight) = eff_normal(first.font_weight.as_ref()) {
+                            w.text(ATTR_FONT_WEIGHT, weight);
+                        }
+                        if !first.font_family.is_empty()
+                            && Some(first.font_family.as_str()) != root_font
+                        {
+                            w.text(ATTR_FONT_FAMILY, &first.font_family);
+                        }
                     }
                     w.color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Legend(leg) = c {
-                            leg.write_svg_with_font(out, root_font, true);
+                            leg.write_svg_with_options(out, text_default_font, true, text_as_paths);
                         }
                     }
                     out.push_str("</g>");
@@ -1167,7 +1242,13 @@ fn write_components_grouped(
             _ => {}
         }
 
-        write_component_with_font(&components[i], out, grad_seen, root_font)?;
+        write_component_with_options(
+            &components[i],
+            out,
+            grad_seen,
+            text_default_font,
+            text_as_paths,
+        )?;
         i += 1;
     }
     Ok(())
@@ -1176,11 +1257,12 @@ fn write_components_grouped(
 /// Renders a single component into the shared output buffer. Shared by `svg`
 /// and `svg_with_style` so the per-variant dispatch lives in exactly one place;
 /// every component streams directly into `out`.
-fn write_component_with_font(
+fn write_component_with_options(
     c: &Component,
     out: &mut String,
     grad_seen: &mut HashSet<String>,
     default_font: Option<&str>,
+    text_as_paths: bool,
 ) -> Result<()> {
     match c {
         Component::Line(c) => c.write_svg(out),
@@ -1190,7 +1272,7 @@ fn write_component_with_font(
         Component::Polyline(c) => c.write_svg(out),
         Component::Circle(c) => c.write_svg(out),
         Component::Polygon(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Text(c) => c.write_svg_with_font(out, default_font),
+        Component::Text(c) => c.write_svg_with_options(out, default_font, text_as_paths),
         Component::SmoothLine(c) => c.write_svg(out),
         Component::MonotoneSmoothLine(c) => c.write_svg_monotone(out),
         Component::StraightLine(c) => c.write_svg(out),
@@ -1200,8 +1282,8 @@ fn write_component_with_font(
         Component::MonotoneSmoothBand(c) => c.write_svg_monotone(out),
         Component::StraightLineFill(c) => c.write_svg(out, Some(grad_seen)),
         Component::Grid(c) => c.write_svg(out),
-        Component::Axis(c) => c.write_svg_with_font(out, default_font)?,
-        Component::Legend(c) => c.write_svg_with_font(out, default_font, false),
+        Component::Axis(c) => c.write_svg_with_options(out, default_font, text_as_paths)?,
+        Component::Legend(c) => c.write_svg_with_options(out, default_font, false, text_as_paths),
         Component::Pie(c) => c.write_svg(out, Some(grad_seen)),
         Component::Sector(c) => c.write_svg(out, Some(grad_seen)),
         Component::Ribbon(c) => c.write_svg(out, Some(grad_seen)),

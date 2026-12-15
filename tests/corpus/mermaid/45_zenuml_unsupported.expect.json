@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "unsupported_zenuml_diagram",
+  "code": "unsupported_syntax",
+  "feature": "mermaid.zenuml"
+}

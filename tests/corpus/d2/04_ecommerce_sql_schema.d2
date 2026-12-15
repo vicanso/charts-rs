@@ -1,0 +1,13 @@
+customers: {
+  shape: sql_table
+  id: uuid { constraint: primary_key }
+  email: varchar(255) { constraint: unique }
+  created_at: timestamptz { constraint: not_null }
+}
+orders: {
+  shape: sql_table
+  id: uuid { constraint: primary_key }
+  customer_id: uuid { constraint: foreign_key }
+  total_cents: int { constraint: not_null }
+}
+orders.customer_id -> customers.id

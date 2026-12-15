@@ -1,0 +1,12 @@
+{
+  reg: [
+    { bits: 4, name: "Ver", type: 2 },
+    { bits: 4, name: "IHL", type: 3 },
+    { bits: 8, name: "DSCP/ECN", type: 4 },
+    { bits: 16, name: "Total Length", type: 5 },
+    { bits: 16, name: "Identification", type: 6 },
+    { bits: 3, name: "Flags", type: 7 },
+    { bits: 13, name: "Fragment Offset", type: 8 }
+  ],
+  config: { bits: 64, lanes: 2, hflip: true, vflip: true, compact: true }
+}

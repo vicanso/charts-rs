@@ -1,0 +1,16 @@
+{
+  "width": -5,
+  "x_axis_data": [
+    "A",
+    "B"
+  ],
+  "series_list": [
+    {
+      "name": "S",
+      "data": [
+        10,
+        20
+      ]
+    }
+  ]
+}

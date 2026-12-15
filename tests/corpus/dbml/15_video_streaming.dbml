@@ -1,0 +1,24 @@
+Enum encode_status {
+  pending
+  encoding
+  ready
+  failed
+}
+
+Table channels [headercolor: #E11D48] {
+  id uuid [pk]
+  handle varchar(64) [unique, not null]
+}
+
+Table assets {
+  id uuid [pk]
+  channel_id uuid [not null, ref: > channels.id]
+  duration_sec int [not null]
+}
+
+Table renditions {
+  id uuid [pk]
+  asset_id uuid [not null, ref: > assets.id]
+  profile varchar(32) [not null]
+  status encode_status [not null, default: 'pending']
+}

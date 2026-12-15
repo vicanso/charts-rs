@@ -1,0 +1,16 @@
+{
+  reg: [
+    { bits: 1, name: "V", attr: "Valid", type: "#bbf7d0" },
+    { bits: 1, name: "R", type: "#bfdbfe" },
+    { bits: 1, name: "W", type: "#bfdbfe" },
+    { bits: 1, name: "X", type: "#bfdbfe" },
+    { bits: 1, name: "U", type: "#fde68a" },
+    { bits: 1, name: "G", type: "#fde68a" },
+    { bits: 1, name: "A", type: "#ddd6fe" },
+    { bits: 1, name: "D", type: "#ddd6fe" },
+    { bits: 2, name: "RSW" },
+    { bits: 10, name: "PPN[0]", type: 4 },
+    { bits: 12, name: "PPN[1]", type: 5 }
+  ],
+  config: { bits: 32, lanes: 1, hspace: 820 }
+}

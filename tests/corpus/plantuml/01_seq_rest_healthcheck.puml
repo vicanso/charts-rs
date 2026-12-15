@@ -1,0 +1,6 @@
+@startuml
+Client -> Gateway : GET /health
+Gateway -> Service : ping()
+Service --> Gateway : ok
+Gateway --> Client : 200 OK
+@enduml

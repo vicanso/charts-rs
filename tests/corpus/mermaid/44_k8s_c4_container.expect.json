@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "observability_c4_container",
+  "requires_features": [
+    "c4"
+  ]
+}

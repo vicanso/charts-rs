@@ -1,0 +1,17 @@
+workspace "Retail Storefront" "High-level shopping context" {
+  model {
+    shopper = person "Online Shopper" "Browses catalog and places orders"
+    store = softwareSystem "Commerce Platform" "Handles catalog, cart, and checkout"
+    stripe = softwareSystem "Stripe Payments" "Processes card authorizations" "External"
+    carrier = softwareSystem "ShipEngine" "Generates labels and tracking" "External"
+    shopper -> store "Places orders" "HTTPS"
+    store -> stripe "Authorizes payment" "JSON/HTTPS"
+    store -> carrier "Books shipment" "REST"
+  }
+  views {
+    systemContext store "Context" {
+      include *
+      autoLayout lr
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "columns": "2",
+  "gap": "12",
+  "child_charts": [
+    {
+      "type": "Bar",
+      "widht": "320",
+      "x_axis_data": [
+        "Jan",
+        "Feb"
+      ],
+      "series_list": [
+        {
+          "name": "Sales",
+          "data": [
+            "45",
+            "62"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "Pie",
+      "rose_type": "false",
+      "series_list": [
+        {
+          "name": "Share",
+          "data": [
+            "100"
+          ]
+        }
+      ]
+    }
+  ]
+}

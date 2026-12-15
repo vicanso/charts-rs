@@ -1,0 +1,27 @@
+// Structurizr workspace with comments and nested system groups
+workspace "Multi-Pipeline Metrics" {
+  /* Collects traces and logs across tenants */
+  model {
+    # Primary operator persona
+    sre = person "On-Call SRE"
+    obs = softwareSystem "Observability Suite" {
+      group "Collection Tier" {
+        collector = container "OTel Gateway" "Receives OTLP spans" "Go"
+      }
+      group "Storage & Visualization" {
+        tempo = container "Tempo Store" "Object-backed trace store" "Go" "Database"
+        grafana = container "Grafana UI" "Dashboards and alerting" "TypeScript"
+      }
+      collector -> tempo "Exports traces" "OTLP"
+      grafana -> tempo "Queries trace IDs" "HTTP"
+    }
+    sre -> obs.grafana "Investigates latency spikes" "HTTPS"
+  }
+  views {
+    container obs {
+      default
+      include *
+      autoLayout lr
+    }
+  }
+}

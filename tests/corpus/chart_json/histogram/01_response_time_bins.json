@@ -1,0 +1,28 @@
+{
+  "title_text": "Latency Histogram (ms)",
+  "bin_width": 10,
+  "x_axis_title": "Latency (ms)",
+  "series_list": [
+    {
+      "name": "Requests",
+      "data": [
+        12,
+        18,
+        21,
+        23,
+        25,
+        27,
+        28,
+        31,
+        33,
+        34,
+        37,
+        41,
+        44,
+        48,
+        53,
+        59
+      ]
+    }
+  ]
+}

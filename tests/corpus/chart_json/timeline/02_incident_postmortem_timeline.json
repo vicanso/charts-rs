@@ -1,0 +1,28 @@
+{
+  "theme": "grafana",
+  "title_text": "Incident #412 Recovery Timeline",
+  "periods": [
+    {
+      "label": "14:02 UTC",
+      "section": "Detection",
+      "events": [
+        "Latency alert paged"
+      ]
+    },
+    {
+      "label": "14:09 UTC",
+      "section": "Mitigation",
+      "events": [
+        "Traffic shifted to eu-west",
+        "Pool scaled 2x"
+      ]
+    },
+    {
+      "label": "14:24 UTC",
+      "section": "Resolved",
+      "events": [
+        "Error rate < 0.01%"
+      ]
+    }
+  ]
+}

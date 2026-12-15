@@ -1,0 +1,36 @@
+{
+  "title_text": "Monthly AWS Spend ($k)",
+  "item_gap": 3,
+  "series_data": [
+    {
+      "name": "Compute",
+      "children": [
+        {
+          "name": "EKS Nodes",
+          "value": 42
+        },
+        {
+          "name": "Lambda",
+          "value": 14
+        }
+      ]
+    },
+    {
+      "name": "Data",
+      "children": [
+        {
+          "name": "RDS Aurora",
+          "value": 28
+        },
+        {
+          "name": "S3 Buckets",
+          "value": 11
+        }
+      ]
+    },
+    {
+      "name": "CDN Egress",
+      "value": 9
+    }
+  ]
+}

@@ -13,8 +13,9 @@
 ## 目录
 
 - [值类型](#值类型)
+- [如何选图](#如何选图)
 - [通用参数](#通用参数)
-- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Word cloud](#word-cloud)、[Dot](#dot)、[Mermaid](#mermaid)、[Multi chart](#multi-chart)
+- 图表：[Bar](#bar)、[Horizontal bar](#horizontal-bar)、[Line](#line)、[Pie](#pie)、[Radar](#radar)、[Scatter](#scatter)、[Candlestick](#candlestick)、[Table](#table)、[Heatmap](#heatmap)、[Funnel](#funnel)、[Waterfall](#waterfall)、[Calendar](#calendar)、[Gauge](#gauge)、[Bullet](#bullet)、[Stat](#stat)、[Timeline](#timeline)、[Treemap](#treemap)、[Box plot](#box-plot)、[Sunburst](#sunburst)、[Sankey](#sankey)、[Tree](#tree)、[Graph](#graph)、[Parallel](#parallel)、[Theme river](#theme-river)、[Histogram](#histogram)、[Polar bar](#polar-bar)、[Chord](#chord)、[Gantt](#gantt)、[Lines](#lines)、[Map](#map)、[Word cloud](#word-cloud)、[Mermaid](#mermaid)、[Dot](#dot)、[WaveDrom](#wavedrom)、[Svgbob](#svgbob)、[C4](#c4)、[DBML](#dbml)、[PlantUML](#plantuml)、[D2](#d2)、[Multi chart](#multi-chart)
 - [供工具使用的键](#供工具使用的键)
 
 ## 值类型
@@ -30,6 +31,59 @@
 | 数字数组 | 数字组成的数组；`null` 表示缺失值。 |
 | 颜色数组 | 颜色组成的数组；`null` 表示该位置保持默认。 |
 
+## 如何选图
+
+当多个图表或架构图看似都适用时，可按以下规则消歧：
+
+### 核心 JSON 图表与 Mermaid 图表适配器
+
+<!-- disambiguation: Core JSON charts vs mermaid chart adapters -->
+
+- 涉及图表：`mermaid`、`pie`、`gantt`、`sankey`、`radar`、`treemap`、`timeline`、`bar`、`line`
+- 规则：`mermaid` 支持轻量级 `pie`、`gantt`、`sankey-beta`、`radar-beta`、`treemap-beta`、`timeline` 与 `xychart-beta` 语法，适合在 Markdown 中快速便携绘制；但只要需要严格 JSON 校验、双轴、Tooltip、格式化器、自定义边距、主题系统或 `MultiChart` 跨图对齐，就优先选用对应的核心 JSON 图表（`pie`、`gantt`、`sankey`、`radar`、`treemap`、`timeline`、`bar`、`line`）。
+
+### KPI 指标展示
+
+<!-- disambiguation: KPIs -->
+
+- 涉及图表：`stat`、`bullet`、`gauge`
+- 规则：多指标总览卡片配涨跌幅和迷你走势图选 `stat`；高密度对比多个指标的实际值、目标线与良中差背景区带选 `bullet`；仅需表盘或进度环视觉隐喻（最多 1–3 个指标）时选 `gauge`。
+
+### 层级结构
+
+<!-- disambiguation: Hierarchies -->
+
+- 涉及图表：`treemap`、`sunburst`、`tree`
+- 规则：关注叶子节点面积占比对比选 `treemap`；需要强调父子嵌套的同心环层级深度选 `sunburst`；只需展示父子连接拓扑而无数值权重时选 `tree`。
+
+### 流向与关系网络
+
+<!-- disambiguation: Flows & networks -->
+
+- 涉及图表：`sankey`、`chord`、`graph`、`lines`
+- 规则：多阶段无环有向流量分布选 `sankey`；同一闭环节点集合之间的双向往来流量选 `chord`；通用无向/聚类实体关系网选 `graph`；平面坐标或地图底图上的点到点起止弧线选 `lines`。
+
+### 统计分布
+
+<!-- disambiguation: Distributions -->
+
+- 涉及图表：`histogram`、`box_plot`、`scatter`
+- 规则：查看连续原始样本的分箱频次与整体形态选 `histogram`；多类目并排对比中位数、四分位与异常值（或配置 `box_style: "violin"` 看核密度小提琴）选 `box_plot`；观察两个连续变量的相关性（配合 `regression`、`marginal`、`contour`）选 `scatter`。
+
+### 柱状与条形图家族
+
+<!-- disambiguation: Bars -->
+
+- 涉及图表：`bar`、`horizontal_bar`、`waterfall`、`polar_bar`
+- 规则：类目名称较长或需要 Top-N 排行榜排序选 `horizontal_bar`；展示按顺序累计增减并带小计/总计桥接选 `waterfall`；周期性循环类目或环形进度目标环选 `polar_bar`；常规离散对比（包括 `lollipop` 棒棒糖、`dumbbell` 哑铃图、`stack_percent` 百分比堆叠）选 `bar`。
+
+### 文本架构图语言
+
+<!-- disambiguation: Diagrams -->
+
+- 涉及图表：`mermaid`、`d2`、`c4`、`dot`、`dbml`、`plantuml`、`wavedrom`、`svgbob`
+- 规则：通用软件文档默认首选 `mermaid`（覆盖图种最全）；深度嵌套云基础设施容器与 `sql_table` 架构图改用 `d2`；规范的 Structurizr / C4 视图用 `c4`；需要 Graphviz `rank`/`port` 或无向力导向布局用 `dot`；直接编写数据库表结构与外键关系用 `dbml`；已有 `@startuml` 文档用 `plantuml`；硬件数字时序波形或寄存器位域用 `wavedrom`；将现有 ASCII/Unicode 线框图无损转为矢量图用 `svgbob`。
+
 ## 通用参数
 
 除表格和组合图外，所有图表都接受这些键。每种图表只使用对它有意义的部分：例如饼图没有坐标轴，轴相关的键对它不起作用。
@@ -40,7 +94,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。未知名称会报错。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)（`{"extends": "...", ...}`）。未知名称或未知字段均会报错。 |
 | `width` | 正数 | `600` | 图表宽度（像素）。 |
 | `height` | 正数 | `400` | 图表高度（像素）。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
@@ -49,6 +103,8 @@
 | `font_family` | 字符串 | `"Roboto"` | 所有文字使用的字体。未注册的字体名不会报错：仍会写入 SVG，但文字宽度测量会静默回退到 `"Roboto"`（见使用指南的[字体](./guide-zh.md#字体)一节）。 |
 | `background_color` | 颜色 | 主题 | 图表背景色；为 `"transparent"` 时不绘制背景。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`，消除客户端缺字体的回退错位。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)（`{"extends": "dark", ...}`）。当浅暗双遍布局与 DOM 结构一致时自动输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `empty_text` | 字符串 |  | 没有数据可画时显示在绘图区中央的文字。 |
 
 ### 标题
@@ -235,6 +291,7 @@
 
 <!-- keys: base.series_list.symbol -->
 <!-- keys: base.series_symbol = base.series_list.symbol -->
+<!-- keys: base.theme.series_symbol = base.series_list.symbol -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -300,6 +357,7 @@
 <!-- keys: plantuml.texts = base.texts -->
 <!-- keys: d2.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
+<!-- keys: base.theme.texts = base.texts -->
 
 文字按它到图表各边的距离（像素）定位。给出 `left` 时从该处开始，给出 `right` 时在该处结束，两者都不给则水平居中；`top` 与 `bottom` 在垂直方向同理。文字最后绘制，位于其它内容之上——放在图表内容所在的位置时，会盖住那部分内容。需要独占空间的文字（例如坐标轴下方的一行数据来源），用 `reserve` 让图表为它让出位置。
 
@@ -355,9 +413,137 @@
 | `seed` | 非负整数 | `42` | 决定性随机数种子，保证每次渲染结果完全一致。 |
 | `font_family` | 字符串 |  | 草图模式下可选覆盖图表文字的字体名称。 |
 
+### 内联主题对象
+
+请求级内联主题覆盖对象，可直接以 `"theme": { ... }` 传入而无需通过 `add_theme` 修改全局注册表。
+
+<!-- keys: base.theme -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `extends` | 字符串 | `"light"` | 作为继承基底的已注册主题名。 |
+| `is_light` | 布尔 |  | 是否浅色主题；省略时根据 `background_color` 自动推导。 |
+| `font_family` | 字符串 |  | 内联主题的默认字体名称。 |
+| `margin` | 边距 |  | 图表四周的默认外边距。 |
+| `width` | 正数 |  | 默认画布宽度（像素）。 |
+| `height` | 正数 |  | 默认画布高度（像素）。 |
+| `background_color` | 颜色 |  | 默认背景颜色。 |
+| `title_text` | 字符串 |  | 默认主标题文案。 |
+| `title_font_size` | 数字 |  | 默认主标题字号。 |
+| `title_font_color` | 颜色 |  | 默认主标题字体颜色。 |
+| `title_font_weight` | 字符串 |  | 默认主标题字重。 |
+| `title_margin` | 边距 |  | 默认主标题边距。 |
+| `title_align` | `"left"` / `"center"` / `"right"` |  | 默认主标题水平对齐。 |
+| `title_height` | 数字 |  | 默认主标题行预留高度。 |
+| `sub_title_text` | 字符串 |  | 默认副标题文案。 |
+| `sub_title_font_size` | 数字 |  | 默认副标题字号。 |
+| `sub_title_font_color` | 颜色 |  | 默认副标题字体颜色。 |
+| `sub_title_font_weight` | 字符串 |  | 默认副标题字重。 |
+| `sub_title_margin` | 边距 |  | 默认副标题边距。 |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` |  | 默认副标题水平对齐。 |
+| `sub_title_height` | 数字 |  | 默认副标题行预留高度。 |
+| `legend_font_size` | 数字 |  | 默认图例字号。 |
+| `legend_font_color` | 颜色 |  | 默认图例字体颜色。 |
+| `legend_font_weight` | 字符串 |  | 默认图例字重。 |
+| `legend_align` | `"left"` / `"center"` / `"right"` |  | 默认图例水平对齐。 |
+| `legend_margin` | 边距 |  | 默认图例边距。 |
+| `legend_category` | `"normal"` / `"rect"` / `"round_rect"` / `"circle"` |  | 默认图例标记形状。 |
+| `legend_show` | 布尔 |  | 默认是否显示图例。 |
+| `legend_position` | `"top"` / `"bottom"` / `"left"` / `"right"` |  | 默认图例位置。 |
+| `x_axis_height` | 数字 |  | 默认 x 轴预留高度。 |
+| `x_axis_stroke_color` | 颜色 |  | 默认 x 轴线与刻度线颜色。 |
+| `x_axis_stroke_width` | 数字 |  | 默认 x 轴线与刻度线宽度。 |
+| `x_axis_font_size` | 数字 |  | 默认 x 轴标签字号。 |
+| `x_axis_font_color` | 颜色 |  | 默认 x 轴标签颜色。 |
+| `x_axis_font_weight` | 字符串 |  | 默认 x 轴标签字重。 |
+| `x_axis_name_gap` | 数字 |  | 默认 x 轴线与标签间距。 |
+| `x_axis_name_rotate` | 数字 |  | 默认 x 轴标签旋转弧度。 |
+| `x_axis_margin` | 边距 |  | 默认 x 轴边距。 |
+| `x_boundary_gap` | 布尔 |  | 默认 x 轴两端留白设置。 |
+| `x_axis_label_overflow` | `"thin"` / `"rotate"` / `"ellipsis"` |  | 默认 x 轴标签溢出处理策略。 |
+| `x_axis_type` | `"category"` / `"value"` / `"time"` |  | 默认 x 轴类型。 |
+| `x_axis_min` | x 值 |  | 默认 x 轴下界。 |
+| `x_axis_max` | x 值 |  | 默认 x 轴上界。 |
+| `x_axis_formatter` | 字符串 |  | 默认 x 轴标签格式。 |
+| `x_axis_time_offset` | 数字 |  | 默认时间轴时区偏移（分钟）。 |
+| `x_axis_title` | 字符串 |  | 默认 x 轴标题。 |
+| `x_axis_hidden` | 布尔 |  | 默认是否隐藏 x 轴。 |
+| `y_axis_font_size` | 数字 |  | 默认 y 轴标签字号。 |
+| `y_axis_font_color` | 颜色 |  | 默认 y 轴标签颜色。 |
+| `y_axis_font_weight` | 字符串 |  | 默认 y 轴标签字重。 |
+| `y_axis_stroke_color` | 颜色 |  | 默认 y 轴线颜色。 |
+| `y_axis_stroke_width` | 数字 |  | 默认 y 轴线宽度。 |
+| `y_axis_width` | 数字 |  | 默认 y 轴预留宽度。 |
+| `y_axis_split_number` | 0–1000 整数 |  | 默认 y 轴刻度分段数。 |
+| `y_axis_name_gap` | 数字 |  | 默认 y 轴线与标签间距。 |
+| `y_axis_name_align` | `"left"` / `"center"` / `"right"` |  | 默认 y 轴标签对齐。 |
+| `y_axis_margin` | 边距 |  | 默认 y 轴边距。 |
+| `y_axis_formatter` | 字符串 |  | 默认 y 轴标签格式。 |
+| `y_axis_precision` | 0–20 整数 |  | 默认 y 轴标签小数位数。 |
+| `y_axis_min` | 数字 |  | 默认 y 轴固定下界。 |
+| `y_axis_max` | 数字 |  | 默认 y 轴固定上界。 |
+| `y_axis_scale` | 刻度类型 |  | 默认 y 轴刻度尺度（`"linear"` / `"log"` / `"log2"` / `"log10"`）。 |
+| `y_axis_title` | 字符串 |  | 默认 y 轴标题。 |
+| `y_axis_inverse` | 布尔 |  | 默认是否反转 y 轴。 |
+| `grid_stroke_color` | 颜色 |  | 默认网格线颜色。 |
+| `grid_stroke_width` | 数字 |  | 默认网格线宽度。 |
+| `grid_stroke_dash_array` | 字符串 |  | 默认网格线虚线样式。 |
+| `grid_left` | 数字 |  | 默认绘图区左侧最小留白。 |
+| `grid_right` | 数字 |  | 默认绘图区右侧最小留白。 |
+| `series_stroke_width` | 数字 |  | 默认系列描边宽度。 |
+| `series_colors` | 颜色数组 |  | 默认系列调色板。 |
+| `series_symbol` | 对象 |  | 默认数据点标记样式，详见 [`series_symbol`](#series_listsymbol-与-series_symbol)。 |
+| `series_smooth` | 布尔 |  | 默认是否启用平滑曲线。 |
+| `series_fill` | 布尔 |  | 默认是否开启面积/雷达填充。 |
+| `series_fill_opacity` | 数字 |  | 默认面积填充不透明度（0–1）。 |
+| `series_label_font_size` | 数字 |  | 默认数据标签字号。 |
+| `series_label_font_color` | 颜色 |  | 默认数据标签颜色。 |
+| `series_label_font_weight` | 字符串 |  | 默认数据标签字重。 |
+| `series_label_formatter` | 字符串 |  | 默认数据标签格式。 |
+| `series_label_hide_overlap` | 布尔 |  | 默认是否隐藏重叠数据标签。 |
+| `texts` | 对象数组 |  | 默认叠加标注或水印文字，详见 [`texts[]`](#texts)。 |
+| `table_header_color` | 颜色 |  | 默认表头背景色。 |
+| `table_body_colors` | 颜色数组 |  | 默认表体斑马纹背景色。 |
+| `table_border_color` | 颜色 |  | 默认表格、指标卡与时间轴卡片边框颜色。 |
+
+### 自适应暗色主题对象
+
+通过 `"dark_theme": "dark"` 或 `"dark_theme": { ... }` 传入仅含颜色/极性字段的暗色覆写，即可单份 SVG 同时携带 `@media (prefers-color-scheme: dark)` 自适应配色规则。双遍渲染要求布局几何与 SVG DOM 节点结构完全对齐（对象中传入 `width`、`font_family`、`title_font_size` 等非颜色键会在校验阶段报错拒绝；若注册主题几何不一致则返回 `dark_theme_incompatible` 错误码）。栅格导出（`svg_to_png` / `svg_to_jpeg` / `svg_to_webp` / `svg_to_avif`）由 `resvg` 按浅色主题回退渲染。另请注意：内嵌 `@media (prefers-color-scheme: dark)` 跟随操作系统/浏览器外观偏好，不跟随站点或 GitHub 页面内的手动明暗开关（若需配合站点开关请使用 `<picture><source media="...">` 包裹双图）。
+
+<!-- keys: base.dark_theme -->
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `extends` | 字符串 | `"dark"` | 应用颜色覆写前要继承的基础注册主题名称。 |
+| `is_light` | 布尔 |  | 暗色变体是否为浅色主题极性。 |
+| `background_color` | 颜色 |  | 暗色模式背景色覆写。 |
+| `title_font_color` | 颜色 |  | 暗色模式标题字体颜色覆写。 |
+| `sub_title_font_color` | 颜色 |  | 暗色模式副标题字体颜色覆写。 |
+| `legend_font_color` | 颜色 |  | 暗色模式图例字体颜色覆写。 |
+| `x_axis_stroke_color` | 颜色 |  | 暗色模式 x 轴线条颜色覆写。 |
+| `x_axis_font_color` | 颜色 |  | 暗色模式 x 轴标签字体颜色覆写。 |
+| `y_axis_stroke_color` | 颜色 |  | 暗色模式 y 轴线条颜色覆写。 |
+| `y_axis_font_color` | 颜色 |  | 暗色模式 y 轴标签字体颜色覆写。 |
+| `grid_stroke_color` | 颜色 |  | 暗色模式网格线颜色覆写。 |
+| `series_colors` | 颜色数组 |  | 暗色模式系列调色板覆写。 |
+| `series_label_font_color` | 颜色 |  | 暗色模式系列数据标签字体颜色覆写。 |
+| `table_header_color` | 颜色 |  | 暗色模式表头背景色覆写。 |
+| `table_body_colors` | 颜色数组 |  | 暗色模式表体斑马纹背景色覆写。 |
+| `table_border_color` | 颜色 |  | 暗色模式表格、指标卡与时间轴卡片边框颜色覆写。 |
+
 ## Bar
 
 `BarChart::from_json` — 竖直柱状图，`x_axis_data` 的每个类目一组柱。设置 `"category": "line"` 的系列绘制为折线；`stack` 相同的系列堆叠；`y_axis_index` 把系列绑定到右侧 y 轴。
+
+<!-- guide: bar -->
+
+- 类别：core
+- 适用场景：离散类目对比、分组柱、堆叠或百分比堆叠（`stack` / `stack_percent`）、柱线混搭（`category: "line"`）、棒棒糖图（`bar_style: "lollipop"`）、哑铃范围对比图（`bar_style: "dumbbell"`）及误差棒。
+- 改选其他图：类目名较长或排名前 N 榜单改用 `horizontal_bar`；跨步骤累计增减变化改用 `waterfall`；连续原始数值分箱改用 `histogram`。
+- 替代方案：`horizontal_bar`、`line`、`waterfall`、`histogram`、`polar_bar`
+- 核心数据键：`x_axis_data`、`series_list`
+- 关键配置项：`x_axis_data`、`series_list`、`bar_style`、`series_list.stack`、`stack_percent`、`series_list.category`、`series_list.error_bar`
+- 说明：设置 `bar_style: "lollipop"` 绘制细杆+圆点，在系列上设 `category: "line"` 绘制柱线组合，配置 `series_list.stack` 开启堆叠。
 
 <!-- keys: bar -->
 
@@ -385,6 +571,16 @@
 
 `HorizontalBarChart::from_json` — 水平条形图：`x_axis_data` 的类目沿左侧排列，数值沿底部展开。
 
+<!-- guide: horizontal_bar -->
+
+- 类别：core
+- 适用场景：排行榜 Top-N、问卷选项或类目名称较长需要横向阅读的场景；同样支持 `stack`、`stack_percent`、`lollipop` 与 `dumbbell`。
+- 改选其他图：按时间排列且需柱线混搭时改用 `bar`；每个指标需独立量程、目标标记与色带基准时改用 `bullet`。
+- 替代方案：`bar`、`bullet`、`waterfall`、`polar_bar`
+- 核心数据键：`x_axis_data`、`series_list`
+- 关键配置项：`x_axis_data`、`series_list`、`bar_style`、`series_list.stack`、`stack_percent`、`series_label_position`
+- 说明：类目沿左轴排列；设 `bar_style: "dumbbell"` 配合两组系列即可绘制连线哑铃对比图。
+
 <!-- keys: horizontal_bar -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -407,6 +603,16 @@
 ## Line
 
 `LineChart::from_json` — 折线图，x 轴为 `x_axis_data` 的类目，或在给出 `x_axis_values` 时为连续轴。平滑曲线、阶梯线、面积填充、标记、标记线和区间带均属于[通用参数](#通用参数)。配置端点系列标签（`end_label`）可直接将两点或多点折线绘制为坡度图（Slope Chart）。
+
+<!-- guide: line -->
+
+- 类别：core
+- 适用场景：时间序列趋势、多系列对比、面积填充（`series_fill`）、阶梯折线（`step`）、置信/极值区间带（`band`）、误差棒及直标端点标签的坡度图（`end_label`）。
+- 改选其他图：稀疏离散分组改用 `bar`；任务起止时长改用 `gantt`；非配对不规则坐标点改用 `scatter`。
+- 替代方案：`bar`、`theme_river`、`scatter`、`gantt`
+- 核心数据键：`x_axis_data`、`x_axis_values`、`series_list`
+- 关键配置项：`x_axis_data`、`x_axis_values`、`series_list`、`series_fill`、`series_list.step`、`series_list.band`、`y_axis_configs.axis_inverse`、`end_label`
+- 说明：连续数值或日期 x 轴传入 `x_axis_values`（时间轴上的数字为 unix 秒）；`end_label: "both"` 配合 `end_label_formatter` 可快速生成坡度图。
 
 <!-- keys: line -->
 
@@ -438,6 +644,16 @@
 ## Pie
 
 `PieChart::from_json` — 饼图、环形图或南丁格尔玫瑰图。每个系列是一个扇区，数值为其 `data` 之和。`ring` 不同的系列构成嵌套饼图：每个环在自己的扇区之间分配角度，各环平分 `inner_radius` 与 `radius` 之间的空间，内环扇区的名称写在扇区上。
+
+<!-- guide: pie -->
+
+- 类别：core
+- 适用场景：少数类目（`<= 6` 瓣）的整体占比、环形图（`inner_radius > 0`）、多环嵌套对比（`series_list.ring`）及南丁格尔玫瑰图（`rose_type: true`）。
+- 改选其他图：超过 6 个类目或细微份额差异改用 `bar` / `horizontal_bar`；多级层级占比改用 `treemap` / `sunburst`。
+- 替代方案：`bar`、`horizontal_bar`、`treemap`、`sunburst`
+- 核心数据键：`series_list`
+- 关键配置项：`series_list`、`rose_type`、`inner_radius`、`end_angle`、`series_list.ring`
+- 说明：注意 `rose_type` 默认为 `true`；需要标准按数值比例划分圆心角的饼图或圆环图时需设 `rose_type: false`。
 
 <!-- keys: pie -->
 
@@ -471,6 +687,16 @@
 ## Radar
 
 `RadarChart::from_json` — 每个系列是覆盖在各 `indicators` 上的一个多边形，每个指标对应一个值。多边形默认填充，`series_fill` 为 `false` 时不填充；单个系列可以用自己的 `fill` 覆盖。`"shape": "circle"` 把环画成圆。两种形状的辐条都是直线。
+
+<!-- guide: radar -->
+
+- 类别：core
+- 适用场景：跨越 3–8 个有界共享维度（`indicators`）的多维画像对比（能力雷达、供应商评分卡、模型评测对比）。
+- 改选其他图：维度超过 8 个或各维度量纲差异巨大且未归一化时改用 `parallel`；需要精确对比逐项数值长度时改用 `horizontal_bar`。
+- 替代方案：`parallel`、`horizontal_bar`、`polar_bar`
+- 核心数据键：`indicators`、`series_list`
+- 关键配置项：`indicators`、`series_list`、`shape`
+- 说明：设置 `shape: "circle"` 绘制同心圆网格。
 
 <!-- keys: radar -->
 
@@ -509,6 +735,16 @@
 ## Scatter
 
 `ScatterChart::from_json` — 两条数值轴上的散点。系列的 `data` 是扁平的 `x, y` 数对列表（开启 `bubble` 时为 `x, y, size` 三元组）。`x_boundary_gap` 不生效：点始终按刻度定位。
+
+<!-- guide: scatter -->
+
+- 类别：core
+- 适用场景：双连续数值轴相关性分析、三变量气泡图（`bubble: true`）、线性/多项式回归拟合（`regression`）、边缘分布图（`marginal`）及二维核密度等高线（`contour`）。
+- 改选其他图：按类目查看一维统计分布改用 `histogram` 或 `box_plot`；点已聚合为规则网格矩阵时改用 `heatmap`。
+- 替代方案：`histogram`、`box_plot`、`heatmap`、`line`
+- 核心数据键：`series_list`
+- 关键配置项：`series_list`、`bubble`、`regression`、`contour`、`marginal`
+- 说明：`series_list[].data` 为扁平 `[x, y, ...]` 数对列表（开启 `bubble: true` 时为 `[x, y, size, ...]` 三元组）。
 
 <!-- keys: scatter -->
 
@@ -567,6 +803,16 @@
 
 `CandlestickChart::from_json` — 每个类目一根蜡烛。系列的 `data` 是扁平列表，每个类目四个值：开盘、收盘、最低、最高。
 
+<!-- guide: candlestick -->
+
+- 类别：core
+- 适用场景：金融 OHLC 市场行情价格波动与交易区间展示（每个交易周期传 `[open, close, lowest, highest]`）。
+- 改选其他图：统计置信区间或单一均价走势折线改用带 `band` 的 `line`。
+- 替代方案：`line`、`bar`
+- 核心数据键：`x_axis_data`、`series_list`
+- 关键配置项：`x_axis_data`、`series_list`、`candlestick_style`
+- 说明：`data` 按每类目 4 个数字排列：开盘、收盘、最低、最高。
+
 <!-- keys: candlestick -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -592,11 +838,21 @@
 
 `TableChart::from_json` — 表格。它不使用通用参数：下面列出的就是它接受的全部键。
 
+<!-- guide: table -->
+
+- 类别：core
+- 适用场景：多列结构化报表、财务明细表、带高亮状态样式的单元格（`cell_styles`）以及嵌入式迷你走势图（`sparklines`）。
+- 改选其他图：纯数值热力矩阵改用 `heatmap`；大号 KPI 核心数字汇总改用 `stat`。
+- 替代方案：`heatmap`、`stat`、`bullet`
+- 核心数据键：`data`
+- 关键配置项：`data`、`sparkline_type`、`text_aligns`、`cell_styles`
+- 说明：`data` 第一行为表头；任何单元格传入 `number[]` 数组即自动渲染为行内迷你图。
+
 <!-- keys: table -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。未知名称会报错。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)（`{"extends": "...", ...}`）。未知名称或未知字段均会报错。 |
 | `width` | 正数 | `600` | 图表宽度（像素）。 |
 | `height` | 正数 |  | 不生效：表格高度由各行高度决定。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
@@ -640,6 +896,8 @@
 | `cell_styles` | 对象数组 |  | 单个单元格的样式。 |
 | `texts` | 对象数组 |  | 叠加在表格上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制表格（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 
 ### `cell_styles[]`
@@ -674,6 +932,16 @@
 ## Heatmap
 
 `HeatmapChart::from_json` — 由 `x_axis_data` 与 `y_axis_data` 的类目构成的网格，按数值着色。数据写在 `series` 中，而不是 `series_list`。
+
+<!-- guide: heatmap -->
+
+- 类别：core
+- 适用场景：二维离散矩阵热力强度、打孔气泡矩阵（punch card）、同期群留存表、相关性矩阵及“星期×小时”分布。
+- 改选其他图：横轴为连续日历日期时改用 `calendar`；更重视精确数字文本与行内迷你图而非色阶强度时改用 `table`。
+- 替代方案：`calendar`、`table`、`scatter`
+- 核心数据键：`x_axis_data`、`y_axis_data`、`series`
+- 关键配置项：`x_axis_data`、`y_axis_data`、`series`、`series.thresholds`、`series.symbol`
+- 说明：数据位于 `series.data`（而非 `series_list`）；设置 `series.symbol: "circle"` 即可绘制圆形气泡打孔卡。
 
 <!-- keys: heatmap -->
 
@@ -718,6 +986,16 @@
 
 `FunnelChart::from_json` — 流程的各个阶段，自上而下排列。每个系列是一个阶段，数值为其 `data` 之和。
 
+<!-- guide: funnel -->
+
+- 类别：core
+- 适用场景：单调递减的分阶段转化与流失漏斗（曝光 → 点击 → 注册 → 付费订单、招聘阶段转化）。
+- 改选其他图：阶段之间存在分叉多路径汇合与流向时改用 `sankey`；不构成连续漏斗阶段时改用 `bar`。
+- 替代方案：`sankey`、`bar`、`horizontal_bar`
+- 核心数据键：`series_list`
+- 关键配置项：`series_list`、`series_label_position`、`sort_ascending`
+- 说明：每个系列代表一个漏斗阶段；通过 `series_label_position: "inside"` 或 `"right"` 控制标签位置。
+
 <!-- keys: funnel -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -745,6 +1023,16 @@
 
 `WaterfallChart::from_json` — 每根柱从上一根柱结束的位置开始。数值写在 `data` 中（`x_axis_data` 的每个类目一项），而不是 `series_list`。
 
+<!-- guide: waterfall -->
+
+- 类别：core
+- 适用场景：财务预算桥接、营收至利润拆解、库存增减变动，展示正负项如何从期初值逐步累加至小计或总计（`[val, is_total]`）。
+- 改选其他图：对比多个独立总量的构成占比而非顺序结转增减时，改用堆叠 `bar`。
+- 替代方案：`bar`、`horizontal_bar`
+- 核心数据键：`x_axis_data`、`data`
+- 关键配置项：`x_axis_data`、`data`
+- 说明：`data` 中每项可传 `[value, is_total]`，`is_total: true` 绘制落到基准线的累计小计/总计柱。
+
 <!-- keys: waterfall -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -770,6 +1058,16 @@
 ## Calendar
 
 `CalendarChart::from_json` — 把一年（或任意日期范围）画成按数值着色的日期方格。图表大小由方格决定：`width` 和 `height` 不生效，请改用 `cell_size` 与 `cell_gap`。
+
+<!-- guide: calendar -->
+
+- 类别：core
+- 适用场景：跨越数月或全年的每日活跃密度（代码提交热力图、每日故障/工单、习惯打卡与考勤热力日历）。
+- 改选其他图：非日期维度的二维矩阵（如小时 × 星期）改用 `heatmap`；里程碑事件卡片流改用 `timeline`。
+- 替代方案：`heatmap`、`timeline`
+- 核心数据键：`start_date`、`end_date`、`data`
+- 关键配置项：`start_date`、`end_date`、`data`、`cell_size`、`cell_gap`
+- 说明：画布尺寸由 `cell_size` 与 `cell_gap` 自适应决定，而非固定 `width`/`height`。
 
 <!-- keys: calendar -->
 
@@ -805,6 +1103,16 @@
 ## Gauge
 
 `GaugeChart::from_json` — 仪表盘。每个系列是刻度上的一个值（取其 `data` 的第一项）：各画一根指针，开启 `multi_ring` 时各画一个进度环。
+
+<!-- guide: gauge -->
+
+- 类别：core
+- 适用场景：单一容量或 SLA 达成率表盘（`gauge`）、分段阈值告警弧（`thresholds`）或同心多环进度圈（`multi_ring: true`）。
+- 改选其他图：需要同时紧凑展示 4 个及以上 KPI 时改用 `bullet` 或 `stat`，避免过多表盘浪费空间。
+- 替代方案：`bullet`、`stat`、`polar_bar`
+- 核心数据键：`series_list`、`min`、`max`
+- 关键配置项：`series_list`、`thresholds`、`multi_ring`、`min`、`max`、`value_precision`、`value_formatter`
+- 说明：`multi_ring: true` 为多个系列绘制同心进度环；`value_precision`（`0`–`20`）固定数值保留小数位并补零。
 
 <!-- keys: gauge -->
 
@@ -843,6 +1151,16 @@
 ## Bullet
 
 `BulletChart::from_json` — 子弹图：每个指标一行，横条是实际值，横穿它的短线是目标值，背后的色带表示差、中、良等区间，每行有自己的刻度。一个仪表盘的位置可以放下好几个指标。不使用 `series_list`。
+
+<!-- guide: bullet -->
+
+- 类别：core
+- 适用场景：高密度 KPI 达标对比行，每行拥有独立刻度，在同一视野内对比当前值 `value`、目标线 `target` 与差/中/良背景区间 `ranges`。
+- 改选其他图：需要带环比涨跌徽章与迷你趋势线的卡片网格改用 `stat`；明确需要速度表盘视觉样式时改用 `gauge`。
+- 替代方案：`stat`、`gauge`、`horizontal_bar`
+- 核心数据键：`bullets`
+- 关键配置项：`bullets`、`label_show`、`range_colors`
+- 说明：`bullets` 每项包含 `name`、`value`、`target` 与 `ranges`；比堆砌多个仪表盘节省空间。
 
 <!-- keys: bullet -->
 
@@ -884,6 +1202,16 @@
 ## Stat
 
 `StatChart::from_json` — KPI 指标卡，以网格卡片展示关键数值、环比/同比涨跌徽章与可选迷你走势图，不使用 `series_list`。省略 `height` 时，图表会根据行数自动计算高度（`natural_height`）。
+
+<!-- guide: stat -->
+
+- 类别：core
+- 适用场景：网格布局的高管 KPI 指标总览卡，展示核心数字、周期涨跌徽章 `delta`、单位及可选内嵌迷你走势图 `sparkline`。
+- 改选其他图：需要将指标与目标值及定性评价色带对比时改用 `bullet`；单一表盘进度展示改用 `gauge`。
+- 替代方案：`bullet`、`gauge`、`table`
+- 核心数据键：`items`
+- 关键配置项：`items`、`columns`、`sparkline_type`、`value_formatter`、`delta_formatter`
+- 说明：`items` 每项支持 `label`、`value` 或 `value_text`、`unit`、`delta`、`delta_label` 与 `sparkline`；省略 `height` 时高度自动贴合内容。
 
 <!-- keys: stat -->
 
@@ -934,6 +1262,16 @@
 
 `TimelineChart::from_json` — 水平时间轴，将各时间节点从左到右排列在轴线上，支持相邻阶段共享分段色带，并在每个节点下方纵向堆叠事件卡片，不使用 `series_list`。省略 `height` 时，图表会根据换行后的事件高度自动调整画布高度（`natural_height`）。
 
+<!-- guide: timeline -->
+
+- 类别：core
+- 适用场景：叙事型产品路线图、季度发布计划、发展里程碑及故障复盘时间线，按时间列与阶段 `section` 色带自左向右纵向堆叠事件卡片。
+- 改选其他图：需要重叠工期横条与完成进度百分比时改用 `gantt`；按每日数值着色热力格改用 `calendar`。
+- 替代方案：`gantt`、`calendar`、`mermaid`
+- 核心数据键：`periods`
+- 关键配置项：`periods`、`period_gap`、`event_gap`
+- 说明：`periods` 每项包含 `label`、`events`（字符串数组）、可选分组 `section` 与 `color`；省略 `height` 时高度自适应。
+
 <!-- keys: timeline -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -973,6 +1311,16 @@
 
 `TreemapChart::from_json` — 面积与数值成比例的矩形。每个系列是一个矩形（数值取其 `data` 的第一项）；`series_data` 可提供嵌套数据。
 
+<!-- guide: treemap -->
+
+- 类别：core
+- 适用场景：按叶子面积直观对比预算构成、磁盘占用或投资组合权重，支持扁平（`series_list`）及嵌套分组（`series_data`）。
+- 改选其他图：更强调父子同心环层级深度感时改用 `sunburst`；只有一层且不超过 6 个分片时改用 `pie`。
+- 替代方案：`sunburst`、`tree`、`pie`、`mermaid`
+- 核心数据键：`series_data`、`series_list`
+- 关键配置项：`series_data`、`series_list`
+- 说明：嵌套层级拆分传入 `series_data`（`{"name", "value", "children"}`）。
+
 <!-- keys: treemap -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1011,6 +1359,16 @@
 ## Box plot
 
 `BoxPlotChart::from_json` — `x_axis_data` 的每个类目、每个系列绘制箱体或镜像核密度小提琴轮廓。可通过 `box_series` 传五数概括、`violin_series` 传原始样本数组，或通过 `box_style: "violin"` 将 `box_series` 渲染为小提琴图。
+
+<!-- guide: box_plot -->
+
+- 类别：core
+- 适用场景：跨类目比较统计分布的中位数、四分位距与离群点（`box_series` 五数箱线图），或镜像核密度分布（`violin_series` / `box_style: "violin"` 小提琴图）。
+- 改选其他图：精细观察单一变量的连续分箱频次改用 `histogram`；仅对比两个端点的简单差异改用 `bar` 哑铃图。
+- 替代方案：`histogram`、`scatter`、`bar`
+- 核心数据键：`x_axis_data`、`box_series`、`violin_series`
+- 关键配置项：`x_axis_data`、`box_series`、`violin_series`、`box_style`
+- 说明：摘要五数 `[min, q1, median, q3, max]` 用 `box_series`，原始采样数组分布用 `violin_series` 或设 `box_style: "violin"`。
 
 <!-- keys: box_plot -->
 
@@ -1060,6 +1418,16 @@
 
 `SunburstChart::from_json` — 用圆环表示层级：每一层是一个圆环，每个节点是一段长度与数值成比例的弧。
 
+<!-- guide: sunburst -->
+
+- 类别：core
+- 适用场景：以同心圆环由内向外（`inner_radius` → 外层叶节点）展示多层级的构成归因与逐层汇总占比。
+- 改选其他图：更看重叶子面积精确对比而非显式环形深度时改用 `treemap`；无数值权重的单纯树状拓扑改用 `tree`。
+- 替代方案：`treemap`、`tree`、`pie`
+- 核心数据键：`series_data`
+- 关键配置项：`series_data`、`inner_radius`
+- 说明：`series_data` 的每一层对应向外扩展的一圈同心圆环。
+
 <!-- keys: sunburst -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1107,6 +1475,16 @@
 ## Sankey
 
 `SankeyChart::from_json` — 从左到右的有向流量：节点按列排布，连接是宽度与数值成比例的流量带。
+
+<!-- guide: sankey -->
+
+- 类别：core
+- 适用场景：多阶段守恒有向流向与流量/成本归因（能源网、预算拆解、多分支用户转化漏斗、云成本分摊），支持横向与纵向布局。
+- 改选其他图：同一组实体内部双向循环互流改用 `chord`；严格单线递增递减漏斗改用 `funnel`。
+- 替代方案：`chord`、`funnel`、`graph`、`lines`、`mermaid`
+- 核心数据键：`nodes`、`links`
+- 关键配置项：`nodes`、`links`、`orient`、`link_gradient`
+- 说明：可省略 `nodes` 由 `links` 自动推导节点；设置 `orient: "vertical"` 切换为纵向流向图。
 
 <!-- keys: sankey -->
 
@@ -1158,6 +1536,16 @@
 
 `TreeChart::from_json` — 用连线连接节点来表示层级。
 
+<!-- guide: tree -->
+
+- 类别：core
+- 适用场景：分类法体系、组织架构、决策树与嵌套拓扑关系（支持 `orthogonal` LR/RL/TB/BT 正交树及 `radial` 径向树），不要求节点带面积权重。
+- 改选其他图：分支大小代表具体数值时改用 `treemap` / `sunburst`；快速用文本撰写脑图构思时改用 `mermaid`（`mindmap`）。
+- 替代方案：`treemap`、`sunburst`、`mermaid`、`graph`
+- 核心数据键：`series_data`
+- 关键配置项：`series_data`、`layout`、`orient`
+- 说明：支持 `layout: "orthogonal"`（搭配 `orient`: `LR`/`RL`/`TB`/`BT`）或 `layout: "radial"`。
+
 <!-- keys: tree -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1205,6 +1593,16 @@
 ## Graph
 
 `GraphChart::from_json` — 关系网络：节点之间可以任意连接。
+
+<!-- guide: graph -->
+
+- 类别：core
+- 适用场景：非严格树形的实体网络、依赖聚簇与社群拓扑关系，支持 `force` 力导向或 `circular` 环形布局、加权边与节点分类 `categories`。
+- 改选其他图：需要确定性分层与带标签正交折线连线时改用 `dot` 或 `mermaid`；严格单父节点树改用 `tree`。
+- 替代方案：`dot`、`mermaid`、`sankey`、`chord`、`tree`
+- 核心数据键：`nodes`、`links`、`categories`
+- 关键配置项：`nodes`、`links`、`categories`、`layout`
+- 说明：支持 `layout: "force"` 或 `"circular"` 及按 `categories` 自动着色的节点分组。
 
 <!-- keys: graph -->
 
@@ -1259,6 +1657,16 @@
 
 `ParallelChart::from_json` — 平行坐标图：`x_axis_data` 是各个维度的名称（每个维度一条竖轴），每个系列是一条记录，在每个维度上有一个值。它没有专属参数；可通过 `y_axis_configs` 按下标为指定维度配置范围与格式（`axis_min`、`axis_max`、`axis_formatter`），未配置的维度按数据自动缩放。
 
+<!-- guide: parallel -->
+
+- 类别：core
+- 适用场景：高维多属性对比，各维度量纲与数值范围截然不同且无需人工归一化（如价格、重量、时延、评分同图对比）。
+- 改选其他图：维度较少且量纲统一的紧凑闭合多边形对比改用 `radar`；仅研究两个核心数值变量改用 `scatter`。
+- 替代方案：`radar`、`scatter`
+- 核心数据键：`x_axis_data`、`series_list`、`y_axis_configs`
+- 关键配置项：`x_axis_data`、`series_list`、`y_axis_configs`、`y_axis_configs.axis_precision`
+- 说明：通过 `y_axis_configs` 为各维度单独配置量程，并用 `y_axis_configs[].axis_precision`（`0`–`20`）控制小数精度。
+
 <!-- example: parallel -->
 
 ```json
@@ -1274,6 +1682,16 @@
 ## Theme river
 
 `ThemeRiverChart::from_json` — 主题河流图：每个系列是沿 `x_axis_data` 类目延伸的一条流带，厚度对应数值。
+
+<!-- guide: theme_river -->
+
+- 类别：core
+- 适用场景：展示多种类别体量与总体构成随 `x_axis_data` 有序时间段起伏演变的平滑对称主题河流图。
+- 改选其他图：相比流线美学更看重从水平基线精确读数时，改用 `line` 或堆叠 `bar`。
+- 替代方案：`line`、`bar`
+- 核心数据键：`x_axis_data`、`series_list`
+- 关键配置项：`x_axis_data`、`series_list`、`stream_opacity`
+- 说明：沿 `x_axis_data` 绘制对称光滑的堆叠河流色带。
 
 <!-- keys: theme_river -->
 
@@ -1296,6 +1714,16 @@
 ## Histogram
 
 `HistogramChart::from_json` — 样本在等宽分箱上的分布。系列的 `data` 是原始样本；`x_axis_min` 与 `x_axis_max` 固定分箱的范围。
+
+<!-- guide: histogram -->
+
+- 类别：core
+- 适用场景：对连续原始数值样本自动分箱或按 `bin_width` 分箱后的频次/百分比分布（延迟分布、年龄/分数分布、多系列叠加）。
+- 改选其他图：数据已经聚合到现成分组标签时改用 `bar`；多组并排对比四分位数分布时改用 `box_plot`。
+- 替代方案：`box_plot`、`scatter`、`bar`
+- 核心数据键：`series_list`
+- 关键配置项：`series_list`、`bin_width`、`x_axis_title`
+- 说明：直接向 `series_list[].data` 传入原始连续采样数值，分箱将自动计算或依 `bin_width` 划分。
 
 <!-- keys: histogram -->
 
@@ -1324,6 +1752,16 @@
 ## Polar bar
 
 `PolarBarChart::from_json` — 极坐标上的柱状图，类目来自 `x_axis_data`。数值轴使用 `y_axis_configs` 的第一项。
+
+<!-- guide: polar_bar -->
+
+- 类别：core
+- 适用场景：周期性/环形角度对比（一天 24 小时、风向罗盘扇区），或开启 `category_axis: "radius"` + `round_cap: true` 绘制同心圆环目标进度图。
+- 改选其他图：线性条长精度对比优先于环形视觉效果时改用 `bar`；跨不同量纲的多边 profile 对比改用 `radar`。
+- 替代方案：`bar`、`horizontal_bar`、`radar`、`gauge`
+- 核心数据键：`x_axis_data`、`y_axis_configs`、`series_list`
+- 关键配置项：`x_axis_data`、`y_axis_configs`、`series_list`、`category_axis`、`round_cap`
+- 说明：设置 `category_axis: "radius"` + `round_cap: true` 即可绘制类 Apple Watch 风格同心圆活动环。
 
 <!-- keys: polar_bar -->
 
@@ -1356,6 +1794,16 @@
 ## Chord
 
 `ChordChart::from_json` — 圆周上节点之间的流量：每个节点是一段长度对应其流量的弧，每条连接是一条横跨圆内的色带。
+
+<!-- guide: chord -->
+
+- 类别：core
+- 适用场景：同一闭合实体环内的双向/循环交互流量（地区贸易、微服务间互调流量、人口迁移往来）。
+- 改选其他图：多阶段单向无环流向管道改用 `sankey`；不按弧长表征节点流量的通用网络改用 `graph`。
+- 替代方案：`sankey`、`graph`、`lines`
+- 核心数据键：`nodes`、`links`
+- 关键配置项：`nodes`、`links`、`link_gradient`
+- 说明：外圈弧段长度直观反映实体总流量，圆内弦带连接成对双向流量。
 
 <!-- keys: chord -->
 
@@ -1405,6 +1853,16 @@
 ## Gantt
 
 `GanttChart::from_json` — 甘特图：任务以横条形式画在时间轴上，可以每个任务一行，也可以多个任务共用一行。x 轴默认是时间轴（数字表示 unix 秒），把 `x_axis_type` 设为 `value` 则是普通数值轴；`x_axis_min` 和 `x_axis_max` 固定范围，`x_axis_formatter` 和 `x_axis_time_offset` 控制刻度标签。它不使用 `series_list`：图例是任务的类别。
+
+<!-- guide: gantt -->
+
+- 类别：core
+- 适用场景：沿时间轴（或数值轴）展示项目排期、敏捷迭代、完成进度条（`progress`）、当前时间竖线（`now`）及里程碑节点。
+- 改选其他图：不需要工期重叠加进度条的叙事路线图或事件复盘改用 `timeline`；非持续时长类指标对比改用 `bar`。
+- 替代方案：`timeline`、`line`、`mermaid`、`plantuml`
+- 核心数据键：`tasks`
+- 关键配置项：`tasks`、`now`
+- 说明：任务省略 `end`（或令 `end == start`）即自动渲染为菱形里程碑标记。
 
 <!-- keys: gantt -->
 
@@ -1460,6 +1918,16 @@
 
 `LinesChart::from_json` — 流向线：从一点到另一点，直线或弧线，线宽表示流量。没有 `geo_json` 时点在平面上，y 向上。有 `geo_json` 时点是经纬度，区域画在线的下面。不使用 `series_list`。
 
+<!-- guide: lines -->
+
+- 类别：core
+- 适用场景：起止点飞线/流向弧线（`from` -> `to` 按 `value` 映射线宽），既可直接画在二维坐标平面上，也可叠加于 `geo_json` 地理底图之上。
+- 改选其他图：仅按区域数值着色而无需飞线连线时改用 `map`；非空间流向分布改用 `sankey` / `chord`。
+- 替代方案：`map`、`sankey`、`chord`、`graph`
+- 核心数据键：`lines`、`geo_json`
+- 关键配置项：`lines`、`geo_json`、`curveness`、`projection`
+- 说明：支持在 `geo_json` 传入内联 GeoJSON 或通过 `register_geo_json` 注册的地图名称作为地理底图。
+
 <!-- keys: lines -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1501,6 +1969,16 @@
 ## Map
 
 `MapChart::from_json` — 地图：各区域按数值着色，并支持通过 `points` 在地图上叠加地理散点或气泡图层。区域数据随参数以 GeoJSON 形式传入，图表本身不内置任何地图数据，也不使用 `series_list`。
+
+<!-- guide: map -->
+
+- 类别：core
+- 适用场景：地理分级填色地图（Choropleth）和/或经纬度散点/气泡图层叠加（`points`），支持内联 `geo_json` 或 `register_geo_json` 注册名称。
+- 改选其他图：需要展示点对点航线或起止物流弧线时改用 `lines`；地理信息本身不贡献对比洞察时改用 `bar` / `horizontal_bar`。
+- 替代方案：`lines`、`bar`、`horizontal_bar`
+- 核心数据键：`geo_json`、`data`、`points`
+- 关键配置项：`geo_json`、`data`、`points`、`point_label_show`、`thresholds`、`projection`
+- 说明：`geo_json` 可传 `registered_geo_json_names` 中已注册的地图名或内联 GeoJSON；`points` 在区域底图上方叠加比例气泡点。
 
 <!-- keys: map -->
 
@@ -1578,6 +2056,16 @@
 
 `WordCloudChart::from_json` — 确定性阿基米德螺旋词云图，按权重缩放字体并做防重叠排版。不使用 `series_list` 或 `x_axis_data`，直接读取 `words` 中的词条与权重。
 
+<!-- guide: word_cloud -->
+
+- 类别：core
+- 适用场景：通过无碰撞的确定性阿基米德螺旋文字缩放，直观突出关键词、热点话题或搜索词权重占比。
+- 改选其他图：需要精确读取词频排名名次和严格数值时改用 `horizontal_bar`。
+- 替代方案：`horizontal_bar`、`treemap`
+- 核心数据键：`words`
+- 关键配置项：`words`、`min_font_size`、`max_font_size`、`rotation_angles`、`seed`
+- 说明：采用确定性阿基米德螺旋排版，传入 `words: [{"name", "value"}]` 即可复用稳定布局。
+
 <!-- keys: word_cloud -->
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -1618,16 +2106,26 @@
 
 ## Mermaid
 
-`MermaidChart::from_json`（需启用 `mermaid` feature）— 渲染 Mermaid 图表（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta`、`treemap-beta`、`timeline`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
+`MermaidChart::from_json`（需启用 `mermaid` feature）— 渲染 Mermaid 图表（`flowchart` / `graph`、`sequenceDiagram`、`stateDiagram` / `stateDiagram-v2`、`classDiagram` / `classDiagram-v2`、`erDiagram`、`mindmap`、`quadrantChart`、`pie`、`gantt`、`sankey-beta`、`xychart-beta`、`radar-beta`、`treemap-beta`、`timeline`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`、`journey`、`requirementDiagram`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
+
+<!-- guide: mermaid -->
+
+- 类别：diagram
+- 适用场景：软件工程与技术文档默认首选文本图语言：涵盖 21 类 Mermaid 图（`flowchart`、`sequenceDiagram`、`stateDiagram-v2`、`classDiagram`、`erDiagram`、`mindmap`、`quadrantChart`、`gitGraph`、`block-beta`、`architecture-beta`、`packet-beta`、`kanban`、`journey`、`requirementDiagram` 及 `pie`/`gantt`/`sankey-beta`/`xychart-beta`/`radar-beta`/`treemap-beta`/`timeline` 适配器），启用 `c4` feature 后还可渲染 `C4Context`..`C4Deployment`。
+- 改选其他图：需要精细坐标轴、Tooltip、格式化器或 `MultiChart` 对齐时优先改用核心 JSON 图表；深层嵌套云原生基础设施容器改用 `d2`；规范 C4 视图改用 `c4`。
+- 替代方案：`d2`、`c4`、`dot`、`plantuml`、`dbml`、`bar`、`line`、`pie`、`gantt`、`sankey`、`radar`、`treemap`、`timeline`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`theme_variables`、`font_family`、`sketch`
+- 说明：支持 `theme_variables`（`themeVariables`）、`sketch`（`look: handDrawn`）以及统一入口 `validate_diagram` / `render_diagram`（`allow_links` 默认 `false`）。
 
 <!-- keys: mermaid -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | Mermaid 图表源码文本。 |
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
-| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`）按内容自动计算宽度。 |
-| `height` | 正数 | 自动 | 目标高度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`）按内容自动计算高度。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)。 |
+| `width` | 正数 | 自动 | 目标宽度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`、`journey`、`requirementDiagram`）按内容自动计算宽度。 |
+| `height` | 正数 | 自动 | 目标高度（像素）；不设置时图结构与树形引擎（`flowchart`、`sequenceDiagram`、`stateDiagram`、`classDiagram`、`erDiagram`、`mindmap`、`packet-beta`、`kanban`、`gitGraph`、`block-beta`、`architecture-beta`、`journey`、`requirementDiagram`）按内容自动计算高度。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
 | `y` | 数字 | `0` | 图表在 SVG 中的垂直偏移。 |
 | `margin` | 边距 | 主题 | 图表四周的外边距。 |
@@ -1649,6 +2147,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `true` | 为 `true` 时，安全的 `click` / `link` 指令会将节点包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；渲染不可信输入时可设为 `false` 禁用全部超链接。 |
 | `theme_variables` | 对象 |  | Mermaid `themeVariables` 主题变量覆盖项（支持 `primaryColor`、`primaryTextColor`、`primaryBorderColor`、`secondaryColor`、`tertiaryColor`、`lineColor`、`background`、`textColor`、`clusterBkg`、`pie1`–`pie12`、`git0`–`git7`、`cScale0`–`cScale11` 等），优先级高于源码 frontmatter 或 `%%{init}%%` 中的同名变量。 |
@@ -1666,12 +2166,22 @@
 
 `DotChart::from_json`（需启用 `dot` feature）— 渲染 Graphviz DOT 图表（`digraph` 使用内部共享 Sugiyama 分层引擎，`graph` 与 `layout=neato|circo` 使用力导向/环形无重叠布局；支持嵌套 `subgraph cluster_*`、`rankdir`、`rank=same`、`record` / `Mrecord` 与 HTML `<table ...>` 端口单元、常用节点形状与边样式）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
 
+<!-- guide: dot -->
+
+- 类别：diagram
+- 适用场景：复杂有向依赖图（`digraph`）、无向力导向或环形图（`graph` + `layout=neato|fdp|circo`）、`rank=same` 层约束、子图聚类与多端口 `record`/`<table>` 结构块。
+- 改选其他图：不需要精细 Graphviz 排层与端口控制、追求轻量可读技术文档时改用 `mermaid` 或 `d2`。
+- 替代方案：`mermaid`、`d2`、`graph`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`font_family`、`sketch`
+- 说明：有向图走 Sugiyama 分层引擎，无向与指定 `layout=neato|fdp|circo` 走力导向/环形无重叠布局；独立文本图推荐通过 `render_diagram`（`DiagramLanguage::Dot`）调用。
+
 <!-- keys: dot -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | Graphviz DOT 源码文本（`digraph` / `graph`）。 |
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)。 |
 | `width` | 正数 | 自动 | 目标宽度（像素）；不设置时按布局后图表内容自动计算宽度。 |
 | `height` | 正数 | 自动 | 目标高度（像素）；不设置时按布局后图表内容自动计算高度。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
@@ -1695,6 +2205,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `URL` / `href` 属性会将节点与子图包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对路径，自动拦截 `javascript:` / `data:`）；默认关闭。 |
 
@@ -1711,12 +2223,22 @@
 
 `WaveDromChart::from_json`（需启用 `wavedrom` feature）— 从 WaveDrom JSON / JSON5 源码文本渲染数字时序波形图（`signal`）或寄存器位域图（`reg`）。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
 
+<!-- guide: wavedrom -->
+
+- 类别：diagram
+- 适用场景：硬件数字电路时序波形（`signal`：时钟、总线、跳变箭头与节点注解）以及寄存器/协议报文位域图（`reg`：MSB/LSB 位域车道与位宽标尺）。
+- 改选其他图：不适用于通用统计图表或软件服务调用时序（软件消息时序图请使用 `mermaid` `sequenceDiagram`）。
+- 替代方案：`mermaid`、`plantuml`
+- 核心数据键：`source`
+- 关键配置项：`source`、`theme`、`font_family`、`sketch`
+- 说明：兼容 WaveDrom WaveJSON（`{ signal: [...] }` 或 `{ reg: [...] }`，支持未加引号的 JS 对象键与单引号）。
+
 <!-- keys: wavedrom -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | WaveDrom JSON 或 JSON5 源码文本（`signal` 时序波形或 `reg` 位域）。 |
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)。 |
 | `width` | 正数 | 自动 | 目标宽度（像素）；不设置时按布局后图表内容自动计算宽度。 |
 | `height` | 正数 | 自动 | 目标高度（像素）；不设置时按布局后图表内容自动计算高度。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
@@ -1740,6 +2262,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 统一图语言超链接开关（WaveDrom 暂不输出超链接）；默认关闭。 |
 
@@ -1756,12 +2280,22 @@
 
 `SvgbobChart::from_json`（需启用 `svgbob` feature）— 将 svgbob ASCII / Unicode 线框图识别并渲染为矢量 SVG。它不使用 `series_list` 与 `x_axis_data`，下面列出的就是它接受的全部键。
 
+<!-- guide: svgbob -->
+
+- 类别：diagram
+- 适用场景：把已有 ASCII 或 Unicode 盒线箭头草图（`+--+`、`--->`、菱形、圆柱、交叉过桥线）直接无损转绘为干净矢量 SVG。
+- 改选其他图：从零编写新架构图而非保留既有 ASCII 文本布局时，改用结构化 DSL（`mermaid`、`d2`、`dot`）。
+- 替代方案：`mermaid`、`d2`、`dot`
+- 核心数据键：`source`
+- 关键配置项：`source`、`theme`、`font_family`、`sketch`
+- 说明：自动识别 ASCII 线框、Unicode 制表符、交叉跳线与各类箭头，输出平滑矢量路径。
+
 <!-- keys: svgbob -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | ASCII 或 Unicode 框线图源码文本（`+`、`-`、`|`、制表符框线、箭头与标签）。 |
-| `theme` | 字符串 | `"light"` | 主题名称：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名称（`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题），或[内联主题对象](#内联主题对象)。 |
 | `width` | 正数 | 自动 | 目标宽度（像素）；不设置时按布局后图表内容自动计算宽度。 |
 | `height` | 正数 | 自动 | 目标高度（像素）；不设置时按布局后图表内容自动计算高度。 |
 | `x` | 数字 | `0` | 图表在 SVG 中的水平偏移。 |
@@ -1785,6 +2319,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，识别到的安全 `http://` 与 `https://` 链接会包裹在 SVG `<a href="...">` 元素中；默认关闭。 |
 
@@ -1801,12 +2337,22 @@
 
 `C4Chart::from_json`（需启用 `c4` feature）— C4 架构图渲染器，支持 Structurizr DSL（`workspace { ... }`）、Mermaid C4（`C4Context`..`C4Deployment`）和 PlantUML C4 宏语法。它不使用 `series_list` 与 `x_axis_data`：下面的键就是全部可用选项。
 
+<!-- guide: c4 -->
+
+- 类别：diagram
+- 适用场景：正式 C4 多层级软件架构图（`SystemContext`、`Container`、`Component`、`Dynamic`、`Deployment`），支持 Structurizr DSL、Mermaid C4 或 PlantUML C4 标准库宏，含部署嵌套与边界图例。
+- 改选其他图：无严格 C4 模型与视图层级约束的轻量拓扑草图改用 `d2` 或 `mermaid`（`flowchart` / `architecture-beta`）。
+- 替代方案：`d2`、`mermaid`、`plantuml`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`font_family`、`sketch`
+- 说明：统一支持 Structurizr `workspace`、`C4Context`..`C4Deployment` 以及 PlantUML C4 宏（`allow_links` 默认 `false`）。
+
 <!-- keys: c4 -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | C4 图表源码（Structurizr DSL、Mermaid C4 或 PlantUML C4）。 |
-| `theme` | 字符串 | `"light"` | 主题名：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名或[内联主题对象](#内联主题对象)。 |
 | `width` | > 0 的数字 | 自动 | 目标像素宽度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `height` | > 0 的数字 | 自动 | 目标像素高度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `x` | 数字 | `0` | 图表在 SVG 内的水平偏移。 |
@@ -1830,6 +2376,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `$link` / `url` 属性会将元素与边界包裹在 SVG `<a href="...">` 元素中（仅允许 `http://`、`https://`、`mailto:` 与相对链接，拒绝 `javascript:` / `data:`）；默认关闭。 |
 
@@ -1846,12 +2394,22 @@
 
 `DbmlChart::from_json`（需启用 `dbml` feature）— DBML（Database Markup Language）实体关系图渲染器，将表结构、外键、枚举与分组转为纯 SVG。它不使用 `series_list` 与 `x_axis_data`：下面的键就是全部可用选项。
 
+<!-- guide: dbml -->
+
+- 类别：diagram
+- 适用场景：直接以 DBML（`Table`、`Ref`、`Enum`、`TableGroup`、`Project`）编写并带有主外键、唯一索引、基数连线和字段类型的数据库 ER 模型。
+- 改选其他图：概念级轻量 ER 图改用 `mermaid`（`erDiagram`）；需要将数据表与微服务/队列同图混排时改用 `d2`（`sql_table`）。
+- 替代方案：`mermaid`、`d2`、`plantuml`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`font_family`、`sketch`
+- 说明：直接解析表定义、PK/UK/FK 索引、枚举、TableGroup 分组与多 schema，渲染为 ER 图 SVG。
+
 <!-- keys: dbml -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | DBML 源码文本（`Table`、`Ref`、`Enum`、`TableGroup`、`Project`）。 |
-| `theme` | 字符串 | `"light"` | 主题名：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名或[内联主题对象](#内联主题对象)。 |
 | `width` | > 0 的数字 | 自动 | 目标像素宽度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `height` | > 0 的数字 | 自动 | 目标像素高度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `x` | 数字 | `0` | 图表在 SVG 内的水平偏移。 |
@@ -1875,6 +2433,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 各图表类型统一的超链接开关，默认关闭。 |
 
@@ -1891,12 +2451,22 @@
 
 `PlantUmlChart::from_json`（需启用 `plantuml` feature）— 纯 Rust PlantUML 子集渲染器（支持时序图、类图、现代活动图、状态图、组件图、思维导图、WBS 与甘特图；启用 `c4` feature 后同时支持 PlantUML C4）。它不使用 `series_list` 与 `x_axis_data`：下面的键就是全部可用选项。
 
+<!-- guide: plantuml -->
+
+- 类别：diagram
+- 适用场景：复用既有 PlantUML 子集规范，包括 `sequence`、`class`、现代 `activity`（`if/while/fork`）、`state`、`component`、`mindmap`、`WBS`、`gantt` 以及 PlantUML C4。
+- 改选其他图：新建技术文档若无兼容 PlantUML 历史源码诉求，优先选用 `mermaid`。
+- 替代方案：`mermaid`、`c4`、`d2`、`gantt`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`font_family`、`sketch`
+- 说明：支持 `@startuml`、`@startmindmap`、`@startwbs`、`@startgantt` 以及 `!include <C4/C4_*>` 宏。
+
 <!-- keys: plantuml -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | PlantUML 图表源码（`@startuml`..`@enduml`、`@startmindmap`、`@startwbs`、`@startgantt`）。 |
-| `theme` | 字符串 | `"light"` | 主题名：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名或[内联主题对象](#内联主题对象)。 |
 | `width` | > 0 的数字 | 自动 | 目标像素宽度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `height` | > 0 的数字 | 自动 | 目标像素高度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `x` | 数字 | `0` | 图表在 SVG 内的水平偏移。 |
@@ -1920,6 +2490,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时允许安全的超链接包裹元素；默认关闭。 |
 
@@ -1936,12 +2508,22 @@
 
 `D2Chart::from_json`（需启用 `d2` feature）— 声明式 D2 架构图与数据表图渲染器，输出纯 SVG。它不使用 `series_list` 与 `x_axis_data`：下面的键就是全部可用选项。
 
+<!-- guide: d2 -->
+
+- 类别：diagram
+- 适用场景：现代声明式系统架构图、多层嵌套云服务/基础设施容器、21 种语义图形（`cylinder`、`queue`、`cloud`、`person` 等）及 `sql_table` / `class` 混合架构。
+- 改选其他图：追求 Markdown 通用生态或需绘制 sequence/state/gitGraph/kanban 时改用 `mermaid`；需要严格 Structurizr C4 语义模型时改用 `c4`。
+- 替代方案：`mermaid`、`c4`、`dot`、`dbml`
+- 核心数据键：`source`
+- 关键配置项：`source`、`allow_links`、`theme`、`font_family`、`sketch`
+- 说明：纯 Rust D2 渲染器，内置 21 种图形、鸡爪箭头、虚线、3D 存储体及样式类；独立文本图推荐通过 `render_diagram`（`DiagramLanguage::D2`）调用。
+
 <!-- keys: d2 -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `source` | 字符串 |  | D2 图表源码（节点、容器、连线、`sql_table`、`class`、`style.*`）。 |
-| `theme` | 字符串 | `"light"` | 主题名：`light`、`dark`、`ant`、`vintage`、`shine`、`walden`、`westeros`、`chalk`、`grafana`、`shadcn`，或通过 `add_theme` 注册的主题。 |
+| `theme` | 字符串 / 对象 | `"light"` | 已注册主题名或[内联主题对象](#内联主题对象)。 |
 | `width` | > 0 的数字 | 自动 | 目标像素宽度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `height` | > 0 的数字 | 自动 | 目标像素高度；省略时按布局结果自动匹配图表内容尺寸。 |
 | `x` | 数字 | `0` | 图表在 SVG 内的水平偏移。 |
@@ -1965,6 +2547,8 @@
 | `sub_title_height` | 数字 | `20` | 副标题行占用的高度。 |
 | `texts` | 对象数组 |  | 叠加在图表上的文字：版权声明、水印等。见 [`texts[]`](#texts)。 |
 | `compact` | 布尔 | `false` | 输出精简的 SVG：画面相同，体积通常小 20–30%。 |
+| `text_as_paths` | 布尔 | `false` | 将全部 `<text>` 转为外包 `<g aria-label="...">` 的自包含字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)，输出 `@media (prefers-color-scheme: dark)` CSS 规则。 |
 | `sketch` | 布尔 / 对象 | `false` | 以手绘草图风格绘制图表（`true` 使用默认值，或传入 `roughness`、`seed`、`font_family` 配置）。见 [`sketch`](#sketch)。 |
 | `allow_links` | 布尔 | `false` | 为 `true` 时，安全的 `link` 属性会包裹节点与容器为 SVG `<a href="...">` 元素，默认关闭。 |
 
@@ -1981,16 +2565,28 @@
 
 `MultiChart::from_json` — 把多个图表合并到一张 SVG 中，自上而下排列或各自指定位置。它不使用通用参数。
 
+<!-- guide: multi -->
+
+- 类别：core
+- 适用场景：将多个异构子图表按纵向堆叠（`gap`）、共享 x 轴绘图区对齐（`align_plots`）、二维网格（`columns`）或显式坐标（`x`、`y`）组合为综合仪表盘。
+- 改选其他图：仅需展示单张图表时，请直接调用对应单图类型。
+- 替代方案：无
+- 核心数据键：`child_charts`
+- 关键配置项：`child_charts`、`columns`、`align_plots`、`gap`、`row_gap`
+- 说明：设置 `columns` 与子图 `col_span` 可构建类似 CSS Grid 的仪表盘，或配合 `align_plots` 对齐上下共用 x 轴；组合图中的中文子图请在各自子图上设置 `font_family`。
+
 <!-- keys: multi -->
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `theme` | 字符串 |  | 未单独设置主题的子图表所使用的主题。 |
+| `theme` | 字符串 / 对象 |  | 未单独设置主题的子图表所使用的默认主题（主题名或[内联主题对象](#内联主题对象)）。 |
 | `margin` | 边距 | `10` | 整个组合图四周的外边距。 |
 | `gap` | 数字 | `10` | 自动排列的子图表之间的垂直间距。 |
 | `background_color` | 颜色 |  | 整个组合图的背景色；不设置时只有各子图表绘制自己的背景。 |
 | `child_charts` | 数组 |  | 子图表，自上而下依次绘制：每项是对应图表类型的参数，外加下面的键。 |
 | `compact` | 布尔 | `false` | 组合图及所有子图表都输出精简 SVG。 |
+| `text_as_paths` | 布尔 | `false` | 将组合图及全部子图中的 `<text>` 转为外包 `<g aria-label="...">` 的字形 `<path>`。 |
+| `dark_theme` | 字符串 / 对象 |  | 可选的根级暗色主题名或[仅色域内联覆写对象](#自适应暗色主题对象)；在组合图根节点执行双遍渲染并合并为共享 `<style>`。 |
 | `sketch` | 布尔 / 对象 | `false` | 让未显式设置或关闭 `sketch` 的子图表以手绘草图风格绘制。见 [`sketch`](#sketch)。 |
 | `texts` | 对象数组 |  | 叠加在整个组合图上的文字：版权声明、水印等。见 [`texts[]`](#texts)。子图表也可以有自己的 `texts`，叠加在该子图表上。文字预留的空间位于 `margin` 之外：子图表从其内侧开始排列，但用 `x`、`y` 指定了位置的子图表保持原位。 |
 | `align_plots` | 布尔 | `false` | 让上下排列的子图表绘图区对齐：都从最靠右的左边缘开始、到最靠左的右边缘结束，不受各自坐标轴宽度的影响——例如蜡烛图和下方的成交量柱按日期上下对齐。通过设置柱状图、折线图、蜡烛图、直方图、散点图、箱线图和瀑布图子图表的 `grid_left`、`grid_right` 实现；用 `x`、`y` 指定了位置的子图表不参与。`columns > 0` 时忽略。 |

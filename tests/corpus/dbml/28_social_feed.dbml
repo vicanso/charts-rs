@@ -1,0 +1,22 @@
+Table profiles [headercolor: #2563EB] {
+  id uuid [pk]
+  handle varchar(40) [unique, not null]
+}
+
+Table posts {
+  id uuid [pk]
+  author_id uuid [not null, ref: > profiles.id]
+  content text [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table follows {
+  follower_id uuid [pk, ref: > profiles.id]
+  followee_id uuid [pk, ref: > profiles.id]
+  created_at timestamp [default: `now()`]
+}
+
+Table post_likes {
+  post_id uuid [pk, ref: > posts.id]
+  profile_id uuid [pk, ref: > profiles.id]
+}

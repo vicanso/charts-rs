@@ -1,0 +1,49 @@
+{
+  "title_text": "Cloud Hardware Benchmarks",
+  "data": [
+    [
+      "Instance",
+      "Throughput",
+      "Delta"
+    ],
+    [
+      "c7g.large",
+      "12,400 rps",
+      "+18.2%"
+    ],
+    [
+      "c7i.large",
+      "10,950 rps",
+      "+6.4%"
+    ],
+    [
+      "m6i.large",
+      "8,720 rps",
+      "-3.1%"
+    ]
+  ],
+  "text_aligns": [
+    "left",
+    "right",
+    "right"
+  ],
+  "header_font_weight": "bold",
+  "cell_styles": [
+    {
+      "indexes": [
+        1,
+        2
+      ],
+      "font_color": "#ffffff",
+      "background_color": "#16a34a"
+    },
+    {
+      "indexes": [
+        3,
+        2
+      ],
+      "font_color": "#ffffff",
+      "background_color": "#dc2626"
+    }
+  ]
+}

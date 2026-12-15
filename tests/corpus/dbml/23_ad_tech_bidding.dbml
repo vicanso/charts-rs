@@ -1,0 +1,17 @@
+Table advertisers [headercolor: #2563EB] {
+  id uuid [pk]
+  name varchar(120) [not null]
+}
+
+Table campaigns {
+  id uuid [pk]
+  advertiser_id uuid [not null, ref: > advertisers.id]
+  daily_budget_cents bigint [not null]
+}
+
+Table impressions {
+  id uuid [pk]
+  campaign_id uuid [not null, ref: > campaigns.id]
+  cpm_micros bigint [not null]
+  served_at timestamp [not null]
+}

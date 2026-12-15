@@ -1,0 +1,11 @@
+graph Backbone {
+  layout=neato;
+  nyc [label="NYC", shape=circle];
+  lon [label="LON", shape=circle];
+  ams [label="AMS", shape=circle];
+  sfo [label="SFO", shape=circle];
+  tyo [label="TYO", shape=circle];
+  sfo -- nyc -- lon -- ams;
+  sfo -- tyo [penwidth=2.5];
+  nyc -- ams [style=dashed];
+}

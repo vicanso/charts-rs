@@ -1,0 +1,27 @@
+requirementDiagram
+    direction LR
+    performanceRequirement checkout_p99 {
+        id: SLO-01
+        text: Checkout authorization p99 latency under 180ms at 5k RPS.
+        risk: high
+        verifymethod: demonstration
+    }
+    physicalRequirement multi_az {
+        id: INFRA-04
+        text: Deploy across 3 availability zones with regional failover.
+        risk: medium
+        verifymethod: inspection
+    }
+    designConstraint zero_cross_az_db {
+        id: CONS-02
+        text: Read replicas must serve queries from the local availability zone.
+        risk: low
+        verifymethod: analysis
+    }
+    element load_harness {
+        type: k6 Load Generator
+        docref: PERF-RUNBOOK-03
+    }
+    checkout_p99 - refines -> multi_az
+    zero_cross_az_db <- traces - multi_az
+    load_harness - verifies -> checkout_p99

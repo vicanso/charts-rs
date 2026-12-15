@@ -1,0 +1,9 @@
+direction: right
+docs: PDF Corpus { shape: document; style.multiple: true }
+chunk: Chunker
+embed: Embedder
+vec: Vector Store { shape: cylinder }
+llm: LLM Gateway { shape: hexagon }
+docs -> chunk -> embed -> vec
+query -> vec: top-k
+vec -> llm: prompt -> answer

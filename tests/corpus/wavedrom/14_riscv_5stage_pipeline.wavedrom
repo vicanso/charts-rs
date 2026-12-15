@@ -1,0 +1,11 @@
+{
+  signal: [
+    { name: "CLK", wave: "p......." },
+    { name: "IF", wave: "=234....", data: ["ADD", "LW", "SUB", "BEQ"] },
+    { name: "ID", wave: ".=234...", data: ["ADD", "LW", "SUB", "BEQ"] },
+    { name: "EX", wave: "..=234..", data: ["ADD", "LW", "SUB", "BEQ"] },
+    { name: "MEM", wave: "...=234.", data: ["ADD", "LW", "SUB", "BEQ"] },
+    { name: "WB", wave: "....=234", data: ["ADD", "LW", "SUB", "BEQ"] }
+  ],
+  head: { text: "RISC-V 5-Stage Instruction Pipeline", tick: 1 }
+}

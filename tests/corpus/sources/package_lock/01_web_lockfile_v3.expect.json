@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "deepseek-v3",
+  "prompt_category": "dependency_graph",
+  "requires_features": [
+    "sources"
+  ]
+}

@@ -1,0 +1,10 @@
+@startuml
+!include <C4/C4_Deployment>
+Deployment_Node(laptop, "Developer Workstation", "macOS") {
+  Container(cli, "charts-rs CLI", "Rust", "Generates SVG/PNG locally")
+}
+Deployment_Node(ci_vm, "GitHub Runner", "Ubuntu 24.04") {
+  Container(verify, "Corpus Gate", "Cargo Test", "Validates diagrams")
+}
+Rel(cli, verify, "Pushes PR", "HTTPS")
+@enduml

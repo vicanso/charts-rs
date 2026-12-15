@@ -1,0 +1,10 @@
+digraph Logistics {
+  rankdir=LR;
+  supplier [label="Factory", shape=triangle];
+  port [label="Import Port", shape=rarrow];
+  hub [label="Regional Hub", shape=box, style=rounded];
+  lastmile [label="Courier Van", shape=invtriangle];
+  returns [label="RMA Center", shape=larrow];
+  supplier -> port -> hub -> lastmile;
+  lastmile -> returns [style=dashed, label="return"];
+}

@@ -1,0 +1,13 @@
+@startuml
+state ForkNode <<fork>>
+state JoinNode <<join>>
+state ValidCheck <<choice>>
+[*] --> ForkNode
+ForkNode --> FetchUser
+ForkNode --> FetchQuota
+FetchUser --> JoinNode
+FetchQuota --> JoinNode
+JoinNode --> ValidCheck
+ValidCheck --> Authorized : ok
+ValidCheck --> Rejected : denied
+@enduml

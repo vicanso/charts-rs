@@ -1,0 +1,36 @@
+Project fintech_ledger {
+  database_type: 'PostgreSQL'
+  Note: 'Double-entry core ledger schema'
+}
+
+Enum entry_direction {
+  debit
+  credit
+}
+
+Table accounts [headercolor: #2563EB] {
+  id uuid [pk]
+  code varchar(32) [unique, not null]
+  currency char(3) [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table journal_entries {
+  id uuid [pk]
+  idempotency_key varchar(128) [unique, not null]
+  posted_at timestamp [not null, default: `now()`]
+}
+
+Table postings {
+  id bigint [pk, increment]
+  entry_id uuid [not null, ref: > journal_entries.id]
+  account_id uuid [not null, ref: > accounts.id]
+  direction entry_direction [not null]
+  amount_minor bigint [not null]
+}
+
+TableGroup ledger_core [color: #10B981] {
+  accounts
+  journal_entries
+  postings
+}

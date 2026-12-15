@@ -1,0 +1,17 @@
+@startuml
+Client -> Auth : Connect
+alt Token Valid
+  loop Every 30s
+    Client -> Server : Heartbeat
+  end
+else Expired
+  opt Refresh Enabled
+    Auth --> Client : New Token
+  end
+end
+par Audit
+  Server -> AuditLog : Write Entry
+else Metrics
+  Server -> Prometheus : Increment Counter
+end
+@enduml

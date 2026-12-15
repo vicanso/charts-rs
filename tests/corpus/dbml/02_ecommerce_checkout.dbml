@@ -1,0 +1,35 @@
+Project checkout_store {
+  database_type: 'PostgreSQL'
+}
+
+Enum checkout_status {
+  open
+  authorized
+  captured
+  refunded
+}
+
+Table customers as C [headercolor: #0EA5E9] {
+  id bigint [pk, increment]
+  email varchar(255) [unique, not null]
+  country char(2) [not null]
+}
+
+Table orders {
+  id bigint [pk, increment]
+  customer_id bigint [not null, ref: > C.id]
+  status checkout_status [not null, default: 'open']
+  total_cents bigint [not null, default: 0]
+}
+
+Table order_lines {
+  order_id bigint [pk]
+  line_no int [pk]
+  sku varchar(64) [not null]
+  qty int [not null, default: 1]
+  indexes {
+    (order_id, line_no) [pk]
+  }
+}
+
+Ref fk_lines_order: order_lines.order_id > orders.id [delete: cascade]

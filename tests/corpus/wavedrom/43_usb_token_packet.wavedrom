@@ -1,0 +1,9 @@
+{
+  reg: [
+    { bits: 8, name: "PID", attr: "IN/OUT/SETUP", type: 2 },
+    { bits: 7, name: "ADDR", type: 3 },
+    { bits: 4, name: "ENDP", type: 4 },
+    { bits: 5, name: "CRC5", type: 5 }
+  ],
+  config: { bits: 24, lanes: 1, hflip: true }
+}

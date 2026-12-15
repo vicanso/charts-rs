@@ -1,0 +1,4 @@
+@startuml
+!define X 1
+Alice -> Bob : hi
+@enduml

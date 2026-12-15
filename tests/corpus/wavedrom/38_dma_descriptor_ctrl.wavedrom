@@ -1,0 +1,13 @@
+{
+  reg: [
+    { bits: 16, name: "XFER_LEN", attr: "Bytes", type: 4 },
+    { bits: 1, name: "SRC_INC", type: 3 },
+    { bits: 1, name: "DST_INC", type: 3 },
+    { bits: 2, name: "WIDTH", attr: "8/16/32", type: 5 },
+    { bits: 1, name: "IOC", attr: "IRQ", type: 2 },
+    { bits: 1, name: "EOL", attr: "Last", type: 2 },
+    { bits: 9, name: 0 },
+    { bits: 1, name: "OWN", attr: "HW/SW", type: 6 }
+  ],
+  config: { bits: 32, lanes: 2 }
+}

@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    title OAuth2 Authorization Code + PKCE
+    box rgba(59, 130, 246, 0.12) Client Side
+        actor U as End User
+        participant App as SPA Client
+    end
+    participant Auth as IdP /authorize
+    participant Token as IdP /token
+    U->>+App: Click Sign In
+    App->>App: Generate code_verifier & challenge
+    App->>+Auth: GET /authorize?code_challenge=...
+    Auth-->>U: Render consent screen
+    U->>Auth: Approve scopes
+    Auth-->>-App: 302 Redirect ?code=xyz
+    App->>+Token: POST /token (code + code_verifier)
+    alt Verifier valid
+        Token-->>App: 200 OK (access_token + id_token)
+    else Mismatch or expired
+        Token--xApp: 400 invalid_grant
+    end
+    deactivate Token
+    deactivate App

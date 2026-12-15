@@ -1,0 +1,29 @@
+workspace "Global Edge Topology" {
+  model {
+    dns = softwareSystem "Global Anycast" "Geo-steered routing"
+    app = softwareSystem "Checkout Service" {
+      edge = container "Edge Worker" "Validates JWT and rate limits" "Cloudflare"
+      core = container "Origin API" "Handles transactional writes" "Go"
+    }
+    prod = deploymentEnvironment "Global" {
+      deploymentNode "Cloudflare PoP" "" "Edge Network" {
+        containerInstance app.edge
+      }
+      deploymentNode "GCP us-central1" "" "Primary VPC" {
+        lb = infrastructureNode "Internal L7 LB" "mTLS terminator" "Envoy"
+        deploymentNode "GKE Autopilot" "" "Kubernetes" {
+          containerInstance app.core
+        }
+        softwareSystemInstance dns
+        lb -> app.core "Routes traffic" "HTTP/2"
+      }
+    }
+    app.edge -> app.core "Forwards checkout" "HTTPS"
+  }
+  views {
+    deployment * "Global" {
+      include *
+      autoLayout tb
+    }
+  }
+}

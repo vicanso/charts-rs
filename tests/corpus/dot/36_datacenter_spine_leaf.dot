@@ -1,0 +1,11 @@
+graph SpineLeaf {
+  layout=neato;
+  node [shape=box, style=filled, fillcolor="#e0f2fe"];
+  spine1 [label="Spine-01", fillcolor="#bfdbfe"];
+  spine2 [label="Spine-02", fillcolor="#bfdbfe"];
+  leaf1 [label="Leaf-A"];
+  leaf2 [label="Leaf-B"];
+  leaf3 [label="Leaf-C"];
+  leaf4 [label="Leaf-D"];
+  { spine1 spine2 } -- { leaf1 leaf2 leaf3 leaf4 } [label="400GbE"];
+}

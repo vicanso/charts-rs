@@ -1,0 +1,17 @@
+Repository: {
+  shape: class
+  fields: {
+    -pool: PgPool
+    +timeout_ms: int
+  }
+  methods: {
+    +find_by_id(id: string): Order
+    +save(order: Order): void
+  }
+}
+OrderService: {
+  shape: class
+  -repo: Repository
+  +checkout(cart_id: string): Receipt
+}
+OrderService -> Repository: delegates

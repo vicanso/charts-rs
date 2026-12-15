@@ -127,13 +127,13 @@
 | [R-33](#r-33-cargo-fuzz-与顶格基准) | v2.7（托管） | 测试与基准 | `cargo-fuzz` + 顶格基准（守住单核 ≤100ms 最坏延迟并校准默认上限） | M | R-30, R-31 | 已完成 |
 | [R-34](#r-34-稳定错误码与-feature-标签) | v2.7（托管） | API 契约 | 稳定错误码与 `feature` 标签（注册表 + 文档一致性校验 + semver 退场规则） | M | — | 已完成 |
 | [R-35](#r-35-render_fingerprint-渲染指纹) | v2.7（托管） | 缓存契约 | `render_fingerprint()`（版本 + 字体/主题/地图哈希，供 ETag 使用） | S | — | 已完成 |
-| [R-36](#r-36-llm-语料回归集) | v2.8（托管） | 语料测试 | LLM 语料回归集（`tests/corpus/`，分语言 ~50 份，子集内成功率 ≥95%） | M | R-34 | 待开始 |
-| [R-37](#r-37-确定性修复模式) | v2.8（托管） | API | 确定性修复模式（可选修复无歧义错误，返回 `applied_fixes`） | M | R-34, R-36 | 待开始 |
-| [R-38](#r-38-选图知识下沉到文档与-chartinfo) | v2.8（托管） | MCP / 文档 | 选图知识下沉到 `docs/json.md` 与 `ChartInfo`（迁移 `charts-rs-web` 副本） | S–M | — | 待开始 |
-| [R-39](#r-39-text_as_paths-自包含-svg) | v2.8（托管） | 渲染引擎 | `text_as_paths` 自包含 SVG（`ttf-parser` 字形转 `<path>` + `aria-label` 可访问性） | M–L | — | 待开始 |
-| [R-40](#r-40-请求级内联主题) | v2.8（托管） | 主题 | 请求级内联主题（`theme: {"extends": ..., ...}`，覆盖数据图与 8 种图语言） | M | — | 待开始 |
-| [R-41](#r-41-自适应深浅色-svg) | v2.8（托管） | 主题 / 渲染 | 自适应深浅色 SVG（`dark_theme` 双色渲染抽取 CSS 变量与 `@media`） | M–L | R-40 | 待开始 |
-| [R-42](#r-42-mermaid-journey-与-requirementdiagram) | v2.8（托管） | Mermaid | Mermaid `journey`（新引擎）与 `requirementDiagram`（降级 `class` 引擎） | M | R-34 | 待开始 |
+| [R-36](#r-36-llm-语料回归集) | v2.8（托管） | 语料测试 | LLM 语料回归集（`tests/corpus/`，分语言 ~50 份，子集内成功率 ≥95%） | M | R-34 | 已完成 |
+| [R-37](#r-37-确定性修复模式) | v2.8（托管） | API | 确定性修复模式（可选修复无歧义错误，返回 `applied_fixes`） | M | R-34, R-36 | 已完成 |
+| [R-38](#r-38-选图知识下沉到文档与-chartinfo) | v2.8（托管） | MCP / 文档 | 选图知识下沉到 `docs/json.md` 与 `ChartInfo`（迁移 `charts-rs-web` 副本） | S–M | — | 已完成 |
+| [R-39](#r-39-text_as_paths-自包含-svg) | v2.8（托管） | 渲染引擎 | `text_as_paths` 自包含 SVG（`ttf-parser` 字形转 `<path>` + `aria-label` 可访问性） | M–L | — | 已完成 |
+| [R-40](#r-40-请求级内联主题) | v2.8（托管） | 主题 | 请求级内联主题（`theme: {"extends": ..., ...}`，覆盖数据图与 8 种图语言） | M | — | 已完成 |
+| [R-41](#r-41-自适应深浅色-svg) | v2.8（托管） | 主题 / 渲染 | 自适应深浅色 SVG（`dark_theme` 双色渲染抽取 CSS 变量与 `@media`） | M–L | R-40 | 已完成 |
+| [R-42](#r-42-mermaid-journey-与-requirementdiagram) | v2.8（托管） | Mermaid | Mermaid `journey`（新引擎）与 `requirementDiagram`（降级 `class` 引擎） | M | R-34 | 已完成 |
 | [R-43](#r-43-vennchart-韦恩图) | v2.9（托管） | 数据图 | `VennChart` 韦恩图（1–3 集合，比例面积二分/三角定位或经典布局） | M | — | 待开始 |
 | [R-44](#r-44-boxplotchart-岭线图变体) | v2.9（托管） | 数据图（变体） | `BoxPlotChart` 岭线图变体（`box_style: "ridgeline"`，横向单侧重叠 KDE） | S–M | — | 待开始 |
 | [R-45](#r-45-sunburstchart-冰柱与火焰图变体) | v2.9（托管） | 数据图（变体） | `SunburstChart` 冰柱 / 火焰图变体（`layout: "icicle"` + `folded` 原生栈文本） | M | R-30 | 待开始 |

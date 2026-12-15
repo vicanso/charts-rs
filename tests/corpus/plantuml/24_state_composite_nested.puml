@@ -1,0 +1,11 @@
+@startuml
+[*] --> Boot
+Boot --> Running : ready
+state Running {
+  [*] --> Listening
+  Listening --> Handling : accept
+  Handling --> Listening : complete
+}
+Running --> Shutdown : sigterm
+Shutdown --> [*]
+@enduml

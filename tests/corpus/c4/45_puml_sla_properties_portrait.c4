@@ -1,0 +1,9 @@
+@startuml
+!include <C4/C4_Context>
+SHOW_PERSON_PORTRAIT()
+WITHOUT_PROPERTY_HEADER()
+AddProperty("SLA", "99.99%")
+Person(buyer, "Enterprise Buyer")
+System(checkout, "Procurement Portal")
+Rel(buyer, checkout, "Approves PO", "HTTPS")
+@enduml

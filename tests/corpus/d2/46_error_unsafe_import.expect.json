@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "security_reject",
+  "code": "unsafe_import",
+  "feature": "d2.unsafe_import"
+}

@@ -1,0 +1,11 @@
+timeline
+    title SEV-1 Outage Response Timeline
+    section Detection
+        14:02 UTC : Elevated 502 rate on edge POPs
+        14:05 UTC : PagerDuty wakes on-call SRE
+                  : War room opened
+    section Mitigation
+        14:14 UTC : Identified bad BGP route leak
+        14:21 UTC : Automated rollback<br>completed
+    section Recovery
+        14:35 UTC : Error rate < 0.01%

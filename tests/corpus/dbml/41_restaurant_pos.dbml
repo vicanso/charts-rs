@@ -1,0 +1,18 @@
+Table locations [headercolor: #DC2626] {
+  id int [pk, increment]
+  name varchar(120) [not null]
+}
+
+Table menu_items {
+  id int [pk, increment]
+  location_id int [not null, ref: > locations.id]
+  sku varchar(32) [not null]
+  price decimal(8, 2) [not null]
+}
+
+Table checks {
+  id uuid [pk]
+  location_id int [not null, ref: > locations.id]
+  subtotal decimal(10, 2) [not null]
+  closed_at timestamp [null]
+}

@@ -1,0 +1,32 @@
+Enum alert_severity {
+  info
+  warn
+  critical
+}
+
+Table services [headercolor: #3B82F6] {
+  id uuid [pk]
+  name varchar(100) [unique, not null]
+  owner_team varchar(64) [not null]
+}
+
+Table traces {
+  trace_id uuid [pk]
+  service_id uuid [not null, ref: > services.id]
+  started_at timestamp [not null]
+  duration_ms double [not null]
+}
+
+Table spans {
+  span_id uuid [pk]
+  trace_id uuid [not null, ref: > traces.trace_id]
+  parent_span_id uuid [null, ref: > spans.span_id]
+  operation varchar(128) [not null]
+}
+
+Table alert_rules {
+  id int [pk, increment]
+  service_id uuid [not null, ref: > services.id]
+  severity alert_severity [not null]
+  threshold_ms int [not null]
+}

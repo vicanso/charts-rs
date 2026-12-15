@@ -107,14 +107,23 @@ fn chart_json_schema_is_valid_draft_2020_12_for_every_chart_type() {
             .unwrap_or_else(|| panic!("{chart_type}: properties must be an object"));
         assert!(!props.is_empty(), "{chart_type}: empty properties");
 
-        // Every chart accepts `theme`, with enum matching list_themes().
+        // Every chart accepts `theme`, either a registered theme name or an inline theme object.
         let theme_prop = props
             .get("theme")
             .unwrap_or_else(|| panic!("{chart_type}: missing `theme` property"));
+        let one_of = theme_prop["oneOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{chart_type}: `theme` schema must use oneOf: {theme_prop}"));
+        assert_eq!(one_of.len(), 2, "{chart_type}: theme oneOf len");
         assert_eq!(
-            theme_prop["enum"].as_array(),
+            one_of[0]["enum"].as_array(),
             Some(&themes),
             "{chart_type}: theme enum should match list_themes()"
+        );
+        assert_eq!(one_of[1]["type"], "object", "{chart_type}: theme object");
+        assert!(
+            one_of[1]["properties"]["background_color"].is_object(),
+            "{chart_type}: inline theme object should list theme fields"
         );
     }
 
@@ -297,7 +306,7 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
 
     let caps = mermaid_capabilities();
     let json = serde_json::to_value(&caps).expect("MermaidCapabilities must serialize to JSON");
-    let expected_diagrams = if cfg!(feature = "c4") { 24 } else { 19 };
+    let expected_diagrams = if cfg!(feature = "c4") { 26 } else { 21 };
     assert_eq!(caps.supported_diagrams.len(), expected_diagrams);
     assert_eq!(caps.diagram_aliases.len(), 10);
     assert!(
@@ -378,6 +387,11 @@ fn mermaid_capabilities_matches_renderer_and_serializes_to_json() {
             }
             "architecture-beta" | "architecture" => {
                 format!("{kw}\n  service a(server)[API]\n  service b(database)[DB]\n  a:R --> L:b")
+            }
+            "journey" => "journey\n  title Trip\n  section Day\n    Pack: 5: Me".to_string(),
+            "requirementDiagram" => {
+                "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: must work\n    risk: low\n    verifymethod: test\n  }"
+                    .to_string()
             }
             "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
                 format!("{kw}\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\")")
@@ -750,7 +764,7 @@ fn validate_chart_json_checks_mermaid_required_and_syntax() {
 
     let syntax = validate_chart_json(
         "mermaid",
-        &serde_json::json!({"source": "journey\n  title Trip"}),
+        &serde_json::json!({"source": "zenuml\n  A->B: hi"}),
     )
     .unwrap();
     assert_eq!(syntax.len(), 1);
@@ -934,6 +948,78 @@ fn chart_catalog_and_render_chart_from_value() {
     }
 
     assert!(render_chart_from_value("nope", &serde_json::json!({})).is_err());
+}
+
+#[test]
+fn chart_catalog_guides_and_disambiguation_rules() {
+    use charts_rs::{chart_catalog, chart_disambiguation_rules, list_chart_types};
+
+    let enabled = list_chart_types();
+    let catalog = chart_catalog();
+    assert_eq!(catalog.len(), enabled.len());
+
+    let expected_diagrams = [
+        "mermaid", "dot", "wavedrom", "svgbob", "c4", "dbml", "plantuml", "d2",
+    ];
+    for info in &catalog {
+        let expected_category = if expected_diagrams.contains(&info.name) {
+            "diagram"
+        } else {
+            "core"
+        };
+        assert_eq!(info.category, expected_category, "{}", info.name);
+        assert!(!info.best_for.is_empty(), "{}", info.name);
+        assert!(!info.avoid_when.is_empty(), "{}", info.name);
+        assert!(!info.primary_keys.is_empty(), "{}", info.name);
+        assert!(!info.note.is_empty(), "{}", info.name);
+        for alt in &info.alternatives {
+            assert!(
+                enabled.contains(alt),
+                "{} lists non-enabled alternative `{alt}`",
+                info.name
+            );
+        }
+        let serialized = serde_json::to_value(info).expect("ChartInfo serializes");
+        assert!(serialized["best_for"].is_string());
+        assert!(serialized["avoid_when"].is_string());
+        assert!(serialized["primary_keys"].is_array());
+        assert!(serialized["key_options"].is_array());
+    }
+
+    let multi = catalog.iter().find(|c| c.name == "multi").unwrap();
+    assert!(multi.alternatives.is_empty());
+
+    let rules = chart_disambiguation_rules();
+    assert!(rules.len() >= 5);
+    #[cfg(feature = "mermaid")]
+    assert!(
+        rules
+            .iter()
+            .any(|r| r.topic == "Core JSON charts vs mermaid chart adapters")
+    );
+    #[cfg(all(
+        feature = "mermaid",
+        feature = "dot",
+        feature = "wavedrom",
+        feature = "svgbob",
+        feature = "c4",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
+    assert_eq!(rules.len(), 7);
+    for rule in &rules {
+        assert!(!rule.topic.is_empty());
+        assert!(!rule.rule.is_empty());
+        assert!(rule.chart_types.len() >= 2);
+        for ct in &rule.chart_types {
+            assert!(enabled.contains(ct));
+        }
+        let serialized = serde_json::to_value(rule).expect("DisambiguationRule serializes");
+        assert!(serialized["topic"].is_string());
+        assert!(serialized["chart_types"].is_array());
+        assert!(serialized["rule"].is_string());
+    }
 }
 
 #[test]
@@ -1646,4 +1732,223 @@ fn render_limits_structural_svg_bytes_nesting_and_layout_work() {
     let ch_err =
         render_chart_from_value_with_limits("chord", &chord_doc, &work_limits).unwrap_err();
     assert_eq!(ch_err.code(), "limit_exceeded", "{ch_err:?}");
+}
+
+#[test]
+fn inline_theme_object_applies_across_core_multi_and_diagrams_without_mutating_registry() {
+    use charts_rs::{
+        list_theme_name, render_chart_from_json, render_chart_from_value, render_fingerprint,
+        resolve_theme_value, validate_chart_json,
+    };
+
+    let fp_before = render_fingerprint();
+    let themes_before = list_theme_name();
+
+    // 1. Direct resolver helper merges `extends` and flat overrides and syncs `is_light`.
+    let custom = resolve_theme_value(&serde_json::json!({
+        "extends": "dark",
+        "background_color": "#09111f",
+        "series_colors": ["#11aabb", "#ee6622"]
+    }))
+    .unwrap();
+    assert!(!custom.is_light);
+    assert_eq!(custom.background_color, "#09111f".into());
+    assert_eq!(custom.series.colors[0], "#11aabb".into());
+
+    let flipped_light = resolve_theme_value(&serde_json::json!({
+        "extends": "dark",
+        "background_color": "#ffffff"
+    }))
+    .unwrap();
+    assert!(flipped_light.is_light);
+
+    // 2. Typo inside inline theme object returns `unknown_field` with nested path and suggestion.
+    let bad_issues = validate_chart_json(
+        "bar",
+        &serde_json::json!({
+            "theme": { "extends": "light", "backgrond_color": "#112233" },
+            "x_axis_data": ["A"],
+            "series_list": [{"name": "S", "data": [1]}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(bad_issues.len(), 1, "{bad_issues:?}");
+    assert_eq!(bad_issues[0].code, "unknown_field");
+    assert_eq!(bad_issues[0].path, "theme.backgrond_color");
+    assert_eq!(
+        bad_issues[0].suggestion.as_deref(),
+        Some("theme.background_color")
+    );
+
+    // Nested object inside `extends` is rejected cleanly.
+    let bad_extends = validate_chart_json(
+        "bar",
+        &serde_json::json!({
+            "theme": { "extends": {} }
+        }),
+    )
+    .unwrap();
+    assert_eq!(bad_extends[0].code, "invalid_type");
+    assert_eq!(bad_extends[0].path, "theme.extends");
+
+    // 3. Standard core chart + all previously theme-string-only core charts honor inline theme.
+    let bar_svg = render_chart_from_value(
+        "bar",
+        &serde_json::json!({
+            "theme": {
+                "extends": "light",
+                "background_color": "#131722",
+                "title_font_color": "#fef08a",
+                "series_colors": ["#00d1b2"]
+            },
+            "title_text": "Inline Bar",
+            "x_axis_data": ["A", "B"],
+            "series_list": [{"name": "S", "data": [3, 5]}]
+        }),
+    )
+    .unwrap();
+    assert!(
+        bar_svg.contains("#131722") && bar_svg.contains("#00D1B2"),
+        "{bar_svg}"
+    );
+
+    let table_svg = render_chart_from_value(
+        "table",
+        &serde_json::json!({
+            "theme": {
+                "extends": "dark",
+                "table_header_color": "#1a2b3c",
+                "table_border_color": "#456"
+            },
+            "data": [["Name", "Val"], ["A", "1"]]
+        }),
+    )
+    .unwrap();
+    assert!(
+        table_svg.contains("#1A2B3C") && table_svg.contains("#456"),
+        "{table_svg}"
+    );
+
+    let stat_svg = render_chart_from_value(
+        "stat",
+        &serde_json::json!({
+            "theme": { "table_border_color": "#ab12cd", "background_color": "#fefefe" },
+            "items": [{"label": "RPS", "value": 99.0}]
+        }),
+    )
+    .unwrap();
+    assert!(
+        stat_svg.contains("#AB12CD") && stat_svg.contains("#FEFEFE"),
+        "{stat_svg}"
+    );
+
+    let timeline_svg = render_chart_from_value(
+        "timeline",
+        &serde_json::json!({
+            "theme": {
+                "x_axis_stroke_color": "#cd34ef",
+                "series_colors": ["#119988"],
+                "background_color": "#fafafa"
+            },
+            "periods": [{"label": "Q1", "events": ["Launch"]}]
+        }),
+    )
+    .unwrap();
+    assert!(
+        timeline_svg.contains("#CD34EF")
+            && timeline_svg.contains("#198")
+            && timeline_svg.contains("#FAFAFA"),
+        "{timeline_svg}"
+    );
+
+    let radar_svg = render_chart_from_value(
+        "radar",
+        &serde_json::json!({
+            "theme": { "background_color": "#102030", "series_colors": ["#ff5500"] },
+            "indicators": [{"name": "A", "max": 10}, {"name": "B", "max": 10}, {"name": "C", "max": 10}],
+            "series_list": [{"name": "R", "data": [5, 7, 8]}]
+        }),
+    )
+    .unwrap();
+    assert!(
+        radar_svg.contains("#102030") && radar_svg.contains("#F50"),
+        "{radar_svg}"
+    );
+
+    let scatter_svg = render_chart_from_value(
+        "scatter",
+        &serde_json::json!({
+            "theme": { "y_axis_font_color": "#019876", "series_colors": ["#aa3377"] },
+            "x_axis_config": {},
+            "series_list": [{"name": "P", "data": [1, 2, 3, 4]}]
+        }),
+    )
+    .unwrap();
+    assert!(
+        scatter_svg.contains("#019876") && scatter_svg.contains("#A37"),
+        "{scatter_svg}"
+    );
+
+    // 4. MultiChart inherits inline theme object to heterogeneous children (grid bg + texts).
+    let multi_svg = render_chart_from_json(
+        "multi",
+        &serde_json::json!({
+            "columns": 2,
+            "theme": {
+                "extends": "dark",
+                "background_color": "#121826",
+                "sub_title_font_color": "#94a3b8",
+                "series_colors": ["#38bdf8"]
+            },
+            "texts": [{"text": "Footer", "left": 8, "bottom": 6, "reserve": true}],
+            "child_charts": [
+                {
+                    "type": "bar",
+                    "x_axis_data": ["X"],
+                    "series_list": [{"name": "B", "data": [10]}]
+                },
+                {
+                    "type": "table",
+                    "data": [["K", "V"], ["a", "1"]]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        multi_svg.contains("#121826") && multi_svg.contains("#38BDF8"),
+        "{multi_svg}"
+    );
+
+    // 5. Compiled diagram chart JSONs accept inline theme objects (including Mermaid adapters).
+    #[cfg(feature = "mermaid")]
+    {
+        let pie_svg = render_chart_from_value(
+            "mermaid",
+            &serde_json::json!({
+                "theme": { "background_color": "#18181b", "series_colors": ["#22c55e", "#eab308"] },
+                "source": "pie\n  \"Pass\" : 70\n  \"Fail\" : 30"
+            }),
+        )
+        .unwrap();
+        assert!(
+            pie_svg.contains("#18181B") && pie_svg.contains("#22C55E"),
+            "{pie_svg}"
+        );
+
+        let fc_svg = render_chart_from_value(
+            "mermaid",
+            &serde_json::json!({
+                "theme": { "background_color": "#1e1b4b", "series_colors": ["#f43f5e"] },
+                "source": "flowchart LR\n  A --> B"
+            }),
+        )
+        .unwrap();
+        assert!(fc_svg.contains("#1E1B4B"), "{fc_svg}");
+    }
+
+    // Global theme registry & render_fingerprint remain untouched.
+    assert_eq!(themes_before, list_theme_name());
+    assert_eq!(fp_before, render_fingerprint());
 }

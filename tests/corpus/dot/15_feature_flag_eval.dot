@@ -1,0 +1,9 @@
+digraph FlagEval {
+  rankdir=RL;
+  sdk [label="Edge SDK", shape=ellipse];
+  rules [label="Segment Match?", shape=diamond];
+  cache [label="Local LRU", shape=box];
+  fallback [label="Default Boolean", shape=note];
+  sdk -> cache -> rules;
+  rules -> fallback [style=dashed, label="miss"];
+}

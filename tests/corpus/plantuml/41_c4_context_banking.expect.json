@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "c4_plantuml_system_context",
+  "requires_features": [
+    "c4"
+  ]
+}

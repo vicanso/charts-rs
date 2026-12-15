@@ -1,0 +1,21 @@
+Table firmware_releases [headercolor: #0284C7] {
+  version varchar(32) [pk]
+  checksum char(64) [not null]
+}
+
+Table devices {
+  id uuid [pk]
+  serial varchar(64) [unique, not null]
+  firmware_version varchar(32) [not null, ref: > firmware_releases.version]
+}
+
+Table readings {
+  id bigint [pk, increment]
+  device_id uuid [not null, ref: > devices.id]
+  metric varchar(48) [not null]
+  value double [not null]
+  recorded_at timestamp [not null]
+  indexes {
+    (device_id, recorded_at) [type: btree]
+  }
+}

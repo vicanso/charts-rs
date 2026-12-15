@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "syntax_error_unclosed_bracket",
+  "code": "syntax_error"
+}

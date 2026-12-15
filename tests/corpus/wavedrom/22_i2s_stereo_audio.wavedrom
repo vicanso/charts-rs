@@ -1,0 +1,8 @@
+{
+  signal: [
+    { name: "BCLK", wave: "p..|..p.." },
+    { name: "LRCLK", wave: "0..|..1.." },
+    { name: "SDATA", wave: "x23|x45x.", data: ["L_MSB", "L_LSB", "R_MSB", "R_LSB"] }
+  ],
+  head: { text: "I2S Left/Right Channel Frame", tick: 0 }
+}

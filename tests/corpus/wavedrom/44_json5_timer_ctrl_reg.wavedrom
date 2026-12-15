@@ -1,0 +1,17 @@
+/* 16-bit PWM Timer Control Register in JSON5 */
+{
+  reg: [
+    { bits: 0x1, name: 'CEN', attr: 'Enable', type: 2, },
+    { bits: 0x3, name: 'CMS', attr: ['Edge', 'Center'], type: 3, },
+    { bits: 0x4, name: 'PSC_DIV', attr: 'Prescaler', type: 4, },
+    { bits: 0x8, name: 0, attr: 'Reserved', },
+  ],
+  config: {
+    bits: 0x10,
+    lanes: 1,
+    hspace: 540.,
+    vspace: 78.,
+    fontsize: 13,
+    compact: false,
+  },
+}

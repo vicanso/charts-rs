@@ -1,0 +1,18 @@
+stateDiagram-v2
+    direction LR
+    [*] --> Draft
+    Draft --> PendingPayment : submit
+    state FraudGate <<choice>>
+    PendingPayment --> FraudGate : paid
+    FraudGate --> Picking : score_ok
+    FraudGate --> Cancelled : high_risk
+    state Picking {
+        [*] --> Allocated
+        Allocated --> Packed : scan_barcode
+        Packed --> [*]
+    }
+    note right of Picking : Warehouse SLA 4h
+    Picking --> Shipped : handoff_carrier
+    Shipped --> Delivered : pod_signed
+    Delivered --> [*]
+    Cancelled --> [*]

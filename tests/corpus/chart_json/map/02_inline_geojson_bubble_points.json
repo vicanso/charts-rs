@@ -1,0 +1,111 @@
+{
+  "theme": "dark",
+  "title_text": "PoP Capacity Over Inline Regions",
+  "projection": "mercator",
+  "min_color": "#1e293b",
+  "max_color": "#38bdf8",
+  "point_label_show": true,
+  "point_min_size": 6,
+  "point_max_size": 16,
+  "data": [
+    [
+      "North",
+      62
+    ],
+    [
+      "South",
+      88
+    ]
+  ],
+  "points": [
+    {
+      "name": "North PoP",
+      "coord": [
+        104.0,
+        29.0
+      ],
+      "value": 640,
+      "category": "Core"
+    },
+    {
+      "name": "South PoP",
+      "coord": [
+        108.5,
+        24.5
+      ],
+      "value": 920,
+      "category": "Core"
+    }
+  ],
+  "geo_json": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "North"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101,
+                26
+              ],
+              [
+                111,
+                26
+              ],
+              [
+                111,
+                31
+              ],
+              [
+                101,
+                31
+              ],
+              [
+                101,
+                26
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "South"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101,
+                21
+              ],
+              [
+                111,
+                21
+              ],
+              [
+                111,
+                26
+              ],
+              [
+                101,
+                26
+              ],
+              [
+                101,
+                21
+              ]
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}

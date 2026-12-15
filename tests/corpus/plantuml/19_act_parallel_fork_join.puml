@@ -1,0 +1,12 @@
+@startuml
+start
+fork
+  :Run Clippy Lint;
+fork again
+  :Run Integration Tests;
+fork again
+  :Audit Cargo.lock;
+end fork
+:Publish Release Artifact;
+stop
+@enduml

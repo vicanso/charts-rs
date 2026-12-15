@@ -1,0 +1,26 @@
+{
+  "title_text": "Benchmark Score Share (%)",
+  "bin_count": 5,
+  "percent": true,
+  "bar_gap": 0.1,
+  "series_list": [
+    {
+      "name": "Runs",
+      "data": [
+        62,
+        68,
+        71,
+        74,
+        77,
+        79,
+        81,
+        83,
+        85,
+        88,
+        91,
+        94,
+        96
+      ]
+    }
+  ]
+}

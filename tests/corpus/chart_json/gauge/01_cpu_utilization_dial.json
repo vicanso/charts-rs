@@ -1,0 +1,24 @@
+{
+  "title_text": "Cluster CPU Utilization",
+  "min": 0,
+  "max": 100,
+  "value_formatter": "{c}%",
+  "thresholds": [
+    60,
+    85,
+    100
+  ],
+  "colors": [
+    "#22c55e",
+    "#f59e0b",
+    "#ef4444"
+  ],
+  "series_list": [
+    {
+      "name": "CPU",
+      "data": [
+        68
+      ]
+    }
+  ]
+}

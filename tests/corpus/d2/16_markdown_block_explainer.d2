@@ -1,0 +1,7 @@
+banner: |md
+  # Event Sourcing
+  - Immutable append-only log
+  - **Deterministic** read projections
+| { near: top-center; shape: text }
+command -> event_store: append
+event_store -> projection: subscribe

@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "error_unrenderable_grid",
+  "code": "unrenderable_grid"
+}

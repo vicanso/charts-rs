@@ -1,0 +1,11 @@
+digraph RateLimiter {
+  rankdir=LR;
+  req [label="Incoming Request", shape=ellipse];
+  lua [label="Redis Token Bucket", shape=cylinder];
+  ok [label="Remaining > 0?", shape=diamond];
+  upstream [label="App Upstream", shape=box];
+  reject [label="429 Too Many Requests", shape=note];
+  req -> lua -> ok [penwidth=2.0];
+  ok -> upstream [label="allow", arrowhead=vee];
+  ok -> reject [label="throttle", style=dashed];
+}

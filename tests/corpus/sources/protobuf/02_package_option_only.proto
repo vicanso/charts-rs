@@ -1,0 +1,3 @@
+syntax = "proto3";
+package acme.empty.v1;
+option go_package = "github.com/acme/empty/v1";

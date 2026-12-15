@@ -152,7 +152,7 @@ pub(crate) fn render(
     }
 
     let n = periods.len();
-    let mut tl = TimelineChart::new_with_theme(periods, theme_name);
+    let mut tl = TimelineChart::new_with_resolved_theme(periods, chart.base_theme(theme_name));
     apply_base_options(
         chart,
         &mut tl.base,

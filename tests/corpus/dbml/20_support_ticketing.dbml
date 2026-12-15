@@ -1,0 +1,26 @@
+Enum ticket_priority {
+  low
+  normal
+  high
+  urgent
+}
+
+Table sla_policies [headercolor: #F59E0B] {
+  id int [pk, increment]
+  name varchar(64) [unique, not null]
+  first_response_mins int [not null]
+}
+
+Table tickets {
+  id bigint [pk, increment]
+  sla_id int [not null, ref: > sla_policies.id]
+  priority ticket_priority [not null, default: 'normal']
+  subject varchar(240) [not null]
+}
+
+Table ticket_comments {
+  id bigint [pk, increment]
+  ticket_id bigint [not null, ref: > tickets.id]
+  body text [not null]
+  is_internal boolean [not null, default: false]
+}

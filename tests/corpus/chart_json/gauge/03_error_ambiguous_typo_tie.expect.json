@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "validation_error",
+  "code": "unknown_field"
+}

@@ -1,0 +1,22 @@
+{
+  "title_text": "Active Workspaces by Region",
+  "x_axis_data": [
+    "Brazil",
+    "Germany",
+    "Japan",
+    "United States"
+  ],
+  "series_label_position": "inside",
+  "series_list": [
+    {
+      "name": "2025",
+      "data": [
+        140,
+        210,
+        265,
+        420
+      ],
+      "label_show": true
+    }
+  ]
+}

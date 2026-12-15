@@ -1,0 +1,35 @@
+{
+  "title_text": "Net ARR Bridge ($k)",
+  "increase_color": "#16a34a",
+  "decrease_color": "#dc2626",
+  "total_color": "#2563eb",
+  "x_axis_data": [
+    "Start ARR",
+    "New Logos",
+    "Expansion",
+    "Churn",
+    "End ARR"
+  ],
+  "data": [
+    [
+      800,
+      true
+    ],
+    [
+      240,
+      false
+    ],
+    [
+      135,
+      false
+    ],
+    [
+      -75,
+      false
+    ],
+    [
+      0,
+      true
+    ]
+  ]
+}

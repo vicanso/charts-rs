@@ -1,0 +1,16 @@
+digraph Transcode {
+  rankdir=LR;
+  splines=ortho;
+  upload [label="Ingest MP4", shape=folder];
+  probe [label="ffprobe Demux"];
+  { rank=same; h264; av1; audio; }
+  h264 [label="H.264 1080p"];
+  av1 [label="AV1 4K"];
+  audio [label="AAC 128k"];
+  manifest [label="HLS / DASH Packager", shape=tab];
+  upload -> probe;
+  probe -> h264;
+  probe -> av1;
+  probe -> audio;
+  { h264 av1 audio } -> manifest;
+}

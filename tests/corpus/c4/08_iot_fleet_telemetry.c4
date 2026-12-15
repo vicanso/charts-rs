@@ -1,0 +1,21 @@
+workspace "Cold-Chain Logistics" {
+  model {
+    sensor = softwareSystem "Truck Temp Sensor" "LTE telemetry device" "External"
+    fleet = softwareSystem "Fleet Cloud" {
+      broker = container "MQTT Broker" "Terminates mTLS devices" "EMQX" "Queue"
+      flink = container "Alert Stream" "Detects threshold breaches" "Apache Flink"
+      tsdb = container "Sensor History" "Hypertable storage" "TimescaleDB" "Database"
+      ops = container "Dispatch Console" "Shows live fleet map" "React"
+    }
+    sensor -> fleet.broker "Publishes reading" "MQTT/TLS"
+    fleet.broker -> fleet.flink "Consumes partition" "Kafka"
+    fleet.flink -> fleet.tsdb "Writes aggregates" "JDBC"
+    fleet.ops -> fleet.tsdb "Queries last 24h" "GraphQL"
+  }
+  views {
+    container fleet {
+      include *
+      autoLayout lr
+    }
+  }
+}

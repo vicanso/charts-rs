@@ -31,6 +31,8 @@ pub(crate) mod draw;
 pub(crate) mod er;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod flowchart;
+#[cfg(feature = "mermaid")]
+pub(crate) mod journey;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod mindmap;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
@@ -126,7 +128,7 @@ impl<'a> DiagramRenderContext<'a> {
     }
 
     pub(crate) fn paint_background(&self, canvas: &mut Canvas, content_w: f32, content_h: f32) {
-        if !self.palette.bg.is_transparent() {
+        if !self.palette.bg.is_transparent() || super::adaptive::in_dual_pass_mode() {
             canvas.rect(Rect {
                 fill: Some(self.palette.bg.into()),
                 left: 0.0,

@@ -1,0 +1,11 @@
+C4Dynamic
+  title Checkout Payment Authorization
+  Person(user, "Customer")
+  Container(spa, "Web Checkout", "React")
+  Container(pay, "Payment Service", "Go")
+  ContainerDb(ledger, "Ledger DB", "PostgreSQL")
+  Rel(user, spa, "Clicks Pay Now")
+  Rel(spa, pay, "POST /charges", "JSON/HTTPS")
+  Rel(pay, ledger, "Inserts pending hold", "SQL")
+  Rel_Back(spa, pay, "Returns 201 Created")
+  SHOW_LEGEND()

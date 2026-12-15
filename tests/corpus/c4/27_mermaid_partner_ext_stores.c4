@@ -1,0 +1,8 @@
+C4Container
+  Container(worker, "ETL Sync Worker", "Rust", "Normalizes nightly feeds")
+  SystemDb_Ext(s3, "Partner Data Bucket", "AWS S3", "Encrypted parquet drops")
+  SystemQueue_Ext(sns, "Partner Event Topic", "AWS SNS", "Notifies file arrival")
+  Person_Ext(ops, "Partner Ops", "Monitors feed health")
+  Rel(sns, worker, "Delivers trigger", "HTTPS")
+  Rel(worker, s3, "Reads parquet", "S3 API")
+  Rel(ops, s3, "Audits exports", "Console")

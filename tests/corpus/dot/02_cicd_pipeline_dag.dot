@@ -1,0 +1,27 @@
+digraph CICDPipeline {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fontsize=12];
+  subgraph cluster_ci {
+    label="CI Stage";
+    fillcolor="#f8fafc";
+    color="#64748b";
+    checkout [label="Git Checkout", fillcolor="#e0f2fe"];
+    lint [label="Clippy & Fmt", fillcolor="#e0f2fe"];
+    test [label="Unit & Integration", fillcolor="#dbeafe"];
+    checkout -> lint;
+    checkout -> test;
+  }
+  subgraph cluster_cd {
+    label="CD Stage";
+    fillcolor="#f0fdf4";
+    color="#22c55e";
+    image [label="Build OCI Image", fillcolor="#dcfce7"];
+    canary [label="Canary 10%", shape=diamond, fillcolor="#fef3c7"];
+    prod [label="Production Rollout", shape=doublecircle, fillcolor="#bbf7d0"];
+    image -> canary -> prod [label="promote"];
+  }
+  rollback [label="Auto Rollback", shape=note, fillcolor="#fee2e2", color="#dc2626"];
+  lint -> image;
+  test -> image;
+  canary -> rollback [label="error > 1%", style=dashed, constraint=false];
+}

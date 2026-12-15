@@ -1,0 +1,11 @@
+{
+  signal: [
+    { name: "CLK", wave: "p.......", node: "..a.b..." },
+    { name: "PC_STALL", wave: "0.10...." },
+    { name: "IF", wave: "=2.34...", data: ["LW", "ADD", "XOR", "OR"] },
+    { name: "ID", wave: ".=2.34..", data: ["LW", "ADD", "XOR", "OR"] },
+    { name: "EX", wave: "..=x234.", data: ["LW", "ADD", "XOR", "OR"] }
+  ],
+  edge: ["a->b bubble"],
+  head: { text: "Load-Use Data Hazard Stall", tick: 0 }
+}

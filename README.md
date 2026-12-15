@@ -51,7 +51,7 @@ https://github.com/user-attachments/assets/104382e7-1279-4fb1-9598-05c98844fff0
   ([benchmark](#benchmark)).
 - **31 chart types + `MultiChart` + 8 diagram languages** (40 total type
   names), from bars, lines and pies to candlesticks, heatmaps, sankey, gantt
-  charts and maps — plus pure-Rust, zero-dependency rendering for 19 Mermaid
+  charts and maps — plus pure-Rust, zero-dependency rendering for 21 Mermaid
   diagrams (`mermaid`), Graphviz DOT (`dot`), DBML (`dbml`), WaveDrom
   (`wavedrom`), svgbob (`svgbob`), PlantUML (`plantuml`), C4 (`c4`), and D2
   (`d2`), plus 10 source-format transpilers (`sources`) — and several of them in
@@ -165,11 +165,11 @@ assert!(svg.starts_with("<svg"));
   lines, bullet, stat (KPI cards), timeline, word cloud — and `MultiChart`, which puts several on one canvas, their
   plots lined up one above the other.
 - **Mermaid** (optional `mermaid` feature): pure-Rust, zero-extra-dependency
-  SVG rendering and syntax validation (`mermaid_validate`) for 19 diagram types
+  SVG rendering and syntax validation (`mermaid_validate`) for 21 diagram types
   (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`,
   `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey`, `xychart`, `radar`,
   `treemap`, `timeline`, `packet`, `kanban`, `gitGraph`, `block`,
-  `architecture`). Inherits active themes, composes in `MultiChart`, and supports
+  `architecture`, `journey`, `requirementDiagram`). Inherits active themes, composes in `MultiChart`, and supports
   rounded orthogonal routing, per-subgraph `direction`, frontmatter /
   `%%{init}%%` config, `accTitle` / `accDescr`, v11 shapes, and Markdown labels
   ([Guide](./docs/guide.md#mermaid-diagrams), [Design](./docs/mermaid-design.md)).

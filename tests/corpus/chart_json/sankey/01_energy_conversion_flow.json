@@ -1,0 +1,31 @@
+{
+  "title_text": "Grid Energy Supply & Demand",
+  "link_gradient": true,
+  "links": [
+    {
+      "source": "Solar",
+      "target": "Grid",
+      "value": 30
+    },
+    {
+      "source": "Wind",
+      "target": "Grid",
+      "value": 25
+    },
+    {
+      "source": "Gas",
+      "target": "Grid",
+      "value": 20
+    },
+    {
+      "source": "Grid",
+      "target": "Residential",
+      "value": 40
+    },
+    {
+      "source": "Grid",
+      "target": "Industrial",
+      "value": 35
+    }
+  ]
+}

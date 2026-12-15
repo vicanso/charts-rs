@@ -1,0 +1,12 @@
+gitGraph LR:
+    commit id: "v2.0" tag: "v2.0.0"
+    branch develop
+    commit id: "dev-auth"
+    commit id: "dev-billing"
+    checkout main
+    branch hotfix/tls
+    commit id: "fix-cipher" type: HIGHLIGHT
+    checkout main
+    merge hotfix/tls id: "patch-2.0.1" tag: "v2.0.1"
+    checkout develop
+    merge main id: "sync-main"

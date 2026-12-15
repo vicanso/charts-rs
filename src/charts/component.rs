@@ -11,6 +11,7 @@
 // limitations under the License.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::vec;
@@ -63,6 +64,7 @@ pub(crate) static ATTR_DY: &str = "dy";
 pub(crate) static ATTR_R: &str = "r";
 pub(crate) static ATTR_D: &str = "d";
 pub(crate) static ATTR_CLASS: &str = "class";
+pub(crate) static ATTR_ARIA_LABEL: &str = "aria-label";
 pub(crate) static ATTR_STYLE: &str = "style";
 pub(crate) static ATTR_PATH_LENGTH: &str = "pathLength";
 
@@ -232,7 +234,9 @@ pub(crate) fn write_fill_svg_defs(
     };
     let mut id_buf = [0u8; 40];
     let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
-    if let Some(seen) = grad_seen {
+    if !super::adaptive::in_dual_pass_mode()
+        && let Some(seen) = grad_seen
+    {
         if seen.contains(id) {
             return;
         }
@@ -1460,7 +1464,19 @@ impl Text {
         self.write_svg_with_font(out, None);
     }
     pub(crate) fn write_svg_with_font(&self, out: &mut String, default_font: Option<&str>) {
+        self.write_svg_with_options(out, default_font, false);
+    }
+    pub(crate) fn write_svg_with_options(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        text_as_paths: bool,
+    ) {
         if self.spans.is_empty() && self.text.is_empty() {
+            return;
+        }
+        if text_as_paths {
+            self.write_svg_as_paths(out, default_font, true);
             return;
         }
         let mut w = TagWriter::open(out, TAG_TEXT);
@@ -1499,11 +1515,89 @@ impl Text {
             .opt_text(ATTR_CLASS, self.class.as_ref());
         self.write_content(w);
     }
-    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
-        self.write_svg_in_group_opts(out, false);
+    pub(crate) fn plain_label(&self) -> Cow<'_, str> {
+        if self.spans.is_empty() {
+            return Cow::Borrowed(&self.text);
+        }
+        let total: usize = self.spans.iter().map(|s| s.text.len()).sum();
+        let mut label = String::with_capacity(total);
+        for s in &self.spans {
+            label.push_str(&s.text);
+        }
+        Cow::Owned(label)
+    }
+    pub(crate) fn write_svg_as_paths(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        emit_fill: bool,
+    ) {
+        if self.spans.is_empty() && self.text.is_empty() {
+            return;
+        }
+        let runs: Vec<font::TextPathRun<'_>> = self
+            .spans
+            .iter()
+            .map(|s| font::TextPathRun {
+                text: &s.text,
+                bold: s.bold,
+                italic: s.italic,
+            })
+            .collect();
+        let spec = font::TextPathSpec {
+            font_family: self
+                .font_family
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(default_font),
+            font_size: self.font_size,
+            font_weight: self.font_weight.as_deref(),
+            font_style: self.font_style.as_deref(),
+            x: self.x,
+            y: self.y,
+            dx: self.dx,
+            dy: self.dy,
+            line_height: self.line_height,
+            dominant_baseline: self.dominant_baseline.as_deref(),
+            alignment_baseline: self.alignment_baseline.as_deref(),
+            text_anchor: self.text_anchor.as_deref(),
+            text: &self.text,
+            runs: &runs,
+        };
+        let path_d = font::text_to_svg_path(&spec);
+        let label = self.plain_label();
+        let mut w = TagWriter::open(out, TAG_GROUP);
+        w.text(ATTR_ARIA_LABEL, &label)
+            .opt_text(ATTR_TRANSFORM, self.transform.as_ref());
+        if emit_fill {
+            w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
+        }
+        w.opt_text(ATTR_CLASS, self.class.as_ref());
+        if path_d.is_empty() {
+            w.close();
+        } else {
+            w.close_with_fn(|out| {
+                out.push_str("<path d=\"");
+                out.push_str(&path_d);
+                out.push_str("\"/>");
+            });
+        }
     }
     pub(crate) fn write_svg_in_group_opts(&self, out: &mut String, emit_text_anchor: bool) {
+        self.write_svg_in_group_with_options(out, emit_text_anchor, None, false);
+    }
+    pub(crate) fn write_svg_in_group_with_options(
+        &self,
+        out: &mut String,
+        emit_text_anchor: bool,
+        default_font: Option<&str>,
+        text_as_paths: bool,
+    ) {
         if self.spans.is_empty() && self.text.is_empty() {
+            return;
+        }
+        if text_as_paths {
+            self.write_svg_as_paths(out, default_font, false);
             return;
         }
         let mut w = TagWriter::open(out, TAG_TEXT);
@@ -2870,7 +2964,8 @@ impl Axis {
 
         let is_transparent = self
             .stroke_color
-            .is_some_and(|color| color.is_transparent());
+            .is_some_and(|color| color.is_transparent())
+            && !super::adaptive::in_dual_pass_mode();
 
         let mut line_segments = vec![];
         if !is_transparent {
@@ -3178,10 +3273,19 @@ impl Axis {
     pub(crate) fn write_svg(&self, out: &mut String) -> Result<()> {
         self.write_svg_with_font(out, None)
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_with_font(
         &self,
         out: &mut String,
         default_font: Option<&str>,
+    ) -> Result<()> {
+        self.write_svg_with_options(out, default_font, false)
+    }
+    pub(crate) fn write_svg_with_options(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        text_as_paths: bool,
     ) -> Result<()> {
         let AxisParts {
             is_transparent: _,
@@ -3204,6 +3308,28 @@ impl Axis {
             .iter()
             .filter(|t| !t.spans.is_empty() || !t.text.is_empty())
             .collect();
+        if text_as_paths {
+            let first = non_empty.first().copied();
+            if !super::adaptive::in_dual_pass_mode()
+                && non_empty.len() >= 2
+                && let Some(first) = first
+                && first.font_color.is_some()
+                && non_empty.iter().all(|t| t.font_color == first.font_color)
+            {
+                let mut w = TagWriter::open(out, TAG_GROUP);
+                w.color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
+                w.close_with_fn(|out| {
+                    for t in &non_empty {
+                        t.write_svg_as_paths(out, default_font, false);
+                    }
+                });
+            } else {
+                for t in &non_empty {
+                    t.write_svg_as_paths(out, default_font, true);
+                }
+            }
+            return Ok(());
+        }
         if non_empty.len() == 1 {
             non_empty[0].write_svg_with_font(out, default_font);
         } else if non_empty.len() >= 2 {
@@ -3364,11 +3490,21 @@ impl Legend {
     pub(crate) fn write_svg(&self, out: &mut String) {
         self.write_svg_with_font(out, None, false);
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_with_font(
         &self,
         out: &mut String,
         default_font: Option<&str>,
         in_text_group: bool,
+    ) {
+        self.write_svg_with_options(out, default_font, in_text_group, false);
+    }
+    pub(crate) fn write_svg_with_options(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        in_text_group: bool,
+        text_as_paths: bool,
     ) {
         let stroke_width = 2.0;
         match self.category {
@@ -3451,6 +3587,20 @@ impl Legend {
             }
         }
         if !self.text.is_empty() {
+            if text_as_paths {
+                let label = Text {
+                    text: self.text.clone(),
+                    font_family: (!self.font_family.is_empty()).then(|| self.font_family.clone()),
+                    font_size: Some(self.font_size),
+                    font_color: self.font_color,
+                    font_weight: self.font_weight.clone(),
+                    x: Some(self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN),
+                    y: Some(self.top + self.font_size),
+                    ..Default::default()
+                };
+                label.write_svg_as_paths(out, default_font, !in_text_group);
+                return;
+            }
             let mut w = TagWriter::open(out, TAG_TEXT);
             if in_text_group {
                 w.float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)

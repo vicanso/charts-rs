@@ -41,6 +41,7 @@ pub(crate) fn save_test_asset(path: &str, data: &[u8]) {
     }
 }
 
+mod adaptive;
 mod bar_chart;
 mod base;
 mod box_plot_chart;
@@ -160,9 +161,10 @@ pub use d2::{D2Chart, d2_to_svg, d2_to_svg_with_theme, d2_validate};
 #[cfg(feature = "dbml")]
 pub use dbml::{DbmlChart, dbml_to_svg, dbml_to_svg_with_theme, dbml_validate};
 pub use diagram_lang::{
-    DiagramIssue, DiagramLanguage, DiagramLanguageInfo, DiagramRenderOptions, DiagramSeverity,
-    DiagramValidation, diagram_to_svg, diagram_to_svg_with_theme, list_diagram_languages,
-    render_diagram, render_diagram_with_limits, validate_diagram, validate_diagram_with_limits,
+    DiagramIssue, DiagramLanguage, DiagramLanguageInfo, DiagramRenderOptions, DiagramRepairOutcome,
+    DiagramSeverity, DiagramValidation, diagram_to_svg, diagram_to_svg_with_theme,
+    list_diagram_languages, render_diagram, render_diagram_with_limits, repair_diagram,
+    repair_diagram_with_limits, validate_diagram, validate_diagram_with_limits,
 };
 #[cfg(feature = "dot")]
 pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
@@ -207,10 +209,12 @@ pub use radar_chart::{RadarChart, RadarIndicator, RadarShape};
 pub use sankey_chart::{SankeyChart, SankeyLink, SankeyNode};
 pub use scatter_chart::{DensityContour, MarginalHistogram, Regression, ScatterChart};
 pub use schema::{
-    ChartInfo, RenderLimits, SchemaLevel, ValidationIssue, chart_catalog, chart_example,
+    AppliedFix, ChartInfo, DisambiguationRule, RenderLimits, RepairOptions, RepairOutcome,
+    SchemaLevel, ValidationIssue, chart_catalog, chart_disambiguation_rules, chart_example,
     chart_json_schema, chart_json_schema_with, list_chart_types, render_chart_from_json,
     render_chart_from_json_with_limits, render_chart_from_value,
-    render_chart_from_value_with_limits, validate_chart_json, validate_chart_json_with_limits,
+    render_chart_from_value_with_limits, repair_chart_json, repair_chart_json_with_limits,
+    repair_chart_json_with_options, validate_chart_json, validate_chart_json_with_limits,
 };
 #[cfg(feature = "sources")]
 pub use sources::{
@@ -229,7 +233,7 @@ pub use theme::Theme;
 pub use theme::{
     THEME_ANT, THEME_CHALK, THEME_DARK, THEME_GRAFANA, THEME_LIGHT, THEME_SHADCN, THEME_SHINE,
     THEME_VINTAGE, THEME_WALDEN, THEME_WESTEROS, add_theme, get_theme, list_theme_name,
-    list_themes,
+    list_themes, resolve_dark_theme_value, resolve_theme_value,
 };
 pub use theme_river_chart::ThemeRiverChart;
 pub use timeline_chart::{TimelineChart, TimelinePeriod};

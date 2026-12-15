@@ -1,0 +1,20 @@
+Table analytics_projects [headercolor: #7C3AED] {
+  id uuid [pk]
+  api_key varchar(64) [unique, not null]
+}
+
+Table sessions {
+  id uuid [pk]
+  project_id uuid [not null, ref: > analytics_projects.id]
+  started_at timestamp [not null]
+}
+
+Table events {
+  id bigint [pk, increment]
+  session_id uuid [not null, ref: > sessions.id]
+  event_name varchar(120) [not null]
+  props jsonb [default: '{}']
+  indexes {
+    (`lower(event_name)`) [name: 'idx_event_name_lower']
+  }
+}

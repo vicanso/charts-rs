@@ -1,0 +1,9 @@
+@startuml
+!include <C4/C4_Container>
+AddBoundaryTag("pci", $bgColor="#fef2f2", $borderColor="#ef4444")
+Boundary(pci, "PCI Cardholder Zone", "Isolated Subnet", $tags="pci") {
+  Container(vault, "Token Vault", "Rust", "HSM-backed PAN tokenization")
+}
+Person(auditor, "Security Auditor")
+Rel(auditor, vault, "Reviews key rotation", "SSH")
+@enduml

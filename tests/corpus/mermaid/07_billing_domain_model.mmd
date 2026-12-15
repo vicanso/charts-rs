@@ -1,0 +1,26 @@
+classDiagram
+    class Money~C~ {
+        +long minorUnits
+        +C currency
+        +add(Money~C~ other) Money~C~
+    }
+    class PaymentIntent {
+        <<abstract>>
+        +UUID id
+        +Money amount
+        +capture()* bool
+        +fromWebhook(String payload)$ PaymentIntent
+    }
+    class CardPayment {
+        +String last4
+        +String network
+        +capture() bool
+    }
+    class Invoice {
+        +String number
+        +issue() void
+    }
+    PaymentIntent <|-- CardPayment : implements
+    Invoice "1" *-- "1..*" PaymentIntent : settles
+    PaymentIntent --> Money : priced_in
+    note for PaymentIntent "Idempotent ledger entity"

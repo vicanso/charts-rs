@@ -1,0 +1,14 @@
+{
+  signal: [
+    { name: "clk", wave: "p......" },
+    { name: "dma_req", wave: "01..0..", node: ".a..b.." },
+    { name: "dma_ack", wave: "0.1.0..", node: "..c.d.." },
+    { name: "irq_done", wave: "0...10.", node: "....e.." }
+  ],
+  edge: [
+    "a-|>c grant",
+    "c-|d hold",
+    "d<->e done"
+  ],
+  head: { text: "DMA Request/Acknowledge Timing", tick: 0 }
+}

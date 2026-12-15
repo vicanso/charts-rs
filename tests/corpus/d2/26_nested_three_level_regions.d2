@@ -1,0 +1,9 @@
+org: Acme Platform {
+  region: us-west-2 {
+    az: Zone A {
+      primary: API Primary
+      standby: API Standby
+      primary -> standby: replicate
+    }
+  }
+}

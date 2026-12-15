@@ -232,8 +232,8 @@ impl StatChart {
         let data = c
             .base
             .fill_option(data, &mut c.y_axis_configs, super::schema::STAT_FIELDS)?;
-        let theme_name = get_string_from_value(&data, "theme").unwrap_or_default();
-        c.default_border_color = get_theme(&theme_name).table_border_color;
+        let theme = super::theme::resolve_option_theme(&data)?;
+        c.default_border_color = theme.table_border_color;
 
         if let Some(items) = data.get("items").and_then(|v| v.as_array()) {
             c.items = items.iter().filter_map(stat_item_from_value).collect();
@@ -302,8 +302,26 @@ impl StatChart {
     }
 
     /// Renders the chart to an SVG string.
+    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base
+            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
+        if dc.default_border_color == light.table_border_color || dc.default_border_color.is_zero()
+        {
+            dc.default_border_color = dark.table_border_color;
+        }
+        dc
+    }
+    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        self.canvas()?.svg()
+        super::adaptive::render_chart_svg(
+            self,
+            |c| &c.base,
+            |c| &mut c.base,
+            |c, _light, dark| Ok(c.to_dark_pass(dark)),
+            |c| c.canvas()?.svg(),
+        )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

@@ -1,0 +1,7 @@
+direction: right
+browser: Browser { shape: person }
+cdn: Edge Cache { shape: hexagon }
+origin: Origin S3 { shape: cylinder }
+browser -> cdn: GET /bundle.js
+cdn -> origin: cache miss { style.stroke-dash: 4 }
+cdn -> browser: 200 OK (HIT)

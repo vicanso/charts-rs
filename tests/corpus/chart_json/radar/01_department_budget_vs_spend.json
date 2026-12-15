@@ -1,0 +1,41 @@
+{
+  "title_text": "Budget vs Actual Spend",
+  "indicators": [
+    {
+      "name": "Engineering",
+      "max": 60000
+    },
+    {
+      "name": "Security",
+      "max": 25000
+    },
+    {
+      "name": "Cloud Ops",
+      "max": 40000
+    },
+    {
+      "name": "Support",
+      "max": 20000
+    }
+  ],
+  "series_list": [
+    {
+      "name": "Allocated",
+      "data": [
+        52000,
+        21000,
+        35000,
+        17000
+      ]
+    },
+    {
+      "name": "Spent",
+      "data": [
+        48500,
+        19500,
+        38200,
+        15200
+      ]
+    }
+  ]
+}

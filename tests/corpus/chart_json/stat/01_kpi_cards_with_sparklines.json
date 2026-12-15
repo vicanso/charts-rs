@@ -1,0 +1,36 @@
+{
+  "title_text": "Production Health Overview",
+  "items": [
+    {
+      "label": "Daily Orders",
+      "value": 3420,
+      "delta": 14.2,
+      "sparkline": [
+        2600,
+        2850,
+        3010,
+        3240,
+        3420
+      ]
+    },
+    {
+      "label": "P95 Latency",
+      "value": 142,
+      "unit": "ms",
+      "delta": -9.5,
+      "sparkline": [
+        180,
+        172,
+        160,
+        151,
+        142
+      ]
+    },
+    {
+      "label": "Error Rate",
+      "value": 0.18,
+      "unit": "%",
+      "delta": -0.04
+    }
+  ]
+}

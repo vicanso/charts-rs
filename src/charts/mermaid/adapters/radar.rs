@@ -455,7 +455,8 @@ pub(crate) fn render(
         })
         .collect();
 
-    let mut radar = RadarChart::new_with_theme(series_list, indicators, theme_name);
+    let mut radar =
+        RadarChart::new_with_resolved_theme(series_list, indicators, chart.base_theme(theme_name));
     // Lighter fills keep overlapping radar polygons and grid rings legible.
     if radar.series.fill_opacity.is_none() {
         radar.series.fill_opacity = Some(if parsed.curves.len() >= 3 { 0.10 } else { 0.16 });

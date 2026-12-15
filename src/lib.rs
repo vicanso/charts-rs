@@ -25,12 +25,13 @@
 //! With zero-dependency optional diagram features enabled, it also renders and
 //! validates 8 text-based diagram languages to pure SVG:
 //!
-//! - `mermaid`: 19 Mermaid diagram types (`flowchart` / `graph`,
+//! - `mermaid`: 21 Mermaid diagram types (`flowchart` / `graph`,
 //!   `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` /
 //!   `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`,
 //!   `sankey-beta`, `xychart-beta`, `radar-beta` / `radar`, `treemap-beta` /
 //!   `treemap`, `timeline`, `packet-beta` / `packet`, `kanban`, `gitGraph`,
-//!   `block-beta` / `block`, and `architecture-beta` / `architecture`) via
+//!   `block-beta` / `block`, `architecture-beta` / `architecture`, `journey`,
+//!   and `requirementDiagram`) via
 //!   `MermaidChart`, `mermaid_to_svg`, `mermaid_to_svg_with_theme`, and
 //!   `mermaid_validate`.
 //! - `dot`: Graphviz DOT (`digraph` via Sugiyama layout and `graph` /
@@ -66,9 +67,10 @@
 //! `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`,
 //! and `package_lock`) into Mermaid or Graphviz DOT source text.
 //!
-//! It supports ten built-in themes and is very easy to use.
-//! Each attribute can be customized, it can be saved as svg, png, jpeg,
-//! webp or avif.
+//! It supports ten built-in themes (plus request-scoped inline themes via
+//! [`resolve_theme_value`], adaptive light/dark SVGs via `dark_theme` and
+//! [`resolve_dark_theme_value`], and self-contained glyph-outline SVGs via
+//! `text_as_paths`), and exports to svg, png, jpeg, webp, or avif.
 //! The chart can be new from json, which sets default value if the field is undefined.
 //!
 //! # New a bar chart from json, the other charts also support the function.
@@ -470,7 +472,7 @@
 //!
 //! With the optional `mermaid` feature enabled (`charts-rs = { version = "2", features = ["mermaid"] }`),
 //! `mermaid_to_svg`, `mermaid_to_svg_with_theme`, `mermaid_validate`, and `MermaidChart` render
-//! and validate 19 Mermaid diagram types directly to pure SVG — including YAML frontmatter /
+//! and validate 21 Mermaid diagram types directly to pure SVG — including YAML frontmatter /
 //! `%%{init}%%` config passthrough (`fontFamily`, `flowchart.{curve,nodeSpacing,rankSpacing}`,
 //! `sequence.{mirrorActors,showSequenceNumbers}`, `xyChart.showLegend`), `accTitle` / `accDescr`
 //! accessibility tags, protocol-allowlisted `click` links (toggleable with
@@ -556,14 +558,16 @@
 //! # Discovery, JSON Schema & unified dispatch (MCP / LLM ready)
 //!
 //! For dynamic callers such as MCP servers or LLM tools, [`list_chart_types`],
-//! [`chart_catalog`], [`list_themes`], [`get_font_families`],
+//! [`chart_catalog`], [`chart_disambiguation_rules`], [`list_themes`], [`get_font_families`],
 //! [`register_geo_json`], [`chart_json_schema_with`],
-//! [`validate_chart_json_with_limits`], and
-//! [`render_chart_from_value_with_limits`] expose machine-readable discovery,
+//! [`validate_chart_json_with_limits`],
+//! [`render_chart_from_value_with_limits`], [`repair_chart_json`], and
+//! [`repair_diagram`] expose machine-readable discovery,
 //! two-tier Draft 2020-12 JSON Schemas (`Essential` and `Full`) populated
-//! from `docs/json.md`, structured multi-issue validation, and resource-bounded
-//! SVG rendering. With the `mermaid` feature enabled, `mermaid_capabilities`
-//! also returns a `Serialize`-able `MermaidCapabilities` summary of the 19
+//! from `docs/json.md`, structured multi-issue validation, deterministic input
+//! repair, and resource-bounded SVG rendering. With the `mermaid` feature enabled,
+//! `mermaid_capabilities`
+//! also returns a `Serialize`-able `MermaidCapabilities` summary of the 21
 //! canonical diagrams, aliases, unsupported diagrams, v11 shapes, init config
 //! keys, features, and limitations:
 //! ```rust

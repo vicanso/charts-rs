@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "qwen-2.5-coder",
+  "prompt_category": "json_repair",
+  "code": "unknown_field",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "rename_field",
+      "number_from_string",
+      "bool_from_string"
+    ]
+  }
+}

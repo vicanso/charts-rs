@@ -1,0 +1,14 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "dot_repair_bom_crlf_fence",
+  "code": "syntax_error",
+  "repair": {
+    "expect": "ok",
+    "fix_codes": [
+      "strip_bom",
+      "normalize_crlf",
+      "strip_markdown_fence"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+@startuml
+start
+partition Bootstrap {
+  :Load Config File;
+  if (Schema Valid?) then (no)
+    :Log Fatal Error;
+    kill
+  endif
+}
+:Start HTTP Listener;
+detach
+@enduml

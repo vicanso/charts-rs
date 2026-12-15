@@ -1,0 +1,40 @@
+{
+  "title_text": "Service Complexity vs Traffic (Bubble)",
+  "bubble": true,
+  "bubble_min_size": 8,
+  "bubble_max_size": 32,
+  "series_symbols": [
+    "diamond",
+    "circle"
+  ],
+  "series_list": [
+    {
+      "name": "Core",
+      "data": [
+        12,
+        45,
+        80,
+        28,
+        72,
+        140,
+        42,
+        60,
+        110
+      ]
+    },
+    {
+      "name": "Edge",
+      "data": [
+        18,
+        25,
+        50,
+        35,
+        38,
+        75,
+        52,
+        48,
+        95
+      ]
+    }
+  ]
+}

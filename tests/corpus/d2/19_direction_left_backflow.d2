@@ -1,0 +1,5 @@
+direction: left
+warehouse: Data Warehouse { shape: cylinder }
+etl: Nightly ETL
+source_db: Production OLTP { shape: cylinder }
+source_db -> etl -> warehouse: CDC sync

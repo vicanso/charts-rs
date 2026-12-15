@@ -1,0 +1,6 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "empty_comment_only_mermaid",
+  "code": "syntax_error"
+}

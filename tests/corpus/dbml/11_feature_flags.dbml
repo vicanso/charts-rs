@@ -1,0 +1,18 @@
+Table environments [headercolor: #0EA5E9] {
+  id uuid [pk]
+  slug varchar(32) [unique, not null]
+}
+
+Table flags {
+  key varchar(80) [pk]
+  default_variation boolean [not null, default: false]
+  summary text
+}
+
+Table flag_rules {
+  id uuid [pk]
+  flag_key varchar(80) [not null, ref: > flags.key]
+  env_id uuid [not null, ref: > environments.id]
+  rollout_pct int [not null, default: 0]
+  condition_json jsonb [default: '{}']
+}

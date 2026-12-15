@@ -1,0 +1,7 @@
+```graphviz
+graph ClusterRing {
+  layout=circo;
+  node [shape=hexagon];
+  n1 -- n2 -- n3 -- n1;
+}
+```

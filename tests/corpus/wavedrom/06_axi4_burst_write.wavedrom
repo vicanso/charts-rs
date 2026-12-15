@@ -1,0 +1,11 @@
+{
+  signal: [
+    { name: "ACLK", wave: "p...|..p." },
+    { name: "AWVALID", wave: "010.|...." },
+    { name: "WVALID", wave: "0.1.|.10." },
+    { name: "WLAST", wave: "0...|..10" },
+    { name: "WDATA", wave: "x.23|45x.", data: ["W0", "W1", "W6", "W7"] },
+    { name: "BVALID", wave: "0...|...1" }
+  ],
+  head: { text: "AXI4 INCR Burst Write", tick: 0 }
+}

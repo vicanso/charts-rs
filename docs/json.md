@@ -13,8 +13,9 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 ## Contents
 
 - [Value types](#value-types)
+- [Choosing a chart](#choosing-a-chart)
 - [Common options](#common-options)
-- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Word cloud](#word-cloud), [Dot](#dot), [Mermaid](#mermaid), [Multi chart](#multi-chart)
+- Charts: [Bar](#bar), [Horizontal bar](#horizontal-bar), [Line](#line), [Pie](#pie), [Radar](#radar), [Scatter](#scatter), [Candlestick](#candlestick), [Table](#table), [Heatmap](#heatmap), [Funnel](#funnel), [Waterfall](#waterfall), [Calendar](#calendar), [Gauge](#gauge), [Bullet](#bullet), [Stat](#stat), [Timeline](#timeline), [Treemap](#treemap), [Box plot](#box-plot), [Sunburst](#sunburst), [Sankey](#sankey), [Tree](#tree), [Graph](#graph), [Parallel](#parallel), [Theme river](#theme-river), [Histogram](#histogram), [Polar bar](#polar-bar), [Chord](#chord), [Gantt](#gantt), [Lines](#lines), [Map](#map), [Word cloud](#word-cloud), [Mermaid](#mermaid), [Dot](#dot), [WaveDrom](#wavedrom), [Svgbob](#svgbob), [C4](#c4), [DBML](#dbml), [PlantUML](#plantuml), [D2](#d2), [Multi chart](#multi-chart)
 - [Keys for tools](#keys-for-tools)
 
 ## Value types
@@ -30,6 +31,59 @@ Every chart can be created from a JSON document with its `from_json`, e.g. `BarC
 | number[] | An array of numbers; `null` is a missing value. |
 | color[] | An array of colors; `null` keeps the default of that position. |
 
+## Choosing a chart
+
+Disambiguation rules when several chart or diagram types seem to fit the same data:
+
+### Core JSON charts vs mermaid chart adapters
+
+<!-- disambiguation: Core JSON charts vs mermaid chart adapters -->
+
+- chart_types: `mermaid`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`, `bar`, `line`
+- rule: `mermaid` supports lightweight `pie`, `gantt`, `sankey-beta`, `radar-beta`, `treemap-beta`, `timeline`, and `xychart-beta` syntax for quick Markdown portability. Prefer the dedicated core JSON charts (`pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`, `bar`, `line`) whenever structured JSON validation, dual axes, tooltips, formatters, custom margins, themes, or `MultiChart` alignment are needed.
+
+### KPIs
+
+<!-- disambiguation: KPIs -->
+
+- chart_types: `stat`, `bullet`, `gauge`
+- rule: Use `stat` for executive card grids with deltas and sparklines; `bullet` for compact target plus qualitative-band comparisons across many metrics; `gauge` for dial/progress-ring metaphors (1-3 metrics max).
+
+### Hierarchies
+
+<!-- disambiguation: Hierarchies -->
+
+- chart_types: `treemap`, `sunburst`, `tree`
+- rule: Use `treemap` for area-proportional leaf comparisons; `sunburst` when ring depth matters; `tree` for parent-child link structure without quantitative areas.
+
+### Flows & networks
+
+<!-- disambiguation: Flows & networks -->
+
+- chart_types: `sankey`, `chord`, `graph`, `lines`
+- rule: Use `sankey` for left-to-right acyclic staged volumes; `chord` for bidirectional flows between members of one group; `graph` for general undirected/clustered topology; `lines` for spatial (`from` -> `to`) routes.
+
+### Distributions
+
+<!-- disambiguation: Distributions -->
+
+- chart_types: `histogram`, `box_plot`, `scatter`
+- rule: Use `histogram` to inspect the shape/bins of a continuous sample; `box_plot` (or `box_style: "violin"`) to compare summaries across multiple categories; `scatter` (with `regression`, `marginal`, `contour`) for relationships between two continuous variables.
+
+### Bars
+
+<!-- disambiguation: Bars -->
+
+- chart_types: `bar`, `horizontal_bar`, `waterfall`, `polar_bar`
+- rule: Use `horizontal_bar` when category names are long or ranked; `waterfall` when bars represent cumulative running sums; `polar_bar` for radial/cyclical data; `bar` (including `lollipop` / `dumbbell` / `stack_percent`) for standard discrete comparisons.
+
+### Diagrams
+
+<!-- disambiguation: Diagrams -->
+
+- chart_types: `mermaid`, `d2`, `c4`, `dot`, `dbml`, `plantuml`, `wavedrom`, `svgbob`
+- rule: Prefer `mermaid` as the default diagram language (widest coverage); switch to `d2` for nested infra/cloud containers with `sql_table`, `c4` for Structurizr/C4 architecture views, `dot` for Graphviz rank/port/undirected layout, `dbml` for DBML database schemas, `plantuml` for existing `@startuml` specs, `wavedrom` for hardware waveforms/registers, and `svgbob` for ASCII-art diagrams.
+
 ## Common options
 
 These keys are accepted by every chart except the table and the multi chart. A chart uses the ones that mean something for it: a pie chart has no axes, for instance, and ignores the axis keys.
@@ -40,7 +94,7 @@ These keys are accepted by every chart except the table and the multi chart. A c
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. An unknown name is an error. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object) (`{"extends": "...", ...}`). An unknown theme name or key is an error. |
 | `width` | number > 0 | `600` | Width of the chart in pixels. |
 | `height` | number > 0 | `400` | Height of the chart in pixels. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -49,6 +103,8 @@ These keys are accepted by every chart except the table and the multi chart. A c
 | `font_family` | string | `"Roboto"` | Font family of every text. Unregistered names are not rejected: they stay in the SVG while text width measurement silently falls back to `"Roboto"` (see [Fonts](./guide.md#fonts)). |
 | `background_color` | color | theme | Background color of the chart; `"transparent"` draws no background. |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`, eliminating client font-fallback shifts. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) (`{"extends": "dark", ...}`). Emits CSS `@media (prefers-color-scheme: dark)` rules when light and dark passes share identical geometry and DOM structure. |
 | `empty_text` | string |  | Text shown in the middle of the plot when there is no data to draw. |
 
 ### Title
@@ -235,6 +291,7 @@ A marker is above its point and as large as the value in it; the plot starts low
 
 <!-- keys: base.series_list.symbol -->
 <!-- keys: base.series_symbol = base.series_list.symbol -->
+<!-- keys: base.theme.series_symbol = base.series_list.symbol -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -300,6 +357,7 @@ The same two lists as a band: a point has an error bar where both of its bounds 
 <!-- keys: plantuml.texts = base.texts -->
 <!-- keys: d2.texts = base.texts -->
 <!-- keys: multi.texts = base.texts -->
+<!-- keys: base.theme.texts = base.texts -->
 
 A text is placed by its distances from the edges of the chart, in pixels. With a `left` it starts there, with a `right` it ends there, and with neither it is centered; `top` and `bottom` do the same from above and from below. It is written last, over everything else — and over a part of the chart, where it is put on one. A text that is to have room of its own, such as a line of sources below the axis, asks for it with `reserve`.
 
@@ -355,9 +413,137 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 | `seed` | integer ≥ 0 | `42` | Deterministic seed for stroke perturbation. |
 | `font_family` | string |  | Optional font family override applied to chart text elements in sketch mode. |
 
+### Inline theme object
+
+A request-scoped theme override passed directly as `"theme": { ... }` without mutating global registered themes via `add_theme`.
+
+<!-- keys: base.theme -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `extends` | string | `"light"` | Base registered theme name to extend before applying overrides. |
+| `is_light` | boolean |  | Whether this inline theme is light or dark; auto-derived from `background_color` when omitted. |
+| `font_family` | string |  | Default font family for the inline theme. |
+| `margin` | margin |  | Default canvas margin around the chart. |
+| `width` | number > 0 |  | Default canvas width in pixels. |
+| `height` | number > 0 |  | Default canvas height in pixels. |
+| `background_color` | color |  | Default background color. |
+| `title_text` | string |  | Default title text. |
+| `title_font_size` | number |  | Default title font size. |
+| `title_font_color` | color |  | Default title font color. |
+| `title_font_weight` | string |  | Default title font weight. |
+| `title_margin` | margin |  | Default margin around the title. |
+| `title_align` | `"left"` / `"center"` / `"right"` |  | Default horizontal alignment of the title. |
+| `title_height` | number |  | Default height reserved for the title row. |
+| `sub_title_text` | string |  | Default sub-title text. |
+| `sub_title_font_size` | number |  | Default sub-title font size. |
+| `sub_title_font_color` | color |  | Default sub-title font color. |
+| `sub_title_font_weight` | string |  | Default sub-title font weight. |
+| `sub_title_margin` | margin |  | Default margin around the sub-title. |
+| `sub_title_align` | `"left"` / `"center"` / `"right"` |  | Default horizontal alignment of the sub-title. |
+| `sub_title_height` | number |  | Default height reserved for the sub-title row. |
+| `legend_font_size` | number |  | Default legend font size. |
+| `legend_font_color` | color |  | Default legend font color. |
+| `legend_font_weight` | string |  | Default legend font weight. |
+| `legend_align` | `"left"` / `"center"` / `"right"` |  | Default legend horizontal alignment. |
+| `legend_margin` | margin |  | Default margin around the legend. |
+| `legend_category` | `"normal"` / `"rect"` / `"round_rect"` / `"circle"` |  | Default legend marker shape. |
+| `legend_show` | boolean |  | Whether the legend is shown by default. |
+| `legend_position` | `"top"` / `"bottom"` / `"left"` / `"right"` |  | Default legend position. |
+| `x_axis_height` | number |  | Default x axis height. |
+| `x_axis_stroke_color` | color |  | Default x axis stroke color. |
+| `x_axis_stroke_width` | number |  | Default x axis stroke width. |
+| `x_axis_font_size` | number |  | Default x axis label font size. |
+| `x_axis_font_color` | color |  | Default x axis label font color. |
+| `x_axis_font_weight` | string |  | Default x axis label font weight. |
+| `x_axis_name_gap` | number |  | Default gap between x axis line and labels. |
+| `x_axis_name_rotate` | number |  | Default rotation angle of x axis labels in radians. |
+| `x_axis_margin` | margin |  | Default margin around the x axis. |
+| `x_boundary_gap` | boolean |  | Default x axis boundary gap setting. |
+| `x_axis_label_overflow` | `"thin"` / `"rotate"` / `"ellipsis"` |  | Default x axis label overflow behavior. |
+| `x_axis_type` | `"category"` / `"value"` / `"time"` |  | Default x axis type. |
+| `x_axis_min` | x value |  | Default x axis lower bound. |
+| `x_axis_max` | x value |  | Default x axis upper bound. |
+| `x_axis_formatter` | string |  | Default x axis label format pattern. |
+| `x_axis_time_offset` | number |  | Default x axis UTC offset in minutes. |
+| `x_axis_title` | string |  | Default x axis title. |
+| `x_axis_hidden` | boolean |  | Whether to hide the x axis by default. |
+| `y_axis_font_size` | number |  | Default y axis label font size. |
+| `y_axis_font_color` | color |  | Default y axis label font color. |
+| `y_axis_font_weight` | string |  | Default y axis label font weight. |
+| `y_axis_stroke_color` | color |  | Default y axis stroke color. |
+| `y_axis_stroke_width` | number |  | Default y axis stroke width. |
+| `y_axis_width` | number |  | Default reserved y axis width. |
+| `y_axis_split_number` | integer 0–1000 |  | Default number of y axis tick intervals. |
+| `y_axis_name_gap` | number |  | Default gap between y axis line and labels. |
+| `y_axis_name_align` | `"left"` / `"center"` / `"right"` |  | Default alignment of y axis labels. |
+| `y_axis_margin` | margin |  | Default margin around the y axis. |
+| `y_axis_formatter` | string |  | Default y axis label format string. |
+| `y_axis_precision` | integer 0–20 |  | Default y axis label decimal precision. |
+| `y_axis_min` | number |  | Default y axis lower bound. |
+| `y_axis_max` | number |  | Default y axis upper bound. |
+| `y_axis_scale` | scale |  | Default y axis scale (`"linear"`, `"log"`, `"log2"`, `"log10"`). |
+| `y_axis_title` | string |  | Default y axis title. |
+| `y_axis_inverse` | boolean |  | Whether to invert the y axis by default. |
+| `grid_stroke_color` | color |  | Default grid line stroke color. |
+| `grid_stroke_width` | number |  | Default grid line stroke width. |
+| `grid_stroke_dash_array` | string |  | Default grid line stroke dash pattern. |
+| `grid_left` | number |  | Default minimum left plot inset. |
+| `grid_right` | number |  | Default minimum right plot inset. |
+| `series_stroke_width` | number |  | Default series stroke width. |
+| `series_colors` | color[] |  | Default series color palette. |
+| `series_symbol` | object |  | Default point marker symbol (`type`, `size`, `radius`, `color`). See [`series_symbol`](#series_listsymbol-and-series_symbol). |
+| `series_smooth` | boolean |  | Whether line series are smooth by default. |
+| `series_fill` | boolean |  | Whether line/radar series fill by default. |
+| `series_fill_opacity` | number |  | Default fill opacity between `0` and `1`. |
+| `series_label_font_size` | number |  | Default series data label font size. |
+| `series_label_font_color` | color |  | Default series data label font color. |
+| `series_label_font_weight` | string |  | Default series data label font weight. |
+| `series_label_formatter` | string |  | Default series data label format string. |
+| `series_label_hide_overlap` | boolean |  | Whether overlapping series data labels are hidden by default. |
+| `texts` | object[] |  | Default overlay annotations or watermark texts. See [`texts[]`](#texts). |
+| `table_header_color` | color |  | Default table header background color. |
+| `table_body_colors` | color[] |  | Default alternating table body background colors. |
+| `table_border_color` | color |  | Default border color for table, stat, and timeline cards. |
+
+### Adaptive dark theme object
+
+A color-only override passed as `"dark_theme": "dark"` or `"dark_theme": { ... }` to emit a single self-contained SVG that adapts via `@media (prefers-color-scheme: dark)` CSS classes. Both passes must keep identical layout geometry and SVG DOM trees (non-color layout/typography keys such as `width`, `font_family`, or `title_font_size` are rejected during validation; incompatible registered themes fail with `dark_theme_incompatible`). Raster export (`svg_to_png` / `svg_to_jpeg` / `svg_to_webp` / `svg_to_avif`) uses `resvg`'s light-mode CSS evaluation and renders in light mode. Note that embedded `@media (prefers-color-scheme: dark)` follows the OS/browser preference (not a host webpage's manual theme toggle unless wrapped in `<picture><source media="...">`).
+
+<!-- keys: base.dark_theme -->
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `extends` | string | `"dark"` | Base registered theme name to extend before applying color overrides. |
+| `is_light` | boolean |  | Whether this dark-mode variant is light or dark polarity. |
+| `background_color` | color |  | Background color override for dark mode. |
+| `title_font_color` | color |  | Title font color override for dark mode. |
+| `sub_title_font_color` | color |  | Sub-title font color override for dark mode. |
+| `legend_font_color` | color |  | Legend font color override for dark mode. |
+| `x_axis_stroke_color` | color |  | X axis line stroke color override for dark mode. |
+| `x_axis_font_color` | color |  | X axis label font color override for dark mode. |
+| `y_axis_stroke_color` | color |  | Y axis line stroke color override for dark mode. |
+| `y_axis_font_color` | color |  | Y axis label font color override for dark mode. |
+| `grid_stroke_color` | color |  | Grid line stroke color override for dark mode. |
+| `series_colors` | color[] |  | Series palette override for dark mode. |
+| `series_label_font_color` | color |  | Series data label font color override for dark mode. |
+| `table_header_color` | color |  | Table header background color override for dark mode. |
+| `table_body_colors` | color[] |  | Alternating table body row background colors override for dark mode. |
+| `table_border_color` | color |  | Border color override for table, stat, and timeline cards in dark mode. |
+
 ## Bar
 
 `BarChart::from_json` — Best for comparing discrete categories, grouped/stacked totals (`stack`, `stack_percent`), bar+line combos (`"category": "line"`), lollipop, or dumbbell charts. Vertical bars, one group per category of `x_axis_data`; `y_axis_index` binds a series to the right y axis.
+
+<!-- guide: bar -->
+
+- category: core
+- best_for: Discrete category comparison, grouped series, stacked or 100% composition (`stack` / `stack_percent`), bar+line combos (`category: "line"`), lollipop (`bar_style: "lollipop"`), dumbbell range comparisons (`bar_style: "dumbbell"`), and error bars.
+- avoid_when: Use `horizontal_bar` when category labels are long or ranked; `waterfall` for running cumulative deltas; `histogram` for continuous value binning.
+- alternatives: `horizontal_bar`, `line`, `waterfall`, `histogram`, `polar_bar`
+- primary_keys: `x_axis_data`, `series_list`
+- key_options: `x_axis_data`, `series_list`, `bar_style`, `series_list.stack`, `stack_percent`, `series_list.category`, `series_list.error_bar`
+- note: Set `bar_style: "lollipop"` for stems + dots; `category: "line"` on a series for bar+line; `stack` for stacked bars.
 
 <!-- keys: bar -->
 
@@ -385,6 +571,16 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 
 `HorizontalBarChart::from_json` — Best for ranked top-N comparisons, leaderboards, or categories with long labels. Horizontal bars (also supporting `lollipop`, `dumbbell`, `stack`, and `stack_percent`): the categories of `x_axis_data` go down the left side, the values along the bottom.
 
+<!-- guide: horizontal_bar -->
+
+- category: core
+- best_for: Ranked top-N lists, leaderboards, survey bars, or categories with long labels where horizontal text reads cleanly; also supports `stack`, `stack_percent`, `lollipop`, and `dumbbell`.
+- avoid_when: Use `bar` for time-ordered buckets or bar+line combos; `bullet` when each metric needs its own scale, target marker, and threshold bands.
+- alternatives: `bar`, `bullet`, `waterfall`, `polar_bar`
+- primary_keys: `x_axis_data`, `series_list`
+- key_options: `x_axis_data`, `series_list`, `bar_style`, `series_list.stack`, `stack_percent`, `series_label_position`
+- note: Categories sit along the left axis; set `bar_style: "dumbbell"` with 2 series for connected range dots.
+
 <!-- keys: horizontal_bar -->
 
 | Key | Type | Default | Description |
@@ -407,6 +603,16 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 ## Line
 
 `LineChart::from_json` — Lines over the categories of `x_axis_data`, or over a continuous x axis when `x_axis_values` are given. Best for time-series trends, multi-series tracking, area fills, step functions, confidence bands, and directly labelled slope charts (`end_label`); smooth curves, steps, area fill, markers, mark lines and bands are [common options](#common-options).
+
+<!-- guide: line -->
+
+- category: core
+- best_for: Time-series trends, multi-series comparisons, area fills (`fill: true` / `series_fill`), step functions (`step`), confidence/min-max envelopes (`band`), error bars, and directly labelled before/after slope charts (`end_label`).
+- avoid_when: Use `bar` for sparse discrete buckets; `gantt` for task start/end durations; `scatter` when x-values are irregular unpaired measurements.
+- alternatives: `bar`, `theme_river`, `scatter`, `gantt`
+- primary_keys: `x_axis_data`, `x_axis_values`, `series_list`
+- key_options: `x_axis_data`, `x_axis_values`, `series_list`, `series_fill`, `series_list.step`, `series_list.band`, `y_axis_configs.axis_inverse`, `end_label`
+- note: Use `x_axis_values` for numeric/date x axes (numbers on a time axis are unix seconds); `end_label: "both"` + `end_label_formatter` creates slope charts.
 
 <!-- keys: line -->
 
@@ -438,6 +644,16 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 ## Pie
 
 `PieChart::from_json` — Best for showing simple part-to-whole proportions (`<= 6` slices), donut rings, nested comparison rings (`ring`), or Nightingale rose magnitudes. Every series is one slice whose value is the sum of its `data`; nested `ring` slices split the space between `inner_radius` and `radius`.
+
+<!-- guide: pie -->
+
+- category: core
+- best_for: Simple part-to-whole shares (`<= 6` slices), donut rings (`inner_radius > 0`), nested comparison rings (`ring`), and Nightingale rose magnitude slices (`rose_type: true`).
+- avoid_when: Use `bar` / `horizontal_bar` for >6 categories or tiny share differences; `treemap` / `sunburst` for deep multi-level hierarchies.
+- alternatives: `bar`, `horizontal_bar`, `treemap`, `sunburst`
+- primary_keys: `series_list`
+- key_options: `series_list`, `rose_type`, `inner_radius`, `end_angle`, `series_list.ring`
+- note: Note `rose_type` defaults to `true`; set `rose_type: false` for proportional-angle pie/donut.
 
 <!-- keys: pie -->
 
@@ -471,6 +687,16 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 ## Radar
 
 `RadarChart::from_json` — Best for multivariate profile comparisons across 3–8 shared `indicators` (e.g., skill matrices, scorecards, benchmark profiles). Every series is a polygon over `indicators`, filled unless `series_fill` is `false`; `"shape": "circle"` draws circular rings.
+
+<!-- guide: radar -->
+
+- category: core
+- best_for: Comparing 3-8 bounded multivariate attributes per entity (skill profiles, vendor scorecards, model evals across shared `indicators`).
+- avoid_when: Use `parallel` for >8 dimensions or vastly different unnormalized units; `horizontal_bar` when precise per-metric length comparison is required.
+- alternatives: `parallel`, `horizontal_bar`, `polar_bar`
+- primary_keys: `indicators`, `series_list`
+- key_options: `indicators`, `series_list`, `shape`
+- note: Set `shape: "circle"` for concentric circular web.
 
 <!-- keys: radar -->
 
@@ -509,6 +735,16 @@ A text is placed by its distances from the edges of the chart, in pixels. With a
 ## Scatter
 
 `ScatterChart::from_json` — Best for two-variable correlation, 3-variable bubble charts (`bubble`), linear/polynomial regression (`regression`), marginal histograms (`marginal`), and 2D density contours (`contour`). Points sit on two value axes; series `data` is a flat list of `x, y` pairs (or `x, y, size` triples).
+
+<!-- guide: scatter -->
+
+- category: core
+- best_for: Correlation between two numeric axes, 3-variable bubble charts (`bubble: true`), linear/polynomial regression fits (`regression`), marginal distributions (`marginal`), and 2D kernel density contours (`contour`).
+- avoid_when: Use `histogram` or `box_plot` for 1D distributions per category; `heatmap` when points are already aggregated into a regular grid.
+- alternatives: `histogram`, `box_plot`, `heatmap`, `line`
+- primary_keys: `series_list`
+- key_options: `series_list`, `bubble`, `regression`, `contour`, `marginal`
+- note: `series_list[].data` is a flat list of `[x, y, ...]` pairs (or `[x, y, size, ...]` triples when `bubble: true`).
 
 <!-- keys: scatter -->
 
@@ -567,6 +803,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 
 `CandlestickChart::from_json` — Best for financial OHLC price movements and trading period volatility. One candle per category of `x_axis_data`; series `data` is a flat list of four values per category: open, close, lowest, highest.
 
+<!-- guide: candlestick -->
+
+- category: core
+- best_for: Financial OHLC market prices and volatility intervals over trading periods (`[open, close, lowest, highest]` per period).
+- avoid_when: Use `line` (`band`) for statistical confidence intervals or single-price series.
+- alternatives: `line`, `bar`
+- primary_keys: `x_axis_data`, `series_list`
+- key_options: `x_axis_data`, `series_list`, `candlestick_style`
+- note: `data` packs 4 numbers per category: open, close, lowest, highest.
+
 <!-- keys: candlestick -->
 
 | Key | Type | Default | Description |
@@ -592,11 +838,21 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 
 `TableChart::from_json` — Best for structured tabular reports, scorecards with styled cells (`cell_styles`), and inline numeric `sparklines`. It does not take the common options: the keys below are all it accepts.
 
+<!-- guide: table -->
+
+- category: core
+- best_for: Structured multi-column reports, financial sheets, styled status cells (`cell_styles`), and inline trend/bar sparklines (`sparklines`).
+- avoid_when: Use `heatmap` for pure numeric matrices; `stat` for large KPI summary numbers.
+- alternatives: `heatmap`, `stat`, `bullet`
+- primary_keys: `data`
+- key_options: `data`, `sparkline_type`, `text_aligns`, `cell_styles`
+- note: First row of `data` is the header; any cell set to a `number[]` array renders an inline sparkline.
+
 <!-- keys: table -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. An unknown name is an error. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object) (`{"extends": "...", ...}`). An unknown theme name or key is an error. |
 | `width` | number > 0 | `600` | Width of the chart in pixels. |
 | `height` | number > 0 |  | Ignored: a table is as high as its rows. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -640,6 +896,8 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 | `cell_styles` | object[] |  | Styles of single cells. |
 | `texts` | object[] |  | Texts written over the table: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the table in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 
 ### `cell_styles[]`
@@ -674,6 +932,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 ## Heatmap
 
 `HeatmapChart::from_json` — Best for 2D matrix intensity, correlation tables, punch cards, cohort retention, or hour-by-weekday density grids. Cells span `x_axis_data` and `y_axis_data`, colored by value; data live in `series`, not `series_list`.
+
+<!-- guide: heatmap -->
+
+- category: core
+- best_for: 2D matrix intensity, punch cards, cohort retention tables, correlation matrices, or hour-by-weekday patterns across two categorical axes (`x_axis_data` x `y_axis_data`).
+- avoid_when: Use `calendar` when one axis is continuous calendar dates; `table` when exact cell text/sparklines matter more than color intensity.
+- alternatives: `calendar`, `table`, `scatter`
+- primary_keys: `x_axis_data`, `y_axis_data`, `series`
+- key_options: `x_axis_data`, `y_axis_data`, `series`, `series.thresholds`, `series.symbol`
+- note: Data lives in `series.data` (not `series_list`); `series.symbol: "circle"` renders a punch card.
 
 <!-- keys: heatmap -->
 
@@ -718,6 +986,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 
 `FunnelChart::from_json` — Best for monotonic conversion pipelines and stage-by-stage drop-off rates (e.g., impressions -> clicks -> signups -> orders). Every series is one stage whose value is the sum of its `data`.
 
+<!-- guide: funnel -->
+
+- category: core
+- best_for: Monotonic stage-by-stage drop-off and conversion pipelines (impressions -> clicks -> signups -> paid orders, hiring stages).
+- avoid_when: Use `sankey` if stages branch or split across multiple paths; `bar` if stages do not represent a funnel sequence.
+- alternatives: `sankey`, `bar`, `horizontal_bar`
+- primary_keys: `series_list`
+- key_options: `series_list`, `series_label_position`, `sort_ascending`
+- note: Each series represents one funnel stage; set `series_label_position: "inside"` or `"right"`.
+
 <!-- keys: funnel -->
 
 | Key | Type | Default | Description |
@@ -745,6 +1023,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 
 `WaterfallChart::from_json` — Best for budget/profit bridges and cumulative positive-negative change breakdowns showing how steps build from an opening balance to subtotals/totals. Bars start where the previous one ended; values live in `data`, one per category of `x_axis_data`.
 
+<!-- guide: waterfall -->
+
+- category: core
+- best_for: Financial/budget bridges, revenue-to-profit breakdowns, and inventory deltas showing how positive and negative steps accumulate from start to subtotal/total (`[val, is_total]`).
+- avoid_when: Use stacked `bar` when comparing sub-parts of independent totals rather than sequential carry-over.
+- alternatives: `bar`, `horizontal_bar`
+- primary_keys: `x_axis_data`, `data`
+- key_options: `x_axis_data`, `data`
+- note: Each entry in `data` is `[value, is_total]` where `is_total: true` draws a running subtotal/total bar.
+
 <!-- keys: waterfall -->
 
 | Key | Type | Default | Description |
@@ -770,6 +1058,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 ## Calendar
 
 `CalendarChart::from_json` — Best for tracking daily activity, commits, incidents, or streaks across months or a full year as a colored day-square grid. Size is controlled by `cell_size` and `cell_gap` rather than `width` and `height`.
+
+<!-- guide: calendar -->
+
+- category: core
+- best_for: Daily activity density over months or a full year (commit heatmaps, SLA incidents, habit/attendance streaks per date).
+- avoid_when: Use `heatmap` for non-date 2D matrices (e.g., hour x weekday); `timeline` for milestone cards.
+- alternatives: `heatmap`, `timeline`
+- primary_keys: `start_date`, `end_date`, `data`
+- key_options: `start_date`, `end_date`, `data`, `cell_size`, `cell_gap`
+- note: Chart dimensions grow from `cell_size` and `cell_gap` rather than fixed `width`/`height`.
 
 <!-- keys: calendar -->
 
@@ -805,6 +1103,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 ## Gauge
 
 `GaugeChart::from_json` — Best for single-value capacity/SLA attainment dials, segmented threshold gauges (`thresholds`), or concentric activity rings (`multi_ring`). Every series plots the first value of its `data` along the scale.
+
+<!-- guide: gauge -->
+
+- category: core
+- best_for: Single-value capacity/SLA attainment dials (`gauge`), multi-segment threshold arcs (`thresholds`), or concentric activity rings (`multi_ring: true`).
+- avoid_when: Use `bullet` or `stat` when displaying 4+ KPIs cleanly without wasting space.
+- alternatives: `bullet`, `stat`, `polar_bar`
+- primary_keys: `series_list`, `min`, `max`
+- key_options: `series_list`, `thresholds`, `multi_ring`, `min`, `max`, `value_precision`, `value_formatter`
+- note: `multi_ring: true` renders concentric progress rings for multiple series; `value_precision` (`0`-`20`) fixes decimal places (with trailing zeros) on series values.
 
 <!-- keys: gauge -->
 
@@ -843,6 +1151,16 @@ The same keys as [`y_axis_configs[]`](#y_axis_configs). What they say of the val
 ## Bullet
 
 `BulletChart::from_json` — Best for benchmarking multiple KPIs against targets and poor/fair/good threshold bands in a compact space (prefer over multiple gauges). Each row in `bullets` has its own scale, bar, target marker, and bands; takes no `series_list`.
+
+<!-- guide: bullet -->
+
+- category: core
+- best_for: Dense KPI benchmark rows comparing current `value` against a `target` line and poor/fair/good background `ranges`, each row with its own scale.
+- avoid_when: Use `stat` for card grids with sparklines/deltas; `gauge` when a visual speedometer metaphor is explicitly desired.
+- alternatives: `stat`, `gauge`, `horizontal_bar`
+- primary_keys: `bullets`
+- key_options: `bullets`, `label_show`, `range_colors`
+- note: Each entry in `bullets` has `name`, `value`, `target`, and `ranges`; fits multiple KPIs cleanly where one gauge would waste space.
 
 <!-- keys: bullet -->
 
@@ -884,6 +1202,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Stat
 
 `StatChart::from_json` — Best for executive KPI summary card grids displaying headline values, period-over-period delta badges, units, and optional inline sparklines. It takes no `series_list` and auto-fits `natural_height` when `height` is omitted.
+
+<!-- guide: stat -->
+
+- category: core
+- best_for: KPI executive summary cards laid out in a grid showing headline metric values, period-over-period `delta` badges, units, and optional inline `sparkline` trends.
+- avoid_when: Use `bullet` to benchmark metrics against targets and qualitative zones; `gauge` for a single dial progress indicator.
+- alternatives: `bullet`, `gauge`, `table`
+- primary_keys: `items`
+- key_options: `items`, `columns`, `sparkline_type`, `value_formatter`, `delta_formatter`
+- note: Each entry in `items` accepts `label`, `value` or `value_text`, `unit`, `delta`, `delta_label`, and `sparkline`; auto-fits height when omitted.
 
 <!-- keys: stat -->
 
@@ -934,6 +1262,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `TimelineChart::from_json` — Best for narrative product roadmaps, quarterly release plans, project history milestones, and incident timelines. Places periods left-to-right with optional `section` bands and stacked event cards; takes no `series_list` and auto-fits `natural_height` when `height` is omitted.
 
+<!-- guide: timeline -->
+
+- category: core
+- best_for: Narrative roadmaps, quarterly product plans, company history milestones, and incident timelines grouping vertical event cards under horizontal period columns and `section` bands.
+- avoid_when: Use `gantt` for overlapping task duration bars and completion percentages; `calendar` for per-day density grids.
+- alternatives: `gantt`, `calendar`, `mermaid`
+- primary_keys: `periods`
+- key_options: `periods`, `period_gap`, `event_gap`
+- note: Each period in `periods` has `label`, `events` (strings), optional `section` grouping, and `color`; height auto-fits when omitted.
+
 <!-- keys: timeline -->
 
 | Key | Type | Default | Description |
@@ -973,6 +1311,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `TreemapChart::from_json` — Best for space-filling hierarchical part-to-whole comparisons where leaf rectangle areas reflect quantitative weights (e.g., disk usage, budget breakdown, portfolio allocation). Flat items use `series_list`; nested trees use `series_data`.
 
+<!-- guide: treemap -->
+
+- category: core
+- best_for: Space-filling rectangular comparison of weighted leaf items and nested hierarchical groups (`series_data`), optimizing area readability for budgets, disk usage, or portfolio weights.
+- avoid_when: Use `sunburst` to emphasize parent-to-child ring depth; `pie` when there is only 1 flat level and `<= 6` slices.
+- alternatives: `sunburst`, `tree`, `pie`, `mermaid`
+- primary_keys: `series_data`, `series_list`
+- key_options: `series_data`, `series_list`
+- note: Use nested `series_data` (`{"name", "value", "children"}`) for hierarchical partitions.
+
 <!-- keys: treemap -->
 
 | Key | Type | Default | Description |
@@ -1011,6 +1359,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Box plot
 
 `BoxPlotChart::from_json` — Best for comparing medians, quartiles, spread, and distributions across categories via five-number box plots (`box_series`) or mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`).
+
+<!-- guide: box_plot -->
+
+- category: core
+- best_for: Comparing statistical spread, median, quartiles, and outliers across categories using five-number summaries (`box_series`) or mirrored kernel-density violin plots (`violin_series` / `box_style: "violin"`).
+- avoid_when: Use `histogram` for detailed single-distribution binning; `bar` (`dumbbell`) for simple two-point comparisons.
+- alternatives: `histogram`, `scatter`, `bar`
+- primary_keys: `x_axis_data`, `box_series`, `violin_series`
+- key_options: `x_axis_data`, `box_series`, `violin_series`, `box_style`
+- note: Use `box_series` (`[min, q1, median, q3, max]`) or `violin_series` / `box_style: "violin"` for raw distribution samples.
 
 <!-- keys: box_plot -->
 
@@ -1060,6 +1418,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `SunburstChart::from_json` — Best for multi-level hierarchical composition shown as concentric rings, making parent-to-child drill-down shares clear across levels. Every level of `series_data` forms a ring with arc length proportional to value.
 
+<!-- guide: sunburst -->
+
+- category: core
+- best_for: Multi-level hierarchical composition shown as concentric rings (`inner_radius` -> outer leaves), tracing how sub-branches roll up into parent shares.
+- avoid_when: Use `treemap` when leaf area precision matters more than explicit depth rings; `tree` for topology without numeric weights.
+- alternatives: `treemap`, `tree`, `pie`
+- primary_keys: `series_data`
+- key_options: `series_data`, `inner_radius`
+- note: Each level of `series_data` maps to an outer concentric ring.
+
 <!-- keys: sunburst -->
 
 | Key | Type | Default | Description |
@@ -1107,6 +1475,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Sankey
 
 `SankeyChart::from_json` — Best for multi-stage directed flow volumes and resource/budget/traffic attribution (e.g., energy grids, cost breakdown, funnel branching). Nodes align in columns connected by value-proportional ribbons.
+
+<!-- guide: sankey -->
+
+- category: core
+- best_for: Multi-stage conserved flow volumes (energy grids, budget allocation, user funnel branching, cloud cost attribution) from left to right or top to bottom.
+- avoid_when: Use `chord` for bidirectional/cyclic flows within one closed set of entities; `funnel` for strict linear conversion stages.
+- alternatives: `chord`, `funnel`, `graph`, `lines`, `mermaid`
+- primary_keys: `nodes`, `links`
+- key_options: `nodes`, `links`, `orient`, `link_gradient`
+- note: Nodes can be omitted and derived from `links`; supports `orient: "vertical"`.
 
 <!-- keys: sankey -->
 
@@ -1158,6 +1536,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `TreeChart::from_json` — Best for showing parent-child hierarchy topology, taxonomies, org charts, or decision trees (`orthogonal` LR/RL/TB/BT or `radial`) when node connections matter more than quantitative area.
 
+<!-- guide: tree -->
+
+- category: core
+- best_for: Taxonomies, org charts, decision trees, and nested structure topology (`orthogonal` LR/RL/TB/BT or `radial`) without requiring quantitative area sizing.
+- avoid_when: Use `treemap` / `sunburst` when branch sizes encode quantities; `mermaid` (`mindmap`) for quick text-authored brainstorming maps.
+- alternatives: `treemap`, `sunburst`, `mermaid`, `graph`
+- primary_keys: `series_data`
+- key_options: `series_data`, `layout`, `orient`
+- note: Supports `layout: "orthogonal"` (`orient`: `LR`/`RL`/`TB`/`BT`) or `layout: "radial"`.
+
 <!-- keys: tree -->
 
 | Key | Type | Default | Description |
@@ -1205,6 +1593,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Graph
 
 `GraphChart::from_json` — Best for general non-hierarchical entity networks, social/team clusters, and dependency graphs using `force` or `circular` layout with node `categories` and weighted `links`.
+
+<!-- guide: graph -->
+
+- category: core
+- best_for: Non-hierarchical entity networks, dependency clusters, and community topology using `force` or `circular` layout with weighted edges and `categories`.
+- avoid_when: Use `dot` / `mermaid` when deterministic layered hierarchy or labeled orthogonal routing is needed; `tree` for strict single-parent trees.
+- alternatives: `dot`, `mermaid`, `sankey`, `chord`, `tree`
+- primary_keys: `nodes`, `links`, `categories`
+- key_options: `nodes`, `links`, `categories`, `layout`
+- note: Supports `layout: "force"` or `"circular"` and colored node `categories`.
 
 <!-- keys: graph -->
 
@@ -1259,6 +1657,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `ParallelChart::from_json` — Best for high-dimensional multivariate comparison across dimensions with vastly different units or ranges (prefer over `radar` for >8 dimensions or unnormalized scales). `x_axis_data` names the vertical axes and `y_axis_configs` configures per-axis bounds/formatters.
 
+<!-- guide: parallel -->
+
+- category: core
+- best_for: High-dimensional multi-attribute comparison across independent axis scales (`price`, `weight`, `latency`, `rating` per item).
+- avoid_when: Use `radar` for compact closed-polygon profiles on normalized axes; `scatter` for two primary numeric variables.
+- alternatives: `radar`, `scatter`
+- primary_keys: `x_axis_data`, `series_list`, `y_axis_configs`
+- key_options: `x_axis_data`, `series_list`, `y_axis_configs`, `y_axis_configs.axis_precision`
+- note: Supports `y_axis_configs` per dimension and `y_axis_configs[].axis_precision` (`0`-`20`).
+
 <!-- example: parallel -->
 
 ```json
@@ -1274,6 +1682,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Theme river
 
 `ThemeRiverChart::from_json` — Best for organic streamgraph visualization of how multiple category volumes and shares ebb and flow over ordered time periods in `x_axis_data`.
+
+<!-- guide: theme_river -->
+
+- category: core
+- best_for: Continuous stacked streamgraph showing how category volume and total share shift over ordered time periods (topic trends, traffic mix evolution).
+- avoid_when: Use `line` or stacked `bar` when exact baseline reading matters more than organic flow shape.
+- alternatives: `line`, `bar`
+- primary_keys: `x_axis_data`, `series_list`
+- key_options: `x_axis_data`, `series_list`, `stream_opacity`
+- note: Renders smooth symmetric stacked ribbons across `x_axis_data`.
 
 <!-- keys: theme_river -->
 
@@ -1296,6 +1714,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Histogram
 
 `HistogramChart::from_json` — Best for inspecting the empirical distribution and frequency bins of continuous raw numeric samples (prefer over `bar` when raw observations need binning). `x_axis_min` and `x_axis_max` fix the bin range.
+
+<!-- guide: histogram -->
+
+- category: core
+- best_for: Frequency or percentage distribution of a continuous raw sample binned automatically or by `bin_width` (latency distribution, age/score spread, overlaid series).
+- avoid_when: Use `bar` when data are already grouped into labels; `box_plot` to compare quartiles across many categories side by side.
+- alternatives: `box_plot`, `scatter`, `bar`
+- primary_keys: `series_list`
+- key_options: `series_list`, `bin_width`, `x_axis_title`
+- note: Pass raw numeric samples in `series_list[].data`; bins are computed automatically or via `bin_width`.
 
 <!-- keys: histogram -->
 
@@ -1324,6 +1752,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Polar bar
 
 `PolarBarChart::from_json` — Best for cyclical categories (time of day, wind/compass sectors) or concentric radial progress rings (`category_axis: "radius"`). Draws bars on polar axes over `x_axis_data`, with value scaling in `y_axis_configs[0]`.
+
+<!-- guide: polar_bar -->
+
+- category: core
+- best_for: Cyclical or radial comparisons (hours of day, compass/wind sectors, multi-goal concentric progress rings with `category_axis: "radius"` and `round_cap: true`).
+- avoid_when: Use `bar` when exact linear bar length comparison matters more than cyclical framing; `radar` for polygon profiles across disparate scales.
+- alternatives: `bar`, `horizontal_bar`, `radar`, `gauge`
+- primary_keys: `x_axis_data`, `y_axis_configs`, `series_list`
+- key_options: `x_axis_data`, `y_axis_configs`, `series_list`, `category_axis`, `round_cap`
+- note: Set `category_axis: "radius"` + `round_cap: true` for Apple-Watch-style concentric activity rings.
 
 <!-- keys: polar_bar -->
 
@@ -1356,6 +1794,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Chord
 
 `ChordChart::from_json` — Best for bidirectional or cyclic flow volumes among a closed ring of entities (e.g., inter-region trade, microservice traffic, migration). Nodes form perimeter arcs sized by total flow and connected by ribbons.
+
+<!-- guide: chord -->
+
+- category: core
+- best_for: Bidirectional or cyclic interaction volumes among a closed ring of entities (inter-region trade, service-to-service traffic, migration pairs).
+- avoid_when: Use `sankey` for acyclic multi-stage pipelines; `graph` for sparse general networks without ring proportionality.
+- alternatives: `sankey`, `graph`, `lines`
+- primary_keys: `nodes`, `links`
+- key_options: `nodes`, `links`, `link_gradient`
+- note: Arc lengths show entity volume while ribbons connect bidirectional pairs.
 
 <!-- keys: chord -->
 
@@ -1405,6 +1853,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Gantt
 
 `GanttChart::from_json` — Best for project schedules, sprint planning, task durations, completion progress (`progress`), and point milestones along a time (unix seconds) or numeric (`x_axis_type: "value"`) axis. Tasks take `tasks` (no `series_list`) and categories become the legend.
+
+<!-- guide: gantt -->
+
+- category: core
+- best_for: Project schedules, sprints, and task dependencies along a time (or numeric) axis, with optional `progress` bars, category colors, `now` marker, and point milestones (`end` omitted/equal).
+- avoid_when: Use `timeline` for narrative release roadmaps or incident postmortems without progress bars; `bar` for non-duration metrics.
+- alternatives: `timeline`, `line`, `mermaid`, `plantuml`
+- primary_keys: `tasks`
+- key_options: `tasks`, `now`
+- note: Omit `end` (or set `end == start`) on a task to draw a diamond milestone marker.
 
 <!-- keys: gantt -->
 
@@ -1460,6 +1918,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `LinesChart::from_json` — Best for origin-destination flows, logistics routes, or network arcs (`from` -> `to` weighted by `value`) on a 2D plane or overlaid on geographic `geo_json` maps. Takes `lines` rather than `series_list`.
 
+<!-- guide: lines -->
+
+- category: core
+- best_for: Origin-destination flows, logistics routes, or network arcs (`from` -> `to` weighted by `value`), either on a Cartesian plane or overlaid onto `geo_json` maps.
+- avoid_when: Use `map` for regional value shading without route lines; `sankey` / `chord` for non-spatial flows.
+- alternatives: `map`, `sankey`, `chord`, `graph`
+- primary_keys: `lines`, `geo_json`
+- key_options: `lines`, `geo_json`, `curveness`, `projection`
+- note: Supports optional registered map names (`register_geo_json` / `registered_geo_json_names`) or inline GeoJSON as `geo_json` underlay.
+
 <!-- keys: lines -->
 
 | Key | Type | Default | Description |
@@ -1501,6 +1969,16 @@ The names are written in the font of the x axis, and the scale below each row in
 ## Map
 
 `MapChart::from_json` — Best for geographic choropleth maps coloring regions by value and/or overlaying geo scatter/bubble markers (`points`) using inline GeoJSON or pre-registered map names (`register_geo_json`). Takes no `series_list`.
+
+<!-- guide: map -->
+
+- category: core
+- best_for: Geographic choropleth shading by region value and/or geo scatter/bubble markers using built-in registered map names (`register_geo_json`) or inline `geo_json`.
+- avoid_when: Use `lines` to show origin-destination routes/flights; `bar` / `horizontal_bar` when geography itself carries no insight.
+- alternatives: `lines`, `bar`, `horizontal_bar`
+- primary_keys: `geo_json`, `data`, `points`
+- key_options: `geo_json`, `data`, `points`, `point_label_show`, `thresholds`, `projection`
+- note: Pass a registered map name (`registered_geo_json_names`) or inline GeoJSON as `geo_json`; `points` overlays proportional geo scatter/bubbles.
 
 <!-- keys: map -->
 
@@ -1578,6 +2056,16 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `WordCloudChart::from_json` — Best for visualizing relative keyword, topic, or tag importance where text size encodes weight via deterministic collision-free spiral packing. Takes `words` (`min_font_size`..`max_font_size`) and no `series_list` or `x_axis_data`.
 
+<!-- guide: word_cloud -->
+
+- category: core
+- best_for: Emphasizing relative keyword, topic, or search-term weights via collision-free deterministic spiral text sizing.
+- avoid_when: Use `horizontal_bar` when exact frequency ranking and numeric values must be read accurately.
+- alternatives: `horizontal_bar`, `treemap`
+- primary_keys: `words`
+- key_options: `words`, `min_font_size`, `max_font_size`, `rotation_angles`, `seed`
+- note: Deterministic Archimedes spiral layout; pass `words: [{"name", "value"}]`.
+
 <!-- keys: word_cloud -->
 
 | Key | Type | Default | Description |
@@ -1618,16 +2106,26 @@ The names are written in the font of the x axis, and the scale below each row in
 
 ## Mermaid
 
-`MermaidChart::from_json` (requires the `mermaid` feature) — Best as the default text-to-diagram DSL for flowcharts, sequence, state, class, ER, mindmap, quadrant, gitGraph, block, architecture, packet, and kanban diagrams, plus lightweight Markdown chart adapters (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`). Accepts only `source` and the options below.
+`MermaidChart::from_json` (requires the `mermaid` feature) — Best as the default text-to-diagram DSL for flowcharts, sequence, state, class, ER, mindmap, quadrant, user journey, requirement, gitGraph, block, architecture, packet, and kanban diagrams, plus lightweight Markdown chart adapters (`flowchart` / `graph`, `sequenceDiagram`, `stateDiagram` / `stateDiagram-v2`, `classDiagram` / `classDiagram-v2`, `erDiagram`, `mindmap`, `quadrantChart`, `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, `requirementDiagram`). Accepts only `source` and the options below.
+
+<!-- guide: mermaid -->
+
+- category: diagram
+- best_for: General software & technical docs: 21 core diagram types (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `mindmap`, `quadrantChart`, `gitGraph`, `block-beta`, `architecture-beta`, `packet-beta`, `kanban`, `journey`, `requirementDiagram`, plus lightweight chart adapters `pie`, `gantt`, `sankey-beta`, `xychart-beta`, `radar-beta`, `treemap-beta`, `timeline`) and `C4Context`..`C4Deployment` when `c4` is enabled.
+- avoid_when: Use core JSON charts (`bar`, `line`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`) when you need rich axes, tooltips, formatters, or `MultiChart` precision; use `d2` for deep nested infra containers or `c4` for formal Structurizr C4 views.
+- alternatives: `d2`, `c4`, `dot`, `plantuml`, `dbml`, `bar`, `line`, `pie`, `gantt`, `sankey`, `radar`, `treemap`, `timeline`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `theme_variables`, `font_family`, `sketch`
+- note: Supports `theme_variables` (`themeVariables`), `sketch` (`look: handDrawn`), and `validate_diagram` / `render_diagram` (`allow_links` defaults to `false`).
 
 <!-- keys: mermaid -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | Mermaid diagram source text. |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
-| `width` | number > 0 | auto | Target width in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`) size automatically to the diagram content. |
-| `height` | number > 0 | auto | Target height in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`) size automatically to the diagram content. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
+| `width` | number > 0 | auto | Target width in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, `requirementDiagram`) size automatically to the diagram content. |
+| `height` | number > 0 | auto | Target height in pixels; when omitted, graph and diagram engines (`flowchart`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, `mindmap`, `packet-beta`, `kanban`, `gitGraph`, `block-beta`, `architecture-beta`, `journey`, `requirementDiagram`) size automatically to the diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
 | `y` | number | `0` | Vertical offset of the chart inside the SVG. |
 | `margin` | margin | theme | Margin around the diagram. |
@@ -1649,6 +2147,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `true` | When `true`, safe `click` / `link` directives wrap nodes in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Set to `false` to disable all emitted hyperlinks for untrusted input. |
 | `theme_variables` | object |  | Mermaid `themeVariables` overrides (`primaryColor`, `primaryTextColor`, `primaryBorderColor`, `secondaryColor`, `tertiaryColor`, `lineColor`, `background`, `textColor`, `clusterBkg`, `pie1`–`pie12`, `git0`–`git7`, `cScale0`–`cScale11`, etc.), taking precedence over in-source frontmatter or `%%{init}%%` variables. |
@@ -1666,12 +2166,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `DotChart::from_json` (requires the `dot` feature) — Best for complex directed dependency graphs, undirected force/circular graphs (`layout=neato|circo`), `rank=same` layering, clustered topologies, and multi-port `record`/`<table>` blocks in Graphviz DOT syntax. Accepts only `source` and the options below.
 
+<!-- guide: dot -->
+
+- category: diagram
+- best_for: Complex directed graphs (`digraph`), undirected force/circular graphs (`graph` with `layout=neato|fdp|circo`), `rank=same` constraints, clustered dependency graphs, and `record`/`<table>` multi-port struct or hardware blocks.
+- avoid_when: Use `mermaid` or `d2` for clean software docs without fine-grained Graphviz rank/port control.
+- alternatives: `mermaid`, `d2`, `graph`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `font_family`, `sketch`
+- note: Layered Sugiyama (`digraph`) & force/circular (`graph`, `layout=neato|fdp|circo`). Prefer `render_diagram` (`DiagramLanguage::Dot`) for standalone diagrams.
+
 <!-- keys: dot -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | Graphviz DOT diagram source text (`digraph` / `graph`). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1695,6 +2205,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | When `true`, safe `URL` / `href` attributes wrap nodes and clusters in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Defaults to `false`. |
 
@@ -1711,12 +2223,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `WaveDromChart::from_json` (requires the `wavedrom` feature) — Best for hardware engineering digital timing waveforms (`signal`: clocks, buses, edges) and register/packet bitfield layouts (`reg`) from WaveDrom JSON/JSON5 `source`. Accepts only `source` and the options below.
 
+<!-- guide: wavedrom -->
+
+- category: diagram
+- best_for: Hardware engineering digital timing waveforms (`signal`: clocks, buses, edges, node annotations) and bit/register field layouts (`reg`: MSB/LSB lanes, bit ranges).
+- avoid_when: Do not use for general charts or software sequence diagrams (use `mermaid` `sequenceDiagram` for message timing).
+- alternatives: `mermaid`, `plantuml`
+- primary_keys: `source`
+- key_options: `source`, `theme`, `font_family`, `sketch`
+- note: Accepts WaveDrom WaveJSON (`{ signal: [...] }` or `{ reg: [...] }`, including unquoted JS object keys and single quotes).
+
 <!-- keys: wavedrom -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | WaveDrom JSON or JSON5 diagram source (`signal` waveform or `reg` bitfield). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1740,6 +2262,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | Uniform hyperlink opt-in flag across diagram types (WaveDrom diagrams emit no links). Defaults to `false`. |
 
@@ -1756,12 +2280,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `SvgbobChart::from_json` (requires the `svgbob` feature) — Best for converting existing ASCII/Unicode box-and-arrow diagrams cleanly into crisp SVG vectors without rewriting them into another DSL. Accepts only `source` and the options below.
 
+<!-- guide: svgbob -->
+
+- category: diagram
+- best_for: Turning ASCII or Unicode box-and-arrow diagrams (`+--+`, `--->`, diamonds, cylinders, bridges) directly into clean vector SVG diagrams.
+- avoid_when: Use structured DSLs (`mermaid`, `d2`, `dot`) when authoring diagrams from scratch rather than preserving an ASCII layout.
+- alternatives: `mermaid`, `d2`, `dot`
+- primary_keys: `source`
+- key_options: `source`, `theme`, `font_family`, `sketch`
+- note: Converts ASCII boxes, Unicode box-drawing characters, intersections, and arrows into smooth crisp SVG paths.
+
 <!-- keys: svgbob -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | ASCII or Unicode diagram source text (`+`, `-`, `|`, box-drawing characters, arrows, and labels). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1785,6 +2319,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | When `true`, safe `http://` and `https://` URLs detected in text labels wrap text in SVG `<a href="...">` elements. Defaults to `false`. |
 
@@ -1801,12 +2337,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `C4Chart::from_json` (requires the `c4` feature) — Best for formal C4 software architecture diagrams (`SystemContext`, `Container`, `Component`, `Dynamic`, `Deployment`) using Structurizr DSL, Mermaid C4, or PlantUML C4 stdlib macros. Accepts only `source` and the options below.
 
+<!-- guide: c4 -->
+
+- category: diagram
+- best_for: Multi-level C4 software architecture (`SystemContext`, `Container`, `Component`, `Dynamic`, `Deployment`) written in Structurizr DSL, Mermaid C4, or PlantUML C4 stdlib macros with deployment nesting and boundary legends.
+- avoid_when: Use `d2` or `mermaid` (`flowchart` / `architecture-beta`) for ad-hoc topology sketches without formal C4 element/view hierarchy.
+- alternatives: `d2`, `mermaid`, `plantuml`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `font_family`, `sketch`
+- note: Supports Structurizr `workspace`, `C4Context`..`C4Deployment`, and PlantUML C4 stdlib macros (`allow_links` defaults to `false`).
+
 <!-- keys: c4 -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | C4 diagram source text (Structurizr DSL, Mermaid C4, or PlantUML C4). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1830,6 +2376,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | When `true`, safe `$link` / `url` attributes wrap elements and boundaries in SVG `<a href="...">` elements (allowing `http://`, `https://`, `mailto:`, and relative URLs; blocking `javascript:` / `data:`). Defaults to `false`. |
 
@@ -1846,12 +2394,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `DbmlChart::from_json` (requires the `dbml` feature) — Best for database schema ER modeling authored directly in DBML (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`) with primary/foreign keys and column types. Accepts only `source` and the options below.
 
+<!-- guide: dbml -->
+
+- category: diagram
+- best_for: Database schema ER diagrams authored directly in DBML (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`) with keys, constraints, cardinality, and column types.
+- avoid_when: Use `mermaid` (`erDiagram`) for lightweight conceptual ER diagrams; `d2` (`sql_table`) when mixing DB tables with services/queues.
+- alternatives: `mermaid`, `d2`, `plantuml`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `font_family`, `sketch`
+- note: Parses tables, PK/UK/FK indexes, enums, table groups, and schemas directly into an ER diagram SVG.
+
 <!-- keys: dbml -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | DBML schema source text (`Table`, `Ref`, `Enum`, `TableGroup`, `Project`). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1875,6 +2433,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | Uniform hyperlink opt-in flag across diagram types. Defaults to `false`. |
 
@@ -1891,12 +2451,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `PlantUmlChart::from_json` (requires the `plantuml` feature) — Best when working with existing PlantUML specifications across the supported subset (sequence, class, modern activity, state, component, mindmap, WBS, gantt, plus PlantUML C4 when `c4` is enabled). Accepts only `source` and the options below.
 
+<!-- guide: plantuml -->
+
+- category: diagram
+- best_for: Existing PlantUML specifications across the supported subset: `sequence`, `class`, modern `activity` (`if/while/fork`), `state`, `component`, `mindmap`, `WBS`, `gantt`, plus PlantUML C4.
+- avoid_when: Use `mermaid` for greenfield docs unless targeting PlantUML compatibility.
+- alternatives: `mermaid`, `c4`, `d2`, `gantt`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `font_family`, `sketch`
+- note: Supports `@startuml`, `@startmindmap`, `@startwbs`, `@startgantt`, plus C4 stdlib macros (`!include <C4/C4_*>`).
+
 <!-- keys: plantuml -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | PlantUML diagram source (`@startuml`..`@enduml`, `@startmindmap`, `@startwbs`, `@startgantt`). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1920,6 +2490,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | When `true`, safe URL links may wrap elements in SVG `<a href="...">` tags. Defaults to `false`. |
 
@@ -1936,12 +2508,22 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `D2Chart::from_json` (requires the `d2` feature) — Best for modern declarative system architecture, nested cloud/service containers, `sql_table` schemas, and `class` blocks written in D2 syntax. Accepts only `source` and the options below.
 
+<!-- guide: d2 -->
+
+- category: diagram
+- best_for: Modern declarative system architecture, nested multi-tier cloud/infrastructure containers, 21 semantic shapes (`cylinder`, `queue`, `cloud`, `person`), and mixed `sql_table` / `class` blocks with automatic styling.
+- avoid_when: Use `mermaid` when broad Markdown compatibility or sequence/state/gitGraph/kanban diagrams are needed; use `c4` for strict Structurizr C4 semantics.
+- alternatives: `mermaid`, `c4`, `dot`, `dbml`
+- primary_keys: `source`
+- key_options: `source`, `allow_links`, `theme`, `font_family`, `sketch`
+- note: Pure-Rust D2 renderer supporting 21 shapes, crow's-foot arrowheads, dashed strokes, 3D stores, and style classes. Prefer `render_diagram` (`DiagramLanguage::D2`).
+
 <!-- keys: d2 -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `source` | string |  | D2 diagram source text (nodes, containers, edges, `sql_table`, `class`, `style.*`). |
-| `theme` | string | `"light"` | Name of the theme: `light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or one registered with `add_theme`. |
+| `theme` | string / object | `"light"` | Name of a registered theme (`light`, `dark`, `ant`, `vintage`, `shine`, `walden`, `westeros`, `chalk`, `grafana`, `shadcn`, or added with `add_theme`), or an [inline theme object](#inline-theme-object). |
 | `width` | number > 0 | auto | Target width in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `height` | number > 0 | auto | Target height in pixels; when omitted, automatically sizes to the laid-out diagram content. |
 | `x` | number | `0` | Horizontal offset of the chart inside the SVG. |
@@ -1965,6 +2547,8 @@ The names are written in the font of the x axis, and the scale below each row in
 | `sub_title_height` | number | `20` | Height reserved for the sub-title row. |
 | `texts` | object[] |  | Texts written over the diagram: a copyright line, a watermark. See [`texts[]`](#texts). |
 | `compact` | boolean | `false` | Emits compact SVG: the same picture, typically 20–30% smaller. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object) emitting `@media (prefers-color-scheme: dark)` CSS classes. |
 | `sketch` | boolean / object | `false` | Draws the diagram in a hand-drawn sketch style (`true` uses the defaults, or pass `roughness`, `seed`, `font_family`). See [`sketch`](#sketch). |
 | `allow_links` | boolean | `false` | When `true`, safe `link` attributes wrap nodes and containers in SVG `<a href="...">` elements (blocking unsafe schemes). Defaults to `false`. |
 
@@ -1981,16 +2565,28 @@ The names are written in the font of the x axis, and the scale below each row in
 
 `MultiChart::from_json` — Best for composite dashboards combining multiple heterogeneous charts in vertical stacks (`gap`), shared-x aligned stacks (`align_plots`), responsive grids (`columns`), or explicit positions (`x`, `y`). It does not take the common options.
 
+<!-- guide: multi -->
+
+- category: core
+- best_for: Composite dashboards combining heterogeneous child charts in vertical stacks (`gap`), aligned shared-x stacks (`align_plots`), 2D grids (`columns`), or explicit coordinates (`x`, `y`).
+- avoid_when: Use a single chart directly whenever only one chart is needed.
+- alternatives: none
+- primary_keys: `child_charts`
+- key_options: `child_charts`, `columns`, `align_plots`, `gap`, `row_gap`
+- note: Set `columns` + per-child `col_span` for CSS-grid-like dashboards, or explicit `x`/`y` / `align_plots`. For CJK text in `multi`, set `font_family` on each child chart.
+
 <!-- keys: multi -->
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `theme` | string |  | Theme of every child that does not set its own. |
+| `theme` | string / object |  | Theme (name or [inline theme object](#inline-theme-object)) of every child that does not set its own. |
 | `margin` | margin | `10` | Margin around the whole composition. |
 | `gap` | number | `10` | Vertical gap between the children that are placed automatically. |
 | `background_color` | color |  | Background color of the whole composition; without one only the children draw their backgrounds. |
 | `child_charts` | array |  | The charts, drawn one below the other: each one the options of its chart type, plus the keys below. |
 | `compact` | boolean | `false` | Emits compact SVG for the composition and every child. |
+| `text_as_paths` | boolean | `false` | Converts every `<text>` element in the composition and child charts into self-contained glyph `<path>` elements wrapped in `<g aria-label="...">`. |
+| `dark_theme` | string / object |  | Optional root dark-mode theme name or [color-only inline override object](#adaptive-dark-theme-object); runs dual-pass at the composition root and merges CSS rules into one shared `<style>`. |
 | `sketch` | boolean / object | `false` | Draws every child chart that does not explicitly set or disable `sketch` in a hand-drawn sketch style. See [`sketch`](#sketch). |
 | `texts` | object[] |  | Texts written over the whole composition: a copyright line, a watermark. See [`texts[]`](#texts). A child has `texts` of its own, over itself. The room a text reserves is around the `margin`: the children start inside of it, but for those placed by `x` and `y`, which stay where they are put. |
 | `align_plots` | boolean | `false` | Lines up the plots of the children one above the other: they start where the one that starts furthest from the left starts and end where the one that ends furthest from the right ends, whatever their axes take — a candlestick chart and the bars of its volume below it share their x positions. It sets `grid_left` and `grid_right` of the bar, line, candlestick, histogram, scatter, box plot and waterfall children that are not placed by `x` and `y`. Ignored when `columns > 0`. |

@@ -609,16 +609,13 @@ mod tests {
     #[cfg(feature = "mermaid")]
     #[test]
     fn mermaid_syntax_error_reports_absolute_line_and_keeps_fence() {
-        let md = "Intro\n\n```mermaid\njourney\n  title Trip\n```\n";
+        let md = "Intro\n\n```mermaid\nzenuml\n  A->B: hi\n```\n";
         let out = render_markdown(md, &MarkdownOptions::default());
         assert_eq!(out.blocks, 1);
         assert_eq!(out.issues.len(), 1);
         assert_eq!(out.issues[0].line, 4);
         assert!(out.markdown.contains("<!-- charts-rs: line 4:"));
-        assert!(
-            out.markdown
-                .contains("```mermaid\njourney\n  title Trip\n```")
-        );
+        assert!(out.markdown.contains("```mermaid\nzenuml\n  A->B: hi\n```"));
     }
 
     #[test]

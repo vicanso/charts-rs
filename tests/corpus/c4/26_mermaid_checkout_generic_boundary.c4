@@ -1,0 +1,8 @@
+C4Component
+  Boundary(order_mod, "Order Bounded Context", "Domain Module") {
+    Component(cart, "Cart Aggregate", "Rust", "Manages line items")
+    Component(order, "Order Processor", "Rust", "Applies promo rules")
+    ComponentQueue(outbox, "Transactional Outbox", "SQL Table", "Guarantees event delivery")
+  }
+  Rel(cart, order, "Converts cart")
+  Rel(order, outbox, "Appends OrderCreated")

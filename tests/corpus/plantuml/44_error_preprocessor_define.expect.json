@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "error_preprocessor_define",
+  "code": "unsupported_preprocessor",
+  "feature": "plantuml.preprocessor_define"
+}

@@ -1,0 +1,26 @@
+Enum sub_status {
+  trialing
+  active
+  past_due
+  canceled
+}
+
+Table plans [headercolor: #059669] {
+  id varchar(48) [pk]
+  unit_amount decimal(10, 2) [not null]
+  interval varchar(16) [not null]
+}
+
+Table subscriptions {
+  id uuid [pk]
+  org_id uuid [not null]
+  plan_id varchar(48) [not null, ref: > plans.id]
+  status sub_status [not null, default: 'trialing']
+}
+
+Table invoices {
+  id uuid [pk]
+  subscription_id uuid [not null, ref: > subscriptions.id]
+  amount_due decimal(12, 2) [not null]
+  paid boolean [not null, default: false]
+}

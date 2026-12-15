@@ -1,0 +1,27 @@
+requirementDiagram
+    requirement pci_encrypt {
+        id: PCI-3.5
+        text: Primary account numbers must be encrypted at rest using AES-256-GCM.
+        risk: high
+        verifymethod: inspection
+    }
+    functionalRequirement kms_rotate {
+        id: PCI-3.6
+        text: Rotate data encryption keys automatically every 90 days.
+        risk: medium
+        verifymethod: test
+    }
+    interfaceRequirement vault_api {
+        id: PCI-3.7
+        text: Expose mTLS envelope encryption endpoint only on internal mesh.
+        risk: high
+        verifymethod: analysis
+    }
+    element vault_svc {
+        type: Rust KMS Service
+        docref: SEC-ADR-12
+    }
+    pci_encrypt - contains -> kms_rotate
+    pci_encrypt - derives -> vault_api
+    vault_svc - satisfies -> pci_encrypt
+    vault_svc - verifies -> kms_rotate

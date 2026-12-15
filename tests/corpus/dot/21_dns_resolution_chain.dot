@@ -1,0 +1,11 @@
+digraph DNSChain {
+  rankdir=LR;
+  labelloc="t";
+  label="Recursive DNS Lookup";
+  resolver [label="Stub Resolver"];
+  recursive [label="Recursive" + " Cache"];
+  root [label="Root NS"];
+  tld [label=".com TLD"];
+  auth [label="Authoritative NS", shape=cylinder];
+  resolver:e -> recursive:w -> root:w -> tld:w -> auth:w;
+}

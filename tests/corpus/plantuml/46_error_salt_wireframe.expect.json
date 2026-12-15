@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "claude-sonnet-4-5",
+  "prompt_category": "error_unsupported_salt",
+  "code": "unsupported_syntax",
+  "feature": "plantuml.salt"
+}

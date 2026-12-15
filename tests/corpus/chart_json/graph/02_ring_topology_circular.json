@@ -1,0 +1,45 @@
+{
+  "title_text": "Raft Peer Connectivity",
+  "layout": "circular",
+  "symbol_size": 24,
+  "nodes": [
+    {
+      "name": "Node-1",
+      "value": 5
+    },
+    {
+      "name": "Node-2",
+      "value": 5
+    },
+    {
+      "name": "Node-3",
+      "value": 5
+    },
+    {
+      "name": "Node-4",
+      "value": 5
+    }
+  ],
+  "links": [
+    {
+      "source": "Node-1",
+      "target": "Node-2"
+    },
+    {
+      "source": "Node-2",
+      "target": "Node-3"
+    },
+    {
+      "source": "Node-3",
+      "target": "Node-4"
+    },
+    {
+      "source": "Node-4",
+      "target": "Node-1"
+    },
+    {
+      "source": "Node-1",
+      "target": "Node-3"
+    }
+  ]
+}

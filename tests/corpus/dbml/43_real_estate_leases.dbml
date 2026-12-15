@@ -1,0 +1,18 @@
+Table buildings [headercolor: #4F46E5] {
+  id uuid [pk]
+  address varchar(240) [not null]
+}
+
+Table units {
+  id uuid [pk]
+  building_id uuid [not null, ref: > buildings.id]
+  unit_no varchar(24) [not null]
+}
+
+Table leases {
+  id uuid [pk]
+  unit_id uuid [not null, ref: > units.id]
+  monthly_rent decimal(10, 2) [not null]
+  starts_on date [not null]
+  ends_on date [not null]
+}

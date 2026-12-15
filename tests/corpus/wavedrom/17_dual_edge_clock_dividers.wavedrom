@@ -1,0 +1,9 @@
+{
+  signal: [
+    { name: "clk_1x", wave: "P......." },
+    { name: "clk_inv", wave: "N......." },
+    { name: "clk_div2", wave: "p...", period: 2 },
+    { name: "clk_div4", wave: "p.", period: 4 }
+  ],
+  head: { text: "Dual-Edge & Divided Clocks", tick: 0 }
+}

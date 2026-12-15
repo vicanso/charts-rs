@@ -1,0 +1,32 @@
+{
+  "title_text": "Traffic Attribution",
+  "rose_type": false,
+  "radius": 120,
+  "inner_radius": 62,
+  "series_list": [
+    {
+      "name": "Direct",
+      "data": [
+        42
+      ]
+    },
+    {
+      "name": "Search",
+      "data": [
+        35
+      ]
+    },
+    {
+      "name": "Referral",
+      "data": [
+        15
+      ]
+    },
+    {
+      "name": "Social",
+      "data": [
+        8
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+interface Node {
+  id: ID!
+}
+
+enum Currency {
+  USD
+  EUR
+  GBP
+}
+
+type Product implements Node {
+  id: ID!
+  title: String!
+  priceCents: Int!
+  currency: Currency!
+}
+
+type Query {
+  product(id: ID!): Product
+}

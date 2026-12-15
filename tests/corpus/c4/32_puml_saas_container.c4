@@ -1,0 +1,13 @@
+@startuml
+!include <C4/C4_Container.puml>
+LAYOUT_WITH_LEGEND()
+Person(member, "Team Member")
+System_Boundary(saas, "Project Hub") {
+  Container(web, "Web App", "Svelte", "Interactive boards")
+  Container(api, "GraphQL API", "Rust", "Serves workspace queries")
+  ContainerDb(db, "Primary DB", "PostgreSQL", "Stores tasks and comments")
+}
+Rel(member, web, "Collaborates", "HTTPS")
+Rel(web, api, "Executes mutations", "GraphQL")
+Rel(api, db, "Reads/writes", "SQL")
+@enduml

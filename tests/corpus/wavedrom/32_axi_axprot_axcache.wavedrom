@@ -1,0 +1,14 @@
+{
+  // AXI4 Protection and Cache Attributes
+  reg: [
+    { bits: 1, name: 'PRIV', attr: ['0:Unpriv', '1:Priv'], type: 2, },
+    { bits: 1, name: 'NS', attr: ['0:Sec', '1:NonSec'], type: 3, },
+    { bits: 1, name: 'INST', attr: ['0:Data', '1:Instr'], type: 4, },
+    { bits: 1, name: 0, },
+    { bits: 1, name: 'B', attr: 'Bufferable', type: 5, },
+    { bits: 1, name: 'M', attr: 'Modifiable', type: 5, },
+    { bits: 1, name: 'RA', attr: 'Read-Alloc', type: 6, },
+    { bits: 1, name: 'WA', attr: 'Write-Alloc', type: 6, },
+  ],
+  config: { bits: 8, lanes: 1, hspace: 640, },
+}

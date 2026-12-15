@@ -1,0 +1,17 @@
+block-beta
+    columns 3
+    edge["Envoy Edge"]:3:::ingress
+    block:core:2["Core Microservices"]
+        columns 2
+        auth["Auth Svc"]
+        orders["Order Svc"]
+        redis[("Redis Session")]:2
+    end
+    pg[("Primary Postgres")]
+    space
+    cdc<["Outbox CDC"]>(right)
+    kafka(["Kafka Event Bus"])
+    edge --> core
+    orders --> pg
+    pg --> kafka
+    classDef ingress fill:#dbeafe,stroke:#2563eb,color:#1e3a8a

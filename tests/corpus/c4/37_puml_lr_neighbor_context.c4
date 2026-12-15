@@ -1,0 +1,9 @@
+@startuml
+!include <C4/C4_Context>
+LAYOUT_LEFT_RIGHT()
+Person(alice, "Product Manager")
+System(roadmap, "Roadmap Planner")
+System(notify, "Slack Notifier")
+Rel(alice, roadmap, "Publishes milestones")
+Rel_Neighbor(roadmap, notify, "Broadcasts updates")
+@enduml

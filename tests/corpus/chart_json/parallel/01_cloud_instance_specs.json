@@ -1,0 +1,38 @@
+{
+  "title_text": "Instance Family Comparison",
+  "x_axis_data": [
+    "vCPU",
+    "RAM (GB)",
+    "Net (Gbps)",
+    "Price ($/hr)"
+  ],
+  "series_list": [
+    {
+      "name": "c7g.xlarge",
+      "data": [
+        4,
+        8,
+        12.5,
+        0.145
+      ]
+    },
+    {
+      "name": "m7g.xlarge",
+      "data": [
+        4,
+        16,
+        12.5,
+        0.163
+      ]
+    },
+    {
+      "name": "r7g.xlarge",
+      "data": [
+        4,
+        32,
+        12.5,
+        0.214
+      ]
+    }
+  ]
+}

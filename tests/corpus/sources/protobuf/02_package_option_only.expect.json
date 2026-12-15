@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "model": "deepseek-v3",
+  "prompt_category": "source_validation_error",
+  "code": "no_definitions",
+  "requires_features": [
+    "sources"
+  ]
+}

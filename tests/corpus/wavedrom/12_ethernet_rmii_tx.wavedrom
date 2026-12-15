@@ -1,0 +1,8 @@
+{
+  signal: [
+    { name: "REF_CLK", wave: "p........" },
+    { name: "TX_EN", wave: "01......0" },
+    { name: "TXD[1:0]", wave: "x2234567x", data: ["55", "55", "D5", "DM", "SM", "ET", "FCS"] }
+  ],
+  head: { text: "Ethernet RMII TX Frame", tick: 0 }
+}

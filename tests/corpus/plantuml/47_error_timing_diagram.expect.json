@@ -1,0 +1,7 @@
+{
+  "expect": "error",
+  "model": "gpt-4.1",
+  "prompt_category": "error_unsupported_timing",
+  "code": "unsupported_syntax",
+  "feature": "plantuml.timing"
+}

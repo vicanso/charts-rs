@@ -1,0 +1,20 @@
+{
+  reg: [
+    { bits: 1, name: "CF", rotate: -90, type: 2 },
+    { bits: 1, name: 0 },
+    { bits: 1, name: "PF", rotate: -90, type: 2 },
+    { bits: 1, name: 0 },
+    { bits: 1, name: "AF", rotate: -90, type: 2 },
+    { bits: 1, name: 0 },
+    { bits: 1, name: "ZF", rotate: -90, type: 2 },
+    { bits: 1, name: "SF", rotate: -90, type: 2 },
+    { bits: 1, name: "TF", rotate: -90, type: 4 },
+    { bits: 1, name: "IF", rotate: -90, type: 4 },
+    { bits: 1, name: "DF", rotate: -90, type: 4 },
+    { bits: 1, name: "OF", rotate: -90, type: 2 },
+    { bits: 2, name: "IOPL", type: 5 },
+    { bits: 18, name: 0 },
+    { bits: 32, name: "Reserved [63:32]" }
+  ],
+  config: { bits: 64, lanes: 2, compact: true }
+}

@@ -1,0 +1,19 @@
+Table departments [headercolor: #4F46E5] {
+  id int [pk, increment]
+  name varchar(100) [unique, not null]
+}
+
+Table employees {
+  id uuid [pk]
+  department_id int [not null, ref: > departments.id]
+  manager_id uuid [null, ref: > employees.id]
+  email varchar(255) [unique, not null]
+}
+
+Table payslips {
+  id uuid [pk]
+  employee_id uuid [not null, ref: > employees.id]
+  gross_cents bigint [not null]
+  net_cents bigint [not null]
+  pay_date date [not null]
+}

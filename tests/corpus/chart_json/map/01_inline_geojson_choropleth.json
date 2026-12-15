@@ -1,0 +1,132 @@
+{
+  "title_text": "Regional Edge Throughput",
+  "label_show": true,
+  "projection": "equirectangular",
+  "thresholds": [
+    100,
+    300
+  ],
+  "colors": [
+    "#deebf7",
+    "#9ecae1",
+    "#3182bd"
+  ],
+  "data": [
+    [
+      "West",
+      85
+    ],
+    [
+      "Central",
+      240
+    ],
+    [
+      "East",
+      410
+    ]
+  ],
+  "geo_json": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "West"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                100,
+                20
+              ],
+              [
+                105,
+                20
+              ],
+              [
+                105,
+                27
+              ],
+              [
+                100,
+                27
+              ],
+              [
+                100,
+                20
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "Central"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                105,
+                20
+              ],
+              [
+                110,
+                20
+              ],
+              [
+                110,
+                27
+              ],
+              [
+                105,
+                27
+              ],
+              [
+                105,
+                20
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "name": "East"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                110,
+                20
+              ],
+              [
+                115,
+                20
+              ],
+              [
+                115,
+                27
+              ],
+              [
+                110,
+                27
+              ],
+              [
+                110,
+                20
+              ]
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}

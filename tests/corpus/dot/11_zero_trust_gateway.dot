@@ -1,0 +1,12 @@
+digraph ZeroTrust {
+  rankdir=LR;
+  subgraph edge_zone {
+    cluster=true;
+    label="Zero Trust Perimeter";
+    waf [label="WAF", shape=octagon, style=filled, fillcolor="#fee2e2"];
+    mtls [label="mTLS Terminator", shape=house, style=filled, fillcolor="#dbeafe"];
+    waf -> mtls;
+  }
+  egress [label="Egress Proxy", shape=invhouse, style=filled, fillcolor="#fef3c7"];
+  mtls -> egress [label="verified"];
+}

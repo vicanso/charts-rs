@@ -1,0 +1,10 @@
+graph EtcdPeers {
+  layout=circo;
+  node [shape=hexagon, style=filled, fillcolor="#ede9fe"];
+  e1 [label="etcd-a"];
+  e2 [label="etcd-b"];
+  e3 [label="etcd-c"];
+  e1 -- e2 [label="gossip", style=dotted];
+  e2 -- e3 [label="gossip", style=dotted];
+  e3 -- e1 [label="gossip", style=dotted];
+}

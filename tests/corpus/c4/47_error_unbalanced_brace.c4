@@ -1,0 +1,5 @@
+workspace "Broken" {
+  model {
+    u = person "Customer"
+    app = softwareSystem "Portal"
+    u -> app "Uses"

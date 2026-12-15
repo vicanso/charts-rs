@@ -1,0 +1,18 @@
+Table riders [headercolor: #0EA5E9] {
+  id uuid [pk]
+  phone varchar(24) [unique, not null]
+}
+
+Table drivers {
+  id uuid [pk]
+  license_no varchar(48) [unique, not null]
+  rating decimal(3, 2) [not null, default: 5.00]
+}
+
+Table trips {
+  id uuid [pk]
+  rider_id uuid [not null, ref: > riders.id]
+  driver_id uuid [not null, ref: > drivers.id]
+  fare_cents int [not null]
+  completed_at timestamp [null]
+}

@@ -1,0 +1,3 @@
+flowchart LR
+  Ingress[Ingress Gateway] --> Auth[Auth Service]
+  Auth --> Ledger[(Postgres)]
