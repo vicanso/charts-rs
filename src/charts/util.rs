@@ -577,6 +577,12 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
     // Choose a step so we generate at most split_number+1 ticks.
     let num_powers = (exp_max as i64 - exp_min as i64).max(1) as f64;
     let step = ((num_powers / split_number as f64).ceil() as i32).max(1);
+    // The labels are evenly spaced along the axis, so the powers between them
+    // must be too: round the top power up to a whole number of steps.
+    let steps = (exp_max - exp_min + step - 1) / step;
+    let exp_max = exp_min
+        .saturating_add(steps.saturating_mul(step))
+        .min(max_safe_exp as i32);
 
     let mut data = vec![];
     let mut exp = exp_min;
@@ -1307,6 +1313,23 @@ mod tests {
         // min maps to max_height, max maps to 0
         assert!((values.get_offset_height(1.0, 100.0) - 100.0).abs() < 0.01);
         assert!((values.get_offset_height(1000.0, 100.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn axis_values_log_even_steps() {
+        // Seven decades in six splits: every other power, up to 10^8 rather
+        // than stopping at 10^7 one decade after the 10^6 label.
+        let values = get_axis_values(AxisValueParams {
+            data_list: vec![1.0, 1e7],
+            scale: AxisScale::Log(10.0),
+            ..Default::default()
+        });
+        assert_eq!(vec!["1", "100", "10k", "1M", "100M"], values.data);
+        assert_eq!(1.0, values.min);
+        assert_eq!(1e8, values.max);
+        // The labels are evenly spaced: 100 is a quarter of the way up.
+        let h = values.get_offset_height(100.0, 100.0);
+        assert!((h - 75.0).abs() < 0.01, "expected 75, got {h}");
     }
 
     #[test]

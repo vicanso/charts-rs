@@ -4,8 +4,8 @@ mod common;
 
 use charts_rs::{
     Align, BarChart, CandlestickChart, Color, GaugeChart, HistogramChart, HorizontalBarChart,
-    LineChart, MarkPoint, MarkPointCategory, MultiChart, NIL_VALUE, PieChart, SankeyChart, Series,
-    SunburstChart, TableChart, TreemapChart,
+    LineChart, MarkPoint, MarkPointCategory, MultiChart, NIL_VALUE, PieChart, SankeyChart,
+    ScatterChart, Series, SunburstChart, TableChart, TreemapChart,
 };
 
 fn attr(tag: &str, name: &str) -> f32 {
@@ -395,6 +395,81 @@ fn log_axis_without_values_does_not_panic() {
             assert_valid_numbers(&svg);
         }
     }
+}
+
+#[test]
+fn log_axis_grid_lines_follow_labels() {
+    // Four decades (fewer than `split_number`) and seven (more, so the labels
+    // skip every other power): a point on a labelled power is on a grid line.
+    for (data, labels) in [
+        (vec![1.0, 10.0, 100.0, 1000.0, 10000.0], 5),
+        (vec![1.0, 100.0, 1e4, 1e6, 1e7], 5),
+    ] {
+        let mut chart = LineChart::new(
+            vec![("A", data.clone()).into()],
+            (0..data.len()).map(|i| i.to_string()).collect(),
+        );
+        chart.legend.show = Some(false);
+        chart.y_axis_configs[0].scale = charts_rs::AxisScale::Log(10.0);
+        let svg = chart.svg().unwrap();
+        let grid: Vec<f32> = common::lines(&svg)
+            .into_iter()
+            .filter(|(x1, y1, x2, y2)| y1 == y2 && x2 - x1 > 100.0)
+            .map(|(_, y, _, _)| y)
+            .collect();
+        // One line per label: the grid lines and the x axis line under them.
+        assert_eq!(labels, grid.len(), "{data:?}: {grid:?}");
+        let points: Vec<f32> = svg
+            .split("<circle")
+            .skip(1)
+            .map(|t| attr(t, "cy"))
+            .collect();
+        // 1e7 is between the 1M and 100M labels; the others are on one.
+        for (value, y) in data.iter().zip(&points) {
+            if *value == 1e7 {
+                continue;
+            }
+            assert!(
+                grid.iter().any(|g| (g - y).abs() < EPSILON),
+                "{value} at y={y} is not on a grid line {grid:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn log_value_x_axis_grid_lines_follow_labels() {
+    let verticals = |svg: &str| -> Vec<f32> {
+        common::lines(svg)
+            .into_iter()
+            .filter(|(x1, y1, x2, y2)| x1 == x2 && y2 - y1 > 100.0)
+            .map(|(x, _, _, _)| x)
+            .collect()
+    };
+    let on_grid = |grid: &[f32], x: f32| grid.iter().any(|g| (g - x).abs() < EPSILON);
+
+    // Horizontal bars: the bar of 1000 ends on the grid line of the 1k label.
+    let mut chart = HorizontalBarChart::new(
+        vec![("A", vec![1.0, 1000.0, 10000.0]).into()],
+        vec!["a".into(), "b".into(), "c".into()],
+    );
+    chart.legend.show = Some(false);
+    chart.y_axis_configs[0].scale = charts_rs::AxisScale::Log(10.0);
+    let svg = chart.svg().unwrap();
+    let (x, _, w, _) = rects(&svg)[1];
+    assert!(on_grid(&verticals(&svg), x + w), "{:?}", verticals(&svg));
+
+    // Scatter: the point at x = 10 is on the grid line of the 10 label.
+    let mut chart = ScatterChart::new(vec![("A", vec![1.0, 1.0, 10.0, 5.0, 10000.0, 9.0]).into()]);
+    chart.legend.show = Some(false);
+    chart.x_axis_config.scale = charts_rs::AxisScale::Log(10.0);
+    let svg = chart.svg().unwrap();
+    let cx = svg
+        .split("<circle")
+        .find(|t| t.contains("data-x=\"10\""))
+        .map(|t| attr(t, "cx"))
+        .unwrap();
+    assert!(on_grid(&verticals(&svg), cx), "{:?}", verticals(&svg));
 }
 
 #[test]
