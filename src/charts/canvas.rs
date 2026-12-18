@@ -1668,14 +1668,11 @@ mod tests {
         );
     }
 
-    /// For every chart fixture under `asset/`, the chart's `svg()` is its
-    /// `canvas()` serialised, and a canvas rebuilt from nothing but the
-    /// public component list serialises to the same bytes.
-    #[test]
-    fn components_rebuild_the_chart_svg() {
+    /// Every chart fixture under `asset/` drawn on one canvas: its path, the
+    /// chart's own `svg()` and its `canvas()`. `multi`, the diagrams and data
+    /// beside the charts (a GeoJSON map) are left out.
+    fn chart_fixtures() -> Vec<(std::path::PathBuf, String, Canvas)> {
         use crate::*;
-        use std::cell::RefCell;
-        use std::rc::Rc;
 
         fn charted(chart_type: &str, json: &str) -> Option<(String, Canvas)> {
             macro_rules! chart {
@@ -1723,7 +1720,7 @@ mod tests {
         }
 
         let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("asset");
-        let mut fixtures: Vec<_> = std::fs::read_dir(&asset)
+        let mut paths: Vec<_> = std::fs::read_dir(&asset)
             .unwrap()
             .flatten()
             .map(|e| e.path())
@@ -1731,22 +1728,30 @@ mod tests {
             .flat_map(|dir| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|e| e == "json"))
             .collect();
-        fixtures.sort();
+        paths.sort();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let dir = path.parent()?.file_name()?.to_str()?.to_string();
+                let chart_type = dir.strip_suffix("_chart").unwrap_or(&dir).to_string();
+                let json = std::fs::read_to_string(&path).ok()?;
+                let (svg, canvas) = charted(&chart_type, &json)?;
+                Some((path, svg, canvas))
+            })
+            .collect()
+    }
+
+    /// For every chart fixture under `asset/`, the chart's `svg()` is its
+    /// `canvas()` serialised, and a canvas rebuilt from nothing but the
+    /// public component list serialises to the same bytes.
+    #[test]
+    fn components_rebuild_the_chart_svg() {
+        use crate::*;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
         let mut checked = 0;
-        for path in fixtures {
-            let dir = path
-                .parent()
-                .unwrap()
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap();
-            let chart_type = dir.strip_suffix("_chart").unwrap_or(dir);
-            let json = std::fs::read_to_string(&path).unwrap();
-            // Data beside the charts (a GeoJSON map) parses as no chart.
-            let Some((svg, canvas)) = charted(chart_type, &json) else {
-                continue;
-            };
+        for (path, svg, canvas) in chart_fixtures() {
             assert_eq!(svg, canvas.svg().unwrap(), "{}", path.display());
 
             // The list ends with the texts written over the chart, which the
@@ -1768,5 +1773,150 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 40, "{checked} fixtures checked");
+    }
+
+    /// A chart's composites (axes, grids, legend entries) with each one
+    /// replaced by its `primitives()`.
+    #[cfg(feature = "raster")]
+    fn expanded(canvas: &Canvas) -> Canvas {
+        use crate::Component;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let mut out = Vec::new();
+        for c in canvas.components.borrow().iter() {
+            match c {
+                Component::Axis(a) => out.extend(a.primitives().unwrap()),
+                Component::Grid(g) => out.extend(g.primitives()),
+                Component::Legend(l) => out.extend(l.primitives()),
+                other => out.push(other.clone()),
+            }
+        }
+        Canvas {
+            components: Rc::new(RefCell::new(out)),
+            ..canvas.clone()
+        }
+    }
+
+    /// Every axis, grid and legend entry of every chart fixture expands into
+    /// lines, rects, circles and texts only.
+    #[test]
+    fn composites_expand_into_primitives() {
+        use crate::Component;
+        let mut expanded_any = 0;
+        for (path, _, canvas) in chart_fixtures() {
+            for c in canvas.components.borrow().iter() {
+                let primitives = match c {
+                    Component::Axis(a) => a.primitives().unwrap(),
+                    Component::Grid(g) => g.primitives(),
+                    Component::Legend(l) => l.primitives(),
+                    _ => continue,
+                };
+                assert!(
+                    primitives.iter().all(|p| matches!(
+                        p,
+                        Component::Line(_)
+                            | Component::Rect(_)
+                            | Component::Circle(_)
+                            | Component::Text(_)
+                    )),
+                    "{}: {c:?}",
+                    path.display()
+                );
+                expanded_any += 1;
+            }
+        }
+        assert!(expanded_any > 100, "{expanded_any} composites expanded");
+    }
+
+    /// Drawn from its primitives, every chart fixture rasterises as it does
+    /// from its composites: what a renderer built on `primitives()` draws is
+    /// what the SVG shows.
+    /// Charts on log axes, whose grid and ticks are laid out apart from a
+    /// linear axis's: the cases of `tests/robustness.rs`'s log-axis tests.
+    #[cfg(feature = "raster")]
+    fn log_axis_charts() -> Vec<(std::path::PathBuf, String, Canvas)> {
+        use crate::{AxisScale, HorizontalBarChart, LineChart, ScatterChart};
+        let mut out = Vec::new();
+        for data in [
+            vec![100.0],
+            vec![1.0, 10.0, 100.0, 1000.0, 10000.0],
+            vec![1.0, 100.0, 1e4, 1e6, 1e7],
+        ] {
+            let mut chart = LineChart::new(
+                vec![("A", data.clone()).into()],
+                (0..data.len()).map(|i| i.to_string()).collect(),
+            );
+            chart.y_axis_configs[0].scale = AxisScale::Log(10.0);
+            out.push((
+                format!("log line {data:?}").into(),
+                chart.svg().unwrap(),
+                chart.canvas().unwrap(),
+            ));
+        }
+        let mut chart = HorizontalBarChart::new(
+            vec![("A", vec![1.0, 1000.0, 10000.0]).into()],
+            vec!["a".into(), "b".into(), "c".into()],
+        );
+        chart.y_axis_configs[0].scale = AxisScale::Log(10.0);
+        out.push((
+            "log horizontal bar".into(),
+            chart.svg().unwrap(),
+            chart.canvas().unwrap(),
+        ));
+        for data in [vec![1.0, 1.0, 10.0, 5.0, 10000.0, 9.0], vec![100.0, 100.0]] {
+            let mut chart = ScatterChart::new(vec![("A", data.clone()).into()]);
+            chart.x_axis_config.scale = AxisScale::Log(10.0);
+            out.push((
+                format!("log scatter {data:?}").into(),
+                chart.svg().unwrap(),
+                chart.canvas().unwrap(),
+            ));
+        }
+        out
+    }
+
+    #[cfg(feature = "raster")]
+    #[test]
+    fn primitives_rasterise_like_their_composites() {
+        let mut checked = 0;
+        let mut log_checked = 0;
+        let log = log_axis_charts();
+        let log_n = log.len();
+        for (path, svg, canvas) in chart_fixtures().into_iter().chain(log) {
+            // Sketch mode draws each shape with seeded jitter, so shapes drawn
+            // apart jitter differently: it is the plain SVG that is compared.
+            if canvas.sketch.is_some() {
+                continue;
+            }
+            let from_primitives = expanded(&canvas).svg().unwrap();
+            if from_primitives == svg {
+                continue;
+            }
+            let (w, h, a) = crate::svg_to_rgba(&svg, None, None).unwrap();
+            let (w2, h2, b) = crate::svg_to_rgba(&from_primitives, None, None).unwrap();
+            assert_eq!((w, h), (w2, h2), "{}", path.display());
+            // Separate lines anti-alias their joints a little differently
+            // from one path of segments; nothing else may differ.
+            let differ = a
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 32))
+                .count();
+            let share = differ as f64 / (w as f64 * h as f64);
+            assert!(
+                share < 0.002,
+                "{}: {differ} pixels ({:.3}%) differ",
+                path.display(),
+                share * 100.0
+            );
+            if path.to_string_lossy().starts_with("log ") {
+                log_checked += 1;
+            }
+            checked += 1;
+        }
+        assert!(checked >= 30, "{checked} fixtures checked");
+        assert_eq!(log_n, log_checked, "every log-axis chart compared");
     }
 }

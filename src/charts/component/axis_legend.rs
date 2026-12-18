@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Component;
 use super::shapes::{Circle, Line, Rect, Text};
 use super::svg::*;
 use crate::charts::color::*;
@@ -51,6 +52,25 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// The lines the grid is drawn as, in paint order, for a renderer other
+    /// than SVG.
+    pub fn primitives(&self) -> Vec<Component> {
+        self.segments()
+            .into_iter()
+            .map(|(left, top, right, bottom)| {
+                Component::Line(Line {
+                    color: self.color,
+                    stroke_width: self.stroke_width,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    stroke_dash_array: self.stroke_dash_array.clone(),
+                    ..Default::default()
+                })
+            })
+            .collect()
+    }
     /// Returns the `(x1, y1, x2, y2)` line segments forming the grid.
     pub(crate) fn segments(&self) -> Vec<(f32, f32, f32, f32)> {
         if (self.verticals == 0 && self.horizontals == 0) || self.stroke_width <= 0.0 {
@@ -249,6 +269,33 @@ pub(crate) struct AxisParts {
 }
 
 impl Axis {
+    /// The axis line, its ticks and its labels, as the lines and texts it is
+    /// drawn as, in paint order, for a renderer other than SVG. Built from
+    /// the same parts as [`svg`](Self::svg) and sketch mode.
+    pub fn primitives(&self) -> Result<Vec<Component>> {
+        let AxisParts {
+            is_transparent: _,
+            segments,
+            texts,
+        } = self.build_parts()?;
+        let lines = segments.into_iter().map(|(left, top, right, bottom)| {
+            Component::Line(Line {
+                color: self.stroke_color,
+                stroke_width: self.stroke_width,
+                left,
+                top,
+                right,
+                bottom,
+                stroke_dash_array: None,
+                ..Default::default()
+            })
+        });
+        let texts = texts
+            .into_iter()
+            .filter(|t| !t.spans.is_empty() || !t.text.is_empty())
+            .map(Component::Text);
+        Ok(lines.chain(texts).collect())
+    }
     /// Computes the geometry and label elements of this axis so both standard SVG
     /// rendering and sketch rendering share identical layout and label placement.
     pub(crate) fn build_parts(&self) -> Result<AxisParts> {
@@ -782,6 +829,75 @@ pub struct Legend {
     pub category: LegendCategory,
 }
 impl Legend {
+    /// The marker and the label of the entry, as the shapes and the text it
+    /// is drawn as, in paint order, for a renderer other than SVG.
+    pub fn primitives(&self) -> Vec<Component> {
+        let mut primitives = self.marker();
+        if !self.text.is_empty() {
+            primitives.push(Component::Text(Text {
+                text: self.text.clone(),
+                font_family: (!self.font_family.is_empty()).then(|| self.font_family.clone()),
+                font_size: Some(self.font_size),
+                font_color: self.font_color,
+                font_weight: self.font_weight.clone(),
+                x: Some(self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN),
+                y: Some(self.top + self.font_size),
+                ..Default::default()
+            }));
+        }
+        primitives
+    }
+    /// The marker's shapes: a rect, a circle, or a line with a dot on it.
+    /// The one place they are laid out; sketch mode draws them too.
+    pub(crate) fn marker(&self) -> Vec<Component> {
+        let stroke_width = 2.0;
+        match self.category {
+            LegendCategory::Rect | LegendCategory::RoundRect => {
+                let height = 10.0_f32;
+                let round = (self.category == LegendCategory::RoundRect).then_some(2.0);
+                vec![Component::Rect(Rect {
+                    color: self.stroke_color,
+                    fill: self.stroke_color.map(|c| c.into()),
+                    left: self.left,
+                    top: self.top + (LEGEND_HEIGHT - height) / 2.0,
+                    width: LEGEND_WIDTH,
+                    height,
+                    rx: round,
+                    ry: round,
+                    ..Default::default()
+                })]
+            }
+            LegendCategory::Circle => vec![Component::Circle(Circle {
+                stroke_width,
+                stroke_color: self.stroke_color,
+                fill: self.fill,
+                cx: self.left + LEGEND_WIDTH * 0.6,
+                cy: self.top + LEGEND_HEIGHT / 2.0,
+                r: 5.5,
+                ..Default::default()
+            })],
+            LegendCategory::Normal => vec![
+                Component::Line(Line {
+                    stroke_width,
+                    color: self.stroke_color,
+                    left: self.left,
+                    top: self.top + LEGEND_HEIGHT / 2.0,
+                    right: self.left + LEGEND_WIDTH,
+                    bottom: self.top + LEGEND_HEIGHT / 2.0,
+                    ..Default::default()
+                }),
+                Component::Circle(Circle {
+                    stroke_width,
+                    stroke_color: self.stroke_color,
+                    fill: self.fill,
+                    cx: self.left + LEGEND_WIDTH / 2.0,
+                    cy: self.top + LEGEND_HEIGHT / 2.0,
+                    r: 5.5,
+                    ..Default::default()
+                }),
+            ],
+        }
+    }
     /// Streams the legend entry SVG fragment directly into `out`.
     pub(crate) fn write_svg(&self, out: &mut String) {
         self.write_svg_with_font(out, None, false);

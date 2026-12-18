@@ -3,11 +3,10 @@ use super::common::{Fill, SketchConfig, Symbol};
 use super::component::{
     ATTR_CLASS, ATTR_D, ATTR_FILL, ATTR_FILL_OPACITY, ATTR_PATH_LENGTH, ATTR_STROKE,
     ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH, ATTR_STYLE, ATTR_TRANSFORM,
-    Axis, Circle, Component, Grid, LEGEND_HEIGHT, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend,
-    LegendCategory, Line, Pie, Polygon, RawPath, Rect, Ribbon, Sector, Shape, SmoothBand,
-    SmoothLineFill, StraightLineFill, TAG_GROUP, TAG_PATH, TagWriter, Text, convert_opacity,
-    fill_svg_attr, fill_svg_defs, fill_svg_opacity, step_points, write_group_open_svg,
-    write_link_open_svg,
+    Axis, Circle, Component, Grid, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend, Line, Pie, Polygon,
+    RawPath, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLineFill, StraightLineFill, TAG_GROUP,
+    TAG_PATH, TagWriter, Text, convert_opacity, fill_svg_attr, fill_svg_defs, fill_svg_opacity,
+    step_points, write_group_open_svg, write_link_open_svg,
 };
 use super::error::Result;
 use super::path::{PathBuilder, SmoothCurve};
@@ -1554,58 +1553,17 @@ fn write_sketch_legend(
     text_as_paths: bool,
 ) {
     let roughness = cfg.roughness.max(0.0);
-    let stroke_width = 2.0;
     let mut children = String::with_capacity(256);
-    match l.category {
-        LegendCategory::Rect | LegendCategory::RoundRect => {
-            let height = 10.0_f32;
-            let round = matches!(l.category, LegendCategory::RoundRect).then_some(2.0);
-            let r = Rect {
-                color: l.stroke_color,
-                fill: l.stroke_color.map(Into::into),
-                left: l.left,
-                top: l.top + (LEGEND_HEIGHT - height) / 2.0,
-                width: LEGEND_WIDTH,
-                height,
-                rx: round,
-                ry: round,
-                ..Default::default()
-            };
-            write_sketch_rect(&mut children, &r, grad_seen, roughness, viewport, rng);
-        }
-        LegendCategory::Circle => {
-            let c = Circle {
-                stroke_width,
-                stroke_color: l.stroke_color,
-                fill: l.fill,
-                cx: l.left + LEGEND_WIDTH * 0.6,
-                cy: l.top + LEGEND_HEIGHT / 2.0,
-                r: 5.5,
-                ..Default::default()
-            };
-            write_sketch_circle(&mut children, &c, roughness, rng);
-        }
-        LegendCategory::Normal => {
-            let line = Line {
-                stroke_width,
-                color: l.stroke_color,
-                left: l.left,
-                top: l.top + LEGEND_HEIGHT / 2.0,
-                right: l.left + LEGEND_WIDTH,
-                bottom: l.top + LEGEND_HEIGHT / 2.0,
-                ..Default::default()
-            };
-            write_sketch_line(&mut children, &line, roughness, rng);
-            let dot = Circle {
-                stroke_width,
-                stroke_color: l.stroke_color,
-                fill: l.fill,
-                cx: l.left + LEGEND_WIDTH / 2.0,
-                cy: l.top + LEGEND_HEIGHT / 2.0,
-                r: 5.5,
-                ..Default::default()
-            };
-            write_sketch_circle(&mut children, &dot, roughness, rng);
+    // The marker's shapes as the standard SVG lays them out (`Legend::marker`),
+    // drawn rough.
+    for shape in l.marker() {
+        match shape {
+            Component::Rect(r) => {
+                write_sketch_rect(&mut children, &r, grad_seen, roughness, viewport, rng)
+            }
+            Component::Circle(c) => write_sketch_circle(&mut children, &c, roughness, rng),
+            Component::Line(line) => write_sketch_line(&mut children, &line, roughness, rng),
+            _ => {}
         }
     }
     let label = Text {
