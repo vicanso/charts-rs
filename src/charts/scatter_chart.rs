@@ -11,7 +11,10 @@
 // limitations under the License.
 
 use super::Canvas;
-use super::base::{ChartBase, LabelBoxes, axis_value_params, get_y_axis_config, render_error_bar};
+use super::base::{
+    ChartBase, LabelBoxes, axis_value_params, get_y_axis_config, render_error_bar,
+    y_axis_split_number,
+};
 use super::canvas;
 use super::color::*;
 use super::common::*;
@@ -1378,6 +1381,11 @@ impl ScatterChart {
         };
         let y_axis_values =
             get_axis_values(axis_value_params(&y_axis_config, y_axis_data_list, true));
+        let x_axis_values = get_axis_values(axis_value_params(
+            &self.x_axis_config,
+            x_axis_data_list,
+            false,
+        ));
         let y_axis_width = if self.y_axis_hidden {
             0.0
         } else if let Some(value) = y_axis_config.width {
@@ -1434,6 +1442,7 @@ impl ScatterChart {
                 ..Default::default()
             }),
             &self.y_axis_configs,
+            &y_axis_values.data,
             axis_width,
             axis_height,
         );
@@ -1448,7 +1457,7 @@ impl ScatterChart {
             color: Some(self.grid.stroke_color),
             stroke_width: self.grid.stroke_width,
             stroke_dash_array: self.grid.stroke_dash_array.clone(),
-            verticals: y_axis_config.split_number,
+            verticals: y_axis_split_number(&self.x_axis_config, &x_axis_values.data),
             hidden_verticals: vec![0],
             ..Default::default()
         });
@@ -1469,11 +1478,6 @@ impl ScatterChart {
         }
 
         // x axis
-        let x_axis_values = get_axis_values(axis_value_params(
-            &self.x_axis_config,
-            x_axis_data_list,
-            false,
-        ));
         let x_axis_formatter = &self.x_axis_config.formatter.clone().unwrap_or_default();
         let content_width = axis_width;
         let content_height = axis_height;

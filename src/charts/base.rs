@@ -179,6 +179,17 @@ pub(crate) fn get_y_axis_config(y_axis_configs: &[YAxisConfig], index: usize) ->
     }
 }
 
+/// Number of intervals between the labels of a value axis, for its ticks and
+/// the grid. A log axis has one label per (stepped) power of its base, however
+/// many `split_number` asks for, so its ticks follow the labels.
+pub(crate) fn y_axis_split_number(config: &YAxisConfig, data: &[String]) -> usize {
+    if matches!(config.scale, AxisScale::Log(_)) && data.len() > 1 {
+        data.len() - 1
+    } else {
+        config.split_number
+    }
+}
+
 /// The frame of a cartesian chart after the header, axes and grid have been
 /// drawn: what the series renderers need to place their marks.
 pub(crate) struct CartesianLayout {
@@ -1573,6 +1584,7 @@ impl ChartBase {
                 ..Default::default()
             }),
             y_axis_configs,
+            &left_values.data,
             axis_width,
             axis_height,
         );
@@ -1890,12 +1902,13 @@ impl ChartBase {
         &self,
         c: Canvas,
         y_axis_configs: &[YAxisConfig],
+        y_axis_data: &[String],
         axis_width: f32,
         axis_height: f32,
     ) {
         let mut c1 = c;
         let y_axis_config = get_y_axis_config(y_axis_configs, 0);
-        let axis_split_number = y_axis_config.split_number;
+        let axis_split_number = y_axis_split_number(&y_axis_config, y_axis_data);
         c1.grid(Grid {
             right: axis_width,
             bottom: axis_height,
@@ -1933,7 +1946,7 @@ impl ChartBase {
             position,
             height: axis_height,
             width: axis_width,
-            split_number: y_axis_config.split_number,
+            split_number: y_axis_split_number(y_axis_config, &data),
             font_family: self.font_family.clone(),
             stroke_color: Some(y_axis_config.stroke_color),
             stroke_width: y_axis_config.stroke_width.unwrap_or(1.0),

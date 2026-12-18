@@ -370,6 +370,7 @@ impl WaterfallChart {
                 ..Default::default()
             }),
             &self.y_axis_configs,
+            &y_axis_values.data,
             axis_width,
             axis_height,
         );

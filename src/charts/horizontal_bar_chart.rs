@@ -12,6 +12,7 @@
 
 use super::base::{
     ChartBase, LabelBoxes, LineAnimState, axis_value_params, get_y_axis_config, mark_statistics,
+    y_axis_split_number,
 };
 use super::canvas;
 use super::color::*;
@@ -441,7 +442,7 @@ impl HorizontalBarChart {
                 position: Position::Bottom,
                 height: x_axis_height,
                 width: x_axis_width,
-                split_number: x_axis_config.split_number,
+                split_number: y_axis_split_number(&x_axis_config, &x_axis_values.data),
                 font_family: self.font_family.clone(),
                 stroke_color: Some(x_axis_config.stroke_color),
                 stroke_width: x_axis_config.stroke_width.unwrap_or(1.0),
@@ -466,7 +467,7 @@ impl HorizontalBarChart {
             color: Some(self.grid.stroke_color),
             stroke_width: self.grid.stroke_width,
             stroke_dash_array: self.grid.stroke_dash_array.clone(),
-            verticals: x_axis_config.split_number,
+            verticals: y_axis_split_number(&x_axis_config, &x_axis_values.data),
             hidden_verticals: vec![0],
             ..Default::default()
         });
