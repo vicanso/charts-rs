@@ -46,6 +46,8 @@ arc-swap = "1.9.5"
 image = { version = "0.25.10", default-features = false, optional = true }
 krilla = { version = "0.8.2", default-features = false, optional = true }
 krilla-svg = { version = "0.8.1", optional = true }
+# krilla-svg 0.8 pins usvg 0.47 while resvg 0.50 pins usvg 0.50; collapse
+# krilla_usvg and pdf::GLOBAL_PDF_FONT_DB once krilla-svg upgrades to usvg 0.50.
 krilla_usvg = { package = "usvg", version = "0.47.0", default-features = false, features = [
     "text",
 ], optional = true }

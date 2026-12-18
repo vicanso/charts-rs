@@ -23,6 +23,8 @@ use krilla_usvg::{self as usvg, fontdb};
 
 pub use super::error::{Error, Result};
 
+// Separate from encoder.rs's usvg 0.50 fontdb while krilla-svg pins usvg 0.47;
+// still shares the registered font Arc<Vec<u8>> buffers zero-copy.
 static GLOBAL_PDF_FONT_DB: OnceLock<arc_swap::ArcSwap<fontdb::Database>> = OnceLock::new();
 
 fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {

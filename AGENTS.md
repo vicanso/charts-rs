@@ -66,12 +66,12 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 
 | Module | Purpose |
 |--------|---------|
-| `src/charts/component.rs` | SVG primitive components: Text, Line, Rect, Circle, Polygon, Polyline, Grid, Legend, Axis, Pie, Sector, Ribbon, Shape |
+| `src/charts/component/` | SVG primitive components (`svg`, `shapes`, `polar`, `lines`, `axis_legend`): Text, Line, Rect, Circle, Polygon, Polyline, Grid, Legend, Axis, Pie, Sector, Ribbon, Shape |
 | `src/charts/canvas.rs` | Canvas abstraction — coordinate transformations, rendering context, SVG tag building |
 | `src/charts/theme.rs` | Theme system: a `Theme` is the canvas defaults plus the same option groups a chart has; global registry via `LazyLock<ArcSwap<HashMap>>`; `get_theme()`, `add_theme()` |
 | `src/charts/common.rs` | Shared types: `Series`, `MarkPoint`, `MarkLine`, `Position`, `Align`, `Symbol`, and the option groups `FontConfig`, `TitleConfig`, `LegendConfig`, `XAxisConfig`, `YAxisConfig`, `GridConfig`, `SeriesConfig`, `TooltipConfig` |
 | `src/charts/params.rs` | JSON parsing utilities (`get_*_from_value()` functions) used in `from_json()` implementations |
-| `src/charts/schema.rs` | JSON validation (`validate_chart_json`), two-tier Draft 2020-12 JSON Schema (`chart_json_schema_with`), `chart_catalog()`, `RenderLimits`, and `render_chart_from_*` dispatch |
+| `src/charts/schema/` | JSON validation (`validate`), two-tier Draft 2020-12 JSON Schema (`json_schema`), field tables (`tables`), `chart_catalog()` (`catalog`), `RenderLimits` (`limits`), deterministic repair (`repair`), and `render_chart_from_*` dispatch |
 | `src/charts/schema_doc.rs` | Parses `docs/json.md` at runtime (`include_str!`) so schema descriptions, defaults, chart intros, and examples stay single-sourced |
 | `src/charts/markdown.rs` | `render_markdown`: rewrites `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` fenced blocks into inline SVG or hash-named image links (no IO; used by the CLI for `.md` input) |
 | `src/charts/color.rs` | `Color` type with hex parsing (`"#345"`, `"#ffcc00"`) and opacity |
@@ -95,7 +95,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/c4/` | `C4Chart`, Structurizr DSL / Mermaid C4 / PlantUML C4 front-ends lowering into `diagram::c4`, gated on `c4` feature |
 | `src/charts/d2/` | `D2Chart`, D2 lexer/parser and Sugiyama + nested-container SVG renderer, gated on `d2` feature |
 | `src/charts/sources/` | Deterministic source-format transpilers (`SourceFormat`, `list_source_formats()`, `convert_source()`, `convert_and_render_source()` for 10 formats), gated on `sources` feature |
-| `src/charts/base.rs` | `ChartBase` — the shared chart options, grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
+| `src/charts/base/` | `ChartBase` (`options`, `cartesian`, `bar`, `line`) — shared chart options grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
 | `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON, 8 diagram languages, `--language`, `--source-format`, Markdown input, `--check`) |
 
 ### Important Conventions

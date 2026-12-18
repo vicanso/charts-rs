@@ -8,7 +8,7 @@
 
 ## 0. 全局红线与先决核查（所有批次均须遵守）
 
-1. **`R-47`（`pdf` feature / `svg_to_pdf`）明确延后**：经核查 `Cargo.lock` 与 crates.io `svg2pdf 0.13.0` 清单，`svg2pdf 0.13.0` 仍锁定 `usvg = "0.45"`、`resvg = "0.45"`、`fontdb = "0.23"`，而本仓库已锁定 `resvg 0.50.0`、`usvg 0.50.0` 与 `fontdb 0.24.0`。按 [roadmap.md](./roadmap.md) 约束，严禁在依赖树中同时引入两套不兼容版本的 `usvg`；`R-47` 待上游生态对齐 `resvg 0.50` 后再行单独规划，v2.9 聚焦 `R-43`–`R-46` 与 `R-48`。
+1. **`R-47`（`pdf` feature / `svg_to_pdf`）明确延后**：经核查 `Cargo.lock` 与 crates.io `svg2pdf 0.13.0` 清单，`svg2pdf 0.13.0` 仍锁定 `usvg = "0.45"`、`resvg = "0.45"`、`fontdb = "0.23"`，而本仓库已锁定 `resvg 0.50.0`、`usvg 0.50.0` 与 `fontdb 0.24.0`。按 [roadmap.md](./roadmap.md) 约束，严禁在依赖树中同时引入两套不兼容版本的 `usvg`；`R-47` 待上游生态对齐 `resvg 0.50` 后再行单独规划，v2.9 聚焦 `R-43`–`R-46` 与 `R-48`。（注：后续 `R-47` 已在 `e113189` 中改用 `krilla` + `krilla-svg` 落地，暂时通过 `krilla_usvg` 与 `resvg 0.50` 并存，待上游 `krilla-svg` 升级对齐 `usvg 0.50` 后再合并收敛。）
 2. **零新增依赖**：保持 `Cargo.toml` 依赖零增量，全部布局、几何、解析与渲染均为纯 Rust 实现。
 3. **JSON 键向后兼容**：严格遵守 `AGENTS.md`「JSON keys never change with the Rust structs」原则。新增字段必须提供默认向后兼容值；既有图表的默认 SVG 快照与布局行为必须保持逐字节一致（`Box`/`Violin`/`Sunburst` 默认输出不变）。
 4. **双遍渲染 / `RenderLimits` / 特性矩阵防线**：
@@ -27,8 +27,8 @@ v2.9 按**独立单图增强 -> 新增核心图表类型 -> 全图库横切交�
 |---|---|---|---|---|---|
 | **Batch 1** | `T1` + `T2` | `R-44`、`R-45` | `BoxPlotChart` 岭线图变体（`ridgeline`）；`SunburstChart` 冰柱/火焰图布局（`icicle`）与原生 `folded` 栈文本输入 | 1–2 天 | 已完成 |
 | **Batch 2** | `T3` | `R-43` | 新增独立核心图 `VennChart`（`"venn"`，1–3 集合面积比例分布，>3 集合报错提示切换 `table`/`heatmap`，全仓库 15+ 计数/注册表同步 31->32 / 32->33 / 40->41） | 1.5–2 天 | 已完成 |
-| **Batch 3** | `T4` + `T5` | `R-46`、`R-48` | `tooltip_show` 补齐 5 类数据图与 8 种图语言（节点与带标签边 `<title>`）；`animation` 纯 CSS 关键帧动效补齐、静态末帧等距（含 `LineChart` `pathLength` 修复）与 `prefers-reduced-motion` | 2 天 | 待开始 |
-| **延后** | — | `R-47` | `svg_to_pdf`（待 `svg2pdf` 升级至 `usvg 0.50` / `resvg 0.50`） | — | 已延后 |
+| **Batch 3** | `T4` + `T5` | `R-46`、`R-48` | `tooltip_show` 补齐 5 类数据图与 8 种图语言（节点与带标签边 `<title>`）；`animation` 纯 CSS 关键帧动效补齐、静态末帧等距（含 `LineChart` `pathLength` 修复）与 `prefers-reduced-motion` | 2 天 | 已完成 |
+| **单独落地** | — | `R-47` | `svg_to_pdf*` + `PdfOptions`（`krilla` + `krilla-svg` 落地（`e113189`），待上游对齐 `usvg 0.50` 后收敛 `krilla_usvg`） | — | 已完成 |
 
 ---
 
@@ -160,4 +160,4 @@ v2.9 按**独立单图增强 -> 新增核心图表类型 -> 全图库横切交�
 | Batch 2 | `T3` (`R-43`) | 已完成 | `VennChart`（1–3 集合几何、`>3` `out_of_range` 建议、`40 -> 41` 全仓库计数同步、LLM 语料与快照） |
 | Batch 3 | `T4` (`R-46`) | 已完成 | 5 类数据图 + 8 图语言 `<title>` 提示、`sketch.rs:966` 修复、Adapters 透传、不破坏 `resvg` 静帧 |
 | Batch 3 | `T5` (`R-48`) | 已完成 | `animation: bool \| obj`、1200ms 错峰上限、`LineChart` `@keyframes`-only 修复、`prefers-reduced-motion`、`svg_to_png` 像素全等 |
-| 延后 | `R-47` | 已延后 | 上游 `svg2pdf` 仍依赖 `usvg 0.45`，暂不引入双重 `usvg` 依赖 |
+| 单独落地 | `R-47` | 已完成 | `krilla` + `krilla-svg` 落地（`e113189`），待上游对齐 `usvg 0.50` 后收敛 `krilla_usvg` |

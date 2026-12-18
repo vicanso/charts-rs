@@ -105,3 +105,18 @@ jobs:
       env:
         CHARTS_RS_PERF_FACTOR: "2.0"
       run: cargo test --release --all-features --test worst_case -- --ignored --nocapture
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+        components: clippy
+    - name: Clippy wasm32 (default features)
+      run: cargo clippy --target wasm32-unknown-unknown --lib --no-default-features -- --deny=warnings
+    - name: Clippy wasm32 (diagram languages & sources)
+      run: cargo clippy --target wasm32-unknown-unknown --lib --features "mermaid,dot,dbml,wavedrom,svgbob,plantuml,c4,d2,sources" -- --deny=warnings
+    - name: Clippy wasm32 (all library features)
+      run: cargo clippy --target wasm32-unknown-unknown --lib --all-features -- --deny=warnings

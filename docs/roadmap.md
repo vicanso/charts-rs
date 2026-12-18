@@ -138,7 +138,7 @@
 | [R-44](#r-44-boxplotchart-岭线图变体) | v2.9（托管） | 数据图（变体） | `BoxPlotChart` 岭线图变体（`box_style: "ridgeline"`，横向单侧重叠 KDE） | S–M | — | 已完成 |
 | [R-45](#r-45-sunburstchart-冰柱与火焰图变体) | v2.9（托管） | 数据图（变体） | `SunburstChart` 冰柱 / 火焰图变体（`layout: "icicle"` + `folded` 原生栈文本） | M | R-30 | 已完成 |
 | [R-46](#r-46-悬停提示补齐) | v2.9（托管） | 交互 / 可访问性 | 悬停提示补齐（`calendar`/`gauge`/`parallel`/`radar`/`theme_river` + 图语言 `<title>`） | S–M | — | 已完成 |
-| [R-47](#r-47-pdf-矢量输出) | v2.9（托管） | 输出格式 | PDF 矢量输出（`pdf` feature + `svg_to_pdf`，共享 `fontdb`） | S–M | — | 待开始 |
+| [R-47](#r-47-pdf-矢量输出) | v2.9（托管） | 输出格式 | PDF 矢量输出（`pdf` feature + `krilla`/`krilla-svg`，`svg_to_pdf*` / `PdfOptions`，零拷贝共享注册字体） | S–M | — | 已完成 |
 | [R-48](#r-48-入场动画-svg) | v2.9（托管） | 输出格式 | 入场动画 SVG（纯 CSS `@keyframes`，末帧静态属性保持光栅一致性） | M | — | 已完成 |
 
 ---
@@ -581,11 +581,11 @@
 #### R-47 PDF 矢量输出
 - **场景**：周报归档、财务/学术导出与印刷级排版场景需要原生矢量 PDF，而非高倍光栅图。
 - **设计要点**：
-  1. **独立可选 feature**：新增 `pdf` feature（**不进入 `default`**；是否纳入 `cli` feature 由实现时评估二进制体积决定），依赖 `svg2pdf`，复用 `font.rs` 中已注册的共享字体数据库（与 `raster` 共用 `fontdb`）。
-  2. **API 与尺寸换算**：导出 `pub fn svg_to_pdf(svg: &str) -> Result<Vec<u8>>`；页面尺寸由 SVG 尺寸按标准 CSS `1px = 0.75pt` 映射；`Error` 新增受 `pdf` feature 门控的错误变体，对应 `Error::code()` 返回 `"pdf_encode"`。
-  3. **依赖版本风险控制**：当前 [Cargo.lock](../Cargo.lock) 中 `resvg 0.50.0` 绑定 `usvg 0.50.0`；`svg2pdf` 所依赖的 `usvg` 主版本**必须与 `resvg` 一致**。若实现时上游 `svg2pdf` 尚未对齐该 `usvg` 版本，应推迟本项等待生态对齐，**严禁在依赖树中同时引入两份不同版本的 `usvg`**。
-- **涉及代码**：[Cargo.toml](../Cargo.toml)、[encoder.rs](../src/charts/encoder.rs)（或独立 `pdf.rs`）、[error.rs](../src/charts/error.rs)、[lib.rs](../src/lib.rs)。
-- **验收**：输出合法 PDF 头（`%PDF-`）且文本/矢量路径可放大无锯齿；中文注册字体正确嵌入 PDF。
+  1. **独立可选 feature**：独立可选 `pdf` feature（不进入 `default`，已纳入 `cli` feature），基于纯 Rust `krilla 0.8` + `krilla-svg 0.8` 实现（[pdf.rs](../src/charts/pdf.rs)），通过 `Arc<Vec<u8>>` 零拷贝共享 [font.rs](../src/charts/font.rs) 中已注册的字体字节（含动态新增字体 `rebuild_fontdb` 同步）。
+  2. **API 与尺寸换算**：导出 `svg_to_pdf`、`svg_to_pdf_with_size`、`svg_to_pdf_with` 与 `PdfOptions`（默认页宽/页高上限 `DEFAULT_MAX_PDF_PAGE_SIZE = 14_400.0` pt，对应 `limit.max_page_size`；标准 `1px = 0.75pt` 换算；支持文本转矢量字形/嵌入与背景色）；`Error::Pdf` 返回稳定错误码 `"pdf_encode"`；CLI 支持 `-o out.pdf` / `-e pdf` 及 Markdown 外链 PDF 批量导出。
+  3. **依赖版本过渡说明**：原规划的 `svg2pdf` 已由其演进继任库 `krilla` + `krilla-svg` 替代。当前 `krilla-svg 0.8.1` 锁定 `usvg 0.47`（`fontdb 0.23`），而 `raster` feature 的 `resvg 0.50.0` 锁定 `usvg 0.50`（`fontdb 0.24`）。单独启用 `pdf` 或单独启用 `raster` 时仅编译单一 `usvg`；同时启用两者（如 `cli` / `--all-features`）时，暂时通过 `krilla_usvg` 别名并存，待上游 `krilla-svg` 升级对齐 `usvg 0.50+` 后移除 `krilla_usvg` 并合并双侧 `fontdb`。
+- **涉及代码**：[Cargo.toml](../Cargo.toml)、[pdf.rs](../src/charts/pdf.rs)、[charts-rs.rs](../src/bin/charts-rs.rs)、[error.rs](../src/charts/error.rs)、[error_codes.rs](../src/charts/error_codes.rs)、[font.rs](../src/charts/font.rs)、[lib.rs](../src/lib.rs)。
+- **验收**：[tests/pdf.rs](../tests/pdf.rs) 与 [tests/cli.rs](../tests/cli.rs) 覆盖 `%PDF-` 头、尺寸缩放与页限、字体嵌入及 CLI/Markdown 导出；中文注册字体正确嵌入 PDF。
 
 #### R-48 入场动画 SVG
 - **场景**：产品演示、博客内嵌与网页报告希望 SVG 自带轻量的渐进入场动效，同时绝不破坏静态光栅化截图结果。
@@ -656,6 +656,7 @@
 | ASCII / Unicode 终端文本输出 | 当前核心用户面向浏览器、文档与光栅截图导出，CLI/TUI 纯文本渲染并非刚需。 | CLI 工具（R-08）上线后出现终端预览、日志嵌入或 Agent 纯文本输出场景需求。 |
 | 手绘风格 hachure 斜线填充（R-16 后置项） | 首版优先保描边扰动与跨图一致性，hachure 填充显著增加 SVG 路径体积与算法复杂度。 | R-16 首版落地后，用户反馈大面积纯色柱体/区块与手绘边框风格割裂。 |
 | 为 `Error::Diagram` 增加 `feature` 字段 | 向公开枚举变体新增字段属于 semver 破坏性变更；当前通过 `validate_*` 路径的 `DiagramIssue` 暴露标签即可满足托管统计需求。 | 进入 `v3.0` 破坏性版本窗口时统一调整。 |
+| 收敛 `krilla-svg` 与 `resvg` 的双版本 `usvg` / `fontdb` | `krilla-svg 0.8.1` 当前锁定 `usvg 0.47`，与 `resvg 0.50`（`usvg 0.50`）暂未对齐；同时启用 `raster` + `pdf` 时临时并存 `krilla_usvg` 与 `GLOBAL_PDF_FONT_DB`（底层字体字节仍零拷贝共享）。 | 上游 `krilla-svg` 发布对齐 `usvg 0.50+` 的版本后，移除 `krilla_usvg` 别名并合并 `fontdb`。 |
 
 ---
 

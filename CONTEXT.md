@@ -1,6 +1,6 @@
 # charts-rs
 
-charts-rs 把结构化输入确定性地渲染为静态 SVG / 位图，供文档、服务端与 LLM（经 MCP）使用。
+charts-rs 把结构化输入确定性地渲染为静态 SVG / 矢量 PDF / 位图，供文档、服务端与 LLM（经 MCP）使用。
 
 ## Language
 

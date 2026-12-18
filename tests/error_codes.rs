@@ -226,6 +226,9 @@ fn all_source_emitted_error_codes_are_registered() {
         // Skip unit test blocks inside source files.
         let prod = text.split("#[cfg(test)]").next().unwrap_or(&text);
         let file_name = path.file_name().and_then(|n| n.to_str());
+        if file_name == Some("tests.rs") {
+            continue;
+        }
         let is_error_rs = file_name == Some("error.rs");
         let is_error_codes_rs = file_name == Some("error_codes.rs");
         let is_sources = path.components().any(|c| c.as_os_str() == "sources");
