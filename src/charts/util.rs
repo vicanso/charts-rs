@@ -571,18 +571,40 @@ fn get_log_axis_values(params: AxisValueParams, base: f32) -> AxisValues {
     }
     let max_safe_exp = f64::from(f32::MAX).log(b).floor();
     let min_safe_exp = f64::from(f32::MIN_POSITIVE).log(b).ceil();
-    let exp_min = exp_min_f.clamp(min_safe_exp, max_safe_exp) as i32;
-    let exp_max = (exp_max_f.clamp(min_safe_exp, max_safe_exp) as i32).max(exp_min);
+    let max_safe = max_safe_exp as i64;
+    let min_safe = min_safe_exp as i64;
+    let mut exp_min =
+        (exp_min_f.clamp(min_safe_exp, max_safe_exp) as i64).clamp(min_safe, max_safe);
+    let mut exp_max = (exp_max_f.clamp(min_safe_exp, max_safe_exp) as i64)
+        .clamp(min_safe, max_safe)
+        .max(exp_min);
+    // A single value on an exact power of `base` (e.g. `[100.0]`) still needs
+    // a one-decade span so the axis has at least two ticks and non-zero range.
+    if exp_max == exp_min {
+        if exp_max < max_safe {
+            exp_max += 1;
+        } else if exp_min > min_safe {
+            exp_min -= 1;
+        }
+    }
 
     // Choose a step so we generate at most split_number+1 ticks.
-    let num_powers = (exp_max as i64 - exp_min as i64).max(1) as f64;
-    let step = ((num_powers / split_number as f64).ceil() as i32).max(1);
+    let span = (exp_max - exp_min).max(1);
+    let step = ((span as f64 / split_number as f64).ceil() as i64).max(1);
     // The labels are evenly spaced along the axis, so the powers between them
-    // must be too: round the top power up to a whole number of steps.
-    let steps = (exp_max - exp_min + step - 1) / step;
-    let exp_max = exp_min
-        .saturating_add(steps.saturating_mul(step))
-        .min(max_safe_exp as i32);
+    // must be too: round the top power up to a whole number of steps (or pull
+    // the bottom one down when the top hits `f32::MAX`).
+    let steps = (span as u64).div_ceil(step as u64) as i64;
+    let total = steps.saturating_mul(step);
+    if exp_min.saturating_add(total) <= max_safe {
+        exp_max = exp_min + total;
+    } else if max_safe.saturating_sub(total) >= min_safe {
+        exp_max = max_safe;
+        exp_min = max_safe - total;
+    } else {
+        exp_max = max_safe;
+    }
+    let (exp_min, exp_max, step) = (exp_min as i32, exp_max as i32, step as i32);
 
     let mut data = vec![];
     let mut exp = exp_min;
@@ -1330,6 +1352,44 @@ mod tests {
         // The labels are evenly spaced: 100 is a quarter of the way up.
         let h = values.get_offset_height(100.0, 100.0);
         assert!((h - 75.0).abs() < 0.01, "expected 75, got {h}");
+    }
+
+    #[test]
+    fn axis_values_log_boundary_cases() {
+        // Base very close to 1.0 over the full f32 positive range must not
+        // overflow `i32` when computing `steps`.
+        for (split_number, expected_len) in [(1, 2), (2, 3)] {
+            let values = get_axis_values(AxisValueParams {
+                data_list: vec![f32::MIN_POSITIVE, f32::MAX],
+                split_number,
+                scale: AxisScale::Log(1.0 + f32::EPSILON),
+                ..Default::default()
+            });
+            assert!(values.max > values.min);
+            assert_eq!(expected_len, values.data.len());
+        }
+
+        // A single exact power widens by one decade so there are two ticks and
+        // a non-zero span.
+        let single = get_axis_values(AxisValueParams {
+            data_list: vec![100.0],
+            scale: AxisScale::Log(10.0),
+            ..Default::default()
+        });
+        assert_eq!(vec!["100", "1k"], single.data);
+        assert_eq!(100.0, single.min);
+        assert_eq!(1000.0, single.max);
+
+        // When rounding up would exceed `f32::MAX`, pull `exp_min` down instead
+        // so all intervals keep the same `step` width.
+        let near_max = get_axis_values(AxisValueParams {
+            data_list: vec![1.0, 1e37],
+            scale: AxisScale::Log(10.0),
+            ..Default::default()
+        });
+        assert_eq!(7, near_max.data.len());
+        let h = near_max.get_offset_height(1e3, 60.0);
+        assert!((h - 50.0).abs() < 0.05, "expected 50, got {h}");
     }
 
     #[test]

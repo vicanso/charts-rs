@@ -399,9 +399,11 @@ fn log_axis_without_values_does_not_panic() {
 
 #[test]
 fn log_axis_grid_lines_follow_labels() {
-    // Four decades (fewer than `split_number`) and seven (more, so the labels
-    // skip every other power): a point on a labelled power is on a grid line.
+    // One exact power, four decades (fewer than `split_number`), and seven
+    // (more, so the labels skip every other power): a point on a labelled
+    // power is on a grid line.
     for (data, labels) in [
+        (vec![100.0], 2),
         (vec![1.0, 10.0, 100.0, 1000.0, 10000.0], 5),
         (vec![1.0, 100.0, 1e4, 1e6, 1e7], 5),
     ] {
@@ -470,6 +472,21 @@ fn log_value_x_axis_grid_lines_follow_labels() {
         .map(|t| attr(t, "cx"))
         .unwrap();
     assert!(on_grid(&verticals(&svg), cx), "{:?}", verticals(&svg));
+
+    // Single exact-power scatter point: one interval gives one vertical grid
+    // line at the right edge (1k) and the y-axis line at the left (100).
+    let mut chart = ScatterChart::new(vec![("A", vec![100.0, 100.0]).into()]);
+    chart.legend.show = Some(false);
+    chart.x_axis_config.scale = charts_rs::AxisScale::Log(10.0);
+    let svg = chart.svg().unwrap();
+    let v = verticals(&svg);
+    assert_eq!(2, v.len(), "{v:?}");
+    let cx = svg
+        .split("<circle")
+        .find(|t| t.contains("data-x=\"100\""))
+        .map(|t| attr(t, "cx"))
+        .unwrap();
+    assert!(on_grid(&v, cx), "{cx} not on {v:?}");
 }
 
 #[test]
