@@ -21,8 +21,8 @@ mod tests;
 
 pub use axis_legend::{Axis, Grid, Legend, LegendCategory};
 pub(crate) use axis_legend::{
-    AxisParts, LEGEND_HEIGHT, LEGEND_MARGIN, LEGEND_TEXT_MARGIN, LEGEND_WIDTH,
-    measure_legend_widths, wrap_legends_to_rows,
+    AxisParts, LEGEND_MARGIN, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, measure_legend_widths,
+    wrap_legends_to_rows,
 };
 pub use lines::{SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill};
 pub(crate) use lines::{step_points, write_straight_path};
