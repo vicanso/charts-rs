@@ -10,7 +10,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 - [Building a chart](#building-a-chart): [in Rust](#in-rust),
   [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json),
   [runnable examples](#runnable-examples)
-- [Output](#output): [images](#images), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme), [custom rendering backends](#custom-rendering-backends)
+- [Output](#output): [images](#images), [vector PDF](#vector-pdf), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme), [hover tooltips (`tooltip_show`)](#hover-tooltips-tooltip_show), [entrance animations (`animation`)](#entrance-animations-animation), [custom rendering backends](#custom-rendering-backends)
 - [Data and labels](#data-and-labels): [null points](#null-data-points),
   [label formatters](#label-formatters), [overlapping labels](#overlapping-data-labels),
   [copyright lines and watermarks](#copyright-lines-and-watermarks)

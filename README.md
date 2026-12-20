@@ -197,14 +197,15 @@ assert!(svg.starts_with("<svg"));
   of each other's way, SVG animation, hover tooltips, a copyright line or a
   watermark anywhere on the chart.
 - **Output**: SVG — compact on request, 20–30% smaller — vector PDF (`pdf` feature),
-  and PNG, JPEG, WebP or AVIF at any size.
+  PNG, JPEG, WebP or AVIF at any size, or a laid-out component list (`canvas()` /
+  `to_components()` / `primitives()`) for native GPU and Canvas renderers.
 - **Command line**: `cargo install charts-rs --features cli` gives a `charts-rs` binary that renders `.mmd`, `.dot`/`.gv`, `.dbml`, `.wavedrom`, `.puml`/`.plantuml`/`.iuml`, `.dsl`/`.c4`, `.d2`, `.bob`/`.svgbob`, JSON, `--source-format` inputs, and Markdown files (batch rewriting `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` blocks to inline SVG or cached image files, also exposed in Rust via `render_markdown`) to SVG/PDF/PNG/JPEG/WebP/AVIF with mmdc-style flags ([Guide](./docs/guide.md#command-line)).
 
 ## Documentation
 
 | | |
 |---|---|
-| [Guide](./docs/guide.md) | Building charts in Rust and from JSON, axes, labels, fonts, images |
+| [Guide](./docs/guide.md) | Building charts in Rust and from JSON, axes, labels, fonts, PDF/images, custom backends |
 | [JSON reference](./docs/json.md) | Every option of every chart: its type, its default, what it does |
 | [llms.txt](./llms.txt) | Compact LLM &amp; MCP-ready reference (APIs, schemas, chart &amp; diagram catalog) |
 | [llms-full.txt](./llms-full.txt) | Full LLM bundle (`llms.txt` + Guide + JSON reference, built with `make llms`) |

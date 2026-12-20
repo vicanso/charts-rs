@@ -58,6 +58,27 @@ chart.title.text = "Visits".to_string();
 let svg: String = chart.svg()?;
 ```
 
+### Custom Rendering Backends (Native GPU / Canvas2D)
+
+```rust
+use charts_rs::{BarChart, Component};
+
+let chart = BarChart::new(
+    vec![("Email", vec![120.0, 132.0, 101.0]).into()],
+    vec!["Mon".into(), "Tue".into(), "Wed".into()],
+);
+let canvas = chart.canvas()?;                    // same layout that chart.svg() serializes
+let (vw, vh) = canvas.view_box();                // coordinate space of all components
+for component in canvas.to_components() {        // paint order, including overlay texts
+    match component {
+        Component::Axis(a) => { let _parts = a.primitives()?; }
+        Component::Grid(g) => { let _parts = g.primitives(); }
+        Component::Legend(l) => { let _parts = l.primitives(); }
+        _ => {}                                  // Component is #[non_exhaustive]
+    }
+}
+```
+
 ### Unified JSON Discovery, Schema, Validation & Dispatch APIs
 
 ```rust
@@ -299,7 +320,7 @@ All 41 examples below match `docs/json.md`, pass `validate_chart_json`, and rend
 
 ## Server Deployment & Output Formats
 
-- **Output format (`svg` vs `pdf` / `png` / `rgba`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)` or bounded `svg_to_png_with(&svg, &RasterOptions::default())`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource. Enable `raster` alone for `svg_to_rgba(&svg, width, height)` / `svg_to_rgba_with(&svg, &RasterOptions)` returning straight 8-bit `(width, height, Vec<u8>)` pixels without pulling in `image` (`RasterOptions` defaults: `scale: 1.0` in `(0.0, 4.0]`, `width: None`, `height: None`, `max_pixels: DEFAULT_MAX_RASTER_PIXELS` (`16_777_216`), `background: None`). Enable `pdf` for pure-vector PDF output via `svg_to_pdf(&svg)`, `svg_to_pdf_with_size(&svg, width, height)`, or `svg_to_pdf_with(&svg, &PdfOptions::default())` (`PdfOptions` defaults: `width: None`, `height: None`, `scale: 1.0`, `max_page_size: DEFAULT_MAX_PDF_PAGE_SIZE` (`14_400.0` pt -> `limit.max_page_size`), `background: None`, `embed_text: true`, `filter_scale: 4.0`, `compress: true`), sharing registered fonts zero-copy without pulling in `raster`/`image`.
+- **Output format (`svg` vs `pdf` / `png` / `rgba`)**: many MCP clients cannot display raw SVG inline. Expose `format?: "svg" | "png" | "pdf"` (default `"png"` when the `png` feature is enabled), rasterize via `svg_to_png(&svg)` or bounded `svg_to_png_with(&svg, &RasterOptions::default())`, and return PNG as MCP `image` content (base64) or SVG as `text` / resource. Enable `raster` alone for `svg_to_rgba(&svg, width, height)` / `svg_to_rgba_with(&svg, &RasterOptions)` returning straight 8-bit `(width, height, Vec<u8>)` pixels without pulling in `image` (`RasterOptions` defaults: `scale: 1.0` in `(0.0, 4.0]`, `width: None`, `height: None`, `max_pixels: DEFAULT_MAX_RASTER_PIXELS` (`16_777_216`), `background: None`). Enable `pdf` for pure-vector PDF output via `svg_to_pdf(&svg)`, `svg_to_pdf_with_size(&svg, width, height)`, or `svg_to_pdf_with(&svg, &PdfOptions::default())` (`PdfOptions` defaults: `width: None`, `height: None`, `scale: 1.0`, `max_page_size: DEFAULT_MAX_PDF_PAGE_SIZE` (`14_400.0` pt -> `limit.max_page_size`), `background: None`, `embed_text: true`, `filter_scale: 4.0`, `compress: true`), sharing registered fonts zero-copy without pulling in `raster`/`image`.
 - **Cache keys (`render_fingerprint()`)**: returns `"<crate_version>-<16_hex_chars>"` combining the crate version and digests of loaded fonts, registered themes, and GeoJSON maps (never written into SVGs; unaffected by request-scoped inline themes) for HTTP `ETag` and cache invalidation.
 - **Resource bounds**: always render untrusted requests via `render_chart_from_value_with_limits` / `render_chart_from_json_with_limits` (or `render_diagram_with_limits`) with `RenderLimits` (defaults: `max_json_bytes: 1 MiB`, `max_canvas_side: 8192`, `max_data_points: 100_000`, `max_mermaid_source`, `max_dot_source`, `max_wavedrom_source`, `max_svgbob_source`, `max_c4_source`, `max_dbml_source`, `max_plantuml_source`, `max_d2_source`, `max_diagram_source`: 64 KiB each, `max_nodes: 2_000`, `max_edges: 8_000`, `max_nesting_depth: 64`, `max_layout_work: 2_000_000`, `max_svg_bytes: 16 MiB`).
 - **Fonts & CJK**: unregistered `font_family` names are NOT rejected — they remain in the SVG while text width measurement silently falls back to `"Roboto"`. Load CJK fonts at server startup with `add_fonts(&[...])`, `add_font_files(...)`, or `add_font_buffers(...)`, expose `get_font_families()` via `charts://fonts`, and optionally patch `properties.font_family.enum` in returned schemas.
@@ -313,7 +334,7 @@ Recommended MCP server surface backed by `charts-rs`:
 1. `list_chart_types()` -> returns `chart_catalog()` (`name`, `title`, `description`, `category`, `best_for`, `avoid_when`, `alternatives`, `primary_keys`, `key_options`, `note`, `example`) and `chart_disambiguation_rules()`.
 2. `get_chart_schema(chart_type: string, level?: "essential" | "full")` -> calls `chart_json_schema_with(chart_type, level)` (default `SchemaLevel::Essential`, open `additionalProperties: true` with `examples`; use `Full` for advanced styling).
 3. `validate_chart(chart_type: string, options: object)` -> calls `validate_chart_json_with_limits(chart_type, &options, &limits)` returning structured `Vec<ValidationIssue>`.
-4. `render_chart(chart_type: string, options: object, format?: "svg" | "png", repair?: bool)` -> optionally calls `repair_chart_json_with_limits` first (returning `RepairOutcome::applied_fixes`), then `render_chart_from_value_with_limits`, optionally rasterizing with `svg_to_png`.
+4. `render_chart(chart_type: string, options: object, format?: "svg" | "png" | "pdf", repair?: bool)` -> optionally calls `repair_chart_json_with_limits` first (returning `RepairOutcome::applied_fixes`), then `render_chart_from_value_with_limits`, optionally converting with `svg_to_png` or `svg_to_pdf`.
 5. `validate_diagram(language: string, source: string)` -> parses `DiagramLanguage::parse(language)` and calls `validate_diagram(lang, source)` returning `DiagramValidation` (`valid`, warnings/errors with line numbers & mismatch suggestions).
 6. `render_diagram(language: string, source: string, theme?: string, allow_links?: bool, repair?: bool)` -> optionally calls `repair_diagram_with_limits` first (`strip_bom`, `normalize_crlf`, `strip_markdown_fence`), then `render_diagram_with_limits` (`opts.allow_links` defaults to `false`).
 7. `convert_source(source_format: string, input: string)` (`sources` feature) -> parses `SourceFormat::parse(source_format)` and calls `convert_source(fmt, input)` returning `{language, source}`.
@@ -363,7 +384,7 @@ Without the `c4` feature enabled, these return `Error::Mermaid`: `C4Context`, `C
 - [llms-full.txt](./llms-full.txt): Concatenated LLM bundle (`llms.txt` + User Guide + JSON Reference, generated via `make llms`).
 - [README](./README.md): Overview, quickstart, feature summary, and benchmarks (English).
 - [README (Chinese)](./README-zh.md): Overview, quickstart, feature summary, and benchmarks (中文).
-- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, raster export, all 8 diagram languages, and source-format transpilers.
+- [User Guide](./docs/guide.md): Building charts in Rust and JSON, axes, labels, custom fonts, vector PDF and raster export, custom rendering backends, all 8 diagram languages, and source-format transpilers.
 - [User Guide (Chinese)](./docs/guide-zh.md): 使用指南（中文）.
 - [JSON Reference](./docs/json.md): Complete key-by-key reference for every chart type, types, defaults, and examples.
 - [JSON Reference (Chinese)](./docs/json-zh.md): JSON 参数参考（中文）.
@@ -395,7 +416,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 - [Building a chart](#building-a-chart): [in Rust](#in-rust),
   [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json),
   [runnable examples](#runnable-examples)
-- [Output](#output): [images](#images), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme), [custom rendering backends](#custom-rendering-backends)
+- [Output](#output): [images](#images), [vector PDF](#vector-pdf), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme), [hover tooltips (`tooltip_show`)](#hover-tooltips-tooltip_show), [entrance animations (`animation`)](#entrance-animations-animation), [custom rendering backends](#custom-rendering-backends)
 - [Data and labels](#data-and-labels): [null points](#null-data-points),
   [label formatters](#label-formatters), [overlapping labels](#overlapping-data-labels),
   [copyright lines and watermarks](#copyright-lines-and-watermarks)

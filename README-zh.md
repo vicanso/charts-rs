@@ -149,14 +149,14 @@ let svg = mermaid_to_svg(src).unwrap();
 - **系列**：堆叠与百分比堆叠、柱线混合、双 y 轴、平滑线与阶梯线、面积、区间带与误差线、标记线 / 标记点 / 标记区域、回归曲线、边际直方图、密度等高线、空值。
 - **坐标轴**：类目轴、数值轴、时间轴和对数轴，支持轴标题与标签格式化。
 - **外观**：主题、渐变填充、图例可放在任意一侧、数据标签自动避让、SVG 动画、悬停提示，以及可放在任意位置的版权声明与水印。
-- **输出**：SVG（可选精简输出，体积小 20–30%）、矢量 PDF（`pdf` feature），以及任意尺寸的 PNG、JPEG、WebP、AVIF。
+- **输出**：SVG（可选精简输出，体积小 20–30%）、矢量 PDF（`pdf` feature）、任意尺寸的 PNG、JPEG、WebP、AVIF，或供原生 GPU / Canvas 渲染端直接绘制的布局原语列表（`canvas()` / `to_components()` / `primitives()`）。
 - **命令行工具**：`cargo install charts-rs --features cli` 提供 `charts-rs` 单文件二进制，支持 mmdc 风格参数、`--language`、`--source-format` 与 `--check` 校验，可将 `.mmd`、`.dot`/`.gv`、`.dbml`、`.wavedrom`、`.puml`/`.plantuml`/`.iuml`、`.dsl`/`.c4`、`.d2`、`.bob`/`.svgbob`、JSON 图表以及 Markdown 文档中的 `mermaid` / `dot` / `graphviz` / `dbml` / `wavedrom` / `svgbob` / `bob` / `plantuml` / `puml` / `c4` / `structurizr` / `d2` / `charts-rs` / `chart` 代码块（亦可通过 Rust API `render_markdown` 批量重写为内联 SVG 或外置缓存图片）渲染为 SVG/PDF/PNG/JPEG/WebP/AVIF（[使用指南](./docs/guide-zh.md#命令行)）。
 
 ## 文档
 
 | | |
 |---|---|
-| [使用指南](./docs/guide-zh.md) | 用 Rust 和 JSON 创建图表，坐标轴、标签、字体、图片输出 |
+| [使用指南](./docs/guide-zh.md) | 用 Rust 和 JSON 创建图表，坐标轴、标签、字体、PDF/图片与自定义渲染后端 |
 | [JSON 参数参考](./docs/json-zh.md) | 每种图表的每个参数：类型、默认值、作用 |
 | [llms.txt](./llms.txt) | 面向 LLM 与 MCP 的精简索引（API、JSON Schema、图表与图语言目录） |
 | [llms-full.txt](./llms-full.txt) | 完整 LLM 汇总文档（`llms.txt` + 使用指南 + JSON 参考，用 `make llms` 生成） |
