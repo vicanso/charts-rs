@@ -938,3 +938,90 @@ fn test_streaming_edge_cases() {
         svg_open
     );
 }
+
+#[test]
+fn primitives_edge_cases_and_text_span_export() {
+    use crate::{Component, TextSpan};
+
+    // TextSpan is exported at the crate root alongside Text.
+    let spanned = crate::Text {
+        spans: vec![TextSpan {
+            text: "ok".to_string(),
+            bold: true,
+            italic: false,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        "<text><tspan font-weight=\"bold\">ok</tspan></text>",
+        spanned.svg()
+    );
+
+    // Axis::primitives omits hidden strokes (zero/negative width, None, or transparent color)
+    // while still emitting non-empty labels.
+    let base_axis = |stroke_width: f32, stroke_color: Option<Color>| Axis {
+        data: vec!["A".to_string(), "B".to_string()],
+        width: 100.0,
+        stroke_width,
+        stroke_color,
+        ..Default::default()
+    };
+    for hidden in [
+        base_axis(0.0, Some((0, 0, 0).into())),
+        base_axis(-1.0, Some((0, 0, 0).into())),
+        base_axis(1.0, None),
+        base_axis(1.0, Some((0, 0, 0, 0).into())),
+    ] {
+        let primitives = hidden.primitives().unwrap();
+        assert!(
+            !primitives.iter().any(|c| matches!(c, Component::Line(_))),
+            "hidden axis should not emit Line primitives: {primitives:?}"
+        );
+        assert_eq!(
+            2,
+            primitives
+                .iter()
+                .filter(|c| matches!(c, Component::Text(_)))
+                .count()
+        );
+    }
+
+    let visible_axis = base_axis(1.0, Some((0, 0, 0).into())).primitives().unwrap();
+    assert!(visible_axis.iter().any(|c| matches!(c, Component::Line(_))));
+    assert!(visible_axis.iter().any(|c| matches!(c, Component::Text(_))));
+
+    // Grid::primitives normalizes empty dash arrays and skips invisible grids.
+    let base_grid = |color: Option<Color>, stroke_width: f32, dash: Option<&str>| Grid {
+        left: 0.0,
+        top: 0.0,
+        right: 100.0,
+        bottom: 100.0,
+        color,
+        stroke_width,
+        stroke_dash_array: dash.map(str::to_string),
+        verticals: 2,
+        horizontals: 2,
+        ..Default::default()
+    };
+    let solid_from_empty_dash = base_grid(Some((0, 0, 0).into()), 1.0, Some("")).primitives();
+    assert!(!solid_from_empty_dash.is_empty());
+    assert!(
+        solid_from_empty_dash
+            .iter()
+            .all(|c| { matches!(c, Component::Line(line) if line.stroke_dash_array.is_none()) })
+    );
+
+    let dashed = base_grid(Some((0, 0, 0).into()), 1.0, Some("4,2")).primitives();
+    assert!(!dashed.is_empty());
+    assert!(dashed.iter().all(|c| {
+        matches!(c, Component::Line(line) if line.stroke_dash_array.as_deref() == Some("4,2"))
+    }));
+
+    for hidden in [
+        base_grid(Some((0, 0, 0).into()), 0.0, None),
+        base_grid(None, 1.0, None),
+        base_grid(Some((0, 0, 0, 0).into()), 1.0, None),
+    ] {
+        assert!(hidden.primitives().is_empty());
+    }
+}

@@ -395,7 +395,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 - [Building a chart](#building-a-chart): [in Rust](#in-rust),
   [from JSON](#from-json), [the same options on both paths](#options-in-rust-and-in-json),
   [runnable examples](#runnable-examples)
-- [Output](#output): [images](#images), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme)
+- [Output](#output): [images](#images), [compact SVG](#compact-svg), [request-scoped inline themes](#request-scoped-inline-themes), [glyph outlines (`text_as_paths`)](#self-contained-glyph-paths-text_as_paths), [adaptive light/dark SVGs (`dark_theme`)](#adaptive-lightdark-svgs-dark_theme), [custom rendering backends](#custom-rendering-backends)
 - [Data and labels](#data-and-labels): [null points](#null-data-points),
   [label formatters](#label-formatters), [overlapping labels](#overlapping-data-labels),
   [copyright lines and watermarks](#copyright-lines-and-watermarks)
@@ -781,6 +781,56 @@ assert!(svg.contains("@keyframes"));
 assert!(svg.contains("prefers-reduced-motion:reduce"));
 assert!(svg.contains("ct-trigger"));
 assert!(svg.contains("<title>"));
+```
+
+### Custom rendering backends
+
+Every single-canvas chart exposes `chart.canvas()`, returning the laid-out
+`Canvas` that `chart.svg()` serializes. A non-SVG backend (such as a native
+GPU UI or HTML Canvas renderer) can draw the exact layout directly without
+recomputing geometry or parsing SVG:
+
+- `canvas.view_box()` returns the `(width, height)` coordinate space of all
+  component coordinates.
+- `canvas.to_components()` returns the full `Vec<Component>` in paint order,
+  including top-level overlay texts (titles, subtitles, and `texts`, which
+  the raw `canvas.components` field omits).
+- Composite components — `Component::Axis`, `Component::Grid`, and
+  `Component::Legend` — expose `.primitives()` to expand into basic
+  `Component::Line`, `Component::Rect`, `Component::Circle`, and
+  `Component::Text` (carrying `Vec<TextSpan>` when inline styled runs are
+  present).
+- `Component` is `#[non_exhaustive]`, so always include a wildcard `_ => {}`
+  arm when matching. Multi-chart compositions (`MultiChart`), the 8 text
+  diagram languages, `sketch` hand-drawn jitter, and `dark_theme` CSS
+  dual-pass output operate at the SVG level rather than on a single `Canvas`.
+
+```rust
+use charts_rs::{BarChart, Component, TextSpan};
+
+let mut chart = BarChart::new(
+    vec![("Revenue", vec![120.0, 180.0, 150.0]).into()],
+    vec!["Q1".into(), "Q2".into(), "Q3".into()],
+);
+chart.title.text = "Quarterly Revenue".to_string();
+
+let canvas = chart.canvas().unwrap();
+let (vw, vh) = canvas.view_box();
+assert!(vw > 0.0 && vh > 0.0);
+
+let mut flat = Vec::new();
+for component in canvas.to_components() {
+    match component {
+        Component::Axis(axis) => flat.extend(axis.primitives().unwrap()),
+        Component::Grid(grid) => flat.extend(grid.primitives()),
+        Component::Legend(legend) => flat.extend(legend.primitives()),
+        other => flat.push(other),
+    }
+}
+assert!(flat.iter().any(|c| matches!(c, Component::Rect(_))));
+assert!(flat.iter().any(|c| {
+    matches!(c, Component::Text(t) if t.text == "Quarterly Revenue" || !t.spans.is_empty() && t.spans.iter().all(|s: &TextSpan| !s.text.is_empty()))
+}));
 ```
 
 ## Data and labels

@@ -55,6 +55,10 @@ impl Grid {
     /// The lines the grid is drawn as, in paint order, for a renderer other
     /// than SVG.
     pub fn primitives(&self) -> Vec<Component> {
+        if self.color.is_none_or(|c| c.is_transparent()) {
+            return vec![];
+        }
+        let stroke_dash_array = self.stroke_dash_array.clone().filter(|d| !d.is_empty());
         self.segments()
             .into_iter()
             .map(|(left, top, right, bottom)| {
@@ -65,7 +69,7 @@ impl Grid {
                     top,
                     right,
                     bottom,
-                    stroke_dash_array: self.stroke_dash_array.clone(),
+                    stroke_dash_array: stroke_dash_array.clone(),
                     ..Default::default()
                 })
             })
@@ -278,18 +282,22 @@ impl Axis {
             segments,
             texts,
         } = self.build_parts()?;
-        let lines = segments.into_iter().map(|(left, top, right, bottom)| {
-            Component::Line(Line {
-                color: self.stroke_color,
-                stroke_width: self.stroke_width,
-                left,
-                top,
-                right,
-                bottom,
-                stroke_dash_array: None,
-                ..Default::default()
-            })
-        });
+        let has_stroke =
+            self.stroke_width > 0.0 && self.stroke_color.is_some_and(|c| !c.is_transparent());
+        let lines = has_stroke.then_some(segments).into_iter().flatten().map(
+            |(left, top, right, bottom)| {
+                Component::Line(Line {
+                    color: self.stroke_color,
+                    stroke_width: self.stroke_width,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    stroke_dash_array: None,
+                    ..Default::default()
+                })
+            },
+        );
         let texts = texts
             .into_iter()
             .filter(|t| !t.spans.is_empty() || !t.text.is_empty())

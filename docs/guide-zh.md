@@ -5,7 +5,7 @@
 如何用 `charts-rs` 生成图表：两种创建方式、需要多解释几句的参数、字体与输出。所有 JSON 参数见 [JSON 参数参考](./json-zh.md)，各图表的效果见[图表一览](./gallery.md)。
 
 - [创建图表](#创建图表)：[使用 Rust](#使用-rust)、[使用 JSON](#使用-json)、[两种方式的参数对应](#rust-与-json-中的参数)、[可运行的示例](#可运行的示例)
-- [输出](#输出)：[图片](#图片)、[精简 SVG](#精简-svg)、[请求级内联主题](#请求级内联主题)、[字体转曲自包含 SVG](#字体转曲自包含-svgtext_as_paths)、[自适应深浅色 SVG](#自适应深浅色-svgdark_theme)
+- [输出](#输出)：[图片](#图片)、[精简 SVG](#精简-svg)、[请求级内联主题](#请求级内联主题)、[字体转曲自包含 SVG](#字体转曲自包含-svgtext_as_paths)、[自适应深浅色 SVG](#自适应深浅色-svgdark_theme)、[自定义渲染后端](#自定义渲染后端)
 - [数据与标签](#数据与标签)：[空值](#空值数据点)、[标签格式化](#标签格式化占位符)、[标签防重叠](#数据标签防重叠)、[版权声明与水印](#版权声明与水印)
 - [坐标轴](#坐标轴)：[数值轴与时间轴](#数值轴与时间轴)、[坐标轴标题](#坐标轴标题)
 - [图表](#图表)：[折线区间带](#折线区间带)、[气泡图](#气泡图)、[边际直方图](#边际直方图)、[密度等高线](#密度等高线)、[直方图](#直方图)、[极坐标柱状图](#极坐标柱状图)、[和弦图](#和弦图)、[甘特图](#甘特图)、[地图](#地图)、[流向线](#流向线)、[子弹图](#子弹图)、[指标卡](#指标卡)、[时间轴](#时间轴)、[小提琴图](#小提琴图)、[岭线图](#岭线图)、[冰柱图与火焰图](#冰柱图与火焰图)、[坡度图](#坡度图与端点标签)、[韦恩图](#韦恩图)、[词云图](#词云图)、[表格中的迷你图](#表格中的迷你图)、[上下排列的图表](#上下排列的图表)、[网格布局](#网格布局)、[手绘草图模式](#手绘草图模式)、[Mermaid 图表](#mermaid-图表)、[Graphviz DOT 图表](#graphviz-dot-图表)、[统一图语言 API](#统一图语言-api)、[DBML 数据库 ER 图](#dbml-数据库-er-图)、[WaveDrom 波形与寄存器位域](#wavedrom-波形与寄存器位域)、[svgbob ASCII 框图](#svgbob-ascii-框图)、[PlantUML 子集图表](#plantuml-子集图表)、[C4 架构图](#c4-架构图)、[D2 图表](#d2-图表)、[源格式转译器](#源格式转译器)
@@ -286,6 +286,43 @@ if cfg!(feature = "dot") {
 - 折线图按精确几何弧长生成描边 `@keyframes`（无静态 `stroke-dashoffset`），柱状图/瀑布图/子弹图自基线生长，其余图表与图语言按拓扑层级、树深度或时间顺序交错淡入（累计交错上限 `1200` ms）。
 - 启用动画时会自动注入 `@media (prefers-reduced-motion:reduce){*{animation:none!important}}` 无障碍降级规则。
 - 所有静止属性均保持末帧完整状态，`svg_to_png` / `svg_to_rgba` 光栅化输出与关闭动画时逐像素完全一致。
+
+### 自定义渲染后端
+
+所有单画布图表均提供 `chart.canvas()`，返回与 `chart.svg()` 完全同源的布局后 `Canvas`。外部非 SVG 渲染端（如原生 GPU UI 或 HTML Canvas）可直接读取布局结果绘制，无需重新计算几何或解析 SVG：
+
+- `canvas.view_box()` 返回所有组件坐标所处的 `(width, height)` 逻辑坐标系尺寸。
+- `canvas.to_components()` 按绘制顺序返回完整 `Vec<Component>`，末尾包含顶层覆盖文本（标题、副标题及 `texts`，而原始公开字段 `canvas.components` 不包含它们）。
+- 复合组件 `Component::Axis`、`Component::Grid` 与 `Component::Legend` 提供 `.primitives()`，可展开为基础的 `Component::Line`、`Component::Rect`、`Component::Circle` 与 `Component::Text`（含内联富文本片段时存储在 `Vec<TextSpan>` 中）。
+- `Component` 已标记 `#[non_exhaustive]`，匹配时请始终保留通配分支 `_ => {}`。组合图表（`MultiChart`）、8 种文本图语言、`sketch` 手绘抖动及 `dark_theme` CSS 双遍模式工作在 SVG 层而非单个 `Canvas` 上。
+
+```rust
+use charts_rs::{BarChart, Component, TextSpan};
+
+let mut chart = BarChart::new(
+    vec![("Revenue", vec![120.0, 180.0, 150.0]).into()],
+    vec!["Q1".into(), "Q2".into(), "Q3".into()],
+);
+chart.title.text = "Quarterly Revenue".to_string();
+
+let canvas = chart.canvas().unwrap();
+let (vw, vh) = canvas.view_box();
+assert!(vw > 0.0 && vh > 0.0);
+
+let mut flat = Vec::new();
+for component in canvas.to_components() {
+    match component {
+        Component::Axis(axis) => flat.extend(axis.primitives().unwrap()),
+        Component::Grid(grid) => flat.extend(grid.primitives()),
+        Component::Legend(legend) => flat.extend(legend.primitives()),
+        other => flat.push(other),
+    }
+}
+assert!(flat.iter().any(|c| matches!(c, Component::Rect(_))));
+assert!(flat.iter().any(|c| {
+    matches!(c, Component::Text(t) if t.text == "Quarterly Revenue" || !t.spans.is_empty() && t.spans.iter().all(|s: &TextSpan| !s.text.is_empty()))
+}));
+```
 
 ## 数据与标签
 

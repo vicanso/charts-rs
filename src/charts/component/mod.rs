@@ -27,9 +27,9 @@ pub(crate) use axis_legend::{
 pub use lines::{SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill};
 pub(crate) use lines::{step_points, write_straight_path};
 pub use polar::{Pie, Ribbon, Sector};
-#[allow(unused_imports)]
-pub use shapes::TextSpan;
-pub use shapes::{Arrow, Bubble, Circle, Line, Polygon, Polyline, RawPath, Rect, Shape, Text};
+pub use shapes::{
+    Arrow, Bubble, Circle, Line, Polygon, Polyline, RawPath, Rect, Shape, Text, TextSpan,
+};
 #[cfg(test)]
 pub(crate) use svg::write_svg_open_with_view_box;
 #[allow(unused_imports)]
