@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use charts_rs::{
-    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, add_font_buffers,
-    list_chart_types, list_diagram_languages, list_theme_name, render_chart_from_value,
-    render_diagram, render_markdown, svg_to_avif_with_size, svg_to_jpeg_with_size,
-    svg_to_png_with_size, svg_to_webp_with_size, validate_chart_json, validate_diagram,
+    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, RasterOptions,
+    add_font_buffers, list_chart_types, list_diagram_languages, list_theme_name,
+    render_chart_from_value, render_diagram, render_markdown, svg_to_avif_with, svg_to_jpeg_with,
+    svg_to_png_with, svg_to_webp_with, validate_chart_json, validate_diagram,
 };
 #[cfg(feature = "pdf")]
 use charts_rs::{PdfOptions, svg_to_pdf_with};
@@ -114,6 +114,7 @@ Look:\n\
   -H, --height <px>           Height of the chart\n\
   -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent\n\
   -s, --scale <n>             {scale_desc}\n\
+      --quality <0-100>       Raster quality for png (quantized), jpg or avif (0 = default)\n\
   -c, --configFile <file>     JSON object of chart options, merged under the input\n\
       --font <file>           Register a TTF/OTF/TTC font (repeatable)\n\
       --font-family <name>    Font family to draw text with\n\
@@ -175,6 +176,7 @@ struct Args {
     height: Option<f32>,
     background: Option<String>,
     scale: Option<f32>,
+    quality: Option<u8>,
     config: Option<String>,
     chart_type: Option<String>,
     language: Option<String>,
@@ -378,6 +380,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 | "--background-color"
                 | "-s"
                 | "--scale"
+                | "--quality"
                 | "-c"
                 | "--configFile"
                 | "--config"
@@ -445,6 +448,10 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
                 Ok(n) => args.scale = Some(n),
                 Err(err) => set_err(err),
             },
+            "--quality" => match parse_quality(flag, &val) {
+                Ok(q) => args.quality = Some(q),
+                Err(err) => set_err(err),
+            },
             "-c" | "--configFile" | "--config" => args.config = Some(val),
             "--type" => args.chart_type = Some(val),
             "--language" => args.language = Some(val),
@@ -484,6 +491,20 @@ fn parse_positive_f32(flag: &str, raw: &str) -> Result<f32, Failure> {
     if !val.is_finite() || val <= 0.0 {
         return Err(Failure::usage(format!(
             "option `{flag}` needs a positive finite number, got `{raw}`"
+        )));
+    }
+    Ok(val)
+}
+
+fn parse_quality(flag: &str, raw: &str) -> Result<u8, Failure> {
+    let val: u8 = raw.parse().map_err(|_| {
+        Failure::usage(format!(
+            "option `{flag}` needs an integer in 0..=100, got `{raw}`"
+        ))
+    })?;
+    if val > 100 {
+        return Err(Failure::usage(format!(
+            "option `{flag}` must be in 0..=100, got `{raw}`"
         )));
     }
     Ok(val)
@@ -660,6 +681,7 @@ fn build_markdown_options(
     config: &Map<String, Value>,
     mode: MarkdownMode,
     scale: Option<f32>,
+    quality: Option<u8>,
     font_salt: Option<&str>,
 ) -> MarkdownOptions {
     let mut opts = MarkdownOptions::default();
@@ -667,6 +689,7 @@ fn build_markdown_options(
     opts.overrides = flag_overrides(args);
     opts.mode = mode;
     opts.scale = scale;
+    opts.quality = quality;
     opts.font_salt = font_salt.map(ToString::to_string);
     opts
 }
@@ -682,7 +705,7 @@ fn check_markdown(input: &str, args: &Args, config: &Map<String, Value>) -> Resu
     }
     let text = fs::read_to_string(input)
         .map_err(|e| Failure::fail(format!("cannot read {input}: {e}")))?;
-    let opts = build_markdown_options(args, config, MarkdownMode::Inline, None, None);
+    let opts = build_markdown_options(args, config, MarkdownMode::Inline, None, None, None);
     let out = render_markdown(&text, &opts);
     if out.issues.is_empty() {
         if !args.quiet {
@@ -804,7 +827,12 @@ fn render_markdown_input(
     };
 
     let raster_scale = if fmt == Format::Svg { None } else { args.scale };
-    let opts = build_markdown_options(args, config, mode, raster_scale, font_salt);
+    let supports_quality = matches!(fmt, Format::Png | Format::Jpeg | Format::Avif);
+    if !supports_quality && args.quality.is_some_and(|q| q > 0) && !args.quiet {
+        eprintln!("charts-rs: --quality applies to png, jpg or avif output only");
+    }
+    let raster_quality = if supports_quality { args.quality } else { None };
+    let opts = build_markdown_options(args, config, mode, raster_scale, raster_quality, font_salt);
     let out = render_markdown(&text, &opts);
 
     let mut written = 0usize;
@@ -820,7 +848,7 @@ fn render_markdown_input(
                     assets_dir.display()
                 ))
             })?;
-            let bytes = encode(img.svg, fmt, args.scale, args.quiet, input)?;
+            let bytes = encode(img.svg, fmt, args.scale, raster_quality, args.quiet, input)?;
             fs::write(&img_path, &bytes)
                 .map_err(|e| Failure::fail(format!("cannot write {}: {e}", img_path.display())))?;
             written += 1;
@@ -1233,9 +1261,17 @@ fn encode(
     svg: String,
     fmt: Format,
     scale: Option<f32>,
+    quality: Option<u8>,
     quiet: bool,
     label: &str,
 ) -> Result<Vec<u8>, Failure> {
+    if !matches!(fmt, Format::Png | Format::Jpeg | Format::Avif)
+        && quality.is_some_and(|q| q > 0)
+        && !quiet
+    {
+        eprintln!("charts-rs: --quality applies to png, jpg or avif output only");
+    }
+
     if fmt == Format::Svg {
         if let Some(scale) = scale
             && (scale - 1.0).abs() > f32::EPSILON
@@ -1286,11 +1322,17 @@ fn encode(
         _ => (None, None),
     };
 
+    let mut raster_opts = RasterOptions::default();
+    raster_opts.width = target_w;
+    raster_opts.height = target_h;
+    raster_opts.max_pixels = u64::MAX;
+    raster_opts.quality = quality;
+
     match fmt {
-        Format::Png => svg_to_png_with_size(&svg, target_w, target_h),
-        Format::Jpeg => svg_to_jpeg_with_size(&svg, target_w, target_h),
-        Format::Webp => svg_to_webp_with_size(&svg, target_w, target_h),
-        Format::Avif => svg_to_avif_with_size(&svg, target_w, target_h),
+        Format::Png => svg_to_png_with(&svg, &raster_opts),
+        Format::Jpeg => svg_to_jpeg_with(&svg, &raster_opts),
+        Format::Webp => svg_to_webp_with(&svg, &raster_opts),
+        Format::Avif => svg_to_avif_with(&svg, &raster_opts),
         Format::Svg | Format::Pdf => unreachable!(),
     }
     .map_err(|e| Failure::fail(format!("{label}: {e}")))
@@ -1347,7 +1389,7 @@ fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
         ))),
     };
 
-    let bytes = encode(svg, fmt, args.scale, args.quiet, &job.label)?;
+    let bytes = encode(svg, fmt, args.scale, args.quality, args.quiet, &job.label)?;
     write_output(dest.as_deref(), &bytes)
 }
 

@@ -49,6 +49,9 @@ pub struct MarkdownOptions {
     /// Optional raster scale factor folded into [`MarkdownMode::External`]
     /// filename hashes when finite, positive, and distinct from `1.0`.
     pub scale: Option<f32>,
+    /// Optional raster quality (`1..=100`) folded into [`MarkdownMode::External`]
+    /// filename hashes when non-zero.
+    pub quality: Option<u8>,
     /// Optional font fingerprint folded into [`MarkdownMode::External`]
     /// filename hashes (for example when custom fonts are loaded).
     pub font_salt: Option<String>,
@@ -202,6 +205,7 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
                         &chart_type,
                         &canonical_opts,
                         options.scale,
+                        options.quality,
                         options.font_salt.as_deref(),
                     );
                     let file_name = format!("{chart_type}-{hash:016x}.{extension}");
@@ -456,7 +460,13 @@ fn normalized_scale(scale: Option<f32>) -> Option<f32> {
     scale.filter(|&s| s.is_finite() && s > 0.0 && (s - 1.0).abs() > f32::EPSILON)
 }
 
-fn fnv1a64(chart_type: &str, options: &Value, scale: Option<f32>, font_salt: Option<&str>) -> u64 {
+fn fnv1a64(
+    chart_type: &str,
+    options: &Value,
+    scale: Option<f32>,
+    quality: Option<u8>,
+    font_salt: Option<&str>,
+) -> u64 {
     let serialized = serde_json::to_string(options).unwrap_or_default();
     let mut hash = FNV1A_OFFSET_BASIS;
     let mut update = |bytes: &[u8]| {
@@ -473,6 +483,10 @@ fn fnv1a64(chart_type: &str, options: &Value, scale: Option<f32>, font_salt: Opt
     if let Some(s) = normalized_scale(scale) {
         update(b"\0scale:");
         update(&s.to_bits().to_le_bytes());
+    }
+    if let Some(q) = quality.filter(|&q| q > 0) {
+        update(b"\0quality:");
+        update(&[q]);
     }
     if let Some(salt) = font_salt.filter(|s| !s.is_empty()) {
         update(b"\0font:");
@@ -573,12 +587,18 @@ mod tests {
         let dark_out = render_markdown(&md, &dark_opts);
         assert_ne!(dark_out.images[0].file_name, out1.images[0].file_name);
 
-        // Default scale (1.0) and empty font salt preserve the baseline hash.
+        // Default scale (1.0), quality (0), and empty font salt preserve the baseline hash.
         let mut scale_1_opts = opts.clone();
         scale_1_opts.scale = Some(1.0);
+        scale_1_opts.quality = Some(0);
         scale_1_opts.font_salt = Some(String::new());
         let scale_1_out = render_markdown(&md, &scale_1_opts);
         assert_eq!(scale_1_out.images[0].file_name, out1.images[0].file_name);
+
+        let mut quality_opts = opts.clone();
+        quality_opts.quality = Some(80);
+        let quality_out = render_markdown(&md, &quality_opts);
+        assert_ne!(quality_out.images[0].file_name, out1.images[0].file_name);
 
         let mut scale_2_opts = opts.clone();
         scale_2_opts.scale = Some(2.0);

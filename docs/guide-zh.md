@@ -184,6 +184,8 @@ let (w, h, rgba) = svg_to_rgba(&svg, Some(800), None).unwrap();
 | `height` | `None` | 缩放前可选基准像素高度（`width` 为 `None` 时按比例缩放） |
 | `max_pixels` | `16_777_216`（`DEFAULT_MAX_RASTER_PIXELS`） | 分配像素缓冲前检查的最大 `out_width * out_height` 上限（超限报 `limit_exceeded` / `limit.max_pixels`） |
 | `background` | `None` | 光栅化前填充在 SVG 底层的可选 [`Color`](https://docs.rs/charts-rs) 背景色 |
+| `quality` | `None` | 可选输出质量 `0..=100`（`None` / `Some(0)`：无损 PNG、JPEG `92`、AVIF `90`、无损 WebP；`Some(1..=100)`：8-bit 调色板量化 PNG、指定质量 JPEG/AVIF；WebP 始终无损） |
+| `avif_speed` | `None` | 可选 AVIF 编码速度预设 `1..=10`（`1` 最慢最小，`10` 最快；`None` 默认 `9`） |
 
 ### 矢量 PDF
 
@@ -1341,7 +1343,7 @@ cat a.mmd | charts-rs -i - -o - > a.svg
 charts-rs --check docs/*.mmd
 ```
 
-运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--language`、`--source-format`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-languages`、`--list-themes`）。
+运行 `charts-rs --help` 查看完整参数列表（`-i`/`--input`、`-o`/`--output`、`-e`/`--outputFormat`、`--type`、`--language`、`--source-format`、`--check`、`-t`/`--theme`、`-w`/`--width`、`-H`/`--height`、`-b`/`--backgroundColor`、`-s`/`--scale`、`--quality`、`-c`/`--configFile`、`--font`、`--font-family`、`-q`/`--quiet`、`--list-types`、`--list-languages`、`--list-themes`）。
 
 - **输入与输出识别**：`.mmd`/`.mermaid` 识别为 Mermaid，`.dot`/`.gv` 识别为 Graphviz DOT，`.dbml` 识别为 DBML，`.wavedrom` 识别为 WaveDrom，`.puml`/`.plantuml`/`.iuml`/`.pu` 识别为 PlantUML，`.dsl`/`.c4` 识别为 C4，`.d2` 识别为 D2，`.bob`/`.svgbob` 识别为 svgbob，`.json` 识别为 JSON（未含 `"type"` 字段时用 `--type` 指定；WaveDrom `.json` 文件需显式传 `--language wavedrom`）；`--source-format <fmt>` 可将 `sql_ddl`、`markdown_outline`、`json`、`open_api`、`json_schema`、`graphql_sdl`、`protobuf`、`cargo_metadata`、`go_mod_graph`、`package_lock` 转译后再渲染；stdin（`-`）与其他扩展名在去除前导空白与注释后，以 `{` 开头按 JSON 解析，以 `[strict] digraph` 或 `[strict] graph [id]? {` 开头按 DOT 解析，否则按 Mermaid 解析（显式 `--language` 时优先）。未传 `-o` 时，文件输出到 `<input>.<ext>`（如 `flow.mmd.svg`），stdin 输出到 stdout。输出格式优先取 `-e`，其次取 `-o` 扩展名（`.svg`、`.pdf`、`.png`、`.jpg`/`.jpeg`、`.webp`、`.avif`）。
 - **配置优先级**：`-c` 配置文件 < 输入文档 < 命令行参数。命令行覆盖项（`-t`、`-w`、`-H`、`-b`/`--backgroundColor`、`--font-family`）同时适用于全部数据图表与 8 种图语言。

@@ -234,6 +234,8 @@ unbounded on `max_pixels` for backward compatibility):
 | `height` | `None` | Optional base height in pixels before `scale` (preserves aspect if `width` is `None`) |
 | `max_pixels` | `16_777_216` (`DEFAULT_MAX_RASTER_PIXELS`) | Pre-allocation `out_width * out_height` ceiling (`limit_exceeded` / `limit.max_pixels`) |
 | `background` | `None` | Optional [`Color`](https://docs.rs/charts-rs) painted behind the SVG before rasterizing |
+| `quality` | `None` | Optional quality in `0..=100` (`None` / `Some(0)`: lossless PNG, JPEG `92`, AVIF `90`, lossless WebP; `Some(1..=100)`: 8-bit palette PNG, lossy JPEG/AVIF; WebP is always lossless) |
+| `avif_speed` | `None` | Optional AVIF encoder speed in `1..=10` (`1` = slowest/smallest, `10` = fastest; defaults to `9`) |
 
 ### Vector PDF
 
@@ -1779,7 +1781,7 @@ cat a.mmd | charts-rs -i - -o - > a.svg
 charts-rs --check docs/*.mmd
 ```
 
-Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--language`, `--source-format`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-languages`, `--list-themes`).
+Run `charts-rs --help` for the full flag list (`-i`/`--input`, `-o`/`--output`, `-e`/`--outputFormat`, `--type`, `--language`, `--source-format`, `--check`, `-t`/`--theme`, `-w`/`--width`, `-H`/`--height`, `-b`/`--backgroundColor`, `-s`/`--scale`, `--quality`, `-c`/`--configFile`, `--font`, `--font-family`, `-q`/`--quiet`, `--list-types`, `--list-languages`, `--list-themes`).
 
 - **Input & output detection**: `.mmd`/`.mermaid` files are treated as Mermaid; `.dot`/`.gv` as Graphviz DOT; `.dbml` as DBML; `.wavedrom` as WaveDrom; `.puml`/`.plantuml`/`.iuml`/`.pu` as PlantUML; `.dsl`/`.c4` as C4; `.d2` as D2; `.bob`/`.svgbob` as svgbob; `.json` as JSON (`--type` sets the chart type when the document has no `"type"` key; pass `--language wavedrom` for WaveDrom `.json` files); `--source-format <fmt>` transpiles structured input (`sql_ddl`, `markdown_outline`, `json`, `open_api`, `json_schema`, `graphql_sdl`, `protobuf`, `cargo_metadata`, `go_mod_graph`, `package_lock`) before rendering; `-` (stdin) and unknown extensions parse as JSON when trimmed text starts with `{`, as DOT when the first non-comment statement matches `[strict] digraph` or `[strict] graph [id]? {`, and otherwise as Mermaid (unless `--language` is passed). Without `-o`, files write to `<input>.<ext>` (such as `flow.mmd.svg`), while stdin writes to stdout. Output format comes from `-e` first, then the extension of `-o` (`.svg`, `.pdf`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.avif`).
 - **Option precedence**: `-c` config object < input document < CLI flags. Top-level CLI overrides (`-t`, `-w`, `-H`, `-b`/`--backgroundColor`, `--font-family`) work for every `charts-rs` chart type as well as all 8 diagram languages.

@@ -1823,3 +1823,188 @@ fn cli_pdf_export_and_feature_gate() {
         assert!(!md_out.exists());
     }
 }
+
+#[test]
+fn cli_quality_flag_quantized_png_jpeg_and_markdown_cache() {
+    let help = bin().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--quality"));
+
+    let dir = tmp("quality_cli");
+    let json_path = write_file(&dir.0, "bar.json", &bar_json(true));
+    let json_s = json_path.to_str().unwrap();
+
+    // Invalid --quality values return exit code 2.
+    for bad in ["101", "-1", "abc"] {
+        let out = bin()
+            .args(["-i", json_s, "-e", "png", "--quality", bad, "-o", "-"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for --quality {bad}, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // PNG lossless vs --quality 0 vs --quality 80.
+    let png_default = dir.0.join("default.png");
+    assert!(
+        bin()
+            .args(["-i", json_s, "-o", png_default.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let png_default_bytes = fs::read(&png_default).unwrap();
+    assert_eq!(png_default_bytes[25], 6);
+
+    let png_q0 = dir.0.join("q0.png");
+    assert!(
+        bin()
+            .args([
+                "-i",
+                json_s,
+                "--quality",
+                "0",
+                "-o",
+                png_q0.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let png_q0_bytes = fs::read(&png_q0).unwrap();
+    assert_eq!(png_q0_bytes[25], 6);
+
+    let png_q80 = dir.0.join("q80.png");
+    assert!(
+        bin()
+            .args([
+                "-i",
+                json_s,
+                "--quality",
+                "80",
+                "-o",
+                png_q80.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let png_q80_bytes = fs::read(&png_q80).unwrap();
+    assert_eq!(png_q80_bytes[25], 3);
+    assert!(
+        png_q80_bytes.len() < png_default_bytes.len(),
+        "expected quantized PNG ({} B) < lossless PNG ({} B)",
+        png_q80_bytes.len(),
+        png_default_bytes.len()
+    );
+
+    // JPEG --quality 90 vs --quality 30.
+    let jpg_q90 = dir.0.join("q90.jpg");
+    assert!(
+        bin()
+            .args([
+                "-i",
+                json_s,
+                "--quality",
+                "90",
+                "-o",
+                jpg_q90.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let jpg_q30 = dir.0.join("q30.jpg");
+    assert!(
+        bin()
+            .args([
+                "-i",
+                json_s,
+                "--quality",
+                "30",
+                "-o",
+                jpg_q30.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let jpg_q90_bytes = fs::read(&jpg_q90).unwrap();
+    let jpg_q30_bytes = fs::read(&jpg_q30).unwrap();
+    assert!(jpg_q90_bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
+    assert!(jpg_q30_bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
+    assert!(
+        jpg_q30_bytes.len() < jpg_q90_bytes.len(),
+        "expected q=30 JPEG ({} B) < q=90 JPEG ({} B)",
+        jpg_q30_bytes.len(),
+        jpg_q90_bytes.len()
+    );
+
+    // Markdown external PNG cache separates --quality 80 from lossless default.
+    let doc = write_file(&dir.0, "doc.md", &md_doc("flowchart LR\n  A --> B"));
+    let out_dir = dir.0.join("site");
+    let out_arg = format!("{}/", out_dir.display());
+    let doc_s = doc.to_str().unwrap();
+
+    let run_lossless = bin()
+        .args(["-i", doc_s, "-o", &out_arg, "-a", "img", "-e", "png"])
+        .output()
+        .unwrap();
+    assert!(run_lossless.status.success());
+    let rel_lossless = extract_md_image_path(
+        &fs::read_to_string(out_dir.join("doc.md")).unwrap(),
+        "img/mermaid-",
+    );
+    assert_eq!(fs::read(out_dir.join(&rel_lossless)).unwrap()[25], 6);
+
+    let run_q80 = bin()
+        .args([
+            "-i",
+            doc_s,
+            "-o",
+            &out_arg,
+            "-a",
+            "img",
+            "-e",
+            "png",
+            "--quality",
+            "80",
+        ])
+        .output()
+        .unwrap();
+    assert!(run_q80.status.success());
+    assert!(String::from_utf8_lossy(&run_q80.stderr).contains("1 written, 0 cached"));
+    let rel_q80 = extract_md_image_path(
+        &fs::read_to_string(out_dir.join("doc.md")).unwrap(),
+        "img/mermaid-",
+    );
+    assert_ne!(rel_q80, rel_lossless);
+    assert_eq!(fs::read(out_dir.join(&rel_q80)).unwrap()[25], 3);
+
+    let run_q80_cached = bin()
+        .args([
+            "-i",
+            doc_s,
+            "-o",
+            &out_arg,
+            "-a",
+            "img",
+            "-e",
+            "png",
+            "--quality",
+            "80",
+        ])
+        .output()
+        .unwrap();
+    assert!(run_q80_cached.status.success());
+    assert!(String::from_utf8_lossy(&run_q80_cached.stderr).contains("0 written, 1 cached"));
+}
