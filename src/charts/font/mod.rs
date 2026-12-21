@@ -18,7 +18,10 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use ttf_parser::{Face, GlyphId, Language, OutlineBuilder, PlatformId, Tag, name_id};
+use ttf_parser::{Face, GlyphId, Language, OutlineBuilder, PlatformId, name_id};
+
+mod outline;
+pub(crate) use outline::{TextPathRun, TextPathSpec, text_to_svg_path};
 
 // Crate-level error/result (see `error.rs`); re-exported to keep `font::Error`.
 pub use super::error::{Error, Result};
@@ -26,7 +29,7 @@ pub use super::error::{Error, Result};
 /// The default font family (the embedded Roboto).
 pub static DEFAULT_FONT_FAMILY: &str = "Roboto";
 /// Raw TTF data of the embedded default font.
-pub static DEFAULT_FONT_DATA: &[u8] = include_bytes!("../Roboto.ttf");
+pub static DEFAULT_FONT_DATA: &[u8] = include_bytes!("../../Roboto.ttf");
 
 /// Raw font bytes shared between the registry and the raster / PDF `fontdb`s
 /// (`raster` / `pdf` features), so each font is held in memory once.
@@ -35,13 +38,13 @@ pub(crate) type FontData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 /// A registered font: its bytes, and the numbers every measurement starts
 /// from. The glyphs are read from the bytes as they are first measured, so a
 /// font costs no more memory than its file.
-struct FontFace {
+pub(super) struct FontFace {
     // Tells the fonts apart in the per-thread glyph cache.
     id: u64,
-    data: FontData,
+    pub(super) data: FontData,
     data_hash: u64,
     // Which of the faces of a collection (`.ttc`) it is; 0 otherwise.
-    index: u32,
+    pub(super) index: u32,
     units_per_em: f32,
     // Of a line, in font units: from its top down to the baseline, and down
     // to the top of the next line.
@@ -67,12 +70,12 @@ struct FaceNames {
 }
 
 #[derive(Clone)]
-struct RegisteredFace {
-    families: Vec<String>,
-    is_italic: bool,
-    weight: u16,
-    width: u16,
-    face: Arc<FontFace>,
+pub(super) struct RegisteredFace {
+    pub(super) families: Vec<String>,
+    pub(super) is_italic: bool,
+    pub(super) weight: u16,
+    pub(super) width: u16,
+    pub(super) face: Arc<FontFace>,
 }
 
 impl FontFace {
@@ -466,11 +469,11 @@ impl OutlineBuilder for OutlineBox {
     }
 }
 
-struct FontRegistry {
+pub(super) struct FontRegistry {
     fonts: HashMap<String, Arc<FontFace>>,
     /// All registered font faces preserved in registration order for bold/italic
     /// selection and per-character glyph fallback when converting text to paths.
-    faces: Vec<RegisteredFace>,
+    pub(super) faces: Vec<RegisteredFace>,
     // Raw bytes of every registered font; the raster fontdb (raster feature)
     // needs the original data to rebuild itself when fonts change.
     datas: Vec<FontData>,
@@ -487,7 +490,7 @@ static FONT_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// characters: its glyphs are at U+F000 to U+F0FF, and it is written with
 /// the characters up to U+00FF as well — as the shaper of the rasterizer
 /// reads such a font.
-fn symbol_glyph(face: &Face, c: char) -> Option<GlyphId> {
+pub(super) fn symbol_glyph(face: &Face, c: char) -> Option<GlyphId> {
     const WINDOWS_SYMBOL_ENCODING: u16 = 0;
     let subtable = face.tables().cmap?.subtables.into_iter().find(|subtable| {
         subtable.platform_id == PlatformId::Windows
@@ -588,7 +591,7 @@ fn find_matching_data(
         })
 }
 
-fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
+pub(super) fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
     static GLOBAL_FONTS: OnceLock<ArcSwap<FontRegistry>> = OnceLock::new();
     if let Some(cell) = GLOBAL_FONTS.get() {
         return Ok(cell);
@@ -759,46 +762,85 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         }
     }
 
+    let mut fonts = current.fonts.clone();
+    for (family, (_, font)) in &chosen {
+        fonts.insert(family.clone(), font.clone());
+    }
+    let mut faces = current.faces.clone();
+    for rf in parsed_faces {
+        for existing in &mut faces {
+            if existing.is_italic == rf.is_italic
+                && existing.weight == rf.weight
+                && existing.width == rf.width
+            {
+                existing
+                    .families
+                    .retain(|ef| !rf.families.iter().any(|nf| nf.eq_ignore_ascii_case(ef)));
+            }
+        }
+        faces.retain(|existing| {
+            !existing.families.is_empty()
+                && !(Arc::ptr_eq(&existing.face.data, &rf.face.data)
+                    && existing.face.index == rf.face.index)
+        });
+        faces.push(rf);
+    }
+
     let datas_changed = !new_datas.is_empty();
     let fonts_changed = chosen.iter().any(|(family, (_, face))| {
         current.fonts.get(family).is_none_or(|existing| {
             !Arc::ptr_eq(&existing.data, &face.data) || existing.index != face.index
         })
     });
-    if !datas_changed && !fonts_changed {
+    let faces_changed = faces.len() != current.faces.len()
+        || faces.iter().zip(&current.faces).any(|(a, b)| {
+            !Arc::ptr_eq(&a.face.data, &b.face.data)
+                || a.face.index != b.face.index
+                || a.families != b.families
+        });
+    if !datas_changed && !fonts_changed && !faces_changed {
         return Ok(());
     }
 
-    let mut fonts = current.fonts.clone();
-    for (family, (_, font)) in chosen {
-        fonts.insert(family, font);
+    // Prune superseded heap buffers so overwriting a font family does not leak
+    // old allocations, while keeping the zero-heap static DEFAULT_FONT_DATA
+    // pinned for reuse if re-registered later.
+    let is_referenced = |d: &FontData| -> bool {
+        std::ptr::eq((**d).as_ref().as_ptr(), DEFAULT_FONT_DATA.as_ptr())
+            || fonts.values().any(|f| Arc::ptr_eq(&f.data, d))
+            || faces.iter().any(|rf| Arc::ptr_eq(&rf.face.data, d))
+    };
+    let mut datas = Vec::with_capacity(current.datas.len() + new_datas.len());
+    let mut hashes = Vec::with_capacity(current.hashes.len() + new_hashes.len());
+    for (d, h) in current
+        .datas
+        .iter()
+        .cloned()
+        .zip(current.hashes.iter().copied())
+        .chain(new_datas.into_iter().zip(new_hashes))
+    {
+        if is_referenced(&d) && !datas.iter().any(|existing| Arc::ptr_eq(existing, &d)) {
+            datas.push(d);
+            hashes.push(h);
+        }
     }
-    let mut faces = current.faces.clone();
-    for rf in parsed_faces {
-        faces.retain(|existing| {
-            !(Arc::ptr_eq(&existing.face.data, &rf.face.data)
-                && existing.face.index == rf.face.index)
-        });
-        faces.push(rf);
-    }
-    let mut datas = current.datas.clone();
-    datas.extend(new_datas);
-    let mut hashes = current.hashes.clone();
-    hashes.extend(new_hashes);
 
-    cell.store(Arc::new(FontRegistry {
+    let next_registry = Arc::new(FontRegistry {
         fonts,
         faces,
         datas,
         hashes,
-    }));
+    });
+    #[cfg(any(feature = "raster", feature = "pdf"))]
+    let fontdb_datas = ordered_fontdb_datas(&next_registry);
+    cell.store(next_registry);
     FONT_GENERATION.fetch_add(1, Ordering::Release);
     #[cfg(any(feature = "raster", feature = "pdf"))]
-    if datas_changed {
+    {
         #[cfg(feature = "raster")]
-        super::encoder::rebuild_fontdb(&cell.load().datas);
+        super::encoder::rebuild_fontdb(&fontdb_datas);
         #[cfg(feature = "pdf")]
-        super::pdf::rebuild_fontdb(&cell.load().datas);
+        super::pdf::rebuild_fontdb(&fontdb_datas);
     }
     Ok(())
 }
@@ -880,14 +922,31 @@ pub fn add_font_files<P: AsRef<std::path::Path>>(paths: impl IntoIterator<Item =
 }
 
 #[cfg(any(feature = "raster", feature = "pdf"))]
+fn ordered_fontdb_datas(reg: &FontRegistry) -> Vec<FontData> {
+    let mut ordered: Vec<FontData> = Vec::with_capacity(reg.datas.len());
+    for rf in reg.faces.iter().rev() {
+        if !ordered.iter().any(|d| Arc::ptr_eq(d, &rf.face.data)) {
+            ordered.push(rf.face.data.clone());
+        }
+    }
+    for d in &reg.datas {
+        if !ordered.iter().any(|existing| Arc::ptr_eq(existing, d)) {
+            ordered.push(d.clone());
+        }
+    }
+    ordered
+}
+
+#[cfg(any(feature = "raster", feature = "pdf"))]
 pub(crate) fn registered_font_datas() -> Vec<FontData> {
     global_fonts()
-        .map(|cell| cell.load().datas.clone())
+        .map(|cell| ordered_fontdb_datas(&cell.load()))
         .unwrap_or_default()
 }
 
 thread_local! {
-    static LAST_FONT: RefCell<Option<(u64, String, Arc<FontFace>)>> = const { RefCell::new(None) };
+    static LAST_FONT: RefCell<Option<(u64, String, std::sync::Weak<FontFace>)>> =
+        const { RefCell::new(None) };
 }
 
 fn load_font_from_registry(name: &str) -> Result<Arc<FontFace>> {
@@ -912,35 +971,39 @@ fn get_font(name: &str) -> Result<Arc<FontFace>> {
     LAST_FONT.with(|cell| {
         {
             let slot = cell.borrow();
-            if let Some((cached_gen, cached_name, font)) = slot.as_ref()
+            if let Some((cached_gen, cached_name, weak)) = slot.as_ref()
                 && *cached_gen == generation
                 && cached_name == name
+                && let Some(font) = weak.upgrade()
             {
-                return Ok(font.clone());
+                return Ok(font);
             }
         }
         let font = load_font_from_registry(name)?;
-        *cell.borrow_mut() = Some((generation, name.to_string(), font.clone()));
+        *cell.borrow_mut() = Some((generation, name.to_string(), Arc::downgrade(&font)));
         Ok(font)
     })
 }
 
-/// Runs `f` with the resolved `FontFace`, avoiding `Arc` refcount traffic on TLS hits.
+/// Runs `f` with the resolved `FontFace`, avoiding `FontRegistry` lookup on TLS
+/// hits while storing only a `Weak` pointer so idle threads never pin superseded
+/// font buffers.
 fn with_font<R>(name: &str, f: impl FnOnce(&FontFace) -> R) -> Result<R> {
     let generation = FONT_GENERATION.load(Ordering::Acquire);
     LAST_FONT.with(|cell| {
         {
             let slot = cell.borrow();
-            if let Some((cached_gen, cached_name, font)) = slot.as_ref()
+            if let Some((cached_gen, cached_name, weak)) = slot.as_ref()
                 && *cached_gen == generation
                 && cached_name == name
+                && let Some(font) = weak.upgrade()
             {
-                return Ok(f(font));
+                return Ok(f(&font));
             }
         }
         let font = load_font_from_registry(name)?;
         let result = f(&font);
-        *cell.borrow_mut() = Some((generation, name.to_string(), font));
+        *cell.borrow_mut() = Some((generation, name.to_string(), Arc::downgrade(&font)));
         Ok(result)
     })
 }
@@ -1215,7 +1278,7 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
 
 /// Measures the exact horizontal pen advance of `text` in `font_family` at
 /// `font_size` without pixel-rounding padding, suitable for underline strokes.
-#[allow(dead_code)]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "dot"))]
 pub(crate) fn measure_text_advance_family(
     font_family: &str,
     font_size: f32,
@@ -1401,688 +1464,6 @@ pub fn measure_max_text_width_family(
         }
     }
     Ok(result)
-}
-
-const VALUE_X_ADVANCE_BIT: u16 = 0x0004;
-
-#[inline]
-fn read_be_u16(bytes: &[u8], off: usize) -> Option<u16> {
-    let b = bytes.get(off..off + 2)?;
-    Some(u16::from_be_bytes([b[0], b[1]]))
-}
-
-#[inline]
-fn read_be_i16(bytes: &[u8], off: usize) -> Option<i16> {
-    let b = bytes.get(off..off + 2)?;
-    Some(i16::from_be_bytes([b[0], b[1]]))
-}
-
-#[inline]
-fn read_be_u32(bytes: &[u8], off: usize) -> Option<u32> {
-    let b = bytes.get(off..off + 4)?;
-    Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-}
-
-fn coverage_index(cov: &[u8], gid: u16) -> Option<usize> {
-    let format = read_be_u16(cov, 0)?;
-    match format {
-        1 => {
-            let count = usize::from(read_be_u16(cov, 2)?);
-            let mut lo = 0usize;
-            let mut hi = count;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                let g = read_be_u16(cov, 4 + mid * 2)?;
-                match g.cmp(&gid) {
-                    std::cmp::Ordering::Less => lo = mid + 1,
-                    std::cmp::Ordering::Greater => hi = mid,
-                    std::cmp::Ordering::Equal => return Some(mid),
-                }
-            }
-            None
-        }
-        2 => {
-            let count = usize::from(read_be_u16(cov, 2)?);
-            let mut lo = 0usize;
-            let mut hi = count;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                let rec = 4 + mid * 6;
-                let start = read_be_u16(cov, rec)?;
-                let end = read_be_u16(cov, rec + 2)?;
-                if gid < start {
-                    hi = mid;
-                } else if gid > end {
-                    lo = mid + 1;
-                } else {
-                    let start_cov = read_be_u16(cov, rec + 4)?;
-                    return Some(usize::from(start_cov) + usize::from(gid - start));
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-fn class_def_get(cd: &[u8], gid: u16) -> u16 {
-    let Some(format) = read_be_u16(cd, 0) else {
-        return 0;
-    };
-    match format {
-        1 => {
-            let Some(start) = read_be_u16(cd, 2) else {
-                return 0;
-            };
-            let Some(count) = read_be_u16(cd, 4) else {
-                return 0;
-            };
-            if gid < start {
-                return 0;
-            }
-            let idx = usize::from(gid - start);
-            if idx >= usize::from(count) {
-                return 0;
-            }
-            read_be_u16(cd, 6 + idx * 2).unwrap_or(0)
-        }
-        2 => {
-            let Some(count) = read_be_u16(cd, 2).map(usize::from) else {
-                return 0;
-            };
-            let mut lo = 0usize;
-            let mut hi = count;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                let rec = 4 + mid * 6;
-                let (Some(start), Some(end)) = (read_be_u16(cd, rec), read_be_u16(cd, rec + 2))
-                else {
-                    return 0;
-                };
-                if gid < start {
-                    hi = mid;
-                } else if gid > end {
-                    lo = mid + 1;
-                } else {
-                    return read_be_u16(cd, rec + 4).unwrap_or(0);
-                }
-            }
-            0
-        }
-        _ => 0,
-    }
-}
-
-fn pair_pos_x_advance(sub: &[u8], prev: u16, curr: u16) -> Option<i16> {
-    let format = read_be_u16(sub, 0)?;
-    let cov_off = usize::from(read_be_u16(sub, 2)?);
-    let vf1 = read_be_u16(sub, 4)?;
-    let vf2 = read_be_u16(sub, 6)?;
-    if (vf1 & VALUE_X_ADVANCE_BIT) == 0 {
-        return None;
-    }
-    let vr1_len = usize::from((vf1 & 0x00FF).count_ones() as u16) * 2;
-    let vr2_len = usize::from((vf2 & 0x00FF).count_ones() as u16) * 2;
-    let xadv_off = usize::from((vf1 & 0x0003).count_ones() as u16) * 2;
-
-    match format {
-        1 => {
-            let cov_idx = coverage_index(sub.get(cov_off..)?, prev)?;
-            let pair_set_count = usize::from(read_be_u16(sub, 8)?);
-            if cov_idx >= pair_set_count {
-                return None;
-            }
-            let pset_off = usize::from(read_be_u16(sub, 10 + cov_idx * 2)?);
-            let pset = sub.get(pset_off..)?;
-            let pv_count = usize::from(read_be_u16(pset, 0)?);
-            let stride = 2 + vr1_len + vr2_len;
-            let mut lo = 0usize;
-            let mut hi = pv_count;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                let rec = 2 + mid * stride;
-                let second = read_be_u16(pset, rec)?;
-                match second.cmp(&curr) {
-                    std::cmp::Ordering::Less => lo = mid + 1,
-                    std::cmp::Ordering::Greater => hi = mid,
-                    std::cmp::Ordering::Equal => return read_be_i16(pset, rec + 2 + xadv_off),
-                }
-            }
-            None
-        }
-        2 => {
-            coverage_index(sub.get(cov_off..)?, prev)?;
-            let cd1_off = usize::from(read_be_u16(sub, 8)?);
-            let cd2_off = usize::from(read_be_u16(sub, 10)?);
-            let c1_count = read_be_u16(sub, 12)?;
-            let c2_count = read_be_u16(sub, 14)?;
-            let c1 = class_def_get(sub.get(cd1_off..)?, prev);
-            let c2 = class_def_get(sub.get(cd2_off..)?, curr);
-            if c1 >= c1_count || c2 >= c2_count {
-                return None;
-            }
-            let rec_len = vr1_len + vr2_len;
-            let rec = 16 + (usize::from(c1) * usize::from(c2_count) + usize::from(c2)) * rec_len;
-            read_be_i16(sub, rec + xadv_off)
-        }
-        _ => None,
-    }
-}
-
-fn gpos_kern(face: &Face<'_>, prev: GlyphId, curr: GlyphId) -> Option<i16> {
-    let gpos = face.raw_face().table(Tag::from_bytes(b"GPOS"))?;
-    let feat_off = usize::from(read_be_u16(gpos, 6)?);
-    let lookup_off = usize::from(read_be_u16(gpos, 8)?);
-    let feat_list = gpos.get(feat_off..)?;
-    let lookup_list = gpos.get(lookup_off..)?;
-
-    let feat_count = usize::from(read_be_u16(feat_list, 0)?);
-    let lookup_count = usize::from(read_be_u16(lookup_list, 0)?);
-    let mut kern_lookups: Vec<u16> = Vec::new();
-    for i in 0..feat_count {
-        let rec = 2 + i * 6;
-        let tag = feat_list.get(rec..rec + 4)?;
-        if tag == b"kern" {
-            let f_off = usize::from(read_be_u16(feat_list, rec + 4)?);
-            let feat = feat_list.get(f_off..)?;
-            let l_cnt = usize::from(read_be_u16(feat, 2)?);
-            for j in 0..l_cnt {
-                let li = read_be_u16(feat, 4 + j * 2)?;
-                if usize::from(li) < lookup_count && !kern_lookups.contains(&li) {
-                    kern_lookups.push(li);
-                    if kern_lookups.len() >= 64 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if kern_lookups.is_empty() {
-        return None;
-    }
-    kern_lookups.sort_unstable();
-
-    for li in kern_lookups {
-        let l_off = usize::from(read_be_u16(lookup_list, 2 + usize::from(li) * 2)?);
-        let lookup = lookup_list.get(l_off..)?;
-        let l_type = read_be_u16(lookup, 0)?;
-        if l_type != 2 && l_type != 9 {
-            continue;
-        }
-        let sub_count = usize::from(read_be_u16(lookup, 4)?);
-        for s in 0..sub_count {
-            let sub_off = usize::from(read_be_u16(lookup, 6 + s * 2)?);
-            let mut sub = lookup.get(sub_off..)?;
-            if l_type == 9 {
-                let ext_fmt = read_be_u16(sub, 0)?;
-                let ext_type = read_be_u16(sub, 2)?;
-                if ext_fmt != 1 || ext_type != 2 {
-                    continue;
-                }
-                let ext_off = usize::try_from(read_be_u32(sub, 4)?).ok()?;
-                sub = sub.get(ext_off..)?;
-            }
-            if let Some(val) = pair_pos_x_advance(sub, prev.0, curr.0) {
-                return Some(val);
-            }
-        }
-    }
-    None
-}
-
-fn glyph_pair_kerning(face: &Face<'_>, prev: GlyphId, curr: GlyphId) -> f32 {
-    if let Some(k) = gpos_kern(face, prev, curr) {
-        return f32::from(k);
-    }
-    if let Some(kern) = face.tables().kern {
-        let mut total = 0_i32;
-        for sub in kern.subtables {
-            if sub.horizontal
-                && !sub.variable
-                && !sub.has_cross_stream
-                && let Some(k) = sub.glyphs_kerning(prev, curr)
-            {
-                total += i32::from(k);
-            }
-        }
-        return total as f32;
-    }
-    0.0
-}
-
-fn parse_target_weight(want_bold: bool, font_weight: Option<&str>) -> u16 {
-    if want_bold {
-        return 700;
-    }
-    let Some(raw) = font_weight.map(str::trim).filter(|s| !s.is_empty()) else {
-        return 400;
-    };
-    if raw.eq_ignore_ascii_case("bold") || raw.eq_ignore_ascii_case("bolder") {
-        700
-    } else if raw.eq_ignore_ascii_case("lighter") {
-        300
-    } else if raw.eq_ignore_ascii_case("normal") {
-        400
-    } else if let Ok(n) = raw.parse::<u16>() {
-        n.clamp(100, 1000)
-    } else {
-        400
-    }
-}
-
-fn parse_target_italic(want_italic: bool, font_style: Option<&str>) -> bool {
-    want_italic
-        || font_style.is_some_and(|s| {
-            let t = s.trim();
-            t.eq_ignore_ascii_case("italic") || t.eq_ignore_ascii_case("oblique")
-        })
-}
-
-fn select_primary_face_idx(
-    reg: &FontRegistry,
-    family_spec: &str,
-    italic: bool,
-    weight: u16,
-) -> usize {
-    let best_for_family = |family: &str| -> Option<usize> {
-        reg.faces
-            .iter()
-            .enumerate()
-            .filter(|(_, rf)| rf.families.iter().any(|f| f.eq_ignore_ascii_case(family)))
-            .min_by_key(|(idx, rf)| {
-                (
-                    rf.is_italic != italic,
-                    rf.weight.abs_diff(weight),
-                    rf.width.abs_diff(5),
-                    std::cmp::Reverse(*idx),
-                )
-            })
-            .map(|(idx, _)| idx)
-    };
-
-    for raw in family_spec.split(',') {
-        let name = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-        if !name.is_empty()
-            && let Some(idx) = best_for_family(name)
-        {
-            return idx;
-        }
-    }
-    best_for_family(DEFAULT_FONT_FAMILY).unwrap_or(0)
-}
-
-fn ensure_parsed_face<'s, 'd>(
-    reg: &'d FontRegistry,
-    slots: &'s mut [Option<Face<'d>>],
-    idx: usize,
-) -> Option<&'s Face<'d>> {
-    if slots[idx].is_none() {
-        let rf = &reg.faces[idx];
-        slots[idx] = Face::parse((*rf.face.data).as_ref(), rf.face.index).ok();
-    }
-    slots[idx].as_ref()
-}
-
-fn lookup_char_glyph<'a>(
-    reg: &'a FontRegistry,
-    parsed_faces: &mut [Option<Face<'a>>],
-    primary_idx: usize,
-    italic: bool,
-    weight: u16,
-    c: char,
-) -> Option<(usize, GlyphId)> {
-    if let Some(face) = ensure_parsed_face(reg, parsed_faces, primary_idx)
-        && let Some(gid) = face.glyph_index(c).or_else(|| symbol_glyph(face, c))
-    {
-        return Some((primary_idx, gid));
-    }
-
-    let mut candidates: Vec<usize> = (0..reg.faces.len())
-        .filter(|&idx| idx != primary_idx)
-        .collect();
-    candidates.sort_by_key(|&idx| {
-        let rf = &reg.faces[idx];
-        (
-            rf.is_italic != italic,
-            rf.weight.abs_diff(weight),
-            std::cmp::Reverse(idx),
-        )
-    });
-    for idx in candidates {
-        if let Some(face) = ensure_parsed_face(reg, parsed_faces, idx)
-            && let Some(gid) = face.glyph_index(c).or_else(|| symbol_glyph(face, c))
-        {
-            return Some((idx, gid));
-        }
-    }
-    Some((primary_idx, GlyphId(0)))
-}
-
-fn alignment_baseline_shift(face: &Face<'_>, font_size: f32, baseline: Option<&str>) -> f32 {
-    let Some(name) = baseline.map(str::trim).filter(|s| !s.is_empty()) else {
-        return 0.0;
-    };
-    let upem = f32::from(face.units_per_em().max(1));
-    let scale = font_size / upem;
-    let ascent = f32::from(face.ascender()) * scale;
-    let descent = f32::from(face.descender()) * scale;
-    let x_height_units = face
-        .x_height()
-        .filter(|&x| x > 0)
-        .map(f32::from)
-        .unwrap_or_else(|| {
-            ((f32::from(face.ascender()) - f32::from(face.descender())) * 0.45).round()
-        });
-    let x_height = x_height_units * scale;
-
-    if name.eq_ignore_ascii_case("before-edge") || name.eq_ignore_ascii_case("text-before-edge") {
-        ascent
-    } else if name.eq_ignore_ascii_case("middle") {
-        x_height * 0.5
-    } else if name.eq_ignore_ascii_case("central") {
-        0.5 * (ascent + descent)
-    } else if name.eq_ignore_ascii_case("after-edge")
-        || name.eq_ignore_ascii_case("text-after-edge")
-        || name.eq_ignore_ascii_case("ideographic")
-    {
-        descent
-    } else if name.eq_ignore_ascii_case("hanging") {
-        ascent * 0.8
-    } else if name.eq_ignore_ascii_case("mathematical") {
-        ascent * 0.5
-    } else {
-        0.0
-    }
-}
-
-fn push_path_num(out: &mut String, v: f32) {
-    if !v.is_finite() || v.abs() > 1e14 {
-        out.push('0');
-        return;
-    }
-    let scaled = ((v as f64) * 100.0).round_ties_even() as i64;
-    if scaled == 0 {
-        out.push('0');
-        return;
-    }
-    let mag = scaled.unsigned_abs();
-    let int_part = mag / 100;
-    let frac = (mag % 100) as u8;
-    if scaled < 0 {
-        out.push('-');
-    }
-    if int_part > 0 {
-        let mut buf = [0_u8; 20];
-        let mut pos = buf.len();
-        let mut n = int_part;
-        while n > 0 {
-            pos -= 1;
-            buf[pos] = b'0' + (n % 10) as u8;
-            n /= 10;
-        }
-        out.push_str(std::str::from_utf8(&buf[pos..]).unwrap_or("0"));
-    }
-    if frac > 0 {
-        out.push('.');
-        let d1 = frac / 10;
-        let d2 = frac % 10;
-        out.push((b'0' + d1) as char);
-        if d2 != 0 {
-            out.push((b'0' + d2) as char);
-        }
-    }
-}
-
-struct SvgOutlineBuilder<'a> {
-    out: &'a mut String,
-    origin_x: f32,
-    baseline_y: f32,
-    scale: f32,
-    pending_sep: bool,
-}
-
-impl SvgOutlineBuilder<'_> {
-    #[inline]
-    fn tx(&self, gx: f32) -> f32 {
-        self.origin_x + gx * self.scale
-    }
-
-    #[inline]
-    fn ty(&self, gy: f32) -> f32 {
-        self.baseline_y - gy * self.scale
-    }
-
-    #[inline]
-    fn push_xy(&mut self, gx: f32, gy: f32) {
-        if self.pending_sep {
-            self.out.push(' ');
-        }
-        push_path_num(self.out, self.tx(gx));
-        self.out.push(' ');
-        push_path_num(self.out, self.ty(gy));
-        self.pending_sep = true;
-    }
-}
-
-impl OutlineBuilder for SvgOutlineBuilder<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.out.push('M');
-        self.pending_sep = false;
-        self.push_xy(x, y);
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.out.push('L');
-        self.pending_sep = false;
-        self.push_xy(x, y);
-    }
-
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.out.push('Q');
-        self.pending_sep = false;
-        self.push_xy(x1, y1);
-        self.push_xy(x, y);
-    }
-
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.out.push('C');
-        self.pending_sep = false;
-        self.push_xy(x1, y1);
-        self.push_xy(x2, y2);
-        self.push_xy(x, y);
-    }
-
-    fn close(&mut self) {
-        self.out.push('Z');
-        self.pending_sep = false;
-    }
-}
-
-pub(crate) struct TextPathRun<'a> {
-    pub(crate) text: &'a str,
-    pub(crate) bold: bool,
-    pub(crate) italic: bool,
-}
-
-pub(crate) struct TextPathSpec<'a> {
-    pub(crate) font_family: Option<&'a str>,
-    pub(crate) font_size: Option<f32>,
-    pub(crate) font_weight: Option<&'a str>,
-    pub(crate) font_style: Option<&'a str>,
-    pub(crate) x: Option<f32>,
-    pub(crate) y: Option<f32>,
-    pub(crate) dx: Option<f32>,
-    pub(crate) dy: Option<f32>,
-    pub(crate) line_height: Option<f32>,
-    pub(crate) dominant_baseline: Option<&'a str>,
-    pub(crate) alignment_baseline: Option<&'a str>,
-    pub(crate) text_anchor: Option<&'a str>,
-    pub(crate) text: &'a str,
-    pub(crate) runs: &'a [TextPathRun<'a>],
-}
-
-/// Converts a text element specification into merged SVG `<path d="...">` data
-/// matching `usvg 0.50` baseline alignment, pair kerning, `text-anchor`,
-/// bold/italic selection, multi-line stepping, and registered CJK glyph fallback.
-pub(crate) fn text_to_svg_path(spec: &TextPathSpec<'_>) -> String {
-    let font_size = spec.font_size.unwrap_or(14.0);
-    if !font_size.is_finite() || font_size <= 0.0 {
-        return String::new();
-    }
-    let Ok(cell) = global_fonts() else {
-        return String::new();
-    };
-    let reg = cell.load();
-    if reg.faces.is_empty() {
-        return String::new();
-    }
-
-    let family_spec = spec
-        .font_family
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_FONT_FAMILY);
-    let base_weight = parse_target_weight(false, spec.font_weight);
-    let base_italic = parse_target_italic(false, spec.font_style);
-    let base_primary_idx = select_primary_face_idx(&reg, family_spec, base_italic, base_weight);
-
-    let mut parsed_faces: Vec<Option<Face<'_>>> = vec![None; reg.faces.len()];
-    if parsed_faces[base_primary_idx].is_none() {
-        let rf = &reg.faces[base_primary_idx];
-        parsed_faces[base_primary_idx] = Face::parse((*rf.face.data).as_ref(), rf.face.index).ok();
-    }
-    let Some(base_face) = parsed_faces[base_primary_idx].as_ref() else {
-        return String::new();
-    };
-
-    let eff_baseline = spec
-        .alignment_baseline
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
-        .or(spec.dominant_baseline);
-    let baseline_shift = alignment_baseline_shift(base_face, font_size, eff_baseline);
-    let base_upem = f32::from(base_face.units_per_em().max(1));
-    let base_new_line = f32::from(base_face.ascender()) - f32::from(base_face.descender())
-        + f32::from(base_face.line_gap());
-    let line_step = spec
-        .line_height
-        .filter(|&lh| lh.is_finite() && lh > 0.0)
-        .unwrap_or_else(|| {
-            (base_new_line * (font_size / base_upem))
-                .ceil()
-                .max(font_size)
-        });
-
-    let base_x = spec.x.unwrap_or(0.0) + spec.dx.unwrap_or(0.0);
-    let base_y = spec.y.unwrap_or(0.0) + spec.dy.unwrap_or(0.0) + baseline_shift;
-    if !base_x.is_finite() || !base_y.is_finite() {
-        return String::new();
-    }
-
-    struct StyledGlyph {
-        face_idx: usize,
-        gid: GlyphId,
-        kern: f32,
-        advance: f32,
-    }
-    let mut lines: Vec<Vec<StyledGlyph>> = vec![Vec::new()];
-
-    let fallback_runs = [TextPathRun {
-        text: spec.text,
-        bold: false,
-        italic: false,
-    }];
-    let active_runs: &[TextPathRun<'_>] = if spec.runs.is_empty() {
-        &fallback_runs
-    } else {
-        spec.runs
-    };
-
-    let mut prev_face_and_glyph: Option<(usize, GlyphId)> = None;
-    for run in active_runs {
-        if run.text.is_empty() {
-            continue;
-        }
-        let weight = if run.bold { 700 } else { base_weight };
-        let italic = run.italic || base_italic;
-        let run_primary_idx = if weight == base_weight && italic == base_italic {
-            base_primary_idx
-        } else {
-            select_primary_face_idx(&reg, family_spec, italic, weight)
-        };
-
-        for ch in run.text.chars() {
-            if ch == '\r' {
-                continue;
-            }
-            if ch == '\n' {
-                lines.push(Vec::new());
-                prev_face_and_glyph = None;
-                continue;
-            }
-            if matches!(ch, '\0'..='\x1F' | '\x7F') {
-                continue;
-            }
-            let Some((face_idx, gid)) =
-                lookup_char_glyph(&reg, &mut parsed_faces, run_primary_idx, italic, weight, ch)
-            else {
-                continue;
-            };
-            let Some(face) = parsed_faces[face_idx].as_ref() else {
-                continue;
-            };
-            let scale = font_size / f32::from(face.units_per_em().max(1));
-            let kern = if let Some((p_face, p_gid)) = prev_face_and_glyph
-                && p_face == face_idx
-            {
-                glyph_pair_kerning(face, p_gid, gid) * scale
-            } else {
-                0.0
-            };
-            let adv = face.glyph_hor_advance(gid).map(f32::from).unwrap_or(0.0) * scale;
-            lines.last_mut().unwrap().push(StyledGlyph {
-                face_idx,
-                gid,
-                kern,
-                advance: adv,
-            });
-            prev_face_and_glyph = Some((face_idx, gid));
-        }
-    }
-
-    let anchor = spec.text_anchor.map(str::trim).unwrap_or("start");
-    let mut path_d = String::new();
-    for (line_idx, line) in lines.iter().enumerate() {
-        if line.is_empty() {
-            continue;
-        }
-        let total_advance: f32 = line.iter().map(|g| g.kern + g.advance).sum();
-        let start_x = if anchor.eq_ignore_ascii_case("middle") {
-            base_x - 0.5 * total_advance
-        } else if anchor.eq_ignore_ascii_case("end") {
-            base_x - total_advance
-        } else {
-            base_x
-        };
-        let baseline_y = base_y + line_idx as f32 * line_step;
-        let mut pen_x = start_x;
-        for g in line {
-            pen_x += g.kern;
-            if let Some(face) = parsed_faces[g.face_idx].as_ref() {
-                let scale = font_size / f32::from(face.units_per_em().max(1));
-                let mut builder = SvgOutlineBuilder {
-                    out: &mut path_d,
-                    origin_x: pen_x,
-                    baseline_y,
-                    scale,
-                    pending_sep: false,
-                };
-                let _ = face.outline_glyph(g.gid, &mut builder);
-            }
-            pen_x += g.advance;
-        }
-    }
-    path_d
 }
 
 /// Shortens `text` with an ellipsis so it is at most `max_width` wide at
@@ -2596,5 +1977,117 @@ mod tests {
         assert_eq!(matches.len(), 1);
         let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
         assert!(Arc::ptr_eq(&active.data, matches[0]));
+    }
+
+    fn renamed_roboto_with_weight(target_name: &str, weight: u16, tag: u64) -> Vec<u8> {
+        assert_eq!(target_name.len(), "Roboto".len());
+        let mut bytes = roboto_with_modified_tag(tag);
+        let utf16 = |text: &str| -> Vec<u8> { text.bytes().flat_map(|b| [0, b]).collect() };
+        let (from, to) = (utf16("Roboto"), utf16(target_name));
+        let u32_at = |data: &[u8], at: usize| {
+            u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize
+        };
+        let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let find_table = |data: &[u8], name: &[u8; 4]| -> (usize, usize) {
+            (0..count)
+                .map(|i| 12 + i * 16)
+                .find(|&rec| &data[rec..rec + 4] == name)
+                .map(|rec| (u32_at(data, rec + 8), u32_at(data, rec + 12)))
+                .unwrap()
+        };
+        let (name_off, name_len) = find_table(&bytes, b"name");
+        let (os2_off, _) = find_table(&bytes, b"OS/2");
+        let mut at = name_off;
+        while at + from.len() <= name_off + name_len {
+            if bytes[at..at + from.len()] == from[..] {
+                bytes[at..at + to.len()].copy_from_slice(&to);
+                at += from.len();
+            } else {
+                at += 1;
+            }
+        }
+        bytes[os2_off + 4..os2_off + 6].copy_from_slice(&weight.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn overwriting_family_releases_superseded_buffer_and_keeps_distinct_weights() {
+        let _test_guard = test_registry_lock();
+
+        // Register first Regular face for "GcTest".
+        let v1 = renamed_roboto_with_weight("GcTest", 400, 0x0101_0101_0101_0101);
+        let v1_copy = v1.clone();
+        add_font_buffers([v1]).unwrap();
+        let weak_v1 = {
+            let reg = global_fonts().unwrap().load();
+            let face = reg.fonts.get("GcTest").unwrap();
+            Arc::downgrade(&face.data)
+        };
+        assert!(weak_v1.upgrade().is_some());
+        measure_text_width_family("GcTest", 14.0, "Hi").unwrap();
+        #[cfg(feature = "raster")]
+        super::super::encoder::svg_to_rgba(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><text x=\"2\" y=\"14\" font-family=\"GcTest\">Hi</text></svg>",
+            None,
+            None,
+        )
+        .unwrap();
+        #[cfg(feature = "pdf")]
+        super::super::pdf::svg_to_pdf(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><text x=\"2\" y=\"14\" font-family=\"GcTest\">Hi</text></svg>",
+        )
+        .unwrap();
+
+        // Register a distinct weight (Bold 700) for the same family: both buffers remain live.
+        let bold = renamed_roboto_with_weight("GcTest", 700, 0x0202_0202_0202_0202);
+        let bold_copy = bold.clone();
+        add_font_buffers([bold]).unwrap();
+        assert!(weak_v1.upgrade().is_some());
+        {
+            let reg = global_fonts().unwrap().load();
+            assert!(
+                reg.datas
+                    .iter()
+                    .any(|d| (**d).as_ref() == v1_copy.as_slice())
+            );
+            assert!(
+                reg.datas
+                    .iter()
+                    .any(|d| (**d).as_ref() == bold_copy.as_slice())
+            );
+        }
+
+        // Overwrite Regular 400 with v2: old Regular buffer is released, while Bold 700 stays.
+        let v2 = renamed_roboto_with_weight("GcTest", 400, 0x0303_0303_0303_0303);
+        let v2_copy = v2.clone();
+        add_font_buffers([v2]).unwrap();
+        {
+            let reg = global_fonts().unwrap().load();
+            assert!(
+                reg.datas
+                    .iter()
+                    .any(|d| (**d).as_ref() == v2_copy.as_slice())
+            );
+            assert!(
+                reg.datas
+                    .iter()
+                    .any(|d| (**d).as_ref() == bold_copy.as_slice())
+            );
+            assert!(
+                !reg.datas
+                    .iter()
+                    .any(|d| (**d).as_ref() == v1_copy.as_slice())
+            );
+        }
+
+        // Wait briefly for any concurrent unit test's in-flight ArcSwap/usvg snapshot to finish.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while weak_v1.upgrade().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            weak_v1.upgrade().is_none(),
+            "superseded Regular font buffer should be dropped"
+        );
     }
 }

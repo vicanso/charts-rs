@@ -93,6 +93,7 @@ c4 = []
 # Pure-Rust D2 diagram rendering. Zero extra dependencies.
 d2 = []
 # Deterministic source-format transpilers (SQL DDL, Markdown, JSON, OpenAPI, etc.). Zero extra dependencies.
+# (`convert_source` works standalone; `convert_and_render_source` also needs the target diagram feature: `mermaid` or `dot`).
 sources = []
 # Command-line tool: cargo install charts-rs --features cli
 cli = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2", "sources", "image-encoder", "pdf"]
@@ -100,7 +101,7 @@ cli = ["mermaid", "dot", "dbml", "wavedrom", "svgbob", "plantuml", "c4", "d2", "
 [[bin]]
 name = "charts-rs"
 path = "src/bin/charts-rs.rs"
-required-features = ["mermaid", "image-encoder"]
+required-features = ["mermaid"]
 doc = false
 
 [[example]]

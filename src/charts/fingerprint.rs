@@ -62,6 +62,32 @@ impl DigestWriter {
         }
     }
 
+    pub(crate) fn write_json(&mut self, value: &impl serde::Serialize) {
+        struct StreamHasher<'a>(&'a mut DigestWriter, u64);
+
+        impl std::io::Write for StreamHasher<'_> {
+            #[inline]
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                for &b in buf {
+                    self.0.0 ^= u64::from(b);
+                    self.0.0 = self.0.0.wrapping_mul(FNV_PRIME);
+                }
+                self.1 += buf.len() as u64;
+                Ok(buf.len())
+            }
+
+            #[inline]
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut stream = StreamHasher(self, 0);
+        let _ = serde_json::to_writer(&mut stream, value);
+        let len = stream.1;
+        self.write_u64(len);
+    }
+
     #[inline]
     pub(crate) fn finish(self) -> u64 {
         // SplitMix64 finalizer for strong avalanche across hex digits.

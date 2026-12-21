@@ -646,7 +646,7 @@ pub(super) fn collect_value<'a>(
         Kind::GeoJson => match v {
             serde_json::Value::Object(_) => {}
             serde_json::Value::String(s) => {
-                if crate::charts::map_chart::get_geo_json(s).is_none() {
+                if !crate::charts::map_chart::has_geo_json(s) {
                     sink.push_raw(|| {
                         let registered = crate::charts::map_chart::list_geo_json();
                         let (message, expected) = if registered.is_empty() {
@@ -910,21 +910,6 @@ pub fn validate_chart_json(
     options: &serde_json::Value,
 ) -> Result<Vec<ValidationIssue>> {
     validate_chart_json_inner(chart_type, options, None)
-}
-
-#[allow(dead_code)]
-pub(super) fn max_source_bytes_for(chart_type: &str, limits: &RenderLimits) -> Option<usize> {
-    match chart_type {
-        "mermaid" => Some(limits.max_mermaid_source),
-        "dot" => Some(limits.max_dot_source),
-        "wavedrom" => Some(limits.max_wavedrom_source),
-        "svgbob" => Some(limits.max_svgbob_source),
-        "c4" => Some(limits.max_c4_source),
-        "dbml" => Some(limits.max_dbml_source),
-        "plantuml" => Some(limits.max_plantuml_source),
-        "d2" => Some(limits.max_d2_source),
-        _ => None,
-    }
 }
 
 pub(super) fn validate_chart_json_inner(

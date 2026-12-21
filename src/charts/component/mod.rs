@@ -42,7 +42,7 @@ pub(crate) use svg::{
     ATTR_X2, ATTR_Y, ATTR_Y1, ATTR_Y2, TAG_CIRCLE, TAG_GROUP, TAG_LINE, TAG_PATH, TAG_POLYGON,
     TAG_POLYLINE, TAG_RECT, TAG_TEXT, TOOLTIP_STYLE, TagWriter, convert_opacity, encode_text,
     fill_svg_attr, fill_svg_defs, fill_svg_opacity, is_unit_stroke_width, is_zero_coord,
-    title_data, write_escaped_text, write_fill_svg_defs, write_group_open_svg, write_link_open_svg,
+    write_escaped_text, write_fill_svg_defs, write_group_open_svg, write_link_open_svg,
     write_svg_close, write_svg_open, write_svg_open_with_view_box_and_font,
 };
 pub use svg::{generate_svg, svg_with_accessibility};

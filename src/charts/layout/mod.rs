@@ -17,14 +17,36 @@
 //! node-link diagrams, and Graphviz DOT diagrams share the same deterministic
 //! layout engines regardless of active feature flags.
 
-#![allow(dead_code)]
-
 pub(crate) mod force;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) mod sugiyama;
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 use super::util::Point;
 
 /// Principal flow orientation for layered graph layout.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LayoutDirection {
     #[default]
@@ -34,6 +56,14 @@ pub(crate) enum LayoutDirection {
     RightLeft,
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 impl LayoutDirection {
     /// Parses a standard short code (`TB`, `TD`, `BT`, `LR`, `RL`), case-insensitively.
     pub(crate) fn from_token(token: &str) -> Option<Self> {
@@ -48,6 +78,14 @@ impl LayoutDirection {
 }
 
 /// Preferred horizontal placement side for a note attached to another node.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoteSide {
     Left,
@@ -55,6 +93,14 @@ pub(crate) enum NoteSide {
 }
 
 /// Input node dimensions and optional enclosing subgraph.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredNodeInput {
     pub(crate) width: f32,
@@ -71,6 +117,14 @@ pub(crate) struct LayeredNodeInput {
 }
 
 /// Input directed edge between node indices (or subgraph proxy indices).
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredEdgeInput {
     pub(crate) from: usize,
@@ -86,6 +140,14 @@ pub(crate) struct LayeredEdgeInput {
 }
 
 /// Input subgraph container metadata.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredSubgraphInput {
     pub(crate) parent: Option<usize>,
@@ -99,6 +161,14 @@ pub(crate) struct LayeredSubgraphInput {
 }
 
 /// Complete layered graph problem passed to [`sugiyama::layout`].
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredGraph {
     pub(crate) direction: LayoutDirection,
@@ -113,6 +183,14 @@ pub(crate) struct LayeredGraph {
 }
 
 /// Edge routing style produced by the layout.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum EdgeRouting {
     /// Axis-aligned polylines leaving / entering nodes through side ports,
@@ -126,6 +204,15 @@ pub(crate) enum EdgeRouting {
 }
 
 /// Computed center position of a node.
+#[cfg(any(
+    test,
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PositionedNode {
     pub(crate) cx: f32,
@@ -133,6 +220,14 @@ pub(crate) struct PositionedNode {
 }
 
 /// Computed polyline/spline control waypoints for an edge.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct RoutedEdge {
     pub(crate) waypoints: Vec<Point>,
@@ -140,6 +235,14 @@ pub(crate) struct RoutedEdge {
 }
 
 /// Computed bounding box of a subgraph container.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SubgraphBox {
     pub(crate) x: f32,
@@ -150,6 +253,14 @@ pub(crate) struct SubgraphBox {
 }
 
 /// Complete deterministic layout output.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredLayout {
     pub(crate) width: f32,

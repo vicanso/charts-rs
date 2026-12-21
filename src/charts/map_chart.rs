@@ -151,48 +151,132 @@ fn ring_from_value(value: &serde_json::Value) -> Ring {
         .unwrap_or_default()
 }
 
+type GeoPolygonRings = Vec<Vec<(f64, f64)>>;
+
+fn polygon_rings(rings: &[serde_json::Value]) -> GeoPolygonRings {
+    rings.iter().map(ring_from_value).collect()
+}
+
+fn extract_feature_polygons(feature: &serde_json::Value) -> Option<Vec<GeoPolygonRings>> {
+    let geometry = feature.get("geometry")?;
+    let coordinates = geometry.get("coordinates")?.as_array()?;
+    match geometry.get("type").and_then(|t| t.as_str())? {
+        "Polygon" => Some(vec![polygon_rings(coordinates)]),
+        "MultiPolygon" => Some(
+            coordinates
+                .iter()
+                .map(|c| {
+                    c.as_array()
+                        .map_or_else(Vec::new, |rings| polygon_rings(rings))
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+fn stringify_geo_prop(val: &serde_json::Value) -> String {
+    match val.as_str() {
+        Some(text) => text.to_string(),
+        None => val.to_string(),
+    }
+}
+
+fn feature_slice(value: &serde_json::Value) -> &[serde_json::Value] {
+    match value.get("features").and_then(|f| f.as_array()) {
+        Some(features) => features.as_slice(),
+        // A single feature is a map of one region.
+        None => std::slice::from_ref(value),
+    }
+}
+
 /// The regions of a GeoJSON document that is already parsed.
 pub(crate) fn regions_from_value(value: &serde_json::Value, name_property: &str) -> Vec<MapRegion> {
-    let features: Vec<&serde_json::Value> = match value.get("features").and_then(|f| f.as_array()) {
-        Some(features) => features.iter().collect(),
-        // A single feature is a map of one region.
-        None => vec![value],
-    };
-    features
-        .into_iter()
+    feature_slice(value)
+        .iter()
         .filter_map(|feature| {
-            let geometry = feature.get("geometry")?;
-            let coordinates = geometry.get("coordinates")?.as_array()?;
-            let polygon = |rings: &serde_json::Value| -> Vec<Vec<(f64, f64)>> {
-                rings
-                    .as_array()
-                    .map(|rings| rings.iter().map(ring_from_value).collect())
-                    .unwrap_or_default()
-            };
-            let polygons: Vec<Vec<Vec<(f64, f64)>>> =
-                match geometry.get("type").and_then(|t| t.as_str())? {
-                    "Polygon" => vec![polygon(&serde_json::Value::Array(coordinates.clone()))],
-                    "MultiPolygon" => coordinates.iter().map(polygon).collect(),
-                    _ => return None,
-                };
+            let polygons = extract_feature_polygons(feature)?;
             let name = feature
                 .get("properties")
                 .and_then(|p| p.get(name_property))
                 .or_else(|| feature.get("id"))
-                .map(|name| match name.as_str() {
-                    Some(text) => text.to_string(),
-                    None => name.to_string(),
-                })
+                .map(stringify_geo_prop)
                 .unwrap_or_default();
             Some(MapRegion { name, polygons })
         })
         .collect()
 }
 
+struct ParsedGeoFeature {
+    default_name: String,
+    properties: Vec<(String, String)>,
+    id: Option<String>,
+    polygons: Vec<GeoPolygonRings>,
+}
+
 #[derive(Clone)]
 struct RegisteredMap {
-    data: Arc<serde_json::Value>,
+    features: Arc<[ParsedGeoFeature]>,
     hash: u64,
+}
+
+impl RegisteredMap {
+    fn from_value(value: &serde_json::Value, hash: u64) -> Self {
+        let features: Vec<ParsedGeoFeature> = feature_slice(value)
+            .iter()
+            .filter_map(|feature| {
+                let polygons = extract_feature_polygons(feature)?;
+                let properties: Vec<(String, String)> = feature
+                    .get("properties")
+                    .and_then(|p| p.as_object())
+                    .map(|map| {
+                        map.iter()
+                            .map(|(k, v)| (k.clone(), stringify_geo_prop(v)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let id = feature.get("id").map(stringify_geo_prop);
+                let default_name = properties
+                    .iter()
+                    .find(|(k, _)| k == "name")
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| id.clone())
+                    .unwrap_or_default();
+                Some(ParsedGeoFeature {
+                    default_name,
+                    properties,
+                    id,
+                    polygons,
+                })
+            })
+            .collect();
+        Self {
+            features: features.into(),
+            hash,
+        }
+    }
+
+    fn to_regions(&self, name_property: &str) -> Vec<MapRegion> {
+        self.features
+            .iter()
+            .map(|f| {
+                let name = if name_property == "name" {
+                    f.default_name.clone()
+                } else {
+                    f.properties
+                        .iter()
+                        .find(|(k, _)| k == name_property)
+                        .map(|(_, v)| v.clone())
+                        .or_else(|| f.id.clone())
+                        .unwrap_or_default()
+                };
+                MapRegion {
+                    name,
+                    polygons: f.polygons.clone(),
+                }
+            })
+            .collect()
+    }
 }
 
 type GeoJsonMap = HashMap<String, RegisteredMap>;
@@ -219,13 +303,9 @@ pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Res
             message: "geo_json must be a JSON object".to_string(),
         });
     }
-    let bytes = serde_json::to_vec(&geo_json).unwrap_or_default();
     let mut w = super::fingerprint::DigestWriter::new();
-    w.write_bytes(&bytes);
-    let entry = RegisteredMap {
-        data: Arc::new(geo_json),
-        hash: w.finish(),
-    };
+    w.write_json(&geo_json);
+    let entry = RegisteredMap::from_value(&geo_json, w.finish());
     GEO_JSON_MAP.rcu(|maps| {
         let mut m: GeoJsonMap = (**maps).clone();
         m.insert(name.to_string(), entry.clone());
@@ -242,11 +322,8 @@ pub fn list_geo_json() -> Vec<String> {
     names
 }
 
-pub(crate) fn get_geo_json(name: &str) -> Option<Arc<serde_json::Value>> {
-    GEO_JSON_MAP
-        .load()
-        .get(name)
-        .map(|entry| entry.data.clone())
+pub(crate) fn has_geo_json(name: &str) -> bool {
+    GEO_JSON_MAP.load().contains_key(name)
 }
 
 #[inline]
@@ -272,8 +349,10 @@ pub(crate) fn geo_registry_digest() -> (u64, u64) {
 
 pub(crate) fn resolve_geo_json(value: &serde_json::Value, name_property: &str) -> Vec<MapRegion> {
     if let Some(name) = value.as_str() {
-        return get_geo_json(name)
-            .map(|geo| regions_from_value(&geo, name_property))
+        return GEO_JSON_MAP
+            .load()
+            .get(name)
+            .map(|entry| entry.to_regions(name_property))
             .unwrap_or_default();
     }
     regions_from_value(value, name_property)
@@ -1556,5 +1635,37 @@ mod tests {
         assert_eq!(chart.project((0.0, 85.0)), chart.project((0.0, 90.0)));
         chart.projection = MapProjection::Equirectangular;
         assert_eq!((30.0, -60.0), chart.project((30.0, 60.0)));
+    }
+
+    #[test]
+    fn registered_geo_json_matches_direct_parsing_across_name_properties() {
+        let doc: serde_json::Value = serde_json::json!({
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "id": "poly-id",
+                    "properties": {"name": "Alpha", "code": 42, "nullable": null},
+                    "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 0]]]}
+                },
+                {
+                    "type": "Feature",
+                    "id": "multi-id",
+                    "properties": {"code": 99},
+                    "geometry": {"type": "MultiPolygon", "coordinates": [[[[3, 0], [4, 0], [4, 1], [3, 0]]]]}
+                }
+            ]
+        });
+        super::register_geo_json("__unit_preparsed_map", doc.clone()).unwrap();
+        assert!(super::has_geo_json("__unit_preparsed_map"));
+
+        let name_ref = serde_json::Value::String("__unit_preparsed_map".to_string());
+        for prop in ["name", "code", "nullable", "missing"] {
+            assert_eq!(
+                super::resolve_geo_json(&name_ref, prop),
+                super::regions_from_value(&doc, prop),
+                "mismatch for name_property={prop}"
+            );
+        }
     }
 }

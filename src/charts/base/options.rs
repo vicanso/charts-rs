@@ -836,3 +836,202 @@ pub(crate) fn create_scaled_diagram_canvas(
     }
     (canvas, out_w, out_h)
 }
+
+/// Shared theme and explicit-override state embedded by all 8 diagram chart structs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct DiagramState {
+    pub(crate) theme_name: Option<String>,
+    pub(crate) custom_theme: Option<Arc<Theme>>,
+    pub(crate) explicit_background: bool,
+    pub(crate) explicit_font_family: bool,
+    pub(crate) explicit_sketch: bool,
+}
+
+#[cfg_attr(
+    not(any(
+        feature = "mermaid",
+        feature = "dot",
+        feature = "dbml",
+        feature = "wavedrom",
+        feature = "svgbob",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    )),
+    allow(dead_code)
+)]
+impl DiagramState {
+    pub(crate) fn with_theme(base: &mut ChartBase, theme: &str) -> Self {
+        let mut y_axis_configs = vec![];
+        base.fill_theme(crate::charts::theme::get_theme(theme), &mut y_axis_configs);
+        // `0.0` signals auto-size to the diagram layout engines.
+        base.width = 0.0;
+        base.height = 0.0;
+        Self {
+            theme_name: (!theme.is_empty()).then(|| theme.to_string()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_resolved_theme(base: &mut ChartBase, theme: Arc<Theme>) -> Self {
+        let mut y_axis_configs = vec![];
+        base.fill_theme(Arc::clone(&theme), &mut y_axis_configs);
+        base.width = 0.0;
+        base.height = 0.0;
+        Self {
+            custom_theme: Some(theme),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn from_json_theme(
+        base: &mut ChartBase,
+        value: &serde_json::Value,
+    ) -> canvas::Result<Self> {
+        if value.get("theme").is_some_and(serde_json::Value::is_object) {
+            Ok(Self::with_resolved_theme(
+                base,
+                crate::charts::theme::resolve_option_theme(value)?,
+            ))
+        } else {
+            let theme = get_string_from_value(value, "theme").unwrap_or_default();
+            super::check_theme_name(&theme)?;
+            Ok(Self::with_theme(base, &theme))
+        }
+    }
+
+    pub(crate) fn apply_common_json(
+        &mut self,
+        base: &mut ChartBase,
+        allow_links: &mut bool,
+        value: &serde_json::Value,
+    ) {
+        if let Some(width) = get_f32_from_value(value, "width") {
+            base.width = width;
+        }
+        if let Some(height) = get_f32_from_value(value, "height") {
+            base.height = height;
+        }
+        if let Some(x) = get_f32_from_value(value, "x") {
+            base.x = x;
+        }
+        if let Some(y) = get_f32_from_value(value, "y") {
+            base.y = y;
+        }
+        if let Some(margin) = get_margin_from_value(value, "margin") {
+            base.margin = margin;
+        }
+        if let Some(font_family) = get_string_from_value(value, "font_family") {
+            self.set_explicit_font_family(base, font_family);
+        }
+        if let Some(bg) = get_color_from_value(value, "background_color") {
+            self.set_explicit_background_color(base, bg);
+        }
+        if let Some(compact) = get_bool_from_value(value, "compact") {
+            base.compact = compact;
+        }
+        if let Some(text_as_paths) = get_bool_from_value(value, "text_as_paths") {
+            base.text_as_paths = text_as_paths;
+        }
+        if let Some(links) = get_bool_from_value(value, "allow_links") {
+            *allow_links = links;
+        }
+        if let Some(sketch) = get_sketch_from_value(value, "sketch") {
+            self.set_explicit_sketch(base, sketch);
+        }
+        base.apply_diagram_interaction_json(value);
+        apply_title_json(value, "title", &mut base.title);
+        apply_title_json(value, "sub_title", &mut base.sub_title);
+        if let Some(texts) = get_texts_from_value(value, "texts") {
+            base.texts = texts;
+        }
+    }
+
+    pub(crate) fn resolve_dark_theme(
+        &self,
+        base: &mut ChartBase,
+        value: &serde_json::Value,
+    ) -> canvas::Result<()> {
+        let light = self.active_theme();
+        base.dark_theme = crate::charts::theme::resolve_option_dark_theme(value, &light)?;
+        Ok(())
+    }
+
+    pub(crate) fn active_theme(&self) -> Arc<Theme> {
+        if let Some(ref custom) = self.custom_theme {
+            return Arc::clone(custom);
+        }
+        let theme_name = self
+            .theme_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(crate::charts::theme::get_default_theme_name);
+        crate::charts::theme::get_theme(&theme_name)
+    }
+
+    pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
+        self.custom_theme
+            .as_ref()
+            .map(Arc::clone)
+            .unwrap_or_else(|| crate::charts::theme::get_theme(theme_name))
+    }
+
+    pub(crate) fn apply_dark_pass(&mut self, base: &mut ChartBase, dark: &Arc<Theme>) {
+        let light = self.active_theme();
+        let custom_bg = self.has_custom_background(base);
+        self.custom_theme = Some(Arc::clone(dark));
+        self.theme_name = None;
+        crate::charts::adaptive::apply_diagram_dark_theme_delta(base, &light, dark, custom_bg);
+    }
+
+    pub(crate) fn has_custom_background(&self, base: &ChartBase) -> bool {
+        if self.explicit_background {
+            return true;
+        }
+        let orig_theme = self.active_theme();
+        base.background_color != orig_theme.background_color
+    }
+
+    pub(crate) fn has_custom_font_family(&self, base: &ChartBase) -> bool {
+        if self.explicit_font_family {
+            return true;
+        }
+        let orig_theme = self.active_theme();
+        !base.font_family.is_empty() && base.font_family != orig_theme.font_family
+    }
+
+    pub(crate) fn has_custom_sketch(&self, base: &ChartBase) -> bool {
+        self.explicit_sketch || base.explicit_sketch || base.sketch.is_some()
+    }
+
+    pub(crate) fn set_explicit_background_color(&mut self, base: &mut ChartBase, color: Color) {
+        base.background_color = color;
+        self.explicit_background = true;
+    }
+
+    pub(crate) fn set_explicit_font_family(&mut self, base: &mut ChartBase, font_family: String) {
+        base.font_family = font_family;
+        self.explicit_font_family = true;
+    }
+
+    pub(crate) fn set_explicit_sketch(
+        &mut self,
+        base: &mut ChartBase,
+        sketch: Option<SketchConfig>,
+    ) {
+        base.sketch = sketch;
+        base.explicit_sketch = true;
+        self.explicit_sketch = true;
+    }
+
+    pub(crate) fn resolved_font_family(base: &ChartBase, theme: &Theme) -> String {
+        if !base.font_family.is_empty() {
+            base.font_family.clone()
+        } else if !theme.font_family.is_empty() {
+            theme.font_family.clone()
+        } else {
+            crate::charts::font::DEFAULT_FONT_FAMILY.to_string()
+        }
+    }
+}

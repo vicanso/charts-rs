@@ -789,3 +789,57 @@ fn multi_chart_supports_d2_child() {
     assert!(programmatic.contains("client") && programmatic.contains("server"));
     assert_eq!(1, child_svgs(&programmatic).len());
 }
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn multi_chart_sketch_parent_respects_mermaid_child_sketch_false() {
+    fn nested_child_inners(svg: &str) -> Vec<&str> {
+        svg.match_indices("<svg ")
+            .skip(1)
+            .map(|(start, _)| {
+                let tail = &svg[start..];
+                let open_end = tail.find('>').expect("closing >") + 1;
+                let close = tail.find("</svg>").expect("</svg>");
+                &tail[open_end..close]
+            })
+            .collect()
+    }
+
+    let baseline = MultiChart::from_json(
+        r#"{
+            "columns": 1,
+            "child_charts": [
+                {"type": "mermaid", "source": "flowchart LR\n  A --> B", "sketch": false}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    let baseline_inners = nested_child_inners(&baseline);
+    assert_eq!(1, baseline_inners.len(), "{baseline}");
+
+    let multi = MultiChart::from_json(
+        r#"{
+            "sketch": true,
+            "columns": 2,
+            "child_charts": [
+                {"type": "mermaid", "source": "flowchart LR\n  A --> B", "sketch": false},
+                {"type": "mermaid", "source": "flowchart LR\n  A --> B"}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    let inners = nested_child_inners(&multi);
+    assert_eq!(2, inners.len(), "{multi}");
+    assert_eq!(
+        inners[0], baseline_inners[0],
+        "mermaid child with explicit `\"sketch\": false` must not inherit parent sketch"
+    );
+    assert_ne!(
+        inners[1], inners[0],
+        "mermaid child without explicit sketch should inherit parent sketch"
+    );
+}

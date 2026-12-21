@@ -323,15 +323,6 @@ pub(crate) fn fill_svg_opacity(fill: &Fill) -> String {
     }
 }
 
-/// Builds the `<title>` child element (escaped) for a shape's tooltip, or
-/// `None` when no title is set (keeping the shape a self-closing tag).
-#[allow(dead_code)]
-pub(crate) fn title_data(title: &Option<String>) -> Option<String> {
-    title
-        .as_ref()
-        .map(|t| format!("<title>{}</title>", encode_text(t)))
-}
-
 /// Shared CSS for the opt-in hover tooltip: a hidden `.ct-tip` label revealed
 /// when the adjacent `.ct-trigger` data shape is hovered. Charts inject this
 /// (via `svg_with_style`) when `tooltip.show` is set. Works in any browser,

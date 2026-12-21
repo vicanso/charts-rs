@@ -16,8 +16,11 @@
 //! outlines, JSON, OpenAPI JSON, JSON Schema, GraphQL SDL, Protobuf,
 //! `cargo metadata`, `go mod graph`, and npm `package-lock.json`) into
 //! [`DiagramLanguage`] source text (Mermaid or Graphviz DOT). Transpilers
-//! never emit SVG directly; callers feed [`ConvertedDiagram::source`] into
-//! the diagram renderer when an SVG or raster image is needed.
+//! never emit SVG directly; `convert_source` and `convert_source_with_limits`
+//! work with the `sources` feature alone, whereas `convert_and_render_source`
+//! and `convert_and_render_source_with_limits` also require the target diagram
+//! language feature (`mermaid` or `dot`, failing with `code: "feature_disabled"`
+//! when omitted).
 
 mod cargo_metadata;
 mod common;

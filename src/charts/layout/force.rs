@@ -12,9 +12,11 @@
 
 //! Deterministic Fruchterman–Reingold force-directed and circular layout.
 
+#[cfg(any(test, feature = "dot"))]
 use super::PositionedNode;
 use crate::charts::limits;
 
+#[cfg(any(test, feature = "dot"))]
 const CANVAS_PAD: f32 = 24.0;
 
 const LARGE_FORCE_THRESHOLD: usize = 128;
@@ -274,6 +276,7 @@ pub(crate) fn layout_points(
 }
 
 /// Result of deterministic box-aware undirected force layout.
+#[cfg(any(test, feature = "dot"))]
 #[derive(Clone, Debug)]
 pub(crate) struct ForceBoxLayout {
     pub(crate) width: f32,
@@ -284,6 +287,7 @@ pub(crate) struct ForceBoxLayout {
 /// Places box nodes `sizes` deterministically using Fruchterman–Reingold or
 /// circular placement, followed by AABB overlap removal so node boxes never
 /// collide.
+#[cfg(any(test, feature = "dot"))]
 pub(crate) fn layout_boxes(
     sizes: &[(f32, f32)],
     edges: &[(usize, usize)],
@@ -430,6 +434,7 @@ pub(crate) fn layout_boxes(
     }
 }
 
+#[cfg(any(test, feature = "dot"))]
 #[inline]
 fn resolve_box_pair(
     i: usize,

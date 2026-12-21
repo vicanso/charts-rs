@@ -129,7 +129,7 @@ pub struct Theme {
     pub table_border_color: Color,
 }
 
-static LIGHT_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_light_theme() -> Theme {
     let x_axis_color = (110, 112, 121).into();
     let font_color: Color = (70, 70, 70).into();
     Theme {
@@ -226,9 +226,9 @@ static LIGHT_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (229, 230, 235).into(),
     }
-});
+}
 
-static DARK_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_dark_theme() -> Theme {
     let x_axis_color = (185, 184, 206).into();
     let bg_color = (16, 12, 42).into();
 
@@ -327,9 +327,9 @@ static DARK_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![bg_color.with_alpha(230)],
         table_border_color: (100, 100, 100).into(),
     }
-});
+}
 
-static ANT_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_ant_theme() -> Theme {
     let x_axis_color = (110, 112, 121).into();
 
     let font_color: Color = (70, 70, 70).into();
@@ -426,9 +426,9 @@ static ANT_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static VINTAGE_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_vintage_theme() -> Theme {
     let x_axis_color = (0, 0, 0).into();
 
     let font_color: Color = (51, 51, 51).into();
@@ -527,9 +527,9 @@ static VINTAGE_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static SHINE_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_shine_theme() -> Theme {
     let x_axis_color = (0, 0, 0).into();
 
     let font_color: Color = (51, 51, 51).into();
@@ -626,9 +626,9 @@ static SHINE_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static WALDEN_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_walden_theme() -> Theme {
     let x_axis_color = (110, 112, 121).into();
 
     let font_color: Color = (70, 70, 70).into();
@@ -723,9 +723,9 @@ static WALDEN_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static WESTEROS_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_westeros_theme() -> Theme {
     let x_axis_color = (110, 112, 121).into();
 
     let font_color: Color = (70, 70, 70).into();
@@ -820,9 +820,9 @@ static WESTEROS_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![(255, 255, 255).into()],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static CHALK_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_chalk_theme() -> Theme {
     let x_axis_color = (170, 170, 170).into();
 
     let font_color: Color = (255, 255, 255).into();
@@ -920,9 +920,9 @@ static CHALK_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![bg_color.with_alpha(230)],
         table_border_color: (100, 100, 100).into(),
     }
-});
+}
 
-static GRAFANA_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_grafana_theme() -> Theme {
     let x_axis_color = (185, 184, 206).into();
 
     let font_color: Color = (216, 217, 218).into();
@@ -1020,9 +1020,9 @@ static GRAFANA_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![bg_color.with_alpha(230)],
         table_border_color: (239, 239, 244).into(),
     }
-});
+}
 
-static SHADCN_THEME: LazyLock<Theme> = LazyLock::new(|| {
+fn build_shadcn_theme() -> Theme {
     let x_axis_color = (39, 39, 42).into();
 
     let font_color: Color = (161, 161, 170).into();
@@ -1120,21 +1120,21 @@ static SHADCN_THEME: LazyLock<Theme> = LazyLock::new(|| {
         table_body_colors: vec![bg_color],
         table_border_color: (39, 39, 42).into(),
     }
-});
+}
 
 type Themes = HashMap<String, Arc<Theme>>;
-static LIGHT_THEME_ARC: LazyLock<Arc<Theme>> = LazyLock::new(|| Arc::new(LIGHT_THEME.clone()));
+static LIGHT_THEME_ARC: LazyLock<Arc<Theme>> = LazyLock::new(|| Arc::new(build_light_theme()));
 static THEME_MAP: LazyLock<ArcSwap<Themes>> = LazyLock::new(|| {
     let mut m = HashMap::new();
-    m.insert("dark".to_string(), Arc::new(DARK_THEME.clone()));
-    m.insert("ant".to_string(), Arc::new(ANT_THEME.clone()));
-    m.insert("grafana".to_string(), Arc::new(GRAFANA_THEME.clone()));
-    m.insert("vintage".to_string(), Arc::new(VINTAGE_THEME.clone()));
-    m.insert("shine".to_string(), Arc::new(SHINE_THEME.clone()));
-    m.insert("walden".to_string(), Arc::new(WALDEN_THEME.clone()));
-    m.insert("westeros".to_string(), Arc::new(WESTEROS_THEME.clone()));
-    m.insert("chalk".to_string(), Arc::new(CHALK_THEME.clone()));
-    m.insert("shadcn".to_string(), Arc::new(SHADCN_THEME.clone()));
+    m.insert("dark".to_string(), Arc::new(build_dark_theme()));
+    m.insert("ant".to_string(), Arc::new(build_ant_theme()));
+    m.insert("grafana".to_string(), Arc::new(build_grafana_theme()));
+    m.insert("vintage".to_string(), Arc::new(build_vintage_theme()));
+    m.insert("shine".to_string(), Arc::new(build_shine_theme()));
+    m.insert("walden".to_string(), Arc::new(build_walden_theme()));
+    m.insert("westeros".to_string(), Arc::new(build_westeros_theme()));
+    m.insert("chalk".to_string(), Arc::new(build_chalk_theme()));
+    m.insert("shadcn".to_string(), Arc::new(build_shadcn_theme()));
     m.insert("light".to_string(), Arc::clone(&LIGHT_THEME_ARC));
     ArcSwap::from_pointee(m)
 });
@@ -1171,8 +1171,7 @@ pub(crate) fn theme_registry_digest() -> (u64, u64) {
     let mut w = super::fingerprint::DigestWriter::new();
     for (name, theme) in entries {
         w.write_str(name);
-        let bytes = serde_json::to_vec(theme.as_ref()).unwrap_or_default();
-        w.write_bytes(&bytes);
+        w.write_json(theme.as_ref());
     }
     (generation, w.finish())
 }

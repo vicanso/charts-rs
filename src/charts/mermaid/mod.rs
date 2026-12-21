@@ -35,16 +35,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::base::{
-    ChartBase, apply_title_json, check_theme_name, compute_diagram_header_height,
+    ChartBase, DiagramState, check_theme_name, compute_diagram_header_height,
     create_scaled_diagram_canvas, draw_diagram_header,
 };
 use super::canvas::Canvas;
 use super::error::{Error, Result};
-use super::font::DEFAULT_FONT_FAMILY;
-use super::params::{
-    get_bool_from_value, get_color_from_value, get_f32_from_value, get_margin_from_value,
-    get_sketch_from_value, get_string_from_value, get_texts_from_value,
-};
+use super::params::get_string_from_value;
 use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
 use preprocess::{DiagramKind, preprocess};
 
@@ -79,11 +75,7 @@ pub struct MermaidChart {
     /// Custom Mermaid `themeVariables` color and palette overrides (applied on top
     /// of frontmatter / `%%{init}%%` `themeVariables`).
     pub theme_variables: HashMap<String, String>,
-    theme_name: Option<String>,
-    custom_theme: Option<Arc<Theme>>,
-    explicit_background: bool,
-    explicit_font_family: bool,
-    explicit_sketch: bool,
+    state: DiagramState,
     effective_theme_variables: BTreeMap<String, String>,
     effective_theme_is_base: bool,
 }
@@ -94,12 +86,8 @@ impl Default for MermaidChart {
             base: ChartBase::default(),
             source: String::new(),
             allow_links: true,
-            theme_name: None,
-            custom_theme: None,
             theme_variables: HashMap::new(),
-            explicit_background: false,
-            explicit_font_family: false,
-            explicit_sketch: false,
+            state: DiagramState::default(),
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         }
@@ -127,46 +115,31 @@ impl MermaidChart {
 
     /// Creates a Mermaid chart with a specific theme and automatic sizing.
     pub fn new_with_theme(source: impl Into<String>, theme: &str) -> Self {
-        let mut chart = Self {
-            base: ChartBase::default(),
+        let mut base = ChartBase::default();
+        let state = DiagramState::with_theme(&mut base, theme);
+        Self {
+            base,
             source: source.into(),
             allow_links: true,
-            theme_name: (!theme.is_empty()).then(|| theme.to_string()),
-            custom_theme: None,
             theme_variables: HashMap::new(),
-            explicit_background: false,
-            explicit_font_family: false,
-            explicit_sketch: false,
+            state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
-        };
-        let mut y_axis_configs = vec![];
-        chart.base.fill_theme(get_theme(theme), &mut y_axis_configs);
-        // `0.0` signals auto-size to the Mermaid layout engines.
-        chart.base.width = 0.0;
-        chart.base.height = 0.0;
-        chart
+        }
     }
 
     pub(crate) fn new_with_resolved_theme(source: impl Into<String>, theme: Arc<Theme>) -> Self {
-        let mut chart = Self {
-            base: ChartBase::default(),
+        let mut base = ChartBase::default();
+        let state = DiagramState::with_resolved_theme(&mut base, theme);
+        Self {
+            base,
             source: source.into(),
             allow_links: true,
-            theme_name: None,
-            custom_theme: Some(Arc::clone(&theme)),
             theme_variables: HashMap::new(),
-            explicit_background: false,
-            explicit_font_family: false,
-            explicit_sketch: false,
+            state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
-        };
-        let mut y_axis_configs = vec![];
-        chart.base.fill_theme(theme, &mut y_axis_configs);
-        chart.base.width = 0.0;
-        chart.base.height = 0.0;
-        chart
+        }
     }
 
     /// Creates a Mermaid chart from a JSON options document.
@@ -175,51 +148,11 @@ impl MermaidChart {
         super::schema::validate(&value, &[super::schema::MERMAID_FIELDS])?;
 
         let source = get_string_from_value(&value, "source").unwrap_or_default();
-        let mut chart = if value.get("theme").is_some_and(serde_json::Value::is_object) {
-            Self::new_with_resolved_theme(source, super::theme::resolve_option_theme(&value)?)
-        } else {
-            let theme = get_string_from_value(&value, "theme").unwrap_or_default();
-            check_theme_name(&theme)?;
-            Self::new_with_theme(source, &theme)
-        };
-
-        if let Some(width) = get_f32_from_value(&value, "width") {
-            chart.width = width;
-        }
-        if let Some(height) = get_f32_from_value(&value, "height") {
-            chart.height = height;
-        }
-        if let Some(x) = get_f32_from_value(&value, "x") {
-            chart.x = x;
-        }
-        if let Some(y) = get_f32_from_value(&value, "y") {
-            chart.y = y;
-        }
-        if let Some(margin) = get_margin_from_value(&value, "margin") {
-            chart.margin = margin;
-        }
-        if let Some(font_family) = get_string_from_value(&value, "font_family") {
-            chart.font_family = font_family;
-            chart.explicit_font_family = true;
-        }
-        if let Some(bg) = get_color_from_value(&value, "background_color") {
-            chart.background_color = bg;
-            chart.explicit_background = true;
-        }
-        if let Some(compact) = get_bool_from_value(&value, "compact") {
-            chart.compact = compact;
-        }
-        if let Some(text_as_paths) = get_bool_from_value(&value, "text_as_paths") {
-            chart.text_as_paths = text_as_paths;
-        }
-        if let Some(allow_links) = get_bool_from_value(&value, "allow_links") {
-            chart.allow_links = allow_links;
-        }
-        if let Some(sketch) = get_sketch_from_value(&value, "sketch") {
-            chart.base.sketch = sketch;
-            chart.explicit_sketch = true;
-        }
-        chart.base.apply_diagram_interaction_json(&value);
+        let mut base = ChartBase::default();
+        let mut state = DiagramState::from_json_theme(&mut base, &value)?;
+        let mut allow_links = true;
+        state.apply_common_json(&mut base, &mut allow_links, &value);
+        let mut theme_variables = HashMap::new();
         if let Some(tv) = value.get("theme_variables").and_then(|v| v.as_object()) {
             for (k, v) in tv {
                 let val = match v {
@@ -231,21 +164,21 @@ impl MermaidChart {
                     _ => continue,
                 };
                 if !val.is_empty() {
-                    chart.theme_variables.insert(k.clone(), val);
+                    theme_variables.insert(k.clone(), val);
                 }
             }
         }
+        state.resolve_dark_theme(&mut base, &value)?;
 
-        apply_title_json(&value, "title", &mut chart.title);
-        apply_title_json(&value, "sub_title", &mut chart.sub_title);
-
-        if let Some(texts) = get_texts_from_value(&value, "texts") {
-            chart.texts = texts;
-        }
-        let light_for_dark = chart.initial_theme();
-        chart.base.dark_theme = super::theme::resolve_option_dark_theme(&value, &light_for_dark)?;
-
-        Ok(chart)
+        Ok(Self {
+            base,
+            source,
+            allow_links,
+            theme_variables,
+            state,
+            effective_theme_variables: BTreeMap::new(),
+            effective_theme_is_base: false,
+        })
     }
 
     /// Renders the Mermaid diagram to an SVG string.
@@ -255,16 +188,12 @@ impl MermaidChart {
     }
 
     fn has_custom_sketch(&self) -> bool {
-        self.explicit_sketch || self.base.explicit_sketch || self.base.sketch.is_some()
+        self.state.has_custom_sketch(&self.base)
     }
 
     pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<Theme>) -> Self {
-        let light = self.initial_theme();
-        let custom_bg = self.has_custom_background();
         let mut dc = self.clone();
-        dc.custom_theme = Some(std::sync::Arc::clone(dark));
-        dc.theme_name = None;
-        super::adaptive::apply_diagram_dark_theme_delta(&mut dc.base, &light, dark, custom_bg);
+        dc.state.apply_dark_pass(&mut dc.base, dark);
         dc
     }
 
@@ -293,15 +222,15 @@ impl MermaidChart {
             merged_vars.insert(k.clone(), v.clone());
         }
 
-        let mut effective_theme = match &self.theme_name {
+        let mut effective_theme = match &self.state.theme_name {
             Some(name) if !name.is_empty() => name.clone(),
             _ => prep
                 .init_theme
                 .clone()
                 .unwrap_or_else(get_default_theme_name),
         };
-        if self.custom_theme.is_none()
-            && (self.theme_name.as_deref().unwrap_or("").is_empty()
+        if self.state.custom_theme.is_none()
+            && (self.state.theme_name.as_deref().unwrap_or("").is_empty()
                 || prep.init_config.theme_is_base)
         {
             if let Some(dm) = style::lookup_theme_var(&merged_vars, "darkMode") {
@@ -321,7 +250,7 @@ impl MermaidChart {
                 };
             }
         }
-        if self.custom_theme.is_none() {
+        if self.state.custom_theme.is_none() {
             check_theme_name(&effective_theme)?;
         }
 
@@ -353,7 +282,7 @@ impl MermaidChart {
                 ..Default::default()
             });
         } else if let Some(ref mut sk) = effective_chart.base.sketch
-            && !self.explicit_sketch
+            && !self.state.explicit_sketch
             && let Some(seed) = prep.init_config.hand_drawn_seed
         {
             sk.seed = seed;
@@ -545,65 +474,37 @@ impl MermaidChart {
     }
 
     pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
-        self.custom_theme
-            .as_ref()
-            .map(Arc::clone)
-            .unwrap_or_else(|| get_theme(theme_name))
+        self.state.base_theme(theme_name)
     }
 
     fn initial_theme(&self) -> Arc<Theme> {
-        self.custom_theme
-            .as_ref()
-            .map(Arc::clone)
-            .unwrap_or_else(|| {
-                self.theme_name
-                    .as_deref()
-                    .map(get_theme)
-                    .unwrap_or_else(|| get_theme(&get_default_theme_name()))
-            })
+        self.state.active_theme()
     }
 
     pub(crate) fn has_custom_background(&self) -> bool {
-        if self.explicit_background {
-            return true;
-        }
-        // Detect builder overrides (`chart.background_color = ...`) against the
-        // theme filled at construction time.
-        let orig_theme = self.initial_theme();
-        self.base.background_color != orig_theme.background_color
+        self.state.has_custom_background(&self.base)
     }
 
     pub(crate) fn has_custom_font_family(&self) -> bool {
-        if self.explicit_font_family {
-            return true;
-        }
-        let orig_theme = self.initial_theme();
-        !self.base.font_family.is_empty() && self.base.font_family != orig_theme.font_family
+        self.state.has_custom_font_family(&self.base)
     }
 
     pub(crate) fn set_explicit_background_color(&mut self, color: super::color::Color) {
-        self.base.background_color = color;
-        self.explicit_background = true;
+        self.state
+            .set_explicit_background_color(&mut self.base, color);
     }
 
     pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
-        self.base.font_family = font_family;
-        self.explicit_font_family = true;
+        self.state
+            .set_explicit_font_family(&mut self.base, font_family);
     }
 
     pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
-        self.base.sketch = sketch;
-        self.explicit_sketch = true;
+        self.state.set_explicit_sketch(&mut self.base, sketch);
     }
 
     pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
-        if !self.base.font_family.is_empty() {
-            self.base.font_family.clone()
-        } else if !theme.font_family.is_empty() {
-            theme.font_family.clone()
-        } else {
-            DEFAULT_FONT_FAMILY.to_string()
-        }
+        DiagramState::resolved_font_family(&self.base, theme)
     }
 
     pub(crate) fn theme_var(&self, key: &str) -> Option<&str> {

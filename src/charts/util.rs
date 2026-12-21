@@ -380,7 +380,7 @@ pub(crate) fn write_float(out: &mut String, value: f32) {
 /// Formats an opacity in `0..=1` with two decimals (trailing zeros trimmed),
 /// matching the gradient stops. One decimal was too coarse: any alpha below
 /// 13/255 collapsed to `0` and became invisible.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn format_opacity(value: f32) -> String {
     if !value.is_finite() {
         return "0".to_string();

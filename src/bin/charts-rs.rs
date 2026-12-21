@@ -6,11 +6,20 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
+use charts_rs::RasterOptions;
+#[cfg(feature = "avif")]
+use charts_rs::svg_to_avif_with;
+#[cfg(feature = "jpeg")]
+use charts_rs::svg_to_jpeg_with;
+#[cfg(feature = "png")]
+use charts_rs::svg_to_png_with;
+#[cfg(feature = "webp")]
+use charts_rs::svg_to_webp_with;
 use charts_rs::{
-    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, RasterOptions,
-    add_font_buffers, list_chart_types, list_diagram_languages, list_theme_name,
-    render_chart_from_value, render_diagram, render_markdown, svg_to_avif_with, svg_to_jpeg_with,
-    svg_to_png_with, svg_to_webp_with, validate_chart_json, validate_diagram,
+    DiagramLanguage, DiagramSeverity, MarkdownMode, MarkdownOptions, add_font_buffers,
+    list_chart_types, list_diagram_languages, list_theme_name, render_chart_from_value,
+    render_diagram, render_markdown, validate_chart_json, validate_diagram,
 };
 #[cfg(feature = "pdf")]
 use charts_rs::{PdfOptions, svg_to_pdf_with};
@@ -18,7 +27,58 @@ use charts_rs::{PdfOptions, svg_to_pdf_with};
 use charts_rs::{SourceFormat, convert_source, list_source_formats};
 use serde_json::{Map, Value};
 
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 const MAX_RASTER_DIM: f32 = 16_384.0;
+
+fn join_with_or(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [first, second] => format!("{first} or {second}"),
+        [head @ .., last] => format!("{} or {last}", head.join(", ")),
+    }
+}
+
+fn supported_format_list() -> String {
+    let mut fmts = vec!["svg"];
+    if cfg!(feature = "pdf") {
+        fmts.push("pdf");
+    }
+    if cfg!(feature = "png") {
+        fmts.push("png");
+    }
+    if cfg!(feature = "jpeg") {
+        fmts.push("jpg");
+    }
+    if cfg!(feature = "webp") {
+        fmts.push("webp");
+    }
+    if cfg!(feature = "avif") {
+        fmts.push("avif");
+    }
+    join_with_or(&fmts)
+}
+
+fn supported_extensions() -> String {
+    let mut exts = vec![".svg"];
+    if cfg!(feature = "pdf") {
+        exts.push(".pdf");
+    }
+    if cfg!(feature = "png") {
+        exts.push(".png");
+    }
+    if cfg!(feature = "jpeg") {
+        exts.push(".jpg");
+        exts.push(".jpeg");
+    }
+    if cfg!(feature = "webp") {
+        exts.push(".webp");
+    }
+    if cfg!(feature = "avif") {
+        exts.push(".avif");
+    }
+    exts.join("/")
+}
 
 fn usage() -> &'static str {
     static USAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -77,17 +137,56 @@ fn usage() -> &'static str {
         } else {
             ""
         };
-        let (outputs_summary, format_list, scale_desc) = if cfg!(feature = "pdf") {
-            (
-                "SVG, PDF, PNG, JPEG, WebP or AVIF",
-                "svg, pdf, png, jpg, webp or avif",
-                "Scale factor of raster or PDF output (default 1)",
-            )
+        let mut outputs = vec!["SVG"];
+        if cfg!(feature = "pdf") {
+            outputs.push("PDF");
+        }
+        if cfg!(feature = "png") {
+            outputs.push("PNG");
+        }
+        if cfg!(feature = "jpeg") {
+            outputs.push("JPEG");
+        }
+        if cfg!(feature = "webp") {
+            outputs.push("WebP");
+        }
+        if cfg!(feature = "avif") {
+            outputs.push("AVIF");
+        }
+        let outputs_summary = join_with_or(&outputs);
+        let format_list = supported_format_list();
+
+        let has_raster = cfg!(any(
+            feature = "png",
+            feature = "jpeg",
+            feature = "webp",
+            feature = "avif"
+        ));
+        let scale_line = if has_raster && cfg!(feature = "pdf") {
+            "  -s, --scale <n>             Scale factor of raster or PDF output (default 1)\n"
+        } else if has_raster {
+            "  -s, --scale <n>             Pixel scale of raster output (default 1)\n"
+        } else if cfg!(feature = "pdf") {
+            "  -s, --scale <n>             Scale factor of PDF output (default 1)\n"
         } else {
-            (
-                "SVG, PNG, JPEG, WebP or AVIF",
-                "svg, png, jpg, webp or avif",
-                "Pixel scale of raster output (default 1)",
+            ""
+        };
+        let mut quality_formats = Vec::new();
+        if cfg!(feature = "png") {
+            quality_formats.push("png (quantized)");
+        }
+        if cfg!(feature = "jpeg") {
+            quality_formats.push("jpg");
+        }
+        if cfg!(feature = "avif") {
+            quality_formats.push("avif");
+        }
+        let quality_line = if quality_formats.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "      --quality <0-100>       Raster quality for {} (0 = default)\n",
+                join_with_or(&quality_formats)
             )
         };
 
@@ -113,8 +212,8 @@ Look:\n\
   -w, --width <px>            Width of the chart\n\
   -H, --height <px>           Height of the chart\n\
   -b, --backgroundColor <c>   Background: #rrggbb, rgb(...) or transparent\n\
-  -s, --scale <n>             {scale_desc}\n\
-      --quality <0-100>       Raster quality for png (quantized), jpg or avif (0 = default)\n\
+{scale_line}\
+{quality_line}\
   -c, --configFile <file>     JSON object of chart options, merged under the input\n\
       --font <file>           Register a TTF/OTF/TTC font (repeatable)\n\
       --font-family <name>    Font family to draw text with\n\
@@ -418,11 +517,7 @@ fn parse_args(raw: &[String]) -> Result<Command, Failure> {
             "-e" | "--outputFormat" | "--output-format" => match Format::parse(&val) {
                 Some(fmt) => args.format = Some(fmt),
                 None => {
-                    let expected = if cfg!(feature = "pdf") {
-                        "svg, pdf, png, jpg, webp or avif"
-                    } else {
-                        "svg, png, jpg, webp or avif"
-                    };
+                    let expected = supported_format_list();
                     set_err(Failure::usage(format!(
                         "unknown output format `{val}`; expected {expected}"
                     )));
@@ -1263,6 +1358,16 @@ fn encode(
     scale: Option<f32>,
     quality: Option<u8>,
     quiet: bool,
+    #[cfg_attr(
+        not(any(
+            feature = "pdf",
+            feature = "png",
+            feature = "jpeg",
+            feature = "webp",
+            feature = "avif"
+        )),
+        allow(unused_variables)
+    )]
     label: &str,
 ) -> Result<Vec<u8>, Failure> {
     if !matches!(fmt, Format::Png | Format::Jpeg | Format::Avif)
@@ -1305,46 +1410,74 @@ fn encode(
         }
     }
 
-    let (target_w, target_h) = match scale {
-        Some(scale) if (scale - 1.0).abs() > f32::EPSILON => {
-            let (w, h) = svg_size(&svg)
-                .ok_or_else(|| Failure::fail(format!("{label}: cannot read SVG dimensions")))?;
-            let tw = (w * scale).round();
-            let th = (h * scale).round();
-            if !(1.0..=MAX_RASTER_DIM).contains(&tw) || !(1.0..=MAX_RASTER_DIM).contains(&th) {
-                return Err(Failure::fail(format!(
-                    "scaled size {tw}x{th} px is outside 1..={}",
-                    MAX_RASTER_DIM as u32
-                )));
+    #[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
+    {
+        let (target_w, target_h) = match scale {
+            Some(scale) if (scale - 1.0).abs() > f32::EPSILON => {
+                let (w, h) = svg_size(&svg)
+                    .ok_or_else(|| Failure::fail(format!("{label}: cannot read SVG dimensions")))?;
+                let tw = (w * scale).round();
+                let th = (h * scale).round();
+                if !(1.0..=MAX_RASTER_DIM).contains(&tw) || !(1.0..=MAX_RASTER_DIM).contains(&th) {
+                    return Err(Failure::fail(format!(
+                        "scaled size {tw}x{th} px is outside 1..={}",
+                        MAX_RASTER_DIM as u32
+                    )));
+                }
+                (Some(tw as u32), None)
             }
-            (Some(tw as u32), None)
+            _ => (None, None),
+        };
+
+        let mut raster_opts = RasterOptions::default();
+        raster_opts.width = target_w;
+        raster_opts.height = target_h;
+        raster_opts.max_pixels = u64::MAX;
+        raster_opts.quality = quality;
+
+        match fmt {
+            #[cfg(feature = "png")]
+            Format::Png => svg_to_png_with(&svg, &raster_opts),
+            #[cfg(feature = "jpeg")]
+            Format::Jpeg => svg_to_jpeg_with(&svg, &raster_opts),
+            #[cfg(feature = "webp")]
+            Format::Webp => svg_to_webp_with(&svg, &raster_opts),
+            #[cfg(feature = "avif")]
+            Format::Avif => svg_to_avif_with(&svg, &raster_opts),
+            _ => return check_output_format(fmt).map(|()| unreachable!()),
         }
-        _ => (None, None),
-    };
-
-    let mut raster_opts = RasterOptions::default();
-    raster_opts.width = target_w;
-    raster_opts.height = target_h;
-    raster_opts.max_pixels = u64::MAX;
-    raster_opts.quality = quality;
-
-    match fmt {
-        Format::Png => svg_to_png_with(&svg, &raster_opts),
-        Format::Jpeg => svg_to_jpeg_with(&svg, &raster_opts),
-        Format::Webp => svg_to_webp_with(&svg, &raster_opts),
-        Format::Avif => svg_to_avif_with(&svg, &raster_opts),
-        Format::Svg | Format::Pdf => unreachable!(),
+        .map_err(|e| Failure::fail(format!("{label}: {e}")))
     }
-    .map_err(|e| Failure::fail(format!("{label}: {e}")))
+    #[cfg(not(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif")))]
+    {
+        check_output_format(fmt).map(|()| unreachable!())
+    }
 }
 
 fn check_output_format(fmt: Format) -> Result<(), Failure> {
-    if fmt == Format::Pdf && !cfg!(feature = "pdf") {
-        return Err(Failure::usage(
+    match fmt {
+        Format::Svg => Ok(()),
+        Format::Pdf if cfg!(feature = "pdf") => Ok(()),
+        Format::Png if cfg!(feature = "png") => Ok(()),
+        Format::Jpeg if cfg!(feature = "jpeg") => Ok(()),
+        Format::Webp if cfg!(feature = "webp") => Ok(()),
+        Format::Avif if cfg!(feature = "avif") => Ok(()),
+        Format::Pdf => Err(Failure::usage(
             "PDF output is disabled in this build (rebuild with `--features cli` or `--features pdf`)",
-        ));
+        )),
+        Format::Png => Err(Failure::usage(
+            "PNG output is disabled in this build (rebuild with `--features cli` or `--features png`)",
+        )),
+        Format::Jpeg => Err(Failure::usage(
+            "JPEG output is disabled in this build (rebuild with `--features cli` or `--features jpeg`)",
+        )),
+        Format::Webp => Err(Failure::usage(
+            "WebP output is disabled in this build (rebuild with `--features cli` or `--features webp`)",
+        )),
+        Format::Avif => Err(Failure::usage(
+            "AVIF output is disabled in this build (rebuild with `--features cli` or `--features avif`)",
+        )),
     }
-    Ok(())
 }
 
 fn write_output(dest: Option<&Path>, bytes: &[u8]) -> Result<(), Failure> {
@@ -1405,17 +1538,14 @@ fn resolve_format(explicit: Option<Format>, output: Option<&str>) -> Result<Form
             .and_then(|e| e.to_str())
             .and_then(Format::parse)
             .ok_or_else(|| {
-                let exts = if cfg!(feature = "pdf") {
-                    ".svg/.pdf/.png/.jpg/.jpeg/.webp/.avif"
-                } else {
-                    ".svg/.png/.jpg/.jpeg/.webp/.avif"
-                };
+                let exts = supported_extensions();
                 Failure::usage(format!("cannot tell the format of {out}; use {exts} or -e"))
             });
     }
     Ok(Format::Svg)
 }
 
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 fn svg_size(svg: &str) -> Option<(f32, f32)> {
     let start = svg.find("<svg")?;
     let rest = &svg[start..];
@@ -1427,6 +1557,7 @@ fn svg_size(svg: &str) -> Option<(f32, f32)> {
     ))
 }
 
+#[cfg(any(feature = "png", feature = "jpeg", feature = "webp", feature = "avif"))]
 fn parse_svg_attr(tag: &str, attr: &str) -> Option<f32> {
     let needle = format!(" {attr}=\"");
     let pos = tag.find(&needle)?;
