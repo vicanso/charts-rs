@@ -1187,17 +1187,24 @@ pub fn get_theme(theme: &str) -> Arc<Theme> {
 
 /// Returns all built-in theme names in deterministic order.
 ///
-/// Unlike [`list_theme_name`], this returns a static slice of the 10 built-in
-/// themes without runtime themes registered via [`add_theme`].
+/// Unlike [`list_registered_themes`] (and [`list_theme_name`]), this returns a
+/// static slice of the 10 built-in themes without runtime themes registered via
+/// [`add_theme`].
 pub fn list_themes() -> &'static [&'static str] {
     BUILTIN_THEMES
 }
 
-/// List the theme name
-pub fn list_theme_name() -> Vec<String> {
+/// Returns all currently registered theme names (the 10 built-in themes plus
+/// any custom themes added via [`add_theme`]) in sorted order.
+pub fn list_registered_themes() -> Vec<String> {
     let mut names: Vec<String> = THEME_MAP.load().keys().cloned().collect();
     names.sort_unstable();
     names
+}
+
+/// Historical alias for [`list_registered_themes`].
+pub fn list_theme_name() -> Vec<String> {
+    list_registered_themes()
 }
 
 /// Resolves a `"theme"` JSON value (theme name string, empty/null for the

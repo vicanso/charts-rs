@@ -609,6 +609,24 @@ impl Canvas {
         );
         components
     }
+    /// Like [`to_components`](Self::to_components), with every composite
+    /// [`Component::Axis`], [`Component::Grid`], and [`Component::Legend`]
+    /// expanded in place via its `primitives()` method into basic
+    /// [`Component::Line`], [`Component::Rect`], [`Component::Circle`], and
+    /// [`Component::Text`] elements.
+    pub fn to_primitive_components(&self) -> Result<Vec<Component>> {
+        let components = self.to_components();
+        let mut out = Vec::with_capacity(components.len());
+        for component in components {
+            match component {
+                Component::Axis(axis) => out.extend(axis.primitives()?),
+                Component::Grid(grid) => out.extend(grid.primitives()),
+                Component::Legend(legend) => out.extend(legend.primitives()),
+                other => out.push(other),
+            }
+        }
+        Ok(out)
+    }
     /// The size of the coordinate space of the components, which the svg
     /// scales to `width` x `height`.
     pub fn view_box(&self) -> (f32, f32) {
@@ -1824,6 +1842,11 @@ mod tests {
                 );
                 expanded_any += 1;
             }
+            let flat = canvas.to_primitive_components().unwrap();
+            assert!(!flat.iter().any(|c| matches!(
+                c,
+                Component::Axis(_) | Component::Grid(_) | Component::Legend(_)
+            )));
         }
         assert!(expanded_any > 100, "{expanded_any} composites expanded");
     }

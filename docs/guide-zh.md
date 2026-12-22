@@ -21,7 +21,7 @@
 
 ```rust
 use charts_rs::{
-    BarChart, Box, SeriesCategory, THEME_GRAFANA, svg_to_png,
+    BarChart, Margin, SeriesCategory, THEME_GRAFANA, svg_to_png,
 };
 let mut bar_chart = BarChart::new_with_theme(
     vec![
@@ -45,7 +45,7 @@ let mut bar_chart = BarChart::new_with_theme(
     THEME_GRAFANA,
 );
 bar_chart.title.text = "Mixed Line and Bar".to_string();
-bar_chart.legend.margin = Some(Box {
+bar_chart.legend.margin = Some(Margin {
     top: bar_chart.title.height,
     bottom: 5.0,
     ..Default::default()
@@ -147,7 +147,7 @@ cargo run --example mermaid --features mermaid  # Mermaid 图表（flowchart、s
 
 ### 图片
 
-默认构建即可生成 SVG。导出位图需要按格式开启 feature：`png`、`jpeg`、`webp`、`avif` 分别提供 `svg_to_png`、`svg_to_jpeg` 等函数（以及对应的 `_with_size` 版本）。按需开启即可，其中 `avif` 会引入较重的 `rav1e` 编码器；如果业务方需要自己控制编码参数（如量化 PNG、自定义 JPEG/AVIF quality 等），只需开启 `raster` feature，调用 `svg_to_rgba` 直接拿到非预乘的 8-bit RGBA 像素 `(width, height, rgba)`，即可与库内复用同一份字体库且不引入 `image` 依赖：
+默认构建即可生成 SVG。导出位图需要按格式开启 feature：`png`、`jpeg`、`webp`、`avif` 分别提供 `svg_to_png`、`svg_to_jpeg` 等函数（以及对应的 `_with_size` 版本）。按需开启即可，其中 `avif` 会引入较重的 `rav1e` 编码器。内置编码器已通过 [`RasterOptions`](https://docs.rs/charts-rs)（`quality`、`avif_speed`）原生支持 8-bit 调色板量化 PNG 与自定义 JPEG/AVIF 质量；仅在需要对接外部自定义编码器或直接消费原始 RGBA 像素时开启 `raster` feature，调用 `svg_to_rgba`（或 `svg_to_rgba_with`）获取非预乘 8-bit RGBA 像素 `(width, height, rgba)`，即可与库内复用同一份字体库且不引入 `image` 依赖：
 
 ```toml
 [dependencies]
@@ -233,13 +233,13 @@ assert!(scaled.starts_with(b"%PDF-1."));
 
 ### 请求级内联主题
 
-在多租户服务端或单次自定义品牌配色场景下，不应向全局 [`add_theme`](https://docs.rs/charts-rs) 注册表写入状态：JSON 中 `"theme"` 可直接传入内联对象（可选 `"extends"` 继承某内置主题并覆写 [`Theme`](https://docs.rs/charts-rs) 的任意样式字段）。Rust 调用方可使用 `resolve_theme_value` 解析并传入 `DiagramRenderOptions.custom_theme`（`Arc<Theme>`），完全不影响全局主题列表与 `render_fingerprint()`。
+在多租户服务端或单次自定义品牌配色场景下，不应向全局 [`add_theme`](https://docs.rs/charts-rs) 注册表写入状态：JSON 中 `"theme"` 可直接传入内联对象（可选 `"extends"` 继承某内置主题并覆写 [`Theme`](https://docs.rs/charts-rs) 的任意样式字段）。Rust 调用方可使用 `resolve_theme_value` 与 `resolve_dark_theme_value` 解析并传入 `DiagramRenderOptions.custom_theme` 和 `DiagramRenderOptions.custom_dark_theme`（`Arc<Theme>`），完全不影响全局主题列表与 `render_fingerprint()`。
 
 ```rust
 use std::sync::Arc;
 use charts_rs::{
     DiagramLanguage, DiagramRenderOptions, render_chart_from_value, render_diagram,
-    resolve_theme_value,
+    resolve_dark_theme_value, resolve_theme_value,
 };
 
 let bar_svg = render_chart_from_value(
@@ -258,11 +258,17 @@ let theme = Arc::new(resolve_theme_value(&serde_json::json!({
     "background_color": "#0f172a",
     "series_colors": ["#38bdf8", "#a855f7"]
 })).unwrap());
+let dark = Arc::new(resolve_dark_theme_value(&serde_json::json!({
+    "extends": "dark",
+    "background_color": "#020617"
+})).unwrap());
 let mut opts = DiagramRenderOptions::default();
 opts.custom_theme = Some(theme);
+opts.custom_dark_theme = Some(dark);
 if cfg!(feature = "dot") {
     let svg = render_diagram(DiagramLanguage::Dot, "digraph { A -> B }", &opts).unwrap();
     assert!(svg.contains("#0F172A") || svg.contains("#0f172a"));
+    assert!(svg.contains("@media (prefers-color-scheme: dark)"));
 }
 ```
 
@@ -295,7 +301,7 @@ if cfg!(feature = "dot") {
 
 - `canvas.view_box()` 返回所有组件坐标所处的 `(width, height)` 逻辑坐标系尺寸。
 - `canvas.to_components()` 按绘制顺序返回完整 `Vec<Component>`，末尾包含顶层覆盖文本（标题、副标题及 `texts`，而原始公开字段 `canvas.components` 不包含它们）。
-- 复合组件 `Component::Axis`、`Component::Grid` 与 `Component::Legend` 提供 `.primitives()`，可展开为基础的 `Component::Line`、`Component::Rect`、`Component::Circle` 与 `Component::Text`（含内联富文本片段时存储在 `Vec<TextSpan>` 中）。
+- `canvas.to_primitive_components()` 会自动将复合组件 `Component::Axis`、`Component::Grid` 与 `Component::Legend` 原地展开为 `Component::Line`、`Component::Rect`、`Component::Circle` 与 `Component::Text`（含内联富文本片段时存储在 `Vec<TextSpan>` 中）；若只需按需展开部分复合组件，也可直接调用各自的 `.primitives()`。
 - `Component` 已标记 `#[non_exhaustive]`，匹配时请始终保留通配分支 `_ => {}`。组合图表（`MultiChart`）、8 种文本图语言、`sketch` 手绘抖动及 `dark_theme` CSS 双遍模式工作在 SVG 层而非单个 `Canvas` 上。
 
 ```rust
@@ -311,15 +317,7 @@ let canvas = chart.canvas().unwrap();
 let (vw, vh) = canvas.view_box();
 assert!(vw > 0.0 && vh > 0.0);
 
-let mut flat = Vec::new();
-for component in canvas.to_components() {
-    match component {
-        Component::Axis(axis) => flat.extend(axis.primitives().unwrap()),
-        Component::Grid(grid) => flat.extend(grid.primitives()),
-        Component::Legend(legend) => flat.extend(legend.primitives()),
-        other => flat.push(other),
-    }
-}
+let flat = canvas.to_primitive_components().unwrap();
 assert!(flat.iter().any(|c| matches!(c, Component::Rect(_))));
 assert!(flat.iter().any(|c| {
     matches!(c, Component::Text(t) if t.text == "Quarterly Revenue" || !t.spans.is_empty() && t.spans.iter().all(|s: &TextSpan| !s.text.is_empty()))
@@ -1133,6 +1131,7 @@ if cfg!(feature = "dbml") {
 
 - **显式语言与错配诊断**：`validate_diagram` 与 `render_diagram` 从不静默切换语言；例如把 Mermaid 传给 `DiagramLanguage::Dot` 或 `DiagramLanguage::Dbml` 时，会返回 `code: "language_mismatch"` 及包含检测结果的 `suggestion`。
 - **默认禁用超链接**：`DiagramRenderOptions::default()` 默认将 `allow_links` 设为 `false`，确保不可信输入不会输出可点击 `<a href>`。
+- **新项目与多语言服务推荐入口**：建议优先使用 `DiagramLanguage` + `validate_diagram` / `render_diagram_with_limits`，而非单独调用 `mermaid_to_svg`、`dot_to_svg` 等单语言入口——统一接口会将全部 8 种语言归一到 `Error::Diagram`（携带 `code` 与 `suggestion`）及 `DiagramValidation`，并统一默认禁用超链接。
 
 ### DBML 数据库 ER 图
 
@@ -1282,7 +1281,7 @@ let _svg2 = chart.svg().unwrap();
 
 ### 源格式转译器
 
-开启可选 `sources` feature（`features = ["sources"]`），可将 10 种结构化工程制品确定性转译为 Mermaid 或 Graphviz DOT 源码（默认只输出图语言文本；如需直接出图可调用 `convert_and_render_source`）：
+开启可选 `sources` feature（`features = ["sources"]`），可将 10 种结构化工程制品确定性转译为 Mermaid 或 Graphviz DOT 源码（`convert_source` / `convert_source_with_limits` 仅产出图语言文本；如需通过 `convert_and_render_source` / `convert_and_render_source_with_limits` 直接出图，还需同时开启目标图语言 feature `mermaid` 或 `dot`，例如 `features = ["sources", "mermaid"]`）：
 
 | 源格式（`SourceFormat`） | 标识（Slug） | 目标图语言与图种 |
 |---|---|---|
@@ -1308,17 +1307,20 @@ let ddl = "CREATE TABLE users (id INT PRIMARY KEY);\nCREATE TABLE posts (id INT 
 let converted = convert_source(SourceFormat::SqlDdl, ddl).unwrap();
 assert_eq!(converted.language, DiagramLanguage::Mermaid);
 
-let (_conv, svg) = convert_and_render_source(
-    SourceFormat::SqlDdl,
-    ddl,
-    &DiagramRenderOptions::default(),
-)
-.unwrap();
+if cfg!(feature = "mermaid") {
+    let (_conv, svg) = convert_and_render_source(
+        SourceFormat::SqlDdl,
+        ddl,
+        &DiagramRenderOptions::default(),
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg"));
+}
 ```
 
 ## 命令行
 
-安装单文件 `charts-rs` 命令行工具（无需 Node.js 或无头浏览器）：
+安装单文件 `charts-rs` 命令行工具（无需 Node.js 或无头浏览器；`--features cli` 会启用全部 8 种图语言、`sources`、`image-encoder` 与 `pdf`，也可按需使用 `--no-default-features --features mermaid` 或 `--features "mermaid,png"` 等最小 feature 组合编译）：
 
 ```sh
 cargo install charts-rs --features cli
@@ -1369,8 +1371,8 @@ charts-rs -i README.md -o - > README.rendered.md
 charts-rs --check docs/*.md
 ```
 
-- **缓存与防误覆盖**：外置图片按 `<chart_type>-<hash>.<ext>` 命名（哈希基于图表类型、合并后的配置与库版本计算）；目标文件已存在时会直接复用（计入 `cached`）。若 `-o` 指向输入文件本身，CLI 会拒绝覆盖并报错退出（状态码 `2`）。
-- **逐块容错与行号诊断**：单个代码块出错不会中断整篇文档渲染；失败块会原样保留并在前方插入 HTML 诊断注释（`<!-- charts-rs: line N: ... -->`），同时按 Markdown 绝对行号输出错误并返回退出码 `1`。
+- **缓存与防误覆盖**：外置图片按 `<chart_type>-<hash>.<ext>` 命名（哈希基于图表类型、合并后的配置、库版本以及非默认的 `MarkdownOptions` `scale` / `quality` / `font_salt` 计算）；目标文件已存在时会直接复用（计入 `cached`）。若 `-o` 指向输入文件本身，CLI 会拒绝覆盖并报错退出（状态码 `2`）。
+- **逐块上限与行号诊断**：传入 `MarkdownOptions::limits`（`Option<RenderLimits>`）可对每个代码块施加统一的资源上限检查。单个代码块出错不会中断整篇文档渲染；失败块会原样保留并在前方插入 HTML 诊断注释（`<!-- charts-rs: line N: ... -->`），同时按 Markdown 绝对行号输出错误并返回退出码 `1`。
 
 也可在 Rust 代码中直接调用无 IO 的 `render_markdown`：
 
@@ -1412,11 +1414,11 @@ add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
 
 字体只保留原始字节，字形在测量文字时按需读取，因此加载大体积的中文字体也只占用字体文件本身大小的内存。
 
-**HTTP / MCP 服务端部署提示：** 如果需要渲染包含中文、日文或韩文字符的图表，请在服务启动时用 `add_font_files` / `add_font_buffers` 预加载对应字体，并用 `get_font_families()` 向客户端暴露可用字体列表；若服务自己做位图编码（如量化 PNG、WebP、AVIF），直接开启 `raster` 调用 `svg_to_rgba` 即可复用同一份字体内存；否则文字宽度测量会回退到 `Roboto` 导致排版偏差，光栅图导出（如 PNG）也可能缺字。
+**HTTP / MCP 服务端部署提示：** 如果需要渲染包含中文、日文或韩文字符的图表，请在服务启动时用 `add_font_files` / `add_font_buffers` 预加载对应字体，并用 `get_font_families()` 向客户端暴露可用字体列表；若服务需要对接外部自定义编码器或直接消费像素，仅开启 `raster` 调用 `svg_to_rgba` 即可复用同一份字体内存（内置位图压缩可直接使用 `RasterOptions` 的 `quality` / `avif_speed`）；否则文字宽度测量会回退到 `Roboto` 导致排版偏差，光栅图导出（如 PNG）也可能缺字。
 
 ## 资源上限
 
-在多租户 HTTP API 或云端 MCP 服务中渲染不受信任的 JSON、图语言源码或结构化源文件时，请向 `RenderLimits` 传入受限入口（`validate_chart_json_with_limits`、`render_chart_from_json_with_limits`、`render_chart_from_value_with_limits`、`validate_diagram_with_limits`、`render_diagram_with_limits`、`convert_source_with_limits`、`convert_and_render_source_with_limits`），光栅导出则调用接收 `RasterOptions` 的 `svg_to_*_with`，矢量 PDF 导出则传入 `PdfOptions` 至 `svg_to_pdf_with`。
+在多租户 HTTP API 或云端 MCP 服务中渲染不受信任的 JSON、图语言源码或结构化源文件时，请向 `RenderLimits` 传入受限入口（`validate_chart_json_with_limits`、`render_chart_from_json_with_limits`、`render_chart_from_value_with_limits`、`validate_diagram_with_limits`、`render_diagram_with_limits`、`convert_source_with_limits`、`convert_and_render_source_with_limits` 以及 `MarkdownOptions::limits`），光栅导出则调用接收 `RasterOptions` 的 `svg_to_*_with`，矢量 PDF 导出则传入 `PdfOptions` 至 `svg_to_pdf_with`。
 
 不带 `_with_limits` / `_with` 的既有入口（`render_chart_from_json`、`render_diagram`、`convert_source`、`<Chart>::svg`、`svg_to_png`）刻意保留各后端原有的 legacy 上限，绝不收紧既有调用方。
 

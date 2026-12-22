@@ -12,7 +12,10 @@
 
 use serde_json::{Map, Value};
 
-use super::schema::{list_chart_types, render_chart_from_value, validate_chart_json};
+use super::schema::{
+    RenderLimits, list_chart_types, render_chart_from_value, render_chart_from_value_with_limits,
+    validate_chart_json, validate_chart_json_with_limits,
+};
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
@@ -55,6 +58,10 @@ pub struct MarkdownOptions {
     /// Optional font fingerprint folded into [`MarkdownMode::External`]
     /// filename hashes (for example when custom fonts are loaded).
     pub font_salt: Option<String>,
+    /// Optional resource bounds enforced on each recognized chart or diagram
+    /// block via [`validate_chart_json_with_limits`] and
+    /// [`render_chart_from_value_with_limits`].
+    pub limits: Option<RenderLimits>,
 }
 
 /// A unique SVG image produced for [`MarkdownMode::External`].
@@ -423,7 +430,12 @@ fn render_block(
     }
 
     let value = Value::Object(opts);
-    match validate_chart_json(&chart_type, &value) {
+    let validation = if let Some(ref limits) = options.limits {
+        validate_chart_json_with_limits(&chart_type, &value, limits)
+    } else {
+        validate_chart_json(&chart_type, &value)
+    };
+    match validation {
         Err(err) => {
             return Err(vec![MarkdownIssue {
                 line: open_line_no,
@@ -446,7 +458,12 @@ fn render_block(
         Ok(_) => {}
     }
 
-    let svg = render_chart_from_value(&chart_type, &value).map_err(|err| {
+    let svg = if let Some(ref limits) = options.limits {
+        render_chart_from_value_with_limits(&chart_type, &value, limits)
+    } else {
+        render_chart_from_value(&chart_type, &value)
+    }
+    .map_err(|err| {
         vec![MarkdownIssue {
             line: open_line_no,
             message: err.to_string(),
@@ -794,5 +811,33 @@ mod tests {
         assert_eq!(out_bad.issues.len(), 1);
         assert_eq!(out_bad.issues[0].line, 4);
         assert!(out_bad.markdown.contains("<!-- charts-rs: line 4:"));
+    }
+
+    #[test]
+    fn markdown_options_limits_rejects_oversized_blocks_and_preserves_valid_ones() {
+        let md = "```chart\n{\"type\":\"bar\",\"width\":240,\"series_list\":[{\"name\":\"A\",\"data\":[10,20]}],\"x_axis_data\":[\"X\",\"Y\"]}\n```\n\n```charts-rs\n{\"type\":\"bar\",\"width\":500,\"series_list\":[{\"name\":\"B\",\"data\":[30,40]}],\"x_axis_data\":[\"X\",\"Y\"]}\n```\n";
+        let opts = MarkdownOptions {
+            limits: Some(RenderLimits {
+                max_canvas_side: 300.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let out = render_markdown(md, &opts);
+        assert_eq!(out.blocks, 2);
+        assert_eq!(out.issues.len(), 1, "{:?}", out.issues);
+        assert_eq!(out.issues[0].line, 5);
+        assert!(
+            out.issues[0].message.contains("max_canvas_side"),
+            "{}",
+            out.issues[0].message
+        );
+        assert!(out.markdown.contains("<svg"), "{}", out.markdown);
+        assert!(
+            out.markdown.contains("<!-- charts-rs: line 5:"),
+            "{}",
+            out.markdown
+        );
     }
 }

@@ -237,8 +237,8 @@ pub use table_chart::{
 pub use theme::Theme;
 pub use theme::{
     THEME_ANT, THEME_CHALK, THEME_DARK, THEME_GRAFANA, THEME_LIGHT, THEME_SHADCN, THEME_SHINE,
-    THEME_VINTAGE, THEME_WALDEN, THEME_WESTEROS, add_theme, get_theme, list_theme_name,
-    list_themes, resolve_dark_theme_value, resolve_theme_value,
+    THEME_VINTAGE, THEME_WALDEN, THEME_WESTEROS, add_theme, get_theme, list_registered_themes,
+    list_theme_name, list_themes, resolve_dark_theme_value, resolve_theme_value,
 };
 pub use theme_river_chart::ThemeRiverChart;
 pub use timeline_chart::{TimelineChart, TimelinePeriod};

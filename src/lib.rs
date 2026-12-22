@@ -72,7 +72,8 @@
 //! [`resolve_dark_theme_value`], and self-contained glyph-outline SVGs via
 //! `text_as_paths`), and exports to svg, pdf, png, jpeg, webp, or avif — or
 //! exposes the laid-out [`Component`] list via `chart.canvas()`,
-//! [`Canvas::to_components`], [`Canvas::view_box`], and
+//! [`Canvas::to_components`], [`Canvas::to_primitive_components`],
+//! [`Canvas::view_box`], and
 //! [`Axis::primitives`] / [`Grid::primitives`] / [`Legend::primitives`] for
 //! custom non-SVG rendering backends.
 //! The chart can be new from json, which sets default value if the field is undefined.
@@ -194,7 +195,7 @@
 //!
 //! # Basic bar chart
 //! ```rust
-//! use charts_rs::{BarChart, Series, Box};
+//! use charts_rs::{BarChart, Margin, Series};
 //! let mut bar_chart = BarChart::new(
 //!     vec![
 //!         Series::new(
@@ -226,7 +227,7 @@
 //! );
 //! bar_chart.y_axis_configs[0].width = Some(55.0);
 //! bar_chart.title.text = "Bar Chart".to_string();
-//! bar_chart.legend.margin = Some(Box {
+//! bar_chart.legend.margin = Some(Margin {
 //!     top: 35.0,
 //!     bottom: 10.0,
 //!     ..Default::default()
@@ -236,7 +237,7 @@
 //!
 //! # Bar line mixin chart
 //! ```rust
-//! use charts_rs::{BarChart, Series, Box, SeriesCategory};
+//! use charts_rs::{BarChart, Margin, Series, SeriesCategory};
 //! let mut bar_chart = BarChart::new(
 //!     vec![
 //!         Series::new(
@@ -269,7 +270,7 @@
 //! bar_chart.series_list[0].category = Some(SeriesCategory::Line);
 //! bar_chart.y_axis_configs[0].width = Some(55.0);
 //! bar_chart.title.text = "Bar Line Chart".to_string();
-//! bar_chart.legend.margin = Some(Box {
+//! bar_chart.legend.margin = Some(Margin {
 //!     top: 35.0,
 //!     bottom: 10.0,
 //!     ..Default::default()
@@ -310,7 +311,7 @@
 //!
 //! # Basic line chart
 //! ```rust
-//! use charts_rs::{LineChart, Box};
+//! use charts_rs::{LineChart, Margin};
 //! let mut line_chart = LineChart::new(
 //!     vec![
 //!         ("Email", vec![120.0, 132.0, 101.0, 134.0, 90.0, 230.0, 210.0]).into(),
@@ -330,7 +331,7 @@
 //! );
 //! line_chart.title.text = "Stacked Area Chart".to_string();
 //! line_chart.sub_title.text = "Hello World".to_string();
-//! line_chart.legend.margin = Some(Box {
+//! line_chart.legend.margin = Some(Margin {
 //!     top: 50.0,
 //!     bottom: 10.0,
 //!     ..Default::default()

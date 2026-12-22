@@ -236,7 +236,7 @@ pub struct DiagramRenderOptions {
     pub dark_theme: Option<String>,
     /// Optional request-scoped dark-mode theme instance overriding
     /// [`Self::dark_theme`] when set.
-    pub(crate) custom_dark_theme: Option<Arc<Theme>>,
+    pub custom_dark_theme: Option<Arc<Theme>>,
     /// Optional deterministic hand-drawn sketch styling override.
     pub sketch: Option<SketchConfig>,
     /// Emit native `<title>` hover tooltips on diagram nodes and labeled edges.

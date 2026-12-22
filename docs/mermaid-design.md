@@ -10,11 +10,11 @@
 
 ### 1.1 现有基础
 
-从当前代码库结构来看（[Cargo.toml](../Cargo.toml)、[lib.rs](../src/lib.rs)、[canvas.rs](../src/charts/canvas.rs)、[component.rs](../src/charts/component.rs)），`charts-rs` 已经具备构建纯 Rust Mermaid 渲染引擎的完整底层设施：
+从当前代码库结构来看（[Cargo.toml](../Cargo.toml)、[lib.rs](../src/lib.rs)、[canvas.rs](../src/charts/canvas.rs)、[component/mod.rs](../src/charts/component/mod.rs)），`charts-rs` 已经具备构建纯 Rust Mermaid 渲染引擎的完整底层设施：
 
 - **纯 Rust / 零浏览器 / 内存安全**：全 crate 开启 `#![forbid(unsafe_code)]` 与 `#![warn(missing_docs)]`，无需 Node.js 或无头浏览器即可输出确定性 SVG。
 - **统一的 SVG 渲染管线**：`Canvas` 与 `Component` 提供了基础矢量图元、渐变与紧凑输出（`compact_svg`）。
-- **精确字形测量**：基于 `ttf-parser` 的 `measure_text_width_family`（[font.rs](../src/charts/font.rs)）已内嵌 `Roboto.ttf` 并支持自定义 TTF/OTF/TTC 及 CJK 字符宽度测量。
+- **精确字形测量**：基于 `ttf-parser` 的 `measure_text_width_family`（[font/mod.rs](../src/charts/font/mod.rs)）已内嵌 `Roboto.ttf` 并支持自定义 TTF/OTF/TTC 及 CJK 字符宽度测量。
 - **主题与光栅导出**：10 套内置 `Theme`（[theme.rs](../src/charts/theme.rs)）与可选的 `resvg` + `image` 光栅导出管线（PNG/JPEG/WebP/AVIF，[encoder.rs](../src/charts/encoder.rs)）。
 
 ### 1.2 纯 SVG 路线与 `resvg` 兼容性
@@ -77,7 +77,7 @@ pub struct MermaidChart {
   - `MermaidChart::from_json(json: &str) -> Result<Self>`
   - `MermaidChart::svg(&self) -> Result<String>`
   - `pub(crate) fn render(&self) -> Result<(String, f32, f32)>`：返回 `(svg_fragment, actual_width, actual_height)`，参照 [`TableChart`](../src/charts/table_chart.rs) 在 [`MultiChart`](../src/charts/multi_chart.rs) 中的动态高度模式。
-- **JSON Schema 字段（[schema.rs](../src/charts/schema.rs)）**：
+- **JSON Schema 字段（[schema/mod.rs](../src/charts/schema/mod.rs)）**：
   - 严格校验 `MERMAID_FIELDS`（包含 `source: Kind::String`）+ `BASE_FIELDS` 中的通用选项（`theme`、`width`、`height`、`margin`、`font_family`、`background_color`、`compact`、`title_text`、`title_*`、`texts` 等）。
   - 注意：`from_json` 在未显式传入 `width` / `height` 时保持 `0.0`（代表 auto 自适应模式），而非强制填入主题默认的 `600×400`。
 
@@ -102,11 +102,11 @@ pub struct MermaidChart {
          message: String,
      },
      ```
-3. **[src/charts/canvas.rs](../src/charts/canvas.rs) & [src/charts/component.rs](../src/charts/component.rs)**：
+3. **[src/charts/canvas.rs](../src/charts/canvas.rs) & [src/charts/component/mod.rs](../src/charts/component/mod.rs)**：
    - `Canvas` 新增 `pub(crate) view_box: Option<(f32, f32)>`：当未设置时与现有一致输出 `viewBox="0 0 {width} {height}"`；当设置时输出 `width="{width}" height="{height}" viewBox="0 0 {vb_w} {vb_h}"`，由 SVG 原生完成等比缩放与居中。
    - `Component` 新增 `pub(crate) RawPath`（或等价内部路径组件，支持自定义 SVG `d` 字符串、`fill`、`stroke`、`stroke_width`、`stroke_dash_array`），用于绘制数据库圆柱体、胶囊弧、菱形/六边形/平行四边形边框、平滑三次贝塞尔连线及多种箭头末端。
    - `Rect` 可选增加 `pub stroke_dash_array: Option<String>`（仅在 `Some` 且非空时输出，不影响已有快照），用于绘制虚线 `subgraph` 或分组框。
-4. **[src/charts/multi_chart.rs](../src/charts/multi_chart.rs) & [src/charts/schema.rs](../src/charts/schema.rs)**：
+4. **[src/charts/multi_chart.rs](../src/charts/multi_chart.rs) & [src/charts/schema/mod.rs](../src/charts/schema/mod.rs)**：
    - `ChildChart` 新增 `#[cfg(feature = "mermaid")] Mermaid(MermaidChart, Option<(f32, f32)>)`。
    - `MultiChart::from_json` 增加 `#[cfg(feature = "mermaid")] "mermaid"` 分支；`MultiChart::svg` 中通过 `c.render()?` 获取实际渲染宽高并推进 `x` / `y` 游标。
 5. **[src/charts.rs](../src/charts.rs)**：
@@ -179,7 +179,7 @@ src/charts/mermaid/
 
 ### 5.3 多行文本与字体测量（`text.rs`）
 
-基于 `measure_text_width_family`（[font.rs](../src/charts/font.rs)）实现纯 SVG 多行文本测量与渲染：
+基于 `measure_text_width_family`（[font/mod.rs](../src/charts/font/mod.rs)）实现纯 SVG 多行文本测量与渲染：
 
 1. **换行标准化**：将 `<br>`, `<br/>`, `<br />` 及转义 `\n` 拆分为 `Vec<TextLine>`。
 2. **实体与内联标签处理**：

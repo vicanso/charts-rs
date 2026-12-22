@@ -1436,6 +1436,41 @@ fn custom_theme_applies_across_all_diagram_languages_without_registry_mutation()
 
     assert_eq!(themes_before, list_theme_name());
     assert_eq!(fp_before, render_fingerprint());
+
+    let custom_dark = Arc::new(
+        charts_rs::resolve_dark_theme_value(&serde_json::json!({
+            "extends": "dark",
+            "background_color": "#0b1120"
+        }))
+        .unwrap(),
+    );
+    let mut adaptive_opts = opts;
+    adaptive_opts.custom_dark_theme = Some(custom_dark);
+    for info in list_diagram_languages() {
+        let sample = match info.language {
+            DiagramLanguage::Mermaid => "flowchart LR\n  A[Client] --> B[API]",
+            DiagramLanguage::Dot => "digraph G {\n  A -> B;\n}",
+            DiagramLanguage::Dbml => "Table users {\n  id int [pk]\n}",
+            DiagramLanguage::WaveDrom => r#"{ "signal": [{ "name": "clk", "wave": "p.." }] }"#,
+            DiagramLanguage::Svgbob => "+---+\n| A |\n+---+",
+            DiagramLanguage::PlantUml => "@startuml\nAlice -> Bob: Hi\n@enduml",
+            DiagramLanguage::C4 => {
+                "workspace {\n  model {\n    u = person \"User\"\n    s = softwareSystem \"App\"\n    u -> s \"Uses\"\n  }\n  views {\n    systemContext s {\n      include *\n    }\n  }\n}"
+            }
+            DiagramLanguage::D2 => "a -> b: calls",
+            other => panic!("unhandled language {other:?}"),
+        };
+        let svg = render_diagram(info.language, sample, &adaptive_opts)
+            .unwrap_or_else(|e| panic!("custom_dark_theme failed for {}: {e}", info.language));
+        assert!(
+            svg.contains("@media (prefers-color-scheme: dark)")
+                && svg.to_ascii_lowercase().contains("#0b1120"),
+            "{}: custom dark theme styles missing:\n{svg}",
+            info.language
+        );
+    }
+    assert_eq!(themes_before, charts_rs::list_registered_themes());
+    assert_eq!(fp_before, render_fingerprint());
 }
 
 #[test]

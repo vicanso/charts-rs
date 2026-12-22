@@ -52,7 +52,7 @@ a word of explanation, fonts and output. Every JSON key is listed in the
 
 ```rust,no_run
 use charts_rs::{
-    BarChart, Box, SeriesCategory, THEME_GRAFANA, svg_to_png
+    BarChart, Margin, SeriesCategory, THEME_GRAFANA, svg_to_png
 };
 let mut bar_chart = BarChart::new_with_theme(
     vec![
@@ -76,7 +76,7 @@ let mut bar_chart = BarChart::new_with_theme(
     THEME_GRAFANA,
 );
 bar_chart.title.text = "Mixed Line and Bar".to_string();
-bar_chart.legend.margin = Some(Box {
+bar_chart.legend.margin = Some(Margin {
     top: bar_chart.title.height,
     bottom: 5.0,
     ..Default::default()
@@ -190,10 +190,12 @@ cargo run --example mermaid --features mermaid  # Mermaid diagrams (flowchart, s
 SVG output works with the default build. Raster export is opt-in, one
 feature per format: `png`, `jpeg`, `webp` and `avif` enable `svg_to_png`,
 `svg_to_jpeg`, … (and their `_with_size` variants). Pick only what you need —
-`avif` in particular pulls in the heavyweight `rav1e` encoder. If you run your
-own image encoder (for custom quality, quantized PNG, etc.), enable only
-`raster` to get straight 8-bit RGBA pixels via `svg_to_rgba` while sharing
-the library's font database without pulling in `image`:
+`avif` in particular pulls in the heavyweight `rav1e` encoder. Built-in encoders
+already support 8-bit quantized PNG and JPEG/AVIF quality via
+[`RasterOptions`](https://docs.rs/charts-rs) (`svg_to_*_with`); enable only
+`raster` when feeding straight 8-bit RGBA pixels (`svg_to_rgba` /
+`svg_to_rgba_with`) into your own external image encoder or GPU texture while
+sharing the library's font database without pulling in `image`:
 
 ```toml
 [dependencies]
@@ -292,13 +294,13 @@ file is typically 20–30% smaller. The same rewrite is available as
 ### Request-scoped inline themes
 
 For multi-tenant servers or one-off brand palettes where you must not mutate the
-process-global [`add_theme`](https://docs.rs/charts-rs) registry, `"theme"` in JSON accepts an inline object with optional `"extends"` plus any [`Theme`](https://docs.rs/charts-rs) override fields. In Rust, use `resolve_theme_value` or pass `DiagramRenderOptions.custom_theme` (`Arc<Theme>`):
+process-global [`add_theme`](https://docs.rs/charts-rs) registry, `"theme"` in JSON accepts an inline object with optional `"extends"` plus any [`Theme`](https://docs.rs/charts-rs) override fields. In Rust, use `resolve_theme_value` (and `resolve_dark_theme_value` for adaptive light/dark output) to populate `DiagramRenderOptions.custom_theme` and `DiagramRenderOptions.custom_dark_theme` (`Arc<Theme>`):
 
 ```rust
 use std::sync::Arc;
 use charts_rs::{
     DiagramLanguage, DiagramRenderOptions, render_chart_from_value, render_diagram,
-    resolve_theme_value,
+    resolve_dark_theme_value, resolve_theme_value,
 };
 
 let bar_svg = render_chart_from_value(
@@ -317,11 +319,17 @@ let theme = Arc::new(resolve_theme_value(&serde_json::json!({
     "background_color": "#0f172a",
     "series_colors": ["#38bdf8", "#a855f7"]
 })).unwrap());
+let dark = Arc::new(resolve_dark_theme_value(&serde_json::json!({
+    "extends": "dark",
+    "background_color": "#020617"
+})).unwrap());
 let mut opts = DiagramRenderOptions::default();
 opts.custom_theme = Some(theme);
+opts.custom_dark_theme = Some(dark);
 if cfg!(feature = "dot") {
     let svg = render_diagram(DiagramLanguage::Dot, "digraph { A -> B }", &opts).unwrap();
     assert!(svg.contains("#0F172A") || svg.contains("#0f172a"));
+    assert!(svg.contains("@media (prefers-color-scheme: dark)"));
 }
 ```
 
@@ -412,11 +420,12 @@ recomputing geometry or parsing SVG:
 - `canvas.to_components()` returns the full `Vec<Component>` in paint order,
   including top-level overlay texts (titles, subtitles, and `texts`, which
   the raw `canvas.components` field omits).
-- Composite components — `Component::Axis`, `Component::Grid`, and
-  `Component::Legend` — expose `.primitives()` to expand into basic
-  `Component::Line`, `Component::Rect`, `Component::Circle`, and
+- `canvas.to_primitive_components()` expands all composite `Component::Axis`,
+  `Component::Grid`, and `Component::Legend` entries in place via `.primitives()`
+  into basic `Component::Line`, `Component::Rect`, `Component::Circle`, and
   `Component::Text` (carrying `Vec<TextSpan>` when inline styled runs are
-  present).
+  present) — call `.primitives()` directly when you only want to expand
+  selected composites.
 - `Component` is `#[non_exhaustive]`, so always include a wildcard `_ => {}`
   arm when matching. Multi-chart compositions (`MultiChart`), the 8 text
   diagram languages, `sketch` hand-drawn jitter, and `dark_theme` CSS
@@ -435,15 +444,7 @@ let canvas = chart.canvas().unwrap();
 let (vw, vh) = canvas.view_box();
 assert!(vw > 0.0 && vh > 0.0);
 
-let mut flat = Vec::new();
-for component in canvas.to_components() {
-    match component {
-        Component::Axis(axis) => flat.extend(axis.primitives().unwrap()),
-        Component::Grid(grid) => flat.extend(grid.primitives()),
-        Component::Legend(legend) => flat.extend(legend.primitives()),
-        other => flat.push(other),
-    }
-}
+let flat = canvas.to_primitive_components().unwrap();
 assert!(flat.iter().any(|c| matches!(c, Component::Rect(_))));
 assert!(flat.iter().any(|c| {
     matches!(c, Component::Text(t) if t.text == "Quarterly Revenue" || !t.spans.is_empty() && t.spans.iter().all(|s: &TextSpan| !s.text.is_empty()))
@@ -1532,6 +1533,7 @@ if cfg!(feature = "dbml") {
 
 - **Explicit language & mismatch diagnostics**: `validate_diagram` and `render_diagram` never silently switch languages; passing Mermaid input to `DiagramLanguage::Dot` or `DiagramLanguage::Dbml` returns `code: "language_mismatch"` with a `suggestion` naming the detected language.
 - **Safe links by default**: `DiagramRenderOptions::default()` sets `allow_links = false` across all diagram languages so untrusted inputs never emit clickable `<a href>` tags unless opted in.
+- **Recommended entrypoints for new & multi-language callers**: prefer `DiagramLanguage` + `validate_diagram` / `render_diagram_with_limits` over per-language helpers (`mermaid_to_svg`, `dot_to_svg`, etc.), as the unified API normalizes errors onto `Error::Diagram` (`code` + `suggestion`), returns structured `DiagramValidation`, and consistently defaults `allow_links` to `false`.
 
 ### DBML ER diagrams
 
@@ -1712,7 +1714,7 @@ assert!(chart.svg().unwrap().contains("Postgres"));
 
 ### Source-format transpilers
 
-Enable the optional `sources` feature (`features = ["sources"]`) to deterministically convert 10 structured engineering artifacts into Mermaid or Graphviz DOT source text (never emitting SVG directly unless you call `convert_and_render_source`):
+Enable the optional `sources` feature (`features = ["sources"]`) to deterministically convert 10 structured engineering artifacts into Mermaid or Graphviz DOT source text (`convert_source` and `convert_source_with_limits` never emit SVG directly; `convert_and_render_source` and `convert_and_render_source_with_limits` also require the target diagram backend feature `mermaid` or `dot`, e.g. `features = ["sources", "mermaid"]`):
 
 | Format (`SourceFormat`) | Slug | Target Language &amp; Diagram |
 |---|---|---|
@@ -1741,22 +1743,21 @@ let converted = convert_source(SourceFormat::SqlDdl, ddl).unwrap();
 assert_eq!(converted.language, DiagramLanguage::Mermaid);
 assert!(converted.source.contains("erDiagram"));
 
-# #[cfg(feature = "mermaid")]
-# {
-let (_conv, svg) = convert_and_render_source(
-    SourceFormat::SqlDdl,
-    ddl,
-    &DiagramRenderOptions::default(),
-)
-.unwrap();
-assert!(svg.starts_with("<svg"));
-# }
+if cfg!(feature = "mermaid") {
+    let (_conv, svg) = convert_and_render_source(
+        SourceFormat::SqlDdl,
+        ddl,
+        &DiagramRenderOptions::default(),
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg"));
+}
 # }
 ```
 
 ## Command line
 
-Install the standalone `charts-rs` binary (requires no Node.js or headless browser):
+Install the standalone `charts-rs` binary (requires no Node.js or headless browser; `--features cli` enables all 8 diagram languages, `sources`, `image-encoder`, and `pdf`, while minimal builds such as `--no-default-features --features mermaid` or `--features "mermaid,png"` are also supported):
 
 ```sh
 cargo install charts-rs --features cli
@@ -1807,8 +1808,8 @@ charts-rs -i README.md -o - > README.rendered.md
 charts-rs --check docs/*.md
 ```
 
-- **Caching & output**: external filenames are `<chart_type>-<hash>.<ext>`, hashed from the chart type, resolved options, and library version. If an image file already exists at the destination path, rendering is skipped (`cached`). To avoid accidental data loss, `-o` refuses to overwrite the input Markdown file.
-- **Per-block error handling**: invalid blocks do not abort processing; each failing block is kept verbatim preceded by an HTML diagnostic comment (`<!-- charts-rs: line N: ... -->`) and reported with its 1-based line number in the Markdown file, exiting with status `1`.
+- **Caching & output**: external filenames are `<chart_type>-<hash>.<ext>`, hashed from the chart type, resolved options, library version, and any non-default `MarkdownOptions` `scale`, `quality`, or `font_salt`. If an image file already exists at the destination path, rendering is skipped (`cached`). To avoid accidental data loss, `-o` refuses to overwrite the input Markdown file.
+- **Per-block limits & error handling**: pass `MarkdownOptions::limits` (`Option<RenderLimits>`) to bound every block against untrusted inputs. Invalid blocks do not abort processing; each failing block is kept verbatim preceded by an HTML diagnostic comment (`<!-- charts-rs: line N: ... -->`) and reported with its 1-based line number in the Markdown file, exiting with status `1`.
 
 From Rust without performing filesystem IO, call [`render_markdown`](https://docs.rs/charts-rs):
 
@@ -1867,7 +1868,7 @@ spacing) and raster export (`png`, etc.) may render missing glyphs.
 
 ## Resource limits
 
-When rendering untrusted JSON, diagram DSLs, or structured source inputs in a multi-tenant service or MCP server, pass a [`RenderLimits`](https://docs.rs/charts-rs) to the bounded APIs (`validate_chart_json_with_limits`, `render_chart_from_json_with_limits`, `render_chart_from_value_with_limits`, `validate_diagram_with_limits`, `render_diagram_with_limits`, `convert_source_with_limits`, and `convert_and_render_source_with_limits`), [`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_*_with`, and [`PdfOptions`](https://docs.rs/charts-rs) to `svg_to_pdf_with`.
+When rendering untrusted JSON, diagram DSLs, or structured source inputs in a multi-tenant service or MCP server, pass a [`RenderLimits`](https://docs.rs/charts-rs) to the bounded APIs (`validate_chart_json_with_limits`, `render_chart_from_json_with_limits`, `render_chart_from_value_with_limits`, `validate_diagram_with_limits`, `render_diagram_with_limits`, `convert_source_with_limits`, `convert_and_render_source_with_limits`, and `MarkdownOptions::limits`), [`RasterOptions`](https://docs.rs/charts-rs) to `svg_to_*_with`, and [`PdfOptions`](https://docs.rs/charts-rs) to `svg_to_pdf_with`.
 
 Un-limited entry points (`render_chart_from_json`, `render_diagram`, `convert_source`, `<Chart>::svg`, and `svg_to_png`) intentionally retain each backend's legacy bounds so existing callers are never tightened.
 

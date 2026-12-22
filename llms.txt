@@ -69,7 +69,8 @@ let chart = BarChart::new(
 );
 let canvas = chart.canvas()?;                    // same layout that chart.svg() serializes
 let (vw, vh) = canvas.view_box();                // coordinate space of all components
-for component in canvas.to_components() {        // paint order, including overlay texts
+let flat = canvas.to_primitive_components()?;    // flattened Line/Rect/Circle/Text/Shape list in paint order
+for component in canvas.to_components() {        // or inspect composite Axis/Grid/Legend components directly
     match component {
         Component::Axis(a) => { let _parts = a.primitives()?; }
         Component::Grid(g) => { let _parts = g.primitives(); }
@@ -77,6 +78,7 @@ for component in canvas.to_components() {        // paint order, including overl
         _ => {}                                  // Component is #[non_exhaustive]
     }
 }
+assert!(!flat.is_empty());
 ```
 
 ### Unified JSON Discovery, Schema, Validation & Dispatch APIs
@@ -86,20 +88,21 @@ use charts_rs::{
     AppliedFix, ChartInfo, CodeInfo, DiagramRepairOutcome, DisambiguationRule, FeatureTagInfo,
     RenderLimits, RepairOptions, RepairOutcome, SchemaLevel, chart_catalog,
     chart_disambiguation_rules, chart_example, chart_json_schema, chart_json_schema_with,
-    error_codes, feature_tags, get_font_families, list_chart_types, list_geo_json, list_themes,
-    register_geo_json, render_chart_from_json, render_chart_from_value_with_limits,
-    render_fingerprint, render_markdown, repair_chart_json, repair_diagram,
-    resolve_dark_theme_value, resolve_theme_value, validate_chart_json,
+    error_codes, feature_tags, get_font_families, list_chart_types, list_geo_json,
+    list_registered_themes, list_themes, register_geo_json, render_chart_from_json,
+    render_chart_from_value_with_limits, render_fingerprint, render_markdown, repair_chart_json,
+    repair_diagram, resolve_dark_theme_value, resolve_theme_value, validate_chart_json,
     validate_chart_json_with_limits,
 };
 
-// Also available: MarkdownOptions, MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
+// Also available: MarkdownOptions (`scale`, `quality`, `font_salt`, `limits`), MarkdownMode, MarkdownOutput, MarkdownImage, MarkdownIssue
 // render_markdown(&md, &MarkdownOptions::default()) rewrites `mermaid`/`dot`/`graphviz`/`dbml`/`wavedrom`/`svgbob`/`bob`/`plantuml`/`puml`/`c4`/`structurizr`/`d2`/`charts-rs`/`chart` fenced blocks.
 
 let types: &'static [&'static str] = list_chart_types(); // 33 default; up to 41 when all 8 diagram features are enabled
 let catalog: Vec<ChartInfo> = chart_catalog();          // name, title, description, category, best_for, avoid_when, alternatives, primary_keys, key_options, note, example
 let rules: Vec<DisambiguationRule> = chart_disambiguation_rules(); // cross-chart selection rules from docs/json.md
 let themes: &'static [&'static str] = list_themes();     // 10 built-in themes
+let all_themes: Vec<String> = list_registered_themes(); // built-in + `add_theme(...)` entries
 let fonts: Vec<String> = get_font_families()?;           // loaded font families
 
 // Draft 2020-12 JSON Schema; descriptions, defaults, and examples come from docs/json.md.
@@ -176,9 +179,11 @@ let bounded = render_diagram_with_limits(
 
 ### Source-Format Transpilers (`features = ["sources"]`)
 
+`convert_source` and `list_source_formats` work with `features = ["sources"]` alone; `convert_and_render_source` also requires the target diagram backend feature (`features = ["sources", "mermaid"]` or `"dot"`):
+
 ```rust
 use charts_rs::{
-    DiagramRenderOptions, SourceFormat, convert_and_render_source, convert_source,
+    DiagramLanguage, DiagramRenderOptions, SourceFormat, convert_and_render_source, convert_source,
     list_source_formats,
 };
 
@@ -187,11 +192,13 @@ let converted = convert_source(
     SourceFormat::SqlDdl,
     "CREATE TABLE users (id INT PRIMARY KEY);",
 )?; // converted.language == DiagramLanguage::Mermaid; converted.source is Mermaid erDiagram text
-let (_conv, svg) = convert_and_render_source(
-    SourceFormat::SqlDdl,
-    "CREATE TABLE users (id INT PRIMARY KEY);",
-    &DiagramRenderOptions::default(),
-)?;
+if cfg!(feature = "mermaid") {
+    let (_conv, _svg) = convert_and_render_source(
+        SourceFormat::SqlDdl,
+        "CREATE TABLE users (id INT PRIMARY KEY);",
+        &DiagramRenderOptions::default(),
+    )?;
+}
 ```
 
 ## Chart Selection Guide
@@ -353,7 +360,7 @@ Recommended MCP **Resources**: `charts://themes` (`list_themes()`), `charts://fo
 
 ### 10 Built-in Themes (`list_themes()`)
 
-`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`). Hover tooltips (`"tooltip_show": true` / `DiagramRenderOptions.tooltip_show`) emit pure-CSS `.ct-trigger` + `<title>` + `.ct-tip` across 30 core charts (including `lines`, whose named arrowheads also keep `<title>` when `false`), `<title>`-only on `stat` cards when `tooltip_show` is `true`, no tooltips on `table`, and native `<title>` metadata on nodes and labeled edges across all 8 diagram languages. Pure-CSS `@keyframes` entrance animations (`"animation": true | {"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}` / `DiagramRenderOptions.animation`, inherited across `MultiChart` children) support staggered motion capped at `1200` ms, auto-inject `@media (prefers-reduced-motion:reduce)`, and keep 0-pixel equivalence when rasterized with `svg_to_png`.
+`light` (default), `dark`, `ant`, `grafana`, `vintage`, `walden`, `westeros`, `chalk`, `shine`, `shadcn`. Custom themes can be registered at runtime via `add_theme(name, theme)`, or passed per-request as inline objects `"theme": {"extends": "dark", ...}` in JSON (`resolve_theme_value` / `DiagramRenderOptions.custom_theme` in Rust) without mutating the global registry. Self-contained glyph outlines (`"text_as_paths": true` / `DiagramRenderOptions.text_as_paths`) convert all text to `<path>` elements with `<g aria-label="...">`; adaptive dual-mode SVGs (`"dark_theme": "dark"` or color-only object / `DiagramRenderOptions.dark_theme` / `DiagramRenderOptions.custom_dark_theme` / `resolve_dark_theme_value`) emit CSS `@media (prefers-color-scheme: dark)` rules (raster export renders in light mode; geometry mismatches report `dark_theme_incompatible`). Hover tooltips (`"tooltip_show": true` / `DiagramRenderOptions.tooltip_show`) emit pure-CSS `.ct-trigger` + `<title>` + `.ct-tip` across 30 core charts (including `lines`, whose named arrowheads also keep `<title>` when `false`), `<title>`-only on `stat` cards when `tooltip_show` is `true`, no tooltips on `table`, and native `<title>` metadata on nodes and labeled edges across all 8 diagram languages. Pure-CSS `@keyframes` entrance animations (`"animation": true | {"duration_ms": 600, "stagger_ms": 30, "easing": "ease-out"}` / `DiagramRenderOptions.animation`, inherited across `MultiChart` children) support staggered motion capped at `1200` ms, auto-inject `@media (prefers-reduced-motion:reduce)`, and keep 0-pixel equivalence when rasterized with `svg_to_png`.
 
 ## Mermaid Specification (`features = ["mermaid"]`)
 
