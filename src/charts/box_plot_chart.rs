@@ -369,10 +369,24 @@ impl BoxPlotChart {
 
     /// Creates a box plot chart from JSON options.
     pub fn from_json(json: &str) -> canvas::Result<BoxPlotChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<BoxPlotChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<BoxPlotChart> {
         let mut c = BoxPlotChart::default();
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::BOX_PLOT_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::BOX_PLOT_FIELDS,
+            prevalidated,
+        )?;
         // Parse box_series array
         if let Some(arr) = value.get("box_series").and_then(|v| v.as_array()) {
             for (i, item) in arr.iter().enumerate() {
@@ -420,7 +434,7 @@ impl BoxPlotChart {
                 });
             }
         }
-        if let Some(style) = get_string_from_value(&value, "box_style") {
+        if let Some(style) = get_string_from_value(value, "box_style") {
             if style.eq_ignore_ascii_case("violin") {
                 c.box_style = BoxPlotStyle::Violin;
             } else if style.eq_ignore_ascii_case("ridgeline") {
@@ -429,16 +443,16 @@ impl BoxPlotChart {
                 c.box_style = BoxPlotStyle::Box;
             }
         }
-        if let Some(show) = get_bool_from_value(&value, "inner_box_show") {
+        if let Some(show) = get_bool_from_value(value, "inner_box_show") {
             c.inner_box_show = show;
         }
-        if let Some(bw) = get_f32_from_value(&value, "bandwidth")
+        if let Some(bw) = get_f32_from_value(value, "bandwidth")
             && bw.is_finite()
             && bw > 0.0
         {
             c.bandwidth = Some(bw);
         }
-        if let Some(overlap) = get_f32_from_value(&value, "ridgeline_overlap") {
+        if let Some(overlap) = get_f32_from_value(value, "ridgeline_overlap") {
             if !overlap.is_finite() || !(0.0..=1.0).contains(&overlap) {
                 return Err(canvas::Error::Params {
                     message: format!("ridgeline_overlap must be within 0.0..=1.0, got {overlap}"),

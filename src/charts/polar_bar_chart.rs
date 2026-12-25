@@ -182,35 +182,49 @@ impl PolarBarChart {
 
     /// Creates a polar bar chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<PolarBarChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<PolarBarChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<PolarBarChart> {
         let mut c = PolarBarChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::POLAR_BAR_FIELDS)?;
-        if let Some(axis) = get_string_from_value(&value, "category_axis") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::POLAR_BAR_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(axis) = get_string_from_value(value, "category_axis") {
             c.category_axis = if axis.eq_ignore_ascii_case("radius") {
                 PolarAxis::Radius
             } else {
                 PolarAxis::Angle
             };
         }
-        if let Some(v) = get_f32_from_value(&value, "radius") {
+        if let Some(v) = get_f32_from_value(value, "radius") {
             c.radius = Some(v);
         }
-        if let Some(v) = get_f32_from_value(&value, "inner_radius") {
+        if let Some(v) = get_f32_from_value(value, "inner_radius") {
             c.inner_radius = Some(v);
         }
-        if let Some(v) = get_f32_from_value(&value, "start_angle") {
+        if let Some(v) = get_f32_from_value(value, "start_angle") {
             c.start_angle = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "end_angle") {
+        if let Some(v) = get_f32_from_value(value, "end_angle") {
             c.end_angle = Some(v);
         }
-        if let Some(v) = get_bool_from_value(&value, "round_cap") {
+        if let Some(v) = get_bool_from_value(value, "round_cap") {
             c.round_cap = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "category_gap") {
+        if let Some(v) = get_f32_from_value(value, "category_gap") {
             c.category_gap = Some(v);
         }
         Ok(c)

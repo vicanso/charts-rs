@@ -212,20 +212,34 @@ impl BulletChart {
     }
     /// Creates a bullet chart from JSON.
     pub fn from_json(data: &str) -> canvas::Result<BulletChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<BulletChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<BulletChart> {
         let mut c = BulletChart::default();
-        let data = c
-            .base
-            .fill_option(data, &mut c.y_axis_configs, super::schema::BULLET_FIELDS)?;
+        c.base.fill_option_value(
+            data,
+            &mut c.y_axis_configs,
+            super::schema::BULLET_FIELDS,
+            prevalidated,
+        )?;
         if let Some(bullets) = data.get("bullets").and_then(|v| v.as_array()) {
             c.bullets = bullets.iter().filter_map(bullet_from_value).collect();
         }
-        if let Some(colors) = get_color_slice_from_value(&data, "range_colors") {
+        if let Some(colors) = get_color_slice_from_value(data, "range_colors") {
             c.range_colors = colors;
         }
-        if let Some(color) = get_color_from_value(&data, "target_color") {
+        if let Some(color) = get_color_from_value(data, "target_color") {
             c.target_color = Some(color);
         }
-        if let Some(show) = get_bool_from_value(&data, "label_show") {
+        if let Some(show) = get_bool_from_value(data, "label_show") {
             c.label_show = show;
         }
         Ok(c)

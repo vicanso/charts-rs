@@ -252,83 +252,88 @@ impl std::ops::DerefMut for TableChart {
 }
 
 impl TableChart {
-    fn fill_option(&mut self, data: &str) -> canvas::Result<serde_json::Value> {
-        let data: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&data, &[super::schema::TABLE_FIELDS])?;
-        let theme = super::theme::resolve_option_theme(&data)?;
-        if let Some(compact) = get_bool_from_value(&data, "compact") {
+    fn fill_option_value(
+        &mut self,
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<()> {
+        if !prevalidated {
+            super::schema::validate(data, &[super::schema::TABLE_FIELDS])?;
+        }
+        let theme = super::theme::resolve_option_theme(data)?;
+        if let Some(compact) = get_bool_from_value(data, "compact") {
             self.compact = compact;
         }
-        if let Some(text_as_paths) = get_bool_from_value(&data, "text_as_paths") {
+        if let Some(text_as_paths) = get_bool_from_value(data, "text_as_paths") {
             self.text_as_paths = text_as_paths;
         }
-        let dark_theme = super::theme::resolve_option_dark_theme(&data, &theme)?;
+        let dark_theme = super::theme::resolve_option_dark_theme(data, &theme)?;
         self.fill_theme(theme);
         self.dark_theme = dark_theme;
 
-        if let Some(width) = get_f32_from_value(&data, "width") {
+        if let Some(width) = get_f32_from_value(data, "width") {
             self.width = width;
         }
-        if let Some(height) = get_f32_from_value(&data, "height") {
+        if let Some(height) = get_f32_from_value(data, "height") {
             self.height = height;
         }
-        if let Some(x) = get_f32_from_value(&data, "x") {
+        if let Some(x) = get_f32_from_value(data, "x") {
             self.x = x;
         }
-        if let Some(y) = get_f32_from_value(&data, "y") {
+        if let Some(y) = get_f32_from_value(data, "y") {
             self.y = y;
         }
-        if let Some(font_family) = get_string_from_value(&data, "font_family") {
+        if let Some(font_family) = get_string_from_value(data, "font_family") {
             self.font_family = font_family;
         }
-        if let Some(background_color) = get_color_from_value(&data, "background_color") {
+        if let Some(background_color) = get_color_from_value(data, "background_color") {
             self.background_color = background_color;
         }
-        if let Some(title_text) = get_string_from_value(&data, "title_text") {
+        if let Some(title_text) = get_string_from_value(data, "title_text") {
             self.title.text = title_text;
         }
-        if let Some(title_font_size) = get_f32_from_value(&data, "title_font_size") {
+        if let Some(title_font_size) = get_f32_from_value(data, "title_font_size") {
             self.title.font.size = title_font_size;
         }
-        if let Some(title_font_color) = get_color_from_value(&data, "title_font_color") {
+        if let Some(title_font_color) = get_color_from_value(data, "title_font_color") {
             self.title.font.color = title_font_color;
         }
-        if let Some(title_font_weight) = get_string_from_value(&data, "title_font_weight") {
+        if let Some(title_font_weight) = get_string_from_value(data, "title_font_weight") {
             self.title.font.weight = Some(title_font_weight);
         }
-        if let Some(title_margin) = get_margin_from_value(&data, "title_margin") {
+        if let Some(title_margin) = get_margin_from_value(data, "title_margin") {
             self.title.margin = Some(title_margin);
         }
-        if let Some(title_align) = get_align_from_value(&data, "title_align") {
+        if let Some(title_align) = get_align_from_value(data, "title_align") {
             self.title.align = title_align;
         }
-        if let Some(title_height) = get_f32_from_value(&data, "title_height") {
+        if let Some(title_height) = get_f32_from_value(data, "title_height") {
             self.title.height = title_height;
         }
 
-        if let Some(sub_title_text) = get_string_from_value(&data, "sub_title_text") {
+        if let Some(sub_title_text) = get_string_from_value(data, "sub_title_text") {
             self.sub_title.text = sub_title_text;
         }
-        if let Some(sub_title_font_size) = get_f32_from_value(&data, "sub_title_font_size") {
+        if let Some(sub_title_font_size) = get_f32_from_value(data, "sub_title_font_size") {
             self.sub_title.font.size = sub_title_font_size;
         }
-        if let Some(sub_title_font_color) = get_color_from_value(&data, "sub_title_font_color") {
+        if let Some(sub_title_font_color) = get_color_from_value(data, "sub_title_font_color") {
             self.sub_title.font.color = sub_title_font_color;
         }
-        if let Some(sub_title_font_weight) = get_string_from_value(&data, "sub_title_font_weight") {
+        if let Some(sub_title_font_weight) = get_string_from_value(data, "sub_title_font_weight") {
             self.sub_title.font.weight = Some(sub_title_font_weight);
         }
-        if let Some(sub_title_margin) = get_margin_from_value(&data, "sub_title_margin") {
+        if let Some(sub_title_margin) = get_margin_from_value(data, "sub_title_margin") {
             self.sub_title.margin = Some(sub_title_margin);
         }
-        if let Some(sub_title_align) = get_align_from_value(&data, "sub_title_align") {
+        if let Some(sub_title_align) = get_align_from_value(data, "sub_title_align") {
             self.sub_title.align = sub_title_align;
         }
-        if let Some(sub_title_height) = get_f32_from_value(&data, "sub_title_height") {
+        if let Some(sub_title_height) = get_f32_from_value(data, "sub_title_height") {
             self.sub_title.height = sub_title_height;
         }
-        if let Some(data) = data.get("cell_styles")
-            && let Some(arr) = data.as_array()
+        if let Some(cell_styles_val) = data.get("cell_styles")
+            && let Some(arr) = cell_styles_val.as_array()
         {
             let mut cell_styles = vec![];
             for item in arr.iter() {
@@ -352,8 +357,8 @@ impl TableChart {
             self.cell_styles = cell_styles;
         }
 
-        if let Some(data) = data.get("data")
-            && let Some(arr) = data.as_array()
+        if let Some(data_val) = data.get("data")
+            && let Some(arr) = data_val.as_array()
         {
             let mut data_list = vec![];
             let mut sparklines = vec![];
@@ -390,89 +395,99 @@ impl TableChart {
             self.data = data_list;
             self.sparklines = sparklines;
         }
-        if let Some(value) = get_string_from_value(&data, "sparkline_type") {
+        if let Some(value) = get_string_from_value(data, "sparkline_type") {
             self.sparkline_type = if value.eq_ignore_ascii_case("bar") {
                 SparklineType::Bar
             } else {
                 SparklineType::Line
             };
         }
-        if let Some(color) = get_color_from_value(&data, "sparkline_color") {
+        if let Some(color) = get_color_from_value(data, "sparkline_color") {
             self.sparkline_color = Some(color);
         }
-        if let Some(spans) = get_f32_slice_from_value(&data, "spans") {
+        if let Some(spans) = get_f32_slice_from_value(data, "spans") {
             self.spans = spans;
         }
-        if let Some(text_aligns) = get_align_slice_from_value(&data, "text_aligns") {
+        if let Some(text_aligns) = get_align_slice_from_value(data, "text_aligns") {
             self.text_aligns = text_aligns;
         }
-        if let Some(header_row_padding) = get_margin_from_value(&data, "header_row_padding") {
+        if let Some(header_row_padding) = get_margin_from_value(data, "header_row_padding") {
             self.header.row_padding = header_row_padding;
         }
-        if let Some(header_row_height) = get_f32_from_value(&data, "header_row_height") {
+        if let Some(header_row_height) = get_f32_from_value(data, "header_row_height") {
             self.header.row_height = header_row_height;
         }
-        if let Some(header_font_size) = get_f32_from_value(&data, "header_font_size") {
+        if let Some(header_font_size) = get_f32_from_value(data, "header_font_size") {
             self.header.font.size = header_font_size;
         }
-        if let Some(header_font_weight) = get_string_from_value(&data, "header_font_weight") {
+        if let Some(header_font_weight) = get_string_from_value(data, "header_font_weight") {
             self.header.font.weight = Some(header_font_weight);
         }
-        if let Some(header_font_color) = get_color_from_value(&data, "header_font_color") {
+        if let Some(header_font_color) = get_color_from_value(data, "header_font_color") {
             self.header.font.color = header_font_color;
         }
-        if let Some(header_background_color) =
-            get_color_from_value(&data, "header_background_color")
+        if let Some(header_background_color) = get_color_from_value(data, "header_background_color")
         {
             self.header.background_color = header_background_color;
         }
-        if let Some(body_row_padding) = get_margin_from_value(&data, "body_row_padding") {
+        if let Some(body_row_padding) = get_margin_from_value(data, "body_row_padding") {
             self.body.row_padding = body_row_padding;
         }
-        if let Some(body_row_height) = get_f32_from_value(&data, "body_row_height") {
+        if let Some(body_row_height) = get_f32_from_value(data, "body_row_height") {
             self.body.row_height = body_row_height;
         }
-        if let Some(body_font_size) = get_f32_from_value(&data, "body_font_size") {
+        if let Some(body_font_size) = get_f32_from_value(data, "body_font_size") {
             self.body.font.size = body_font_size;
         }
-        if let Some(body_font_color) = get_color_from_value(&data, "body_font_color") {
+        if let Some(body_font_color) = get_color_from_value(data, "body_font_color") {
             self.body.font.color = body_font_color;
         }
-        if let Some(body_font_weight) = get_string_from_value(&data, "body_font_weight") {
+        if let Some(body_font_weight) = get_string_from_value(data, "body_font_weight") {
             self.body.font.weight = Some(body_font_weight);
         }
         if let Some(body_background_colors) =
-            get_color_slice_from_value(&data, "body_background_colors")
+            get_color_slice_from_value(data, "body_background_colors")
         {
             self.body.background_colors = body_background_colors;
         }
-        if let Some(border_color) = get_color_from_value(&data, "border_color") {
+        if let Some(border_color) = get_color_from_value(data, "border_color") {
             self.border_color = border_color;
         }
-        if let Some(border_width) = get_f32_from_value(&data, "border_width") {
+        if let Some(border_width) = get_f32_from_value(data, "border_width") {
             self.border_width = Some(border_width);
         }
-        if let Some(texts) = get_texts_from_value(&data, "texts") {
+        if let Some(texts) = get_texts_from_value(data, "texts") {
             self.texts = texts;
         }
-        if let Some(outlined) = get_bool_from_value(&data, "outlined") {
+        if let Some(outlined) = get_bool_from_value(data, "outlined") {
             self.outlined = outlined;
         }
-        if let Some(sketch) = get_sketch_from_value(&data, "sketch") {
+        if let Some(sketch) = get_sketch_from_value(data, "sketch") {
             self.sketch = sketch;
             self.explicit_sketch = true;
         }
-        if let Some(anim) = get_animation_from_value(&data, "animation") {
+        if let Some(anim) = get_animation_from_value(data, "animation") {
             self.animation = anim;
             self.explicit_animation = true;
         }
-        Ok(data)
+        Ok(())
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<TableChart> {
+        let mut t = TableChart::new_with_theme(vec![], "");
+        t.fill_option_value(value, prevalidated)?;
+        Ok(t)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<TableChart> {
+        Self::from_value_checked(value, false)
     }
     /// Creates a table chart from json.
     pub fn from_json(data: &str) -> canvas::Result<TableChart> {
-        let mut t = TableChart::new_with_theme(vec![], "");
-        t.fill_option(data)?;
-        Ok(t)
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
     }
     /// Creates a table chart with custom theme.
     pub fn new_with_theme(data: Vec<Vec<String>>, theme: &str) -> TableChart {
@@ -699,7 +714,7 @@ impl TableChart {
 
     /// Lays the table out and returns its canvas with the computed
     /// (auto-sized) height.
-    fn layout(&self) -> canvas::Result<(canvas::Canvas, f32)> {
+    pub(crate) fn layout(&self) -> canvas::Result<(canvas::Canvas, f32)> {
         if self.data.is_empty() {
             return Err(canvas::Error::Params {
                 message: "data is empty".to_string(),

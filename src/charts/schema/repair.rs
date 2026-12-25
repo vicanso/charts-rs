@@ -119,20 +119,6 @@ pub struct RepairOutcome {
 
 const MAX_REPAIR_DEPTH: usize = 64;
 
-fn diagram_language_for_chart_type(chart_type: &str) -> Option<DiagramLanguage> {
-    match chart_type {
-        "mermaid" => Some(DiagramLanguage::Mermaid),
-        "dot" => Some(DiagramLanguage::Dot),
-        "dbml" => Some(DiagramLanguage::Dbml),
-        "wavedrom" => Some(DiagramLanguage::WaveDrom),
-        "svgbob" => Some(DiagramLanguage::Svgbob),
-        "plantuml" => Some(DiagramLanguage::PlantUml),
-        "c4" => Some(DiagramLanguage::C4),
-        "d2" => Some(DiagramLanguage::D2),
-        _ => None,
-    }
-}
-
 fn unique_typo_target<'a>(tables: &[&'a [Field]], key: &str) -> Option<&'a str> {
     let mut seen: Vec<&'a str> = Vec::new();
     let mut match_candidate: Option<&'a str> = None;
@@ -318,7 +304,7 @@ fn repair_object_value<'a>(
     if opts.repair_diagram_source
         && fixes.len() < opts.max_fixes
         && let Some(ct) = chart_type
-        && let Some(lang) = diagram_language_for_chart_type(ct)
+        && let Some(lang) = DiagramLanguage::from_chart_type(ct)
     {
         for (k, v) in &mut owned_entries {
             if k == "source"

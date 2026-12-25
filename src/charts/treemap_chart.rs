@@ -273,13 +273,27 @@ impl TreemapChart {
 
     /// Creates a treemap chart from JSON options.
     pub fn from_json(json: &str) -> canvas::Result<TreemapChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<TreemapChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<TreemapChart> {
         let mut c = TreemapChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::TREEMAP_FIELDS)?;
-        if let Some(v) = get_f32_from_value(&value, "item_gap") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::TREEMAP_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(v) = get_f32_from_value(value, "item_gap") {
             c.item_gap = v;
         }
         if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {

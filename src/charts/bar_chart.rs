@@ -53,19 +53,33 @@ impl std::ops::DerefMut for BarChart {
 impl BarChart {
     /// Creates a bar chart from json.
     pub fn from_json(data: &str) -> canvas::Result<BarChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<BarChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<BarChart> {
         let mut b = BarChart {
             ..Default::default()
         };
-        let value = b
-            .base
-            .fill_option(data, &mut b.y_axis_configs, super::schema::BAR_FIELDS)?;
-        if let Some(radius) = get_f32_from_value(&value, "radius") {
+        b.base.fill_option_value(
+            value,
+            &mut b.y_axis_configs,
+            super::schema::BAR_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(radius) = get_f32_from_value(value, "radius") {
             b.radius = Some(radius);
         }
-        if let Some(position) = get_position_from_value(&value, "series_label_position") {
+        if let Some(position) = get_position_from_value(value, "series_label_position") {
             b.series_label_position = Some(position);
         }
-        if let Some(style) = get_string_from_value(&value, "bar_style") {
+        if let Some(style) = get_string_from_value(value, "bar_style") {
             if style.eq_ignore_ascii_case("lollipop") {
                 b.bar_style = BarStyle::Lollipop;
             } else if style.eq_ignore_ascii_case("dumbbell") {

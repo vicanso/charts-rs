@@ -204,13 +204,27 @@ impl GanttChart {
 
     /// Creates a gantt chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<GanttChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<GanttChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<GanttChart> {
         let mut c = GanttChart {
             ..Default::default()
         };
         c.fill_default();
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::GANTT_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::GANTT_FIELDS,
+            prevalidated,
+        )?;
         let moment = |item: &serde_json::Value, key: &str| -> Option<f64> {
             item.get(key).and_then(get_x_value).map(|(v, _)| v)
         };
@@ -232,16 +246,16 @@ impl GanttChart {
                 })
                 .collect();
         }
-        if let Some(v) = get_f32_from_value(&value, "bar_height") {
+        if let Some(v) = get_f32_from_value(value, "bar_height") {
             c.bar_height = Some(v);
         }
-        if let Some(v) = get_f32_from_value(&value, "radius") {
+        if let Some(v) = get_f32_from_value(value, "radius") {
             c.radius = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "label_show") {
+        if let Some(v) = get_bool_from_value(value, "label_show") {
             c.label_show = v;
         }
-        if let Some(v) = moment(&value, "now") {
+        if let Some(v) = moment(value, "now") {
             c.now = Some(v);
         }
         Ok(c)

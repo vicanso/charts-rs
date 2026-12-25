@@ -18,7 +18,7 @@ pub(super) const MAX_COUNT: u64 = 1000;
 /// Largest accepted data index (`start_index`, palette indexes, …).
 pub(super) const MAX_INDEX: u64 = 1_000_000;
 /// Maximum number of validation issues returned by [`validate_chart_json`](super::validate_chart_json).
-pub(super) const MAX_VALIDATION_ISSUES: usize = 50;
+pub(crate) const MAX_VALIDATION_ISSUES: usize = 50;
 
 /// What a field's value must look like.
 #[derive(Clone, Copy)]

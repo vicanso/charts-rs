@@ -14,6 +14,8 @@ use super::catalog::{CHILD_CHART_TYPES, chart_schema_meta};
 use super::limits::RenderLimits;
 use super::tables::*;
 use crate::charts::color::Color;
+use crate::charts::diagram_frontend::DiagramCheckMode;
+use crate::charts::diagram_lang::DiagramLanguage;
 use crate::charts::error::{Error, Result};
 use crate::charts::theme::list_themes;
 
@@ -172,6 +174,33 @@ pub(crate) fn validate(value: &serde_json::Value, tables: &[&[Field]]) -> Result
         };
         collect_object(value, all_tables, &mut path, &mut sink, 0, 0);
     });
+    match issues.into_iter().next() {
+        Some(issue) => Err(params(issue.message)),
+        None => Ok(()),
+    }
+}
+
+/// Validates one entry inside `MultiChart`'s `child_charts[index]` directly
+/// against `tables` + [`CHILD_CHART_FIELDS`] + [`ENVELOPE_FIELDS`], reporting
+/// errors rooted at `child_charts[index]`.
+pub(crate) fn validate_multi_child(
+    value: &serde_json::Value,
+    tables: &[&[Field]],
+    index: usize,
+) -> Result<()> {
+    let mut issues = Vec::new();
+    let mut path = vec![PathPart::Key("child_charts"), PathPart::Index(index)];
+    with_extra_tables(
+        tables,
+        &[CHILD_CHART_FIELDS, ENVELOPE_FIELDS],
+        |all_tables| {
+            let mut sink = IssueSink::Collect {
+                issues: &mut issues,
+                limit: 1,
+            };
+            collect_object(value, all_tables, &mut path, &mut sink, 0, 0);
+        },
+    );
     match issues.into_iter().next() {
         Some(issue) => Err(params(issue.message)),
         None => Ok(()),
@@ -915,20 +944,16 @@ pub fn validate_chart_json(
 pub(super) fn validate_chart_json_inner(
     chart_type: &str,
     options: &serde_json::Value,
-    #[cfg_attr(
-        not(any(
-            feature = "mermaid",
-            feature = "dot",
-            feature = "wavedrom",
-            feature = "svgbob",
-            feature = "c4",
-            feature = "dbml",
-            feature = "plantuml",
-            feature = "d2"
-        )),
-        allow(unused_variables)
-    )]
     limits: Option<&RenderLimits>,
+) -> Result<Vec<ValidationIssue>> {
+    validate_chart_json_with_mode(chart_type, options, limits, DiagramCheckMode::Full)
+}
+
+pub(crate) fn validate_chart_json_with_mode(
+    chart_type: &str,
+    options: &serde_json::Value,
+    limits: Option<&RenderLimits>,
+    diagram_mode: DiagramCheckMode,
 ) -> Result<Vec<ValidationIssue>> {
     let meta = chart_schema_meta(chart_type)?;
     let mut issues = Vec::new();
@@ -986,17 +1011,7 @@ pub(super) fn validate_chart_json_inner(
                         path.push(PathPart::Key("type"));
                         let type_path = format_path(&path);
                         let valid = CHILD_CHART_TYPES.join(", ");
-                        let feature = if matches!(
-                            s.as_str(),
-                            "mermaid"
-                                | "dot"
-                                | "dbml"
-                                | "wavedrom"
-                                | "svgbob"
-                                | "plantuml"
-                                | "c4"
-                                | "d2"
-                        ) {
+                        let feature = if DiagramLanguage::from_chart_type(s.as_str()).is_some() {
                             "chart.feature_disabled"
                         } else {
                             "chart.unknown_type"
@@ -1059,100 +1074,17 @@ pub(super) fn validate_chart_json_inner(
                     path.pop();
                 }
             }
-            #[cfg(feature = "mermaid")]
-            if child_type == "mermaid"
+            if let Some(lang) = DiagramLanguage::from_chart_type(child_type)
                 && issues.len() < MAX_VALIDATION_ISSUES
                 && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_mermaid_source)
-                && let Err(err) = crate::charts::mermaid::mermaid_validate(src)
             {
                 path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(
-                    &mut issues,
-                    "mermaid_syntax",
+                lang.validate_for_schema(
+                    src,
                     format_path(&path),
-                    err,
-                );
-                path.pop();
-            }
-            #[cfg(feature = "dot")]
-            if child_type == "dot"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_dot_source)
-                && let Err(err) = crate::charts::dot::dot_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(&mut issues, "dot_syntax", format_path(&path), err);
-                path.pop();
-            }
-            #[cfg(feature = "wavedrom")]
-            if child_type == "wavedrom"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_wavedrom_source)
-                && let Err(err) = crate::charts::wavedrom::wavedrom_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(
+                    limits,
+                    diagram_mode,
                     &mut issues,
-                    "wavedrom_syntax",
-                    format_path(&path),
-                    err,
-                );
-                path.pop();
-            }
-            #[cfg(feature = "svgbob")]
-            if child_type == "svgbob"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_svgbob_source)
-                && let Err(err) = crate::charts::svgbob::svgbob_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(
-                    &mut issues,
-                    "svgbob_syntax",
-                    format_path(&path),
-                    err,
-                );
-                path.pop();
-            }
-            #[cfg(feature = "c4")]
-            if child_type == "c4"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_c4_source)
-                && let Err(err) = crate::charts::c4::c4_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(&mut issues, "c4_syntax", format_path(&path), err);
-                path.pop();
-            }
-            #[cfg(feature = "dbml")]
-            if child_type == "dbml"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_dbml_source)
-                && let Err(err) = crate::charts::dbml::dbml_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(&mut issues, "dbml_syntax", format_path(&path), err);
-                path.pop();
-            }
-            #[cfg(feature = "plantuml")]
-            if child_type == "plantuml"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_plantuml_source)
-                && let Err(err) = crate::charts::plantuml::plantuml_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(
-                    &mut issues,
-                    "plantuml_syntax",
-                    format_path(&path),
-                    err,
                 );
                 path.pop();
             }
@@ -1166,88 +1098,14 @@ pub(super) fn validate_chart_json_inner(
                 let prefix = format_path(&path);
                 validate_venn_object(obj, &prefix, &mut issues);
             }
-            #[cfg(feature = "d2")]
-            if child_type == "d2"
-                && issues.len() < MAX_VALIDATION_ISSUES
-                && let Some(src) = obj.get("source").and_then(|v| v.as_str())
-                && limits.is_none_or(|lim| src.len() <= lim.max_d2_source)
-                && let Err(err) = crate::charts::d2::d2_validate(src)
-            {
-                path.push(PathPart::Key("source"));
-                push_diagram_validation_issue(&mut issues, "d2_syntax", format_path(&path), err);
-                path.pop();
-            }
         }
     }
 
-    #[cfg(feature = "mermaid")]
-    if chart_type == "mermaid"
+    if let Some(lang) = DiagramLanguage::from_chart_type(chart_type)
         && issues.len() < MAX_VALIDATION_ISSUES
         && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_mermaid_source)
-        && let Err(err) = crate::charts::mermaid::mermaid_validate(src)
     {
-        push_diagram_validation_issue(&mut issues, "mermaid_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "dot")]
-    if chart_type == "dot"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_dot_source)
-        && let Err(err) = crate::charts::dot::dot_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "dot_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "wavedrom")]
-    if chart_type == "wavedrom"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_wavedrom_source)
-        && let Err(err) = crate::charts::wavedrom::wavedrom_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "wavedrom_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "svgbob")]
-    if chart_type == "svgbob"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_svgbob_source)
-        && let Err(err) = crate::charts::svgbob::svgbob_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "svgbob_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "c4")]
-    if chart_type == "c4"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_c4_source)
-        && let Err(err) = crate::charts::c4::c4_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "c4_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "dbml")]
-    if chart_type == "dbml"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_dbml_source)
-        && let Err(err) = crate::charts::dbml::dbml_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "dbml_syntax", "source".to_string(), err);
-    }
-
-    #[cfg(feature = "plantuml")]
-    if chart_type == "plantuml"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_plantuml_source)
-        && let Err(err) = crate::charts::plantuml::plantuml_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "plantuml_syntax", "source".to_string(), err);
+        lang.validate_for_schema(src, "source".to_string(), limits, diagram_mode, &mut issues);
     }
 
     if chart_type == "sunburst"
@@ -1262,16 +1120,6 @@ pub(super) fn validate_chart_json_inner(
         && let Some(obj) = options.as_object()
     {
         validate_venn_object(obj, "", &mut issues);
-    }
-
-    #[cfg(feature = "d2")]
-    if chart_type == "d2"
-        && issues.len() < MAX_VALIDATION_ISSUES
-        && let Some(src) = options.get("source").and_then(|v| v.as_str())
-        && limits.is_none_or(|lim| src.len() <= lim.max_d2_source)
-        && let Err(err) = crate::charts::d2::d2_validate(src)
-    {
-        push_diagram_validation_issue(&mut issues, "d2_syntax", "source".to_string(), err);
     }
 
     issues.truncate(MAX_VALIDATION_ISSUES);
@@ -1340,51 +1188,4 @@ fn validate_venn_object(
             feature: None,
         });
     }
-}
-
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
-fn push_diagram_validation_issue(
-    issues: &mut Vec<ValidationIssue>,
-    code: &'static str,
-    path: String,
-    err: Error,
-) {
-    let (lang, inner_code, line, message, suggestion) = match err {
-        #[cfg(feature = "mermaid")]
-        Error::Mermaid { line, message } => ("mermaid", "mermaid", line, message, None),
-        #[cfg(feature = "dot")]
-        Error::Dot { line, message } => ("dot", "dot", line, message, None),
-        Error::Diagram {
-            language,
-            code,
-            line,
-            message,
-            suggestion,
-        } => (language, code, line, message, suggestion),
-        other => ("", other.code(), None, other.to_string(), None),
-    };
-    let issue_code = if inner_code == "limit_exceeded" {
-        "limit_exceeded"
-    } else {
-        code
-    };
-    let feature = crate::charts::error_codes::classify_diagram_feature(lang, inner_code, &message);
-    issues.push(ValidationIssue {
-        code: issue_code,
-        path,
-        message,
-        expected: None,
-        suggestion,
-        line,
-        feature,
-    });
 }

@@ -17,7 +17,6 @@
 //! methods — compiled once, lint-covered and debuggable, replacing the old
 //! `#[derive(Chart)]` proc-macro expansion.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
 use super::canvas;
@@ -337,25 +336,6 @@ pub(crate) fn overlay_texts(
             }
         })
         .collect()
-}
-
-thread_local! {
-    /// Where the plot of a chart is, while a multi chart finds that out to
-    /// line its children up: `None` when nobody asks, `Some(None)` before a
-    /// chart with a plot that lines up has been laid out.
-    static PLOT_EDGES: Cell<Option<Option<(f32, f32)>>> = const { Cell::new(None) };
-}
-
-/// Runs `draw`, and gives back what it gives with where the plot of the
-/// chart it lays out is, as the plot is without `grid.left` and
-/// `grid.right`: how far its left edge is from that of the chart, and its
-/// right edge from that of the chart. `None` for a chart whose plot does not
-/// line up.
-pub(crate) fn with_plot_edges<T>(draw: impl FnOnce() -> T) -> (T, Option<(f32, f32)>) {
-    PLOT_EDGES.with(|edges| edges.set(Some(None)));
-    let drawn = draw();
-    let edges = PLOT_EDGES.with(|edges| edges.replace(None)).flatten();
-    (drawn, edges)
 }
 
 /// How far the tip of the marker of a point is above the point.

@@ -149,12 +149,26 @@ impl GraphChart {
 
     /// Creates a graph chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<GraphChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<GraphChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<GraphChart> {
         let mut c = GraphChart {
             ..Default::default()
         };
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::GRAPH_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::GRAPH_FIELDS,
+            prevalidated,
+        )?;
         if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
             c.nodes = arr
                 .iter()
@@ -189,13 +203,13 @@ impl GraphChart {
                 })
                 .collect();
         }
-        if let Some(v) = get_f32_from_value(&value, "symbol_size") {
+        if let Some(v) = get_f32_from_value(value, "symbol_size") {
             c.symbol_size = v;
         }
-        if let Some(s) = get_string_from_value(&value, "layout") {
+        if let Some(s) = get_string_from_value(value, "layout") {
             c.layout = Some(s);
         }
-        if let Some(categories) = get_string_slice_from_value(&value, "categories") {
+        if let Some(categories) = get_string_slice_from_value(value, "categories") {
             c.categories = categories;
         }
         c.fill_default();

@@ -324,15 +324,26 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
         ));
     }
 
-    if trimmed.len() > MAX_SOURCE_BYTES {
+    let max_bytes = limits::active_limits()
+        .map(|lim| {
+            lim.effective_diagram_source_limit(crate::DiagramLanguage::Svgbob)
+                .0
+        })
+        .unwrap_or(MAX_SOURCE_BYTES);
+    if trimmed.len() > max_bytes {
+        let code = if limits::is_active() {
+            "limit_exceeded"
+        } else {
+            "grid_too_large"
+        };
         return Err(diagram_err(
             None,
-            "grid_too_large",
+            code,
             format!(
-                "svgbob source ({} bytes) exceeds maximum allowed size ({MAX_SOURCE_BYTES} bytes)",
+                "svgbob source ({} bytes) exceeds maximum allowed size ({max_bytes} bytes)",
                 trimmed.len()
             ),
-            "Split large diagrams into smaller panels under 256 KiB.",
+            "Split large diagrams into smaller panels or raise `RenderLimits::max_diagram_source`.",
         ));
     }
 

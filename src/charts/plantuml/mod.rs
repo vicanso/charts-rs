@@ -28,9 +28,9 @@ use super::base::{ChartBase, DiagramState, check_theme_name};
 use super::color::{Color, ensure_readable_text};
 use super::common::SketchConfig;
 use super::diagram::{DiagramRenderContext, style};
-use super::diagram_lang::{DiagramIssue, DiagramSeverity, DiagramValidation};
+use super::diagram_frontend::impl_diagram_chart;
+use super::diagram_lang::{DiagramIssue, DiagramLanguage, DiagramSeverity, DiagramValidation};
 use super::error::{Error, Result};
-use super::params::get_string_from_value;
 use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
 use preprocess::{PlantUmlKind, Preprocessed, SkinParamConfig, diagram_err, preprocess};
 
@@ -59,112 +59,15 @@ pub struct PlantUmlChart {
     state: DiagramState,
 }
 
-impl std::ops::Deref for PlantUmlChart {
-    type Target = ChartBase;
-    fn deref(&self) -> &ChartBase {
-        &self.base
-    }
-}
-
-impl std::ops::DerefMut for PlantUmlChart {
-    fn deref_mut(&mut self) -> &mut ChartBase {
-        &mut self.base
-    }
-}
+impl_diagram_chart!(
+    PlantUmlChart,
+    DiagramLanguage::PlantUml,
+    "plantuml",
+    plantuml_to_svg,
+    plantuml_to_svg_with_theme
+);
 
 impl PlantUmlChart {
-    /// Creates a PlantUML chart with the default theme and automatic sizing.
-    pub fn new(source: impl Into<String>) -> Self {
-        Self::new_with_theme(source, &get_default_theme_name())
-    }
-
-    /// Creates a PlantUML chart with a specific theme and automatic sizing.
-    pub fn new_with_theme(source: impl Into<String>, theme: &str) -> Self {
-        let mut base = ChartBase::default();
-        let state = DiagramState::with_theme(&mut base, theme);
-        Self {
-            base,
-            source: source.into(),
-            allow_links: false,
-            state,
-        }
-    }
-
-    pub(crate) fn new_with_resolved_theme(source: impl Into<String>, theme: Arc<Theme>) -> Self {
-        let mut base = ChartBase::default();
-        let state = DiagramState::with_resolved_theme(&mut base, theme);
-        Self {
-            base,
-            source: source.into(),
-            allow_links: false,
-            state,
-        }
-    }
-
-    /// Creates a PlantUML chart from a JSON options document.
-    pub fn from_json(data: &str) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::PLANTUML_FIELDS])?;
-
-        let source = get_string_from_value(&value, "source").unwrap_or_default();
-        let mut base = ChartBase::default();
-        let mut state = DiagramState::from_json_theme(&mut base, &value)?;
-        let mut allow_links = false;
-        state.apply_common_json(&mut base, &mut allow_links, &value);
-        state.resolve_dark_theme(&mut base, &value)?;
-
-        Ok(Self {
-            base,
-            source,
-            allow_links,
-            state,
-        })
-    }
-
-    /// Renders the PlantUML diagram to an SVG string.
-    pub fn svg(&self) -> Result<String> {
-        let (svg, _, _) = self.render()?;
-        Ok(svg)
-    }
-
-    fn has_custom_sketch(&self) -> bool {
-        self.state.has_custom_sketch(&self.base)
-    }
-
-    pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
-        self.state.base_theme(theme_name)
-    }
-
-    fn initial_theme(&self) -> Arc<Theme> {
-        self.state.active_theme()
-    }
-
-    pub(crate) fn has_custom_background(&self) -> bool {
-        self.state.has_custom_background(&self.base)
-    }
-
-    pub(crate) fn has_custom_font_family(&self) -> bool {
-        self.state.has_custom_font_family(&self.base)
-    }
-
-    pub(crate) fn set_explicit_background_color(&mut self, color: Color) {
-        self.state
-            .set_explicit_background_color(&mut self.base, color);
-    }
-
-    pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
-        self.state
-            .set_explicit_font_family(&mut self.base, font_family);
-    }
-
-    pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<SketchConfig>) {
-        self.state.set_explicit_sketch(&mut self.base, sketch);
-    }
-
-    pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
-        DiagramState::resolved_font_family(&self.base, theme)
-    }
-
     pub(crate) fn diagram_context<'a>(
         &'a self,
         theme: &'a Theme,
@@ -224,24 +127,6 @@ impl PlantUmlChart {
             apply_monochrome_theme(&mut resolved);
         }
         (Arc::new(resolved), palette)
-    }
-
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<Theme>) -> Self {
-        let mut dc = self.clone();
-        dc.state.apply_dark_pass(&mut dc.base, dark);
-        dc
-    }
-
-    /// Renders the PlantUML diagram and returns `(svg, width, height)`.
-    pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
-        super::adaptive::render_diagram_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            Self::initial_theme,
-            Self::to_dark_pass,
-            Self::render_single,
-        )
     }
 
     fn render_single(&self) -> Result<(String, f32, f32)> {
@@ -525,17 +410,4 @@ fn issue_from_err(err: Error) -> DiagramIssue {
             feature: None,
         },
     }
-}
-
-/// Renders a PlantUML diagram source string directly to SVG using the default theme.
-#[cfg_attr(docsrs, doc(cfg(feature = "plantuml")))]
-pub fn plantuml_to_svg(source: &str) -> Result<String> {
-    PlantUmlChart::new(source).svg()
-}
-
-/// Renders a PlantUML diagram source string directly to SVG using the specified theme.
-#[cfg_attr(docsrs, doc(cfg(feature = "plantuml")))]
-pub fn plantuml_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
-    check_theme_name(theme)?;
-    PlantUmlChart::new_with_theme(source, theme).svg()
 }

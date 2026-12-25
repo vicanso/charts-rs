@@ -209,12 +209,26 @@ impl SankeyChart {
 
     /// Creates a sankey chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<SankeyChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<SankeyChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<SankeyChart> {
         let mut c = SankeyChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::SANKEY_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::SANKEY_FIELDS,
+            prevalidated,
+        )?;
         if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
             c.nodes = arr
                 .iter()
@@ -247,22 +261,22 @@ impl SankeyChart {
                 })
                 .collect();
         }
-        if let Some(v) = get_f32_from_value(&value, "node_width") {
+        if let Some(v) = get_f32_from_value(value, "node_width") {
             c.node_width = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "node_gap") {
+        if let Some(v) = get_f32_from_value(value, "node_gap") {
             c.node_gap = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "link_opacity") {
+        if let Some(v) = get_f32_from_value(value, "link_opacity") {
             c.link_opacity = v;
         }
-        if let Some(s) = get_string_from_value(&value, "node_align") {
+        if let Some(s) = get_string_from_value(value, "node_align") {
             c.node_align = Some(s);
         }
-        if let Some(b) = get_bool_from_value(&value, "link_gradient") {
+        if let Some(b) = get_bool_from_value(value, "link_gradient") {
             c.link_gradient = b;
         }
-        if let Some(s) = get_string_from_value(&value, "orient") {
+        if let Some(s) = get_string_from_value(value, "orient") {
             c.orient = Some(s);
         }
         c.fill_default();

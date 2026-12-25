@@ -209,13 +209,27 @@ impl HeatmapChart {
     }
     /// Creates a heatmap chart from json.
     pub fn from_json(data: &str) -> canvas::Result<HeatmapChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<HeatmapChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<HeatmapChart> {
         let mut h = HeatmapChart {
             ..Default::default()
         };
-        let value =
-            h.base
-                .fill_option(data, &mut h.y_axis_configs, super::schema::HEATMAP_FIELDS)?;
-        if let Some(y_axis_data) = get_string_slice_from_value(&value, "y_axis_data") {
+        h.base.fill_option_value(
+            value,
+            &mut h.y_axis_configs,
+            super::schema::HEATMAP_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(y_axis_data) = get_string_slice_from_value(value, "y_axis_data") {
             h.y_axis_data = y_axis_data;
         }
         if let Some(value) = value.get("series") {

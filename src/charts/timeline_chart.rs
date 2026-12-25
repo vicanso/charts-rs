@@ -345,11 +345,25 @@ impl TimelineChart {
 
     /// Creates a timeline chart from JSON.
     pub fn from_json(data: &str) -> canvas::Result<TimelineChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<TimelineChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<TimelineChart> {
         let mut c = TimelineChart::default();
-        let data =
-            c.base
-                .fill_option(data, &mut c.y_axis_configs, super::schema::TIMELINE_FIELDS)?;
-        let theme = super::theme::resolve_option_theme(&data)?;
+        c.base.fill_option_value(
+            data,
+            &mut c.y_axis_configs,
+            super::schema::TIMELINE_FIELDS,
+            prevalidated,
+        )?;
+        let theme = super::theme::resolve_option_theme(data)?;
         c.default_border_color = theme.table_border_color;
 
         if let Some(periods) = data.get("periods").and_then(|v| v.as_array()) {
@@ -358,28 +372,28 @@ impl TimelineChart {
                 .filter_map(timeline_period_from_value)
                 .collect();
         }
-        if let Some(gap) = get_f32_from_value(&data, "period_gap") {
+        if let Some(gap) = get_f32_from_value(data, "period_gap") {
             c.period_gap = gap;
         }
-        if let Some(gap) = get_f32_from_value(&data, "event_gap") {
+        if let Some(gap) = get_f32_from_value(data, "event_gap") {
             c.event_gap = gap;
         }
-        if let Some(h) = get_f32_from_value(&data, "period_height") {
+        if let Some(h) = get_f32_from_value(data, "period_height") {
             c.period_height = h;
         }
-        if let Some(size) = get_f32_from_value(&data, "period_font_size") {
+        if let Some(size) = get_f32_from_value(data, "period_font_size") {
             c.period_font_size = size;
         }
-        if let Some(size) = get_f32_from_value(&data, "event_font_size") {
+        if let Some(size) = get_f32_from_value(data, "event_font_size") {
             c.event_font_size = size;
         }
-        if let Some(lines) = get_usize_from_value(&data, "event_max_lines") {
+        if let Some(lines) = get_usize_from_value(data, "event_max_lines") {
             c.event_max_lines = lines;
         }
-        if let Some(color) = get_color_from_value(&data, "line_color") {
+        if let Some(color) = get_color_from_value(data, "line_color") {
             c.line_color = Some(color);
         }
-        if get_f32_from_value(&data, "height").is_none() {
+        if get_f32_from_value(data, "height").is_none() {
             c.height = c.natural_height();
         }
         Ok(c)

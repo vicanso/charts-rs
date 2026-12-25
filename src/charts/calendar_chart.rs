@@ -328,52 +328,66 @@ impl CalendarChart {
 
     /// Creates a calendar chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<CalendarChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<CalendarChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<CalendarChart> {
         let mut c = CalendarChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::CALENDAR_FIELDS)?;
-        if let Some(start) = get_string_from_value(&value, "start_date") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::CALENDAR_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(start) = get_string_from_value(value, "start_date") {
             c.start_date = start;
         }
-        if let Some(end) = get_string_from_value(&value, "end_date") {
+        if let Some(end) = get_string_from_value(value, "end_date") {
             c.end_date = end;
         }
-        if let Some(min) = get_f32_from_value(&value, "min") {
+        if let Some(min) = get_f32_from_value(value, "min") {
             c.min = min;
         }
-        if let Some(max) = get_f32_from_value(&value, "max") {
+        if let Some(max) = get_f32_from_value(value, "max") {
             c.max = max;
         }
-        if let Some(col) = get_color_from_value(&value, "min_color") {
+        if let Some(col) = get_color_from_value(value, "min_color") {
             c.min_color = col;
         }
-        if let Some(col) = get_color_from_value(&value, "max_color") {
+        if let Some(col) = get_color_from_value(value, "max_color") {
             c.max_color = col;
         }
-        if let Some(colors) = get_color_slice_from_value(&value, "colors") {
+        if let Some(colors) = get_color_slice_from_value(value, "colors") {
             c.colors = colors;
         }
-        if let Some(steps) = get_usize_from_value(&value, "steps") {
+        if let Some(steps) = get_usize_from_value(value, "steps") {
             c.steps = steps;
         }
-        if let Some(thresholds) = get_f32_slice_from_value(&value, "thresholds") {
+        if let Some(thresholds) = get_f32_slice_from_value(value, "thresholds") {
             c.thresholds = thresholds;
         }
-        if let Some(col) = get_color_from_value(&value, "empty_color") {
+        if let Some(col) = get_color_from_value(value, "empty_color") {
             c.empty_color = col;
         }
-        if let Some(v) = get_f32_from_value(&value, "cell_size") {
+        if let Some(v) = get_f32_from_value(value, "cell_size") {
             c.cell_size = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "cell_gap") {
+        if let Some(v) = get_f32_from_value(value, "cell_gap") {
             c.cell_gap = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "month_label_height") {
+        if let Some(v) = get_f32_from_value(value, "month_label_height") {
             c.month_label_height = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "week_label_width") {
+        if let Some(v) = get_f32_from_value(value, "week_label_width") {
             c.week_label_width = v;
         }
         if let Some(arr) = value.get("show_dow_labels").and_then(|v| v.as_array()) {

@@ -74,20 +74,31 @@ impl std::ops::DerefMut for HorizontalBarChart {
 impl HorizontalBarChart {
     /// Creates a horizontal bar from json.
     pub fn from_json(data: &str) -> canvas::Result<HorizontalBarChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<HorizontalBarChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<HorizontalBarChart> {
         let mut h = HorizontalBarChart {
             ..Default::default()
         };
-        let value = h.base.fill_option(
-            data,
+        h.base.fill_option_value(
+            value,
             &mut h.y_axis_configs,
             super::schema::HORIZONTAL_BAR_FIELDS,
+            prevalidated,
         )?;
-        if let Some(series_label_position) =
-            get_position_from_value(&value, "series_label_position")
+        if let Some(series_label_position) = get_position_from_value(value, "series_label_position")
         {
             h.series_label_position = Some(series_label_position);
         }
-        if let Some(style) = get_string_from_value(&value, "bar_style") {
+        if let Some(style) = get_string_from_value(value, "bar_style") {
             if style.eq_ignore_ascii_case("lollipop") {
                 h.bar_style = BarStyle::Lollipop;
             } else if style.eq_ignore_ascii_case("dumbbell") {

@@ -44,5 +44,6 @@ pub use repair::{
 };
 pub use validate::{ValidationIssue, validate_chart_json};
 
+pub(crate) use limits::{check_limits, serialized_json_len};
 pub(crate) use tables::*;
-pub(crate) use validate::validate;
+pub(crate) use validate::{validate, validate_chart_json_with_mode, validate_multi_child};

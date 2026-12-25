@@ -19,14 +19,15 @@ mod palette;
 mod parser;
 mod signal;
 
-use super::base::{ChartBase, DiagramState, check_theme_name};
+use super::base::{ChartBase, DiagramState};
 use super::canvas::Canvas;
 use super::color::Color;
 use super::component::{Component, RawPath};
+use super::diagram_frontend::impl_diagram_chart;
+use super::diagram_lang::DiagramLanguage;
 use super::error::Result;
 use super::font::{measure_text_width_family, text_ellipsis};
-use super::params::get_string_from_value;
-use super::theme::{Theme, get_default_theme_name};
+use super::theme::Theme;
 use super::util::{Box as RectBox, write_float};
 
 /// A WaveDrom diagram (digital timing `signal` waveform or register `reg`
@@ -53,98 +54,15 @@ pub struct WaveDromChart {
     state: DiagramState,
 }
 
-impl std::ops::Deref for WaveDromChart {
-    type Target = ChartBase;
-    fn deref(&self) -> &ChartBase {
-        &self.base
-    }
-}
-
-impl std::ops::DerefMut for WaveDromChart {
-    fn deref_mut(&mut self) -> &mut ChartBase {
-        &mut self.base
-    }
-}
+impl_diagram_chart!(
+    WaveDromChart,
+    DiagramLanguage::WaveDrom,
+    "wavedrom",
+    wavedrom_to_svg,
+    wavedrom_to_svg_with_theme
+);
 
 impl WaveDromChart {
-    /// Creates a WaveDrom chart with the default theme and automatic sizing.
-    pub fn new(source: impl Into<String>) -> Self {
-        Self::new_with_theme(source, &get_default_theme_name())
-    }
-
-    /// Creates a WaveDrom chart with a specific theme and automatic sizing.
-    pub fn new_with_theme(source: impl Into<String>, theme: &str) -> Self {
-        let mut base = ChartBase::default();
-        let state = DiagramState::with_theme(&mut base, theme);
-        Self {
-            base,
-            source: source.into(),
-            allow_links: false,
-            state,
-        }
-    }
-
-    pub(crate) fn new_with_resolved_theme(
-        source: impl Into<String>,
-        theme: std::sync::Arc<Theme>,
-    ) -> Self {
-        let mut base = ChartBase::default();
-        let state = DiagramState::with_resolved_theme(&mut base, theme);
-        Self {
-            base,
-            source: source.into(),
-            allow_links: false,
-            state,
-        }
-    }
-
-    /// Creates a WaveDrom chart from a JSON options document.
-    pub fn from_json(data: &str) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::WAVEDROM_FIELDS])?;
-
-        let source = get_string_from_value(&value, "source").unwrap_or_default();
-        let mut base = ChartBase::default();
-        let mut state = DiagramState::from_json_theme(&mut base, &value)?;
-        let mut allow_links = false;
-        state.apply_common_json(&mut base, &mut allow_links, &value);
-        state.resolve_dark_theme(&mut base, &value)?;
-
-        Ok(Self {
-            base,
-            source,
-            allow_links,
-            state,
-        })
-    }
-
-    /// Renders the WaveDrom diagram to an SVG string.
-    pub fn svg(&self) -> Result<String> {
-        let (svg, _, _) = self.render()?;
-        Ok(svg)
-    }
-
-    fn active_theme(&self) -> std::sync::Arc<Theme> {
-        self.state.active_theme()
-    }
-
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<Theme>) -> Self {
-        let mut dc = self.clone();
-        dc.state.apply_dark_pass(&mut dc.base, dark);
-        dc
-    }
-
-    pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
-        super::adaptive::render_diagram_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            Self::active_theme,
-            Self::to_dark_pass,
-            Self::render_single,
-        )
-    }
-
     fn render_single(&self) -> Result<(String, f32, f32)> {
         let spec = parser::parse_wavedrom(&self.source)?;
         let theme = self.active_theme();
@@ -152,28 +70,6 @@ impl WaveDromChart {
             parser::WaveDromSpec::Signal(sig) => signal::render(self, &sig, &theme),
             parser::WaveDromSpec::Bitfield(reg) => bitfield::render(self, &reg, &theme),
         }
-    }
-
-    pub(crate) fn has_custom_background(&self) -> bool {
-        self.state.has_custom_background(&self.base)
-    }
-
-    pub(crate) fn set_explicit_background_color(&mut self, color: Color) {
-        self.state
-            .set_explicit_background_color(&mut self.base, color);
-    }
-
-    pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
-        self.state
-            .set_explicit_font_family(&mut self.base, font_family);
-    }
-
-    pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
-        self.state.set_explicit_sketch(&mut self.base, sketch);
-    }
-
-    pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
-        DiagramState::resolved_font_family(&self.base, theme)
     }
 }
 
@@ -186,19 +82,6 @@ impl WaveDromChart {
 #[cfg_attr(docsrs, doc(cfg(feature = "wavedrom")))]
 pub fn wavedrom_validate(source: &str) -> Result<()> {
     parser::parse_wavedrom(source).map(|_| ())
-}
-
-/// Renders a WaveDrom diagram source string directly to SVG using the default theme.
-#[cfg_attr(docsrs, doc(cfg(feature = "wavedrom")))]
-pub fn wavedrom_to_svg(source: &str) -> Result<String> {
-    WaveDromChart::new(source).svg()
-}
-
-/// Renders a WaveDrom diagram source string directly to SVG using the specified theme.
-#[cfg_attr(docsrs, doc(cfg(feature = "wavedrom")))]
-pub fn wavedrom_to_svg_with_theme(source: &str, theme: &str) -> Result<String> {
-    check_theme_name(theme)?;
-    WaveDromChart::new_with_theme(source, theme).svg()
 }
 
 pub(crate) fn measure_text(font_family: &str, size: f32, text: &str) -> f32 {

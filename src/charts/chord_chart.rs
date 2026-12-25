@@ -170,13 +170,27 @@ impl ChordChart {
 
     /// Creates a chord chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<ChordChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<ChordChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<ChordChart> {
         let mut c = ChordChart {
             ..Default::default()
         };
         c.fill_default();
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::CHORD_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::CHORD_FIELDS,
+            prevalidated,
+        )?;
         if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
             c.nodes = arr
                 .iter()
@@ -209,22 +223,22 @@ impl ChordChart {
                 })
                 .collect();
         }
-        if let Some(v) = get_f32_from_value(&value, "radius") {
+        if let Some(v) = get_f32_from_value(value, "radius") {
             c.radius = Some(v);
         }
-        if let Some(v) = get_f32_from_value(&value, "node_width") {
+        if let Some(v) = get_f32_from_value(value, "node_width") {
             c.node_width = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "node_gap") {
+        if let Some(v) = get_f32_from_value(value, "node_gap") {
             c.node_gap = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "start_angle") {
+        if let Some(v) = get_f32_from_value(value, "start_angle") {
             c.start_angle = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "link_opacity") {
+        if let Some(v) = get_f32_from_value(value, "link_opacity") {
             c.link_opacity = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "link_gradient") {
+        if let Some(v) = get_bool_from_value(value, "link_gradient") {
             c.link_gradient = v;
         }
         Ok(c)

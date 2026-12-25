@@ -96,27 +96,39 @@ impl CandlestickChart {
     }
     /// Creates a candlestick chart from json.
     pub fn from_json(data: &str) -> canvas::Result<CandlestickChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<CandlestickChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<CandlestickChart> {
         let mut c = CandlestickChart {
             ..Default::default()
         };
-        let value = c.base.fill_option(
-            data,
+        c.base.fill_option_value(
+            value,
             &mut c.y_axis_configs,
             super::schema::CANDLESTICK_FIELDS,
+            prevalidated,
         )?;
-        if let Some(value) = get_color_from_value(&value, "candlestick_up_color") {
+        if let Some(value) = get_color_from_value(value, "candlestick_up_color") {
             c.candlestick_up_color = value;
         }
-        if let Some(value) = get_color_from_value(&value, "candlestick_up_border_color") {
+        if let Some(value) = get_color_from_value(value, "candlestick_up_border_color") {
             c.candlestick_up_border_color = value;
         }
-        if let Some(value) = get_color_from_value(&value, "candlestick_down_color") {
+        if let Some(value) = get_color_from_value(value, "candlestick_down_color") {
             c.candlestick_down_color = value;
         }
-        if let Some(value) = get_color_from_value(&value, "candlestick_down_border_color") {
+        if let Some(value) = get_color_from_value(value, "candlestick_down_border_color") {
             c.candlestick_down_border_color = value;
         }
-        if let Some(style) = get_string_from_value(&value, "candlestick_style") {
+        if let Some(style) = get_string_from_value(value, "candlestick_style") {
             c.candlestick_style = if style.eq_ignore_ascii_case("ohlc") {
                 CandlestickStyle::Ohlc
             } else {

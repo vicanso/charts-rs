@@ -10,9 +10,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::catalog::{chart_schema_meta, render_chart_from_json};
+use super::catalog::{chart_schema_meta, render_chart_from_value};
 use super::tables::MAX_VALIDATION_ISSUES;
 use super::validate::{ValidationIssue, params, validate_chart_json_inner};
+use crate::charts::diagram_lang::DiagramLanguage;
 use crate::charts::error::{Error, Result};
 
 /// Resource bounds enforced by [`render_chart_from_json_with_limits`],
@@ -181,25 +182,11 @@ fn check_source_limit(
     if issues.len() >= limit {
         return;
     }
-    let (label, field_name, max_bytes) = match chart_type {
-        "mermaid" => ("Mermaid", "max_mermaid_source", limits.max_mermaid_source),
-        "dot" => ("DOT", "max_dot_source", limits.max_dot_source),
-        "wavedrom" => (
-            "WaveDrom",
-            "max_wavedrom_source",
-            limits.max_wavedrom_source,
-        ),
-        "svgbob" => ("svgbob", "max_svgbob_source", limits.max_svgbob_source),
-        "c4" => ("C4", "max_c4_source", limits.max_c4_source),
-        "dbml" => ("DBML", "max_dbml_source", limits.max_dbml_source),
-        "plantuml" => (
-            "PlantUML",
-            "max_plantuml_source",
-            limits.max_plantuml_source,
-        ),
-        "d2" => ("D2", "max_d2_source", limits.max_d2_source),
-        _ => return,
+    let Some(lang) = DiagramLanguage::from_chart_type(chart_type) else {
+        return;
     };
+    let label = lang.spec().short_label;
+    let (max_bytes, field_name) = limits.effective_diagram_source_limit(lang);
     if let Some(src) = obj.get("source").and_then(|v| v.as_str())
         && src.len() > max_bytes
     {
@@ -752,7 +739,7 @@ fn check_child_structural_limits(
     }
 }
 
-pub(super) fn check_limits(
+pub(crate) fn check_limits(
     chart_type: &str,
     value: &serde_json::Value,
     limits: &RenderLimits,
@@ -861,6 +848,28 @@ pub(super) fn check_limits(
     }
 }
 
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Counts serialized compact JSON bytes without allocating a string buffer.
+pub(crate) fn serialized_json_len(value: &serde_json::Value) -> usize {
+    let mut writer = CountingWriter(0);
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        return usize::MAX;
+    }
+    writer.0
+}
+
 /// Like [`validate_chart_json`](super::validate_chart_json), plus [`RenderLimits`] enforcement
 /// (`max_canvas_side`, `max_data_points`, `max_nodes`, `max_edges`,
 /// `max_nesting_depth`, constructive `max_layout_work`, and `max_*_source`),
@@ -914,7 +923,7 @@ pub fn render_chart_from_json_with_limits(
         return Err(params(issue.message));
     }
     let _guard = crate::charts::limits::LimitsGuard::enter(limits);
-    let svg = render_chart_from_json(chart_type, json)?;
+    let svg = render_chart_from_value(chart_type, &value)?;
     crate::charts::limits::check_svg_bytes(&svg)?;
     Ok(svg)
 }
@@ -938,16 +947,15 @@ pub fn render_chart_from_value_with_limits(
         }
         return Err(params(issue.message));
     }
-    let json = serde_json::to_string(options)?;
-    if json.len() > limits.max_json_bytes {
+    let json_len = serialized_json_len(options);
+    if json_len > limits.max_json_bytes {
         return Err(params(format!(
-            "JSON payload ({} bytes) exceeds max_json_bytes ({})",
-            json.len(),
+            "JSON payload ({json_len} bytes) exceeds max_json_bytes ({})",
             limits.max_json_bytes
         )));
     }
     let _guard = crate::charts::limits::LimitsGuard::enter(limits);
-    let svg = render_chart_from_json(chart_type, &json)?;
+    let svg = render_chart_from_value(chart_type, options)?;
     crate::charts::limits::check_svg_bytes(&svg)?;
     Ok(svg)
 }

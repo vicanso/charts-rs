@@ -237,58 +237,72 @@ impl GaugeChart {
 
     /// Creates a gauge chart from JSON options.
     pub fn from_json(json: &str) -> canvas::Result<GaugeChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<GaugeChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<GaugeChart> {
         let mut c = GaugeChart {
             ..Default::default()
         };
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::GAUGE_FIELDS)?;
-        if let Some(v) = get_f32_from_value(&value, "min") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::GAUGE_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(v) = get_f32_from_value(value, "min") {
             c.min = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "max") {
+        if let Some(v) = get_f32_from_value(value, "max") {
             c.max = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "start_angle") {
+        if let Some(v) = get_f32_from_value(value, "start_angle") {
             c.start_angle = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "sweep_angle") {
+        if let Some(v) = get_f32_from_value(value, "sweep_angle") {
             c.sweep_angle = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "radius") {
+        if let Some(v) = get_f32_from_value(value, "radius") {
             c.radius = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "arc_width") {
+        if let Some(v) = get_f32_from_value(value, "arc_width") {
             c.arc_width = v;
         }
-        if let Some(v) = get_color_from_value(&value, "background_arc_color") {
+        if let Some(v) = get_color_from_value(value, "background_arc_color") {
             c.background_arc_color = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "show_pointer") {
+        if let Some(v) = get_bool_from_value(value, "show_pointer") {
             c.show_pointer = Some(v);
         }
-        if let Some(v) = get_color_from_value(&value, "pointer_color") {
+        if let Some(v) = get_color_from_value(value, "pointer_color") {
             c.pointer_color = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "show_axis_label") {
+        if let Some(v) = get_bool_from_value(value, "show_axis_label") {
             c.show_axis_label = Some(v);
         }
-        if let Some(v) = get_usize_from_value(&value, "split_number") {
+        if let Some(v) = get_usize_from_value(value, "split_number") {
             c.split_number = v;
         }
-        if let Some(v) = get_string_from_value(&value, "value_formatter") {
+        if let Some(v) = get_string_from_value(value, "value_formatter") {
             c.value_formatter = v;
         }
-        if let Some(v) = get_usize_from_value(&value, "value_precision") {
+        if let Some(v) = get_usize_from_value(value, "value_precision") {
             c.value_precision = Some(v);
         }
-        if let Some(v) = get_f32_slice_from_value(&value, "thresholds") {
+        if let Some(v) = get_f32_slice_from_value(value, "thresholds") {
             c.thresholds = v;
         }
-        if let Some(v) = get_color_slice_from_value(&value, "colors") {
+        if let Some(v) = get_color_slice_from_value(value, "colors") {
             c.colors = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "multi_ring") {
+        if let Some(v) = get_bool_from_value(value, "multi_ring") {
             c.multi_ring = v;
         }
         c.fill_default();

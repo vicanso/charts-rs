@@ -115,19 +115,33 @@ impl std::ops::DerefMut for RadarChart {
 impl RadarChart {
     /// Creates a radar chart from json.
     pub fn from_json(data: &str) -> canvas::Result<RadarChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<RadarChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<RadarChart> {
         let mut r = RadarChart {
             ..Default::default()
         };
-        let data = r
-            .base
-            .fill_option(data, &mut r.y_axis_configs, super::schema::RADAR_FIELDS)?;
-        if let Some(indicators) = get_radar_indicator_list_from_value(&data) {
+        r.base.fill_option_value(
+            data,
+            &mut r.y_axis_configs,
+            super::schema::RADAR_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(indicators) = get_radar_indicator_list_from_value(data) {
             r.indicators = indicators;
         }
-        if let Some(split_number) = get_usize_from_value(&data, "split_number") {
+        if let Some(split_number) = get_usize_from_value(data, "split_number") {
             r.split_number = split_number;
         }
-        if get_string_from_value(&data, "shape")
+        if get_string_from_value(data, "shape")
             .is_some_and(|shape| shape.eq_ignore_ascii_case("circle"))
         {
             r.shape = RadarShape::Circle;
@@ -139,7 +153,7 @@ impl RadarChart {
         // none. A radar chart keeps its own circle of radius 2 unless the
         // theme or this document sets `series_symbol`.
         if data.get("series_symbol").is_none() {
-            let theme = super::theme::resolve_option_theme(&data)?;
+            let theme = super::theme::resolve_option_theme(data)?;
             if theme.series.symbol.is_none() {
                 r.series.symbol = None;
             }

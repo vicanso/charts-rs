@@ -159,34 +159,48 @@ impl WaterfallChart {
 
     /// Creates a waterfall chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<WaterfallChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<WaterfallChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<WaterfallChart> {
         let mut c = WaterfallChart {
             label_show: true,
             connector_line_show: true,
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::WATERFALL_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::WATERFALL_FIELDS,
+            prevalidated,
+        )?;
 
-        if let Some(b) = get_bool_from_value(&value, "label_show") {
+        if let Some(b) = get_bool_from_value(value, "label_show") {
             c.label_show = b;
         }
-        if let Some(b) = get_bool_from_value(&value, "connector_line_show") {
+        if let Some(b) = get_bool_from_value(value, "connector_line_show") {
             c.connector_line_show = b;
         }
-        if let Some(dash) = get_string_from_value(&value, "connector_line_dash_array") {
+        if let Some(dash) = get_string_from_value(value, "connector_line_dash_array") {
             c.connector_line_dash_array = Some(dash);
         }
-        if let Some(v) = get_f32_from_value(&value, "bar_width_ratio") {
+        if let Some(v) = get_f32_from_value(value, "bar_width_ratio") {
             c.bar_width_ratio = v;
         }
-        if let Some(col) = get_color_from_value(&value, "increase_color") {
+        if let Some(col) = get_color_from_value(value, "increase_color") {
             c.increase_color = col;
         }
-        if let Some(col) = get_color_from_value(&value, "decrease_color") {
+        if let Some(col) = get_color_from_value(value, "decrease_color") {
             c.decrease_color = col;
         }
-        if let Some(col) = get_color_from_value(&value, "total_color") {
+        if let Some(col) = get_color_from_value(value, "total_color") {
             c.total_color = col;
         }
 
@@ -210,7 +224,7 @@ impl WaterfallChart {
             }
             c.data = items;
         }
-        if let Some(x) = get_string_slice_from_value(&value, "x_axis_data") {
+        if let Some(x) = get_string_slice_from_value(value, "x_axis_data") {
             c.x_axis.data = x;
         }
 

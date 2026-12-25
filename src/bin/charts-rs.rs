@@ -1065,14 +1065,9 @@ fn looks_like_dot_source(text: &str) -> bool {
 }
 
 fn is_language_enabled(lang: DiagramLanguage) -> bool {
-    (lang == DiagramLanguage::Mermaid && cfg!(feature = "mermaid"))
-        || (lang == DiagramLanguage::Dot && cfg!(feature = "dot"))
-        || (lang == DiagramLanguage::Dbml && cfg!(feature = "dbml"))
-        || (lang == DiagramLanguage::WaveDrom && cfg!(feature = "wavedrom"))
-        || (lang == DiagramLanguage::PlantUml && cfg!(feature = "plantuml"))
-        || (lang == DiagramLanguage::Svgbob && cfg!(feature = "svgbob"))
-        || (lang == DiagramLanguage::C4 && cfg!(feature = "c4"))
-        || (lang == DiagramLanguage::D2 && cfg!(feature = "d2"))
+    list_diagram_languages()
+        .iter()
+        .any(|info| info.language == lang)
 }
 
 fn parse_language_arg(raw: &str) -> Result<DiagramLanguage, Failure> {
@@ -1306,7 +1301,9 @@ fn validate_chart_job_issues(job: &Job) -> Vec<String> {
             .map(|issue| {
                 let mut line = if let Some(line_no) = issue.line {
                     format!("{}:{line_no}: {}", job.label, issue.message)
-                } else if !issue.path.is_empty() {
+                } else if !issue.path.is_empty()
+                    && !(job.language.is_some() && issue.path == "source")
+                {
                     format!("{}: {}: {}", job.label, issue.path, issue.message)
                 } else {
                     format!("{}: {}", job.label, issue.message)
@@ -1314,7 +1311,11 @@ fn validate_chart_job_issues(job: &Job) -> Vec<String> {
                 if let Some(suggestion) = issue.suggestion
                     && !issue.message.contains(&suggestion)
                 {
-                    line.push_str(&format!(" (did you mean `{suggestion}`?)"));
+                    if issue.code == "unknown_field" {
+                        line.push_str(&format!(" (did you mean `{suggestion}`?)"));
+                    } else {
+                        line.push_str(&format!(" ({suggestion})"));
+                    }
                 }
                 line
             })
@@ -1324,9 +1325,10 @@ fn validate_chart_job_issues(job: &Job) -> Vec<String> {
 }
 
 fn validate_job(job: &Job) -> Vec<String> {
-    if let (Some(lang), Some(src)) = (job.language, job.source.as_deref()) {
-        let diag = validate_diagram(lang, src);
-        let msgs: Vec<String> = diag
+    if let (Some(lang), Some(src)) = (job.language, job.source.as_deref())
+        && !is_language_enabled(lang)
+    {
+        return validate_diagram(lang, src)
             .issues
             .into_iter()
             .filter(|issue| issue.severity == DiagramSeverity::Error)
@@ -1344,9 +1346,6 @@ fn validate_job(job: &Job) -> Vec<String> {
                 line
             })
             .collect();
-        if !msgs.is_empty() || !is_language_enabled(lang) {
-            return msgs;
-        }
     }
 
     validate_chart_job_issues(job)
@@ -1503,13 +1502,21 @@ fn render_job(job: &Job, args: &Args) -> Result<(), Failure> {
     check_output_format(fmt)?;
 
     if let (Some(lang), Some(src)) = (job.language, job.source.as_deref())
-        && (!is_language_enabled(lang) || !validate_diagram(lang, src).valid)
+        && !is_language_enabled(lang)
     {
         render_diagram(lang, src, &Default::default())
             .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
     }
-    let svg = render_chart_from_value(&job.chart_type, &job.options)
-        .map_err(|e| Failure::fail(format!("{}: {e}", job.label)))?;
+    let svg = match render_chart_from_value(&job.chart_type, &job.options) {
+        Ok(svg) => svg,
+        Err(e) => {
+            if let (Some(lang), Some(src)) = (job.language, job.source.as_deref()) {
+                render_diagram(lang, src, &Default::default())
+                    .map_err(|de| Failure::fail(format!("{}: {de}", job.label)))?;
+            }
+            return Err(Failure::fail(format!("{}: {e}", job.label)));
+        }
+    };
 
     let dest: Option<PathBuf> = match args.output.as_deref() {
         Some("-") => None,

@@ -24,7 +24,7 @@ use super::component::{
 
 use super::common::TextConfig;
 use super::{measure_text_width_family, util::*};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -69,6 +69,10 @@ pub struct Canvas {
     // The CSS written into the SVG ahead of the components (tooltips,
     // animations): it is the SVG's, and no component of the canvas.
     style: Option<String>,
+    // Horizontal plot edges `(left_inset, right_inset)` written by
+    // `ChartBase::fit_plot` so `MultiChart::align_plots` can query them without
+    // a thread-local side channel.
+    pub(crate) plot_edges: Rc<Cell<Option<(f32, f32)>>>,
 }
 
 /// A text written over the components of a canvas, and the font family it is
@@ -144,7 +148,12 @@ impl Canvas {
             default_font_family: None,
             texts: Rc::new(vec![]),
             style: None,
+            plot_edges: Rc::new(Cell::new(None)),
         }
+    }
+    /// Returns the horizontal plot edges recorded by `ChartBase::fit_plot`, if any.
+    pub(crate) fn plot_edges(&self) -> Option<(f32, f32)> {
+        self.plot_edges.get()
     }
     /// Sets the texts that are written over the components.
     pub(crate) fn set_texts(&mut self, texts: Vec<OverlayText>) {
@@ -177,6 +186,7 @@ impl Canvas {
             default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
             style: self.style.clone(),
+            plot_edges: Rc::clone(&self.plot_edges),
         }
     }
     /// Creates a child canvas.
@@ -200,6 +210,7 @@ impl Canvas {
             default_font_family: self.default_font_family.clone(),
             texts: Rc::clone(&self.texts),
             style: self.style.clone(),
+            plot_edges: Rc::clone(&self.plot_edges),
         }
     }
     /// Appends arrow widget to canvas.

@@ -228,60 +228,74 @@ impl StatChart {
 
     /// Creates a stat chart from JSON.
     pub fn from_json(data: &str) -> canvas::Result<StatChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<StatChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<StatChart> {
         let mut c = StatChart::default();
-        let data = c
-            .base
-            .fill_option(data, &mut c.y_axis_configs, super::schema::STAT_FIELDS)?;
-        let theme = super::theme::resolve_option_theme(&data)?;
+        c.base.fill_option_value(
+            data,
+            &mut c.y_axis_configs,
+            super::schema::STAT_FIELDS,
+            prevalidated,
+        )?;
+        let theme = super::theme::resolve_option_theme(data)?;
         c.default_border_color = theme.table_border_color;
 
         if let Some(items) = data.get("items").and_then(|v| v.as_array()) {
             c.items = items.iter().filter_map(stat_item_from_value).collect();
         }
-        if let Some(columns) = get_usize_from_value(&data, "columns") {
+        if let Some(columns) = get_usize_from_value(data, "columns") {
             c.columns = columns;
         }
-        if let Some(gap) = get_f32_from_value(&data, "gap") {
+        if let Some(gap) = get_f32_from_value(data, "gap") {
             c.gap = gap;
         }
-        if let Some(card_height) = get_f32_from_value(&data, "card_height") {
+        if let Some(card_height) = get_f32_from_value(data, "card_height") {
             c.card_height = card_height;
         }
-        if let Some(fmt) = get_string_from_value(&data, "value_formatter") {
+        if let Some(fmt) = get_string_from_value(data, "value_formatter") {
             c.value_formatter = fmt;
         }
-        if let Some(fmt) = get_string_from_value(&data, "delta_formatter") {
+        if let Some(fmt) = get_string_from_value(data, "delta_formatter") {
             c.delta_formatter = fmt;
         }
-        if let Some(color) = get_color_from_value(&data, "up_color") {
+        if let Some(color) = get_color_from_value(data, "up_color") {
             c.up_color = color;
         }
-        if let Some(color) = get_color_from_value(&data, "down_color") {
+        if let Some(color) = get_color_from_value(data, "down_color") {
             c.down_color = color;
         }
-        if let Some(color) = get_color_from_value(&data, "card_background_color") {
+        if let Some(color) = get_color_from_value(data, "card_background_color") {
             c.card_background_color = Some(color);
         }
-        if let Some(color) = get_color_from_value(&data, "card_border_color") {
+        if let Some(color) = get_color_from_value(data, "card_border_color") {
             c.card_border_color = Some(color);
         }
-        if let Some(radius) = get_f32_from_value(&data, "card_radius") {
+        if let Some(radius) = get_f32_from_value(data, "card_radius") {
             c.card_radius = radius;
         }
-        if let Some(size) = get_f32_from_value(&data, "value_font_size") {
+        if let Some(size) = get_f32_from_value(data, "value_font_size") {
             c.value_font_size = size;
         }
-        if let Some(size) = get_f32_from_value(&data, "label_font_size") {
+        if let Some(size) = get_f32_from_value(data, "label_font_size") {
             c.label_font_size = size;
         }
-        if let Some(kind) = get_string_from_value(&data, "sparkline_type") {
+        if let Some(kind) = get_string_from_value(data, "sparkline_type") {
             c.sparkline_type = if kind.eq_ignore_ascii_case("bar") {
                 SparklineType::Bar
             } else {
                 SparklineType::Line
             };
         }
-        if get_f32_from_value(&data, "height").is_none() {
+        if get_f32_from_value(data, "height").is_none() {
             c.height = c.natural_height();
         }
         Ok(c)

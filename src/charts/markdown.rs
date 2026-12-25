@@ -12,9 +12,13 @@
 
 use serde_json::{Map, Value};
 
+use super::diagram_frontend::DiagramCheckMode;
+use super::diagram_lang::DiagramLanguage;
+use super::entry::ChartEntry;
+use super::error::Error;
 use super::schema::{
-    RenderLimits, list_chart_types, render_chart_from_value, render_chart_from_value_with_limits,
-    validate_chart_json, validate_chart_json_with_limits,
+    MAX_VALIDATION_ISSUES, RenderLimits, check_limits, list_chart_types, serialized_json_len,
+    validate_chart_json_with_mode,
 };
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -102,14 +106,7 @@ pub struct MarkdownOutput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BlockKind {
-    Mermaid,
-    Dot,
-    WaveDrom,
-    Svgbob,
-    C4,
-    Dbml,
-    PlantUml,
-    D2,
+    Diagram(DiagramLanguage),
     Json,
     Other,
 }
@@ -217,15 +214,8 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
                     );
                     let file_name = format!("{chart_type}-{hash:016x}.{extension}");
                     let alt = match open.kind {
-                        BlockKind::Mermaid => "mermaid diagram",
-                        BlockKind::Dot => "dot diagram",
-                        BlockKind::WaveDrom => "wavedrom diagram",
-                        BlockKind::Svgbob => "svgbob diagram",
-                        BlockKind::C4 => "c4 diagram",
-                        BlockKind::Dbml => "dbml diagram",
-                        BlockKind::PlantUml => "plantuml diagram",
-                        BlockKind::D2 => "d2 diagram",
-                        BlockKind::Json | BlockKind::Other => "chart",
+                        BlockKind::Diagram(lang) => format!("{} diagram", lang.as_str()),
+                        BlockKind::Json | BlockKind::Other => "chart".to_string(),
                     };
                     output.markdown.push_str(open.indent);
                     output
@@ -294,17 +284,12 @@ fn parse_opening_fence(line: &str) -> Option<OpenFence<'_>> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    let kind = match lang.as_str() {
-        "mermaid" if cfg!(feature = "mermaid") => BlockKind::Mermaid,
-        "dot" | "graphviz" if cfg!(feature = "dot") => BlockKind::Dot,
-        "wavedrom" if cfg!(feature = "wavedrom") => BlockKind::WaveDrom,
-        "svgbob" | "bob" if cfg!(feature = "svgbob") => BlockKind::Svgbob,
-        "c4" | "structurizr" if cfg!(feature = "c4") => BlockKind::C4,
-        "dbml" if cfg!(feature = "dbml") => BlockKind::Dbml,
-        "plantuml" | "puml" if cfg!(feature = "plantuml") => BlockKind::PlantUml,
-        "d2" if cfg!(feature = "d2") => BlockKind::D2,
-        "charts-rs" | "chart" => BlockKind::Json,
-        _ => BlockKind::Other,
+    let kind = if let Some(dl) = DiagramLanguage::from_markdown_fence(lang.as_str()) {
+        BlockKind::Diagram(dl)
+    } else if matches!(lang.as_str(), "charts-rs" | "chart") {
+        BlockKind::Json
+    } else {
+        BlockKind::Other
     };
     Some(OpenFence {
         indent,
@@ -355,6 +340,48 @@ fn emit_issue_comment(out: &mut String, indent: &str, issue: &MarkdownIssue, eol
     out.push_str(eol);
 }
 
+fn markdown_issue_from_render_error(
+    chart_type: &str,
+    open_line_no: usize,
+    err: Error,
+) -> MarkdownIssue {
+    let is_top_diagram = DiagramLanguage::from_chart_type(chart_type).is_some();
+    match err {
+        Error::Diagram { line, message, .. } if is_top_diagram => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message: format!("source: {message}"),
+        },
+        #[cfg(feature = "mermaid")]
+        Error::Mermaid { line, message } if is_top_diagram => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message: format!("source: {message}"),
+        },
+        #[cfg(feature = "dot")]
+        Error::Dot { line, message } if is_top_diagram => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message: format!("source: {message}"),
+        },
+        Error::Diagram { line, message, .. } => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message,
+        },
+        #[cfg(feature = "mermaid")]
+        Error::Mermaid { line, message } => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message,
+        },
+        #[cfg(feature = "dot")]
+        Error::Dot { line, message } => MarkdownIssue {
+            line: line.map_or(open_line_no, |n| open_line_no + n),
+            message,
+        },
+        other => MarkdownIssue {
+            line: open_line_no,
+            message: other.to_string(),
+        },
+    }
+}
+
 fn render_block(
     kind: BlockKind,
     source: &str,
@@ -363,37 +390,9 @@ fn render_block(
 ) -> Result<(String, Value, String), Vec<MarkdownIssue>> {
     let mut opts = options.defaults.clone();
     let chart_type = match kind {
-        BlockKind::Mermaid => {
+        BlockKind::Diagram(dl) => {
             opts.insert("source".to_string(), Value::String(source.to_string()));
-            "mermaid".to_string()
-        }
-        BlockKind::Dot => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "dot".to_string()
-        }
-        BlockKind::WaveDrom => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "wavedrom".to_string()
-        }
-        BlockKind::Svgbob => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "svgbob".to_string()
-        }
-        BlockKind::C4 => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "c4".to_string()
-        }
-        BlockKind::Dbml => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "dbml".to_string()
-        }
-        BlockKind::PlantUml => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "plantuml".to_string()
-        }
-        BlockKind::D2 => {
-            opts.insert("source".to_string(), Value::String(source.to_string()));
-            "d2".to_string()
+            dl.as_str().to_string()
         }
         BlockKind::Json => {
             let parsed: Value = serde_json::from_str(source).map_err(|e| {
@@ -430,45 +429,83 @@ fn render_block(
     }
 
     let value = Value::Object(opts);
-    let validation = if let Some(ref limits) = options.limits {
-        validate_chart_json_with_limits(&chart_type, &value, limits)
-    } else {
-        validate_chart_json(&chart_type, &value)
-    };
-    match validation {
-        Err(err) => {
-            return Err(vec![MarkdownIssue {
-                line: open_line_no,
-                message: err.to_string(),
-            }]);
-        }
-        Ok(issues) if !issues.is_empty() => {
-            return Err(issues
-                .into_iter()
-                .map(|issue| MarkdownIssue {
-                    line: issue.line.map_or(open_line_no, |n| open_line_no + n),
-                    message: if issue.path.is_empty() {
-                        issue.message
-                    } else {
-                        format!("{}: {}", issue.path, issue.message)
-                    },
-                })
-                .collect());
-        }
-        Ok(_) => {}
-    }
+    // Enter a per-block guard only when `options.limits` is provided so an
+    // outer caller's `LimitsGuard` stays active when `options.limits` is `None`.
+    let _guard = options
+        .limits
+        .as_ref()
+        .map(super::limits::LimitsGuard::enter);
 
-    let svg = if let Some(ref limits) = options.limits {
-        render_chart_from_value_with_limits(&chart_type, &value, limits)
-    } else {
-        render_chart_from_value(&chart_type, &value)
-    }
+    let mut issues = validate_chart_json_with_mode(
+        &chart_type,
+        &value,
+        options.limits.as_ref(),
+        DiagramCheckMode::PreflightOnly,
+    )
     .map_err(|err| {
         vec![MarkdownIssue {
             line: open_line_no,
             message: err.to_string(),
         }]
     })?;
+
+    if let Some(ref limits) = options.limits
+        && issues.len() < MAX_VALIDATION_ISSUES
+    {
+        check_limits(
+            &chart_type,
+            &value,
+            limits,
+            &mut issues,
+            MAX_VALIDATION_ISSUES,
+            true,
+        );
+        issues.truncate(MAX_VALIDATION_ISSUES);
+    }
+
+    if !issues.is_empty() {
+        return Err(issues
+            .into_iter()
+            .map(|issue| MarkdownIssue {
+                line: issue.line.map_or(open_line_no, |n| open_line_no + n),
+                message: if issue.path.is_empty() {
+                    issue.message
+                } else {
+                    format!("{}: {}", issue.path, issue.message)
+                },
+            })
+            .collect());
+    }
+
+    if let Some(ref limits) = options.limits {
+        let json_len = serialized_json_len(&value);
+        if json_len > limits.max_json_bytes {
+            return Err(vec![MarkdownIssue {
+                line: open_line_no,
+                message: format!(
+                    "JSON payload ({json_len} bytes) exceeds max_json_bytes ({})",
+                    limits.max_json_bytes
+                ),
+            }]);
+        }
+    }
+
+    let svg = ChartEntry::from_value_checked(&chart_type, &value, true)
+        .and_then(|entry| entry.render_sized())
+        .and_then(|rendered| rendered.payload.into_svg())
+        .and_then(|svg| {
+            if options.limits.is_some() {
+                super::limits::check_svg_bytes(&svg)?;
+            }
+            Ok(svg)
+        })
+        .map_err(|err| {
+            vec![markdown_issue_from_render_error(
+                &chart_type,
+                open_line_no,
+                err,
+            )]
+        })?;
 
     Ok((chart_type, value, svg))
 }
@@ -839,5 +876,21 @@ mod tests {
             "{}",
             out.markdown
         );
+    }
+
+    #[cfg(feature = "mermaid")]
+    #[test]
+    fn mermaid_block_renders_in_single_pass_under_outer_limits_guard() {
+        let md = "```mermaid\nflowchart LR\n  A --> B --> C\n```\n";
+        let limits = RenderLimits {
+            max_nodes: 3,
+            ..Default::default()
+        };
+        let _guard = super::super::limits::LimitsGuard::enter(&limits);
+        let out = render_markdown(md, &MarkdownOptions::default());
+        assert!(out.issues.is_empty(), "issues: {:?}", out.issues);
+        assert_eq!(out.blocks, 1);
+        assert!(out.markdown.contains("<svg"), "{}", out.markdown);
+        assert_eq!(super::super::limits::current_usage().0, 3);
     }
 }

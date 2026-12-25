@@ -517,10 +517,24 @@ impl VennChart {
 
     /// Creates a Venn diagram chart from JSON options.
     pub fn from_json(json: &str) -> canvas::Result<VennChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<VennChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<VennChart> {
         let mut c = VennChart::default();
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::VENN_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::VENN_FIELDS,
+            prevalidated,
+        )?;
 
         if let Some(arr) = value.get("data").and_then(|v| v.as_array()) {
             let mut parsed = Vec::with_capacity(arr.len());
@@ -538,13 +552,13 @@ impl VennChart {
             }
             c.data = parsed;
         }
-        if let Some(v) = get_bool_from_value(&value, "proportional") {
+        if let Some(v) = get_bool_from_value(value, "proportional") {
             c.proportional = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "label_show") {
+        if let Some(v) = get_bool_from_value(value, "label_show") {
             c.label_show = v;
         }
-        if let Some(op) = get_f32_from_value(&value, "fill_opacity") {
+        if let Some(op) = get_f32_from_value(value, "fill_opacity") {
             if !op.is_finite() || !(0.0..=1.0).contains(&op) {
                 return Err(canvas::Error::Params {
                     message: format!("fill_opacity must be within 0.0..=1.0, got {op}"),
@@ -552,7 +566,7 @@ impl VennChart {
             }
             c.fill_opacity = op;
         }
-        if let Some(sw) = get_f32_from_value(&value, "stroke_width") {
+        if let Some(sw) = get_f32_from_value(value, "stroke_width") {
             if !sw.is_finite() || sw < 0.0 {
                 return Err(canvas::Error::Params {
                     message: format!("stroke_width must be >= 0.0, got {sw}"),
@@ -560,7 +574,7 @@ impl VennChart {
             }
             c.stroke_width = sw;
         }
-        if let Some(fmt) = get_string_from_value(&value, "value_formatter") {
+        if let Some(fmt) = get_string_from_value(value, "value_formatter") {
             c.value_formatter = fmt;
         }
 

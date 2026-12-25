@@ -68,11 +68,13 @@ mod dbml;
     feature = "d2"
 ))]
 pub(crate) mod diagram;
+pub(crate) mod diagram_frontend;
 mod diagram_lang;
 #[cfg(feature = "dot")]
 mod dot;
 #[cfg(feature = "raster")]
 mod encoder;
+pub(crate) mod entry;
 mod error;
 mod error_codes;
 mod fingerprint;

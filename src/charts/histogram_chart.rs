@@ -115,22 +115,36 @@ impl HistogramChart {
 
     /// Creates a histogram from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<HistogramChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<HistogramChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<HistogramChart> {
         let mut c = HistogramChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::HISTOGRAM_FIELDS)?;
-        if let Some(v) = get_usize_from_value(&value, "bin_count") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::HISTOGRAM_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(v) = get_usize_from_value(value, "bin_count") {
             c.bin_count = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "bin_width") {
+        if let Some(v) = get_f32_from_value(value, "bin_width") {
             c.bin_width = Some(v);
         }
-        if let Some(v) = get_bool_from_value(&value, "percent") {
+        if let Some(v) = get_bool_from_value(value, "percent") {
             c.percent = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "bar_gap") {
+        if let Some(v) = get_f32_from_value(value, "bar_gap") {
             c.bar_gap = Some(v);
         }
         Ok(c)

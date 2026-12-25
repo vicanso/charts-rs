@@ -94,39 +94,53 @@ impl PieChart {
     }
     /// Creates a pie chart from json.
     pub fn from_json(data: &str) -> canvas::Result<PieChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<PieChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<PieChart> {
         let mut p = PieChart {
             ..Default::default()
         };
         p.fill_default();
-        let value = p
-            .base
-            .fill_option(data, &mut p.y_axis_configs, super::schema::PIE_FIELDS)?;
+        p.base.fill_option_value(
+            value,
+            &mut p.y_axis_configs,
+            super::schema::PIE_FIELDS,
+            prevalidated,
+        )?;
         p.fill_legend_default();
-        if let Some(radius) = get_f32_from_value(&value, "radius") {
+        if let Some(radius) = get_f32_from_value(value, "radius") {
             p.radius = radius;
         }
-        if let Some(inner_radius) = get_f32_from_value(&value, "inner_radius") {
+        if let Some(inner_radius) = get_f32_from_value(value, "inner_radius") {
             p.inner_radius = inner_radius;
         }
-        if let Some(rose_type) = get_bool_from_value(&value, "rose_type") {
+        if let Some(rose_type) = get_bool_from_value(value, "rose_type") {
             p.rose_type = Some(rose_type);
         }
-        if let Some(border_radius) = get_f32_from_value(&value, "border_radius") {
+        if let Some(border_radius) = get_f32_from_value(value, "border_radius") {
             p.border_radius = Some(border_radius);
         }
-        if let Some(start_angle) = get_f32_from_value(&value, "start_angle") {
+        if let Some(start_angle) = get_f32_from_value(value, "start_angle") {
             p.start_angle = start_angle;
         }
-        if let Some(end_angle) = get_f32_from_value(&value, "end_angle") {
+        if let Some(end_angle) = get_f32_from_value(value, "end_angle") {
             p.end_angle = Some(end_angle);
         }
-        if let Some(position) = get_string_from_value(&value, "series_label_position") {
+        if let Some(position) = get_string_from_value(value, "series_label_position") {
             p.series_label_position = Some(position.to_lowercase());
         }
-        if let Some(angle) = get_f32_from_value(&value, "min_show_label_angle") {
+        if let Some(angle) = get_f32_from_value(value, "min_show_label_angle") {
             p.min_show_label_angle = angle;
         }
-        if let Some(ring_gap) = get_f32_from_value(&value, "ring_gap") {
+        if let Some(ring_gap) = get_f32_from_value(value, "ring_gap") {
             p.ring_gap = Some(ring_gap);
         }
         Ok(p)

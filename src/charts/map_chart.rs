@@ -617,18 +617,32 @@ impl MapChart {
     /// Creates a map chart from a JSON string. The regions are the GeoJSON
     /// document under `geo_json`.
     pub fn from_json(json: &str) -> canvas::Result<MapChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<MapChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<MapChart> {
         let mut c = MapChart {
             ..Default::default()
         };
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::MAP_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::MAP_FIELDS,
+            prevalidated,
+        )?;
         c.fill_default();
-        c.theme_label_color = get_color_from_value(&value, "series_label_font_color")
+        c.theme_label_color = get_color_from_value(value, "series_label_font_color")
             .is_none()
             .then_some(c.series.label.font.color);
         let name_property =
-            get_string_from_value(&value, "name_property").unwrap_or_else(|| "name".to_string());
+            get_string_from_value(value, "name_property").unwrap_or_else(|| "name".to_string());
         if let Some(geo_json) = value.get("geo_json") {
             c.regions = resolve_geo_json(geo_json, &name_property);
         }
@@ -643,47 +657,47 @@ impl MapChart {
                 })
                 .collect();
         }
-        if let Some(projection) = get_string_from_value(&value, "projection") {
+        if let Some(projection) = get_string_from_value(value, "projection") {
             c.projection = if projection.eq_ignore_ascii_case("equirectangular") {
                 MapProjection::Equirectangular
             } else {
                 MapProjection::Mercator
             };
         }
-        if let Some(v) = get_f32_from_value(&value, "min") {
+        if let Some(v) = get_f32_from_value(value, "min") {
             c.min = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "max") {
+        if let Some(v) = get_f32_from_value(value, "max") {
             c.max = v;
         }
-        if let Some(v) = get_color_from_value(&value, "min_color") {
+        if let Some(v) = get_color_from_value(value, "min_color") {
             c.min_color = v;
         }
-        if let Some(v) = get_color_from_value(&value, "max_color") {
+        if let Some(v) = get_color_from_value(value, "max_color") {
             c.max_color = v;
         }
-        if let Some(v) = get_color_slice_from_value(&value, "colors") {
+        if let Some(v) = get_color_slice_from_value(value, "colors") {
             c.colors = v;
         }
-        if let Some(v) = get_usize_from_value(&value, "steps") {
+        if let Some(v) = get_usize_from_value(value, "steps") {
             c.steps = v;
         }
-        if let Some(v) = get_f32_slice_from_value(&value, "thresholds") {
+        if let Some(v) = get_f32_slice_from_value(value, "thresholds") {
             c.thresholds = v;
         }
-        if let Some(v) = get_color_from_value(&value, "empty_color") {
+        if let Some(v) = get_color_from_value(value, "empty_color") {
             c.empty_color = v;
         }
-        if let Some(v) = get_color_from_value(&value, "border_color") {
+        if let Some(v) = get_color_from_value(value, "border_color") {
             c.border_color = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "border_width") {
+        if let Some(v) = get_f32_from_value(value, "border_width") {
             c.border_width = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "label_show") {
+        if let Some(v) = get_bool_from_value(value, "label_show") {
             c.label_show = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "visual_map_show") {
+        if let Some(v) = get_bool_from_value(value, "visual_map_show") {
             c.visual_map_show = Some(v);
         }
         if let Some(arr) = value.get("points").and_then(|v| v.as_array()) {
@@ -700,22 +714,22 @@ impl MapChart {
             }
             c.points = points;
         }
-        if let Some(v) = get_f32_from_value(&value, "point_min_size") {
+        if let Some(v) = get_f32_from_value(value, "point_min_size") {
             c.point_min_size = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "point_max_size") {
+        if let Some(v) = get_f32_from_value(value, "point_max_size") {
             c.point_max_size = v;
         }
-        if let Some(v) = get_color_from_value(&value, "point_color") {
+        if let Some(v) = get_color_from_value(value, "point_color") {
             c.point_color = Some(v);
         }
-        if let Some(v) = get_color_slice_from_value(&value, "point_colors") {
+        if let Some(v) = get_color_slice_from_value(value, "point_colors") {
             c.point_colors = v;
         }
-        if let Some(v) = get_bool_from_value(&value, "point_label_show") {
+        if let Some(v) = get_bool_from_value(value, "point_label_show") {
             c.point_label_show = v;
         }
-        if let Some(v) = get_string_from_value(&value, "point_label_formatter") {
+        if let Some(v) = get_string_from_value(value, "point_label_formatter") {
             c.point_label_formatter = Some(v);
         }
         Ok(c)

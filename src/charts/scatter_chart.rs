@@ -932,15 +932,29 @@ fn render_scatter_symbol(
 impl ScatterChart {
     /// Creates a scatter chart from json.
     pub fn from_json(data: &str) -> canvas::Result<ScatterChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<ScatterChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<ScatterChart> {
         let mut s = ScatterChart {
             ..Default::default()
         };
-        let value =
-            s.base
-                .fill_option(data, &mut s.y_axis_configs, super::schema::SCATTER_FIELDS)?;
+        s.base.fill_option_value(
+            value,
+            &mut s.y_axis_configs,
+            super::schema::SCATTER_FIELDS,
+            prevalidated,
+        )?;
         s.fill_default();
 
-        if let Some(series_symbol_sizes) = get_f32_slice_from_value(&value, "series_symbol_sizes") {
+        if let Some(series_symbol_sizes) = get_f32_slice_from_value(value, "series_symbol_sizes") {
             s.series_symbol_sizes = series_symbol_sizes;
         }
         if let Some(arr) = value.get("series_symbols").and_then(|v| v.as_array()) {
@@ -956,16 +970,16 @@ impl ScatterChart {
                 })
                 .collect();
         }
-        if let Some(bubble) = get_bool_from_value(&value, "bubble") {
+        if let Some(bubble) = get_bool_from_value(value, "bubble") {
             s.bubble = bubble;
         }
-        if let Some(size) = get_f32_from_value(&value, "bubble_min_size") {
+        if let Some(size) = get_f32_from_value(value, "bubble_min_size") {
             s.bubble_min_size = size;
         }
-        if let Some(size) = get_f32_from_value(&value, "bubble_max_size") {
+        if let Some(size) = get_f32_from_value(value, "bubble_max_size") {
             s.bubble_max_size = size;
         }
-        if let Some(kind) = get_string_from_value(&value, "regression") {
+        if let Some(kind) = get_string_from_value(value, "regression") {
             s.regression = match kind.to_lowercase().as_str() {
                 "linear" => Some(Regression::Linear),
                 "exponential" => Some(Regression::Exponential),
@@ -974,10 +988,10 @@ impl ScatterChart {
                 _ => None,
             };
         }
-        if let Some(order) = get_usize_from_value(&value, "regression_order") {
+        if let Some(order) = get_usize_from_value(value, "regression_order") {
             s.regression_order = order;
         }
-        if let Some(show) = get_bool_from_value(&value, "regression_label_show") {
+        if let Some(show) = get_bool_from_value(value, "regression_label_show") {
             s.regression_label_show = show;
         }
         if let Some(marginal) = value.get("marginal") {
@@ -1005,7 +1019,7 @@ impl ScatterChart {
         }
         s.fill_default();
         if let Some(x_axis_config) = value.get("x_axis_config") {
-            let theme = super::theme::resolve_option_theme(&value)?;
+            let theme = super::theme::resolve_option_theme(value)?;
             s.x_axis_config = get_y_axis_config_from_value(theme, x_axis_config);
         }
         Ok(s)

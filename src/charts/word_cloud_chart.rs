@@ -153,32 +153,44 @@ impl WordCloudChart {
 
     /// Creates a word cloud chart from a JSON string.
     pub fn from_json(data: &str) -> canvas::Result<WordCloudChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<WordCloudChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<WordCloudChart> {
         let mut c = WordCloudChart::default();
-        let value = c.base.fill_option(
-            data,
+        c.base.fill_option_value(
+            value,
             &mut c.y_axis_configs,
             super::schema::WORD_CLOUD_FIELDS,
+            prevalidated,
         )?;
         c.fill_default();
         if let Some(arr) = value.get("words").and_then(|v| v.as_array()) {
             c.words = arr.iter().filter_map(word_cloud_item_from_value).collect();
         }
-        if let Some(v) = get_f32_from_value(&value, "min_font_size") {
+        if let Some(v) = get_f32_from_value(value, "min_font_size") {
             c.min_font_size = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "max_font_size") {
+        if let Some(v) = get_f32_from_value(value, "max_font_size") {
             c.max_font_size = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "word_gap") {
+        if let Some(v) = get_f32_from_value(value, "word_gap") {
             c.word_gap = v;
         }
-        if let Some(v) = get_f32_slice_from_value(&value, "rotation_angles") {
+        if let Some(v) = get_f32_slice_from_value(value, "rotation_angles") {
             c.rotation_angles = v;
         }
         if let Some(v) = value.get("seed").and_then(|v| v.as_u64()) {
             c.seed = v;
         }
-        if let Some(v) = get_string_from_value(&value, "font_weight") {
+        if let Some(v) = get_string_from_value(value, "font_weight") {
             c.font_weight = Some(v);
         }
         Ok(c)

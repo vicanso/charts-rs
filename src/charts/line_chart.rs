@@ -70,11 +70,25 @@ impl std::ops::DerefMut for LineChart {
 impl LineChart {
     /// Creates a line chart from json.
     pub fn from_json(data: &str) -> canvas::Result<LineChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<LineChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<LineChart> {
         let mut l = LineChart::default();
-        let value = l
-            .base
-            .fill_option(data, &mut l.y_axis_configs, super::schema::LINE_FIELDS)?;
-        if let Some(pos) = get_string_from_value(&value, "end_label") {
+        l.base.fill_option_value(
+            value,
+            &mut l.y_axis_configs,
+            super::schema::LINE_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(pos) = get_string_from_value(value, "end_label") {
             l.end_label = match pos.to_ascii_lowercase().as_str() {
                 "end" => EndLabelPosition::End,
                 "start" => EndLabelPosition::Start,
@@ -82,10 +96,10 @@ impl LineChart {
                 _ => EndLabelPosition::None,
             };
         }
-        if let Some(fmt) = get_string_from_value(&value, "end_label_formatter") {
+        if let Some(fmt) = get_string_from_value(value, "end_label_formatter") {
             l.end_label_formatter = Some(fmt);
         }
-        if let Some(avoid) = get_bool_from_value(&value, "end_label_avoid_overlap") {
+        if let Some(avoid) = get_bool_from_value(value, "end_label_avoid_overlap") {
             l.end_label_avoid_overlap = avoid;
         }
         Ok(l)

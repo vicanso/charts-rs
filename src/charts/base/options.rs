@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use super::{ChartBase, MARK_POINT_GAP, PLOT_EDGES, overlay_texts};
+use super::{ChartBase, MARK_POINT_GAP, overlay_texts};
 use crate::charts::canvas;
 use crate::charts::canvas::Canvas;
 use crate::charts::color::*;
@@ -168,11 +168,7 @@ impl ChartBase {
             c.margin.left + left,
             self.width - (c.margin.left + c.width() - right),
         );
-        PLOT_EDGES.with(|found| {
-            if found.get().is_some() {
-                found.set(Some(Some(edges)));
-            }
-        });
+        c.plot_edges.set(Some(edges));
         let more = |wanted: Option<f32>, edge: f32| {
             wanted
                 .filter(|wanted| wanted.is_finite())
@@ -278,42 +274,44 @@ impl ChartBase {
             self.tooltip.font.color
         }
     }
-    /// Fills the options from json config; `y_axis_configs` is threaded in the
-    /// same way as for [`ChartBase::fill_theme`].
-    pub(crate) fn fill_option(
+    /// Fills the options directly from a parsed JSON value; `y_axis_configs` is
+    /// threaded in the same way as for [`ChartBase::fill_theme`].
+    pub(crate) fn fill_option_value(
         &mut self,
-        data: &str,
+        data: &serde_json::Value,
         y_axis_configs: &mut Vec<YAxisConfig>,
         chart_fields: &[schema::Field],
-    ) -> canvas::Result<serde_json::Value> {
-        let data: serde_json::Value = serde_json::from_str(data)?;
-        // Reject typos, wrong types and out-of-range values up front; the
-        // getters below can then stay lenient.
-        schema::validate(&data, &[schema::BASE_FIELDS, chart_fields])?;
-        let series_list = get_series_list_from_value(&data).unwrap_or_default();
-        let theme = crate::charts::theme::resolve_option_theme(&data)?;
+        prevalidated: bool,
+    ) -> canvas::Result<()> {
+        if !prevalidated {
+            // Reject typos, wrong types and out-of-range values up front; the
+            // getters below can then stay lenient.
+            schema::validate(data, &[schema::BASE_FIELDS, chart_fields])?;
+        }
+        let series_list = get_series_list_from_value(data).unwrap_or_default();
+        let theme = crate::charts::theme::resolve_option_theme(data)?;
         self.fill_theme(theme.clone(), y_axis_configs);
         self.series_list = series_list;
 
-        if let Some(width) = get_f32_from_value(&data, "width") {
+        if let Some(width) = get_f32_from_value(data, "width") {
             self.width = width;
         }
-        if let Some(height) = get_f32_from_value(&data, "height") {
+        if let Some(height) = get_f32_from_value(data, "height") {
             self.height = height;
         }
-        if let Some(x) = get_f32_from_value(&data, "x") {
+        if let Some(x) = get_f32_from_value(data, "x") {
             self.x = x;
         }
-        if let Some(y) = get_f32_from_value(&data, "y") {
+        if let Some(y) = get_f32_from_value(data, "y") {
             self.y = y;
         }
-        if let Some(margin) = get_margin_from_value(&data, "margin") {
+        if let Some(margin) = get_margin_from_value(data, "margin") {
             self.margin = margin;
         }
-        if let Some(font_family) = get_string_from_value(&data, "font_family") {
+        if let Some(font_family) = get_string_from_value(data, "font_family") {
             self.font_family = font_family;
         }
-        if let Some(background_color) = get_color_from_value(&data, "background_color") {
+        if let Some(background_color) = get_color_from_value(data, "background_color") {
             // The default marker is filled with the background; keep it so.
             if let Some(Symbol::Circle(_, Some(fill))) = self.series.symbol.as_mut()
                 && *fill == self.background_color
@@ -322,68 +320,68 @@ impl ChartBase {
             }
             self.background_color = background_color;
         }
-        if let Some(title_text) = get_string_from_value(&data, "title_text") {
+        if let Some(title_text) = get_string_from_value(data, "title_text") {
             self.title.text = title_text;
         }
-        if let Some(title_font_size) = get_f32_from_value(&data, "title_font_size") {
+        if let Some(title_font_size) = get_f32_from_value(data, "title_font_size") {
             self.title.font.size = title_font_size;
         }
-        if let Some(title_font_color) = get_color_from_value(&data, "title_font_color") {
+        if let Some(title_font_color) = get_color_from_value(data, "title_font_color") {
             self.title.font.color = title_font_color;
         }
-        if let Some(title_font_weight) = get_string_from_value(&data, "title_font_weight") {
+        if let Some(title_font_weight) = get_string_from_value(data, "title_font_weight") {
             self.title.font.weight = Some(title_font_weight);
         }
-        if let Some(title_margin) = get_margin_from_value(&data, "title_margin") {
+        if let Some(title_margin) = get_margin_from_value(data, "title_margin") {
             self.title.margin = Some(title_margin);
         }
-        if let Some(title_align) = get_align_from_value(&data, "title_align") {
+        if let Some(title_align) = get_align_from_value(data, "title_align") {
             self.title.align = title_align;
         }
-        if let Some(title_height) = get_f32_from_value(&data, "title_height") {
+        if let Some(title_height) = get_f32_from_value(data, "title_height") {
             self.title.height = title_height;
         }
 
-        if let Some(sub_title_text) = get_string_from_value(&data, "sub_title_text") {
+        if let Some(sub_title_text) = get_string_from_value(data, "sub_title_text") {
             self.sub_title.text = sub_title_text;
         }
-        if let Some(sub_title_font_size) = get_f32_from_value(&data, "sub_title_font_size") {
+        if let Some(sub_title_font_size) = get_f32_from_value(data, "sub_title_font_size") {
             self.sub_title.font.size = sub_title_font_size;
         }
-        if let Some(sub_title_font_color) = get_color_from_value(&data, "sub_title_font_color") {
+        if let Some(sub_title_font_color) = get_color_from_value(data, "sub_title_font_color") {
             self.sub_title.font.color = sub_title_font_color;
         }
-        if let Some(sub_title_font_weight) = get_string_from_value(&data, "sub_title_font_weight") {
+        if let Some(sub_title_font_weight) = get_string_from_value(data, "sub_title_font_weight") {
             self.sub_title.font.weight = Some(sub_title_font_weight);
         }
-        if let Some(sub_title_margin) = get_margin_from_value(&data, "sub_title_margin") {
+        if let Some(sub_title_margin) = get_margin_from_value(data, "sub_title_margin") {
             self.sub_title.margin = Some(sub_title_margin);
         }
-        if let Some(sub_title_align) = get_align_from_value(&data, "sub_title_align") {
+        if let Some(sub_title_align) = get_align_from_value(data, "sub_title_align") {
             self.sub_title.align = sub_title_align;
         }
-        if let Some(sub_title_height) = get_f32_from_value(&data, "sub_title_height") {
+        if let Some(sub_title_height) = get_f32_from_value(data, "sub_title_height") {
             self.sub_title.height = sub_title_height;
         }
 
-        apply_legend_json(&data, &mut self.legend);
-        if let Some(empty_text) = get_string_from_value(&data, "empty_text") {
+        apply_legend_json(data, &mut self.legend);
+        if let Some(empty_text) = get_string_from_value(data, "empty_text") {
             self.empty_text = Some(empty_text);
         }
-        if let Some(compact) = get_bool_from_value(&data, "compact") {
+        if let Some(compact) = get_bool_from_value(data, "compact") {
             self.compact = compact;
         }
-        if let Some(text_as_paths) = get_bool_from_value(&data, "text_as_paths") {
+        if let Some(text_as_paths) = get_bool_from_value(data, "text_as_paths") {
             self.text_as_paths = text_as_paths;
         }
-        self.dark_theme = crate::charts::theme::resolve_option_dark_theme(&data, &theme)?;
+        self.dark_theme = crate::charts::theme::resolve_option_dark_theme(data, &theme)?;
 
-        if let Some(x_axis_data) = get_string_slice_from_value(&data, "x_axis_data") {
+        if let Some(x_axis_data) = get_string_slice_from_value(data, "x_axis_data") {
             self.x_axis.data = x_axis_data;
         }
         // Date strings make the axis a time axis unless it says otherwise.
-        let mut has_time_strings = apply_x_axis_theme_json(&data, &mut self.x_axis);
-        if let Some((values, has_time)) = get_x_values_from_value(&data, "x_axis_values") {
+        let mut has_time_strings = apply_x_axis_theme_json(data, &mut self.x_axis);
+        if let Some((values, has_time)) = get_x_values_from_value(data, "x_axis_values") {
             self.x_axis.values = values;
             has_time_strings |= has_time;
         }
@@ -395,45 +393,59 @@ impl ChartBase {
         if has_time_strings && self.x_axis.kind == AxisType::Category {
             self.x_axis.kind = AxisType::Time;
         }
-        if let Some(y_axis_hidden) = get_bool_from_value(&data, "y_axis_hidden") {
+        if let Some(y_axis_hidden) = get_bool_from_value(data, "y_axis_hidden") {
             self.y_axis_hidden = y_axis_hidden;
         }
 
-        if let Some(value) = get_y_axis_configs_from_value(theme.clone(), &data, "y_axis_configs") {
+        if let Some(value) = get_y_axis_configs_from_value(theme.clone(), data, "y_axis_configs") {
             *y_axis_configs = value;
         }
 
-        apply_grid_json(&data, &mut self.grid);
-        apply_series_json(&data, &mut self.series);
-        if let Some(stack_percent) = get_bool_from_value(&data, "stack_percent") {
+        apply_grid_json(data, &mut self.grid);
+        apply_series_json(data, &mut self.series);
+        if let Some(stack_percent) = get_bool_from_value(data, "stack_percent") {
             self.stack_percent = stack_percent;
         }
 
-        if let Some(anim) = get_animation_from_value(&data, "animation") {
+        if let Some(anim) = get_animation_from_value(data, "animation") {
             self.animation = anim;
             self.explicit_animation = true;
         }
-        if let Some(sketch) = get_sketch_from_value(&data, "sketch") {
+        if let Some(sketch) = get_sketch_from_value(data, "sketch") {
             self.sketch = sketch;
             self.explicit_sketch = true;
         }
-        if let Some(v) = get_bool_from_value(&data, "tooltip_show") {
+        if let Some(v) = get_bool_from_value(data, "tooltip_show") {
             self.tooltip.show = v;
         }
         // The texts of the options stand in for those of the theme.
-        if let Some(texts) = get_texts_from_value(&data, "texts") {
+        if let Some(texts) = get_texts_from_value(data, "texts") {
             self.texts = texts;
         }
-        if let Some(size) = get_f32_from_value(&data, "tooltip_font_size") {
+        if let Some(size) = get_f32_from_value(data, "tooltip_font_size") {
             self.tooltip.font.size = size;
         }
-        if let Some(color) = get_color_from_value(&data, "tooltip_font_color") {
+        if let Some(color) = get_color_from_value(data, "tooltip_font_color") {
             self.tooltip.font.color = color;
         }
-        if let Some(weight) = get_string_from_value(&data, "tooltip_font_weight") {
+        if let Some(weight) = get_string_from_value(data, "tooltip_font_weight") {
             self.tooltip.font.weight = Some(weight);
         }
 
+        Ok(())
+    }
+
+    /// Fills the options from json config; `y_axis_configs` is threaded in the
+    /// same way as for [`ChartBase::fill_theme`].
+    #[allow(dead_code)]
+    pub(crate) fn fill_option(
+        &mut self,
+        data: &str,
+        y_axis_configs: &mut Vec<YAxisConfig>,
+        chart_fields: &[schema::Field],
+    ) -> canvas::Result<serde_json::Value> {
+        let data: serde_json::Value = serde_json::from_str(data)?;
+        self.fill_option_value(&data, y_axis_configs, chart_fields, false)?;
         Ok(data)
     }
 

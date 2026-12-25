@@ -90,25 +90,39 @@ impl FunnelChart {
 
     /// Creates a funnel chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<FunnelChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<FunnelChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<FunnelChart> {
         let mut c = FunnelChart {
             ..Default::default()
         };
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::FUNNEL_FIELDS)?;
-        if let Some(v) = get_f32_from_value(&value, "funnel_gap") {
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::FUNNEL_FIELDS,
+            prevalidated,
+        )?;
+        if let Some(v) = get_f32_from_value(value, "funnel_gap") {
             c.funnel_gap = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "min_width") {
+        if let Some(v) = get_f32_from_value(value, "min_width") {
             c.min_width = v;
         }
-        if let Some(b) = get_bool_from_value(&value, "sort_ascending") {
+        if let Some(b) = get_bool_from_value(value, "sort_ascending") {
             c.sort_ascending = b;
         }
-        if let Some(s) = get_string_from_value(&value, "series_label_position") {
+        if let Some(s) = get_string_from_value(value, "series_label_position") {
             c.series_label_position = Some(s);
         }
-        if let Some(a) = get_align_from_value(&value, "funnel_align") {
+        if let Some(a) = get_align_from_value(value, "funnel_align") {
             c.funnel_align = a;
         }
         c.fill_default();

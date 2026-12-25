@@ -301,12 +301,26 @@ impl TreeChart {
 
     /// Creates a tree chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<TreeChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<TreeChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<TreeChart> {
         let mut c = TreeChart {
             ..Default::default()
         };
-        let value = c
-            .base
-            .fill_option(json, &mut c.y_axis_configs, super::schema::TREE_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::TREE_FIELDS,
+            prevalidated,
+        )?;
         if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
             let mut series_data = Vec::with_capacity(arr.len());
             for item in arr {
@@ -316,16 +330,16 @@ impl TreeChart {
             }
             c.series_data = series_data;
         }
-        if let Some(s) = get_string_from_value(&value, "orient") {
+        if let Some(s) = get_string_from_value(value, "orient") {
             c.orient = Some(s);
         }
-        if let Some(v) = get_f32_from_value(&value, "symbol_size") {
+        if let Some(v) = get_f32_from_value(value, "symbol_size") {
             c.symbol_size = v;
         }
-        if let Some(s) = get_string_from_value(&value, "layout") {
+        if let Some(s) = get_string_from_value(value, "layout") {
             c.layout = Some(s);
         }
-        if let Some(s) = get_string_from_value(&value, "edge_shape") {
+        if let Some(s) = get_string_from_value(value, "edge_shape") {
             c.edge_shape = Some(s);
         }
         c.fill_default();

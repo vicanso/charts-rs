@@ -469,10 +469,24 @@ impl SunburstChart {
 
     /// Creates a sunburst chart from JSON options.
     pub fn from_json(json: &str) -> canvas::Result<SunburstChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<SunburstChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<SunburstChart> {
         let mut c = SunburstChart::default();
-        let value =
-            c.base
-                .fill_option(json, &mut c.y_axis_configs, super::schema::SUNBURST_FIELDS)?;
+        c.base.fill_option_value(
+            value,
+            &mut c.y_axis_configs,
+            super::schema::SUNBURST_FIELDS,
+            prevalidated,
+        )?;
         let has_folded = value.get("folded").is_some_and(|v| !v.is_null());
         let has_series_data = value.get("series_data").is_some_and(|v| !v.is_null());
         if has_folded && has_series_data {
@@ -490,37 +504,37 @@ impl SunburstChart {
             }
             c.series_data = series_data;
         }
-        if let Some(folded) = get_string_from_value(&value, "folded") {
+        if let Some(folded) = get_string_from_value(value, "folded") {
             let _ = parse_folded_stacks(&folded)?;
             c.folded = Some(folded);
         }
-        if let Some(v) = get_f32_from_value(&value, "radius") {
+        if let Some(v) = get_f32_from_value(value, "radius") {
             c.radius = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "inner_radius") {
+        if let Some(v) = get_f32_from_value(value, "inner_radius") {
             c.inner_radius = v;
         }
-        if let Some(v) = get_f32_from_value(&value, "start_angle") {
+        if let Some(v) = get_f32_from_value(value, "start_angle") {
             c.start_angle = v;
         }
-        if let Some(v) = get_f32_slice_from_value(&value, "level_thickness") {
+        if let Some(v) = get_f32_slice_from_value(value, "level_thickness") {
             c.level_thickness = v;
         }
-        if let Some(layout) = get_string_from_value(&value, "layout") {
+        if let Some(layout) = get_string_from_value(value, "layout") {
             if layout.eq_ignore_ascii_case("icicle") {
                 c.layout = SunburstLayout::Icicle;
             } else if layout.eq_ignore_ascii_case("sunburst") {
                 c.layout = SunburstLayout::Sunburst;
             }
         }
-        if let Some(orient) = get_string_from_value(&value, "icicle_orient") {
+        if let Some(orient) = get_string_from_value(value, "icicle_orient") {
             if orient.eq_ignore_ascii_case("bottom_up") {
                 c.icicle_orient = IcicleOrient::BottomUp;
             } else if orient.eq_ignore_ascii_case("top_down") {
                 c.icicle_orient = IcicleOrient::TopDown;
             }
         }
-        if let Some(min_w) = get_f32_from_value(&value, "min_frame_width") {
+        if let Some(min_w) = get_f32_from_value(value, "min_frame_width") {
             if !min_w.is_finite() || min_w < 0.0 {
                 return Err(canvas::Error::Params {
                     message: format!("min_frame_width must be >= 0.0, got {min_w}"),

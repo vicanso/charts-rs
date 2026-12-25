@@ -6,12 +6,16 @@ charts-rs 把结构化输入确定性地渲染为静态 SVG / 矢量 PDF / 位�
 
 ### 输入
 **图表类型（Chart Type）**：
-charts-rs 自定义的、以 JSON 选项描述的数据图（如 bar、line、sankey），由 `chart_catalog` 列出。
+charts-rs 自定义的、以 JSON 选项描述的数据图（如 bar、line、sankey）。
 _Avoid_: 图语言、DSL
 
 **图语言（Diagram Language）**：
 业界已有、LLM 训练语料中常见的第三方文本图记法（如 Mermaid、Graphviz DOT、PlantUML、DBML、WaveDrom、D2），charts-rs 只支持其声明的子集。
 _Avoid_: DSL、图表类型、diagram type
+
+**图项（Chart Entry）**：
+目录发现、文档块转换与多图组合统一调度的最小可视单元，既可以是一种图表类型，也可以是承载源码的图语言。
+_Avoid_: 子图类型、以图表类型统称图语言
 
 **源格式（Source Format）**：
 本身不是为画图设计的结构化产物（如 SQL DDL、Markdown 大纲、OpenAPI），经确定性转译后输出某种图语言的**文本**，从不直接产出 SVG。

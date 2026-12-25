@@ -39,8 +39,8 @@ use super::base::{
     create_scaled_diagram_canvas, draw_diagram_header,
 };
 use super::canvas::Canvas;
+use super::diagram_lang::{DiagramLanguage, DiagramRenderOptions};
 use super::error::{Error, Result};
-use super::params::get_string_from_value;
 use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
 use preprocess::{DiagramKind, preprocess};
 
@@ -128,6 +128,7 @@ impl MermaidChart {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn new_with_resolved_theme(source: impl Into<String>, theme: Arc<Theme>) -> Self {
         let mut base = ChartBase::default();
         let state = DiagramState::with_resolved_theme(&mut base, theme);
@@ -145,13 +146,20 @@ impl MermaidChart {
     /// Creates a Mermaid chart from a JSON options document.
     pub fn from_json(data: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(data)?;
-        super::schema::validate(&value, &[super::schema::MERMAID_FIELDS])?;
+        Self::from_value_checked(&value, false)
+    }
 
-        let source = get_string_from_value(&value, "source").unwrap_or_default();
-        let mut base = ChartBase::default();
-        let mut state = DiagramState::from_json_theme(&mut base, &value)?;
-        let mut allow_links = true;
-        state.apply_common_json(&mut base, &mut allow_links, &value);
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> Result<Self> {
+        Self::from_value_checked(value, false)
+    }
+
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> Result<Self> {
+        let (base, state, source, allow_links) =
+            DiagramState::decode_diagram_value(DiagramLanguage::Mermaid, value, prevalidated)?;
         let mut theme_variables = HashMap::new();
         if let Some(tv) = value.get("theme_variables").and_then(|v| v.as_object()) {
             for (k, v) in tv {
@@ -168,7 +176,6 @@ impl MermaidChart {
                 }
             }
         }
-        state.resolve_dark_theme(&mut base, &value)?;
 
         Ok(Self {
             base,
@@ -179,6 +186,25 @@ impl MermaidChart {
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         })
+    }
+
+    pub(crate) fn render_with_options(
+        source: &str,
+        options: &DiagramRenderOptions,
+    ) -> Result<String> {
+        let mut base = ChartBase::default();
+        let mut allow_links = true;
+        let state = DiagramState::from_render_options(options, &mut base, &mut allow_links);
+        let chart = Self {
+            base,
+            source: source.to_string(),
+            allow_links,
+            theme_variables: HashMap::new(),
+            state,
+            effective_theme_variables: BTreeMap::new(),
+            effective_theme_is_base: false,
+        };
+        chart.svg()
     }
 
     /// Renders the Mermaid diagram to an SVG string.
@@ -489,16 +515,19 @@ impl MermaidChart {
         self.state.has_custom_font_family(&self.base)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn set_explicit_background_color(&mut self, color: super::color::Color) {
         self.state
             .set_explicit_background_color(&mut self.base, color);
     }
 
+    #[allow(dead_code)]
     pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
         self.state
             .set_explicit_font_family(&mut self.base, font_family);
     }
 
+    #[allow(dead_code)]
     pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
         self.state.set_explicit_sketch(&mut self.base, sketch);
     }

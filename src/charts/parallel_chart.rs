@@ -73,11 +73,23 @@ impl ParallelChart {
 
     /// Creates a parallel-coordinates chart from a JSON string.
     pub fn from_json(json: &str) -> canvas::Result<ParallelChart> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<ParallelChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        value: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<ParallelChart> {
         let mut c = ParallelChart {
             ..Default::default()
         };
         // `series_list` and `x_axis.data` are parsed by the derived fill_option.
-        c.base.fill_option(json, &mut c.y_axis_configs, &[])?;
+        c.base
+            .fill_option_value(value, &mut c.y_axis_configs, &[], prevalidated)?;
         Ok(c)
     }
 

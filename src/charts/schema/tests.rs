@@ -979,3 +979,210 @@ fn guides_and_disambiguation_cover_all_41_charts_and_valid_keys() {
         }
     }
 }
+
+#[test]
+fn effective_diagram_source_limit_precedence_across_entry_points() {
+    use crate::charts::{DiagramLanguage, RenderLimits};
+
+    let raised_all = RenderLimits {
+        max_diagram_source: 300 * 1024,
+        ..Default::default()
+    };
+    assert_eq!(
+        raised_all.effective_diagram_source_limit(DiagramLanguage::Mermaid),
+        (300 * 1024, "max_diagram_source")
+    );
+    assert_eq!(
+        raised_all.effective_diagram_source_limit(DiagramLanguage::Svgbob),
+        (300 * 1024, "max_diagram_source")
+    );
+    let tight_per_lang = RenderLimits {
+        max_diagram_source: 128 * 1024,
+        max_dot_source: 4096,
+        ..Default::default()
+    };
+    assert_eq!(
+        tight_per_lang.effective_diagram_source_limit(DiagramLanguage::Dot),
+        (4096, "max_dot_source")
+    );
+    assert_eq!(
+        tight_per_lang.effective_diagram_source_limit(DiagramLanguage::D2),
+        (128 * 1024, "max_diagram_source")
+    );
+
+    // 1. Tightening max_diagram_source (when per-language is at 64 KiB default)
+    // enforces across validate_diagram_with_limits, validate_chart_json_with_limits,
+    // render_chart_from_value_with_limits, and render_markdown.
+    #[cfg(feature = "mermaid")]
+    {
+        use crate::charts::{
+            MarkdownOptions, render_chart_from_value_with_limits, render_markdown,
+            validate_diagram_with_limits,
+        };
+
+        let src = "flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]";
+        let tight = RenderLimits {
+            max_diagram_source: 24,
+            ..Default::default()
+        };
+        let dv = validate_diagram_with_limits(DiagramLanguage::Mermaid, src, &tight);
+        assert!(!dv.valid);
+        assert_eq!(dv.issues[0].code, "limit_exceeded");
+        assert!(
+            dv.issues[0].message.contains("max_diagram_source"),
+            "{}",
+            dv.issues[0].message
+        );
+
+        let val = serde_json::json!({"source": src});
+        let sv = validate_chart_json_with_limits("mermaid", &val, &tight).unwrap();
+        assert_eq!(sv.len(), 1, "{sv:?}");
+        assert_eq!(sv[0].code, "limit_exceeded");
+        assert!(sv[0].message.contains("max_diagram_source"), "{sv:?}");
+
+        let err = render_chart_from_value_with_limits("mermaid", &val, &tight).unwrap_err();
+        assert!(
+            err.to_string().contains("max_diagram_source"),
+            "{}",
+            err.to_string()
+        );
+
+        let md = format!("```mermaid\n{src}\n```\n");
+        let md_out = render_markdown(
+            &md,
+            &MarkdownOptions {
+                limits: Some(tight),
+                ..Default::default()
+            },
+        );
+        assert_eq!(md_out.issues.len(), 1, "{:?}", md_out.issues);
+        assert!(
+            md_out.issues[0].message.contains("max_diagram_source"),
+            "{}",
+            md_out.issues[0].message
+        );
+
+        // 2. Explicit max_mermaid_source != 64 KiB overrides max_diagram_source (tighter).
+        let override_tight = RenderLimits {
+            max_diagram_source: 128 * 1024,
+            max_mermaid_source: 16,
+            ..Default::default()
+        };
+        let dv2 = validate_diagram_with_limits(DiagramLanguage::Mermaid, src, &override_tight);
+        assert!(!dv2.valid);
+        assert_eq!(dv2.issues[0].code, "limit_exceeded");
+        assert!(
+            dv2.issues[0].message.contains("max_mermaid_source"),
+            "{}",
+            dv2.issues[0].message
+        );
+        let sv2 = validate_chart_json_with_limits("mermaid", &val, &override_tight).unwrap();
+        assert_eq!(sv2[0].code, "limit_exceeded");
+        assert!(sv2[0].message.contains("max_mermaid_source"), "{sv2:?}");
+
+        // 3. Explicit max_mermaid_source != 64 KiB overrides tighter max_diagram_source (looser).
+        let override_loose = RenderLimits {
+            max_diagram_source: 16,
+            max_mermaid_source: 128 * 1024,
+            ..Default::default()
+        };
+        let dv3 = validate_diagram_with_limits(DiagramLanguage::Mermaid, src, &override_loose);
+        assert!(dv3.valid, "{dv3:?}");
+        let sv3 = validate_chart_json_with_limits("mermaid", &val, &override_loose).unwrap();
+        assert!(sv3.is_empty(), "{sv3:?}");
+        let svg3 = render_chart_from_value_with_limits("mermaid", &val, &override_loose).unwrap();
+        assert!(svg3.contains("<svg"));
+    }
+
+    // 4. Raising max_diagram_source > 256 KiB lifts svgbob's limit under LimitsGuard.
+    #[cfg(feature = "svgbob")]
+    {
+        use crate::charts::{
+            MarkdownOptions, render_chart_from_value_with_limits, render_markdown,
+            validate_diagram_with_limits,
+        };
+
+        let large_bob = format!("+---+\n| A |\n+---+\n{}", "\n".repeat(270 * 1024));
+        assert!(large_bob.len() > 256 * 1024);
+        assert!(crate::charts::svgbob_validate(&large_bob).is_err());
+
+        let raised = RenderLimits {
+            max_diagram_source: 300 * 1024,
+            ..Default::default()
+        };
+        let dv = validate_diagram_with_limits(DiagramLanguage::Svgbob, &large_bob, &raised);
+        assert!(dv.valid, "{dv:?}");
+
+        let val = serde_json::json!({"source": large_bob});
+        let sv = validate_chart_json_with_limits("svgbob", &val, &raised).unwrap();
+        assert!(sv.is_empty(), "{sv:?}");
+        let svg = render_chart_from_value_with_limits("svgbob", &val, &raised).unwrap();
+        assert!(svg.contains("<svg"));
+
+        let md = format!("```svgbob\n{large_bob}\n```\n");
+        let md_out = render_markdown(
+            &md,
+            &MarkdownOptions {
+                limits: Some(raised),
+                ..Default::default()
+            },
+        );
+        assert!(md_out.issues.is_empty(), "{:?}", md_out.issues);
+        assert!(md_out.markdown.contains("<svg"));
+    }
+}
+
+#[test]
+fn multi_chart_from_json_validates_child_fields_with_index() {
+    use crate::charts::MultiChart;
+
+    let cases = [
+        r#"{"child_charts": [123]}"#,
+        r#"{"child_charts": [{"type": 123}]}"#,
+        r#"{"child_charts": [{"type": "bar", "col_span": "bad"}]}"#,
+        r#"{"child_charts": [{"type": "bar", "row_span": 999999}]}"#,
+    ];
+    for json in cases {
+        let err = MultiChart::from_json(json).unwrap_err().to_string();
+        assert!(
+            err.contains("child_charts[0]"),
+            "expected `child_charts[0]` in error for {json}, got: {err}"
+        );
+    }
+
+    #[cfg(feature = "mermaid")]
+    {
+        let err = MultiChart::from_json(r#"{"child_charts": [{"type": "mermaid"}]}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("child_charts[0]"), "{err}");
+        assert!(err.contains("source"), "{err}");
+    }
+}
+
+#[test]
+fn validate_chart_json_inner_seam_mismatch_and_warning_filtering() {
+    #[cfg(feature = "mermaid")]
+    {
+        let issues = validate_chart_json(
+            "mermaid",
+            &serde_json::json!({"source": "digraph G { A -> B }"}),
+        )
+        .unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].code, "mermaid_syntax");
+        assert!(issues[0].suggestion.is_some(), "{:?}", issues[0]);
+    }
+
+    #[cfg(feature = "plantuml")]
+    {
+        let issues = validate_chart_json(
+            "plantuml",
+            &serde_json::json!({
+                "source": "@startuml\nskinparam shadowColor red\nAlice -> Bob : Hi\n@enduml"
+            }),
+        )
+        .unwrap();
+        assert!(issues.is_empty(), "warnings should be filtered: {issues:?}");
+    }
+}

@@ -99,36 +99,50 @@ impl LinesChart {
     }
     /// Creates a lines chart from JSON.
     pub fn from_json(data: &str) -> canvas::Result<LinesChart> {
+        let value: serde_json::Value = serde_json::from_str(data)?;
+        Self::from_value_checked(&value, false)
+    }
+    #[allow(dead_code)]
+    pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<LinesChart> {
+        Self::from_value_checked(value, false)
+    }
+    pub(crate) fn from_value_checked(
+        data: &serde_json::Value,
+        prevalidated: bool,
+    ) -> canvas::Result<LinesChart> {
         let mut c = LinesChart {
             arrow: true,
             ..Default::default()
         };
-        let data = c
-            .base
-            .fill_option(data, &mut c.y_axis_configs, super::schema::LINES_FIELDS)?;
+        c.base.fill_option_value(
+            data,
+            &mut c.y_axis_configs,
+            super::schema::LINES_FIELDS,
+            prevalidated,
+        )?;
         if let Some(lines) = data.get("lines").and_then(|v| v.as_array()) {
             c.lines = lines.iter().filter_map(flow_line_from_value).collect();
         }
-        if let Some(curveness) = get_f32_from_value(&data, "curveness") {
+        if let Some(curveness) = get_f32_from_value(data, "curveness") {
             c.curveness = curveness;
         }
-        if let Some(width) = get_f32_from_value(&data, "min_width") {
+        if let Some(width) = get_f32_from_value(data, "min_width") {
             c.min_width = width;
         }
-        if let Some(width) = get_f32_from_value(&data, "max_width") {
+        if let Some(width) = get_f32_from_value(data, "max_width") {
             c.max_width = width;
         }
-        if let Some(arrow) = get_bool_from_value(&data, "arrow") {
+        if let Some(arrow) = get_bool_from_value(data, "arrow") {
             c.arrow = arrow;
         }
-        if get_string_from_value(&data, "projection")
+        if get_string_from_value(data, "projection")
             .is_some_and(|projection| projection.eq_ignore_ascii_case("equirectangular"))
         {
             c.projection = MapProjection::Equirectangular;
         }
         if let Some(geo_json) = data.get("geo_json") {
             let name =
-                get_string_from_value(&data, "name_property").unwrap_or_else(|| "name".into());
+                get_string_from_value(data, "name_property").unwrap_or_else(|| "name".into());
             c.regions = super::map_chart::resolve_geo_json(geo_json, &name);
         }
         Ok(c)
