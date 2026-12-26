@@ -652,3 +652,137 @@ fn horizontal_bar_chart_secondary_top_value_axis() {
         "secondary axis must stay inactive when no series uses y_axis_index != 0:\n{single_svg}"
     );
 }
+
+#[test]
+fn horizontal_bar_chart_secondary_inverse_and_negative_bar_labels() {
+    fn parse_attr(tag: &str, name: &str) -> Option<f32> {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key)? + key.len();
+        let end = start + tag[start..].find('"')?;
+        tag[start..end].parse().ok()
+    }
+
+    fn data_bar_rect(svg: &str, attr_name: &str, attr_val: &str) -> (f32, f32) {
+        let needle = format!(r#"{attr_name}="{attr_val}""#);
+        let tag = svg
+            .split("<rect")
+            .skip(1)
+            .map(|p| &p[..p.find('>').unwrap()])
+            .find(|t| t.contains(&needle))
+            .unwrap_or_else(|| panic!("missing rect for {needle}:\n{svg}"));
+        let x = parse_attr(tag, "x").unwrap();
+        let w = parse_attr(tag, "width").unwrap();
+        (x, x + w)
+    }
+
+    fn value_label_span(svg: &str, text: &str) -> (f32, f32) {
+        let part = svg
+            .split("<text")
+            .skip(1)
+            .find(|p| {
+                let h = p.find('>').unwrap();
+                let c = p.find("</text>").unwrap();
+                p[h + 1..c].trim() == text && !p[..h].contains(r##"fill="#6E7079""##)
+            })
+            .unwrap_or_else(|| panic!("missing value label `{text}`:\n{svg}"));
+        let tag = &part[..part.find('>').unwrap()];
+        let lx = parse_attr(tag, "x").unwrap() + parse_attr(tag, "dx").unwrap_or(0.0);
+        let font_size = parse_attr(tag, "font-size").unwrap_or(14.0);
+        let w = charts_rs::measure_text_width_family("Roboto", font_size, text)
+            .unwrap()
+            .width();
+        (lx, lx + w)
+    }
+
+    // 1. Secondary axis inversed while primary axis is normal (and vice versa).
+    let mut dual = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "animation": true,
+            "y_axis_configs": [
+                {"axis_min": 0, "axis_max": 100},
+                {"axis_min": 0, "axis_max": 500}
+            ],
+            "x_axis_data": ["Jan"],
+            "series_list": [
+                {"name": "Primary", "y_axis_index": 0, "label_show": true, "data": [40]},
+                {"name": "Secondary", "y_axis_index": 1, "label_show": true, "data": [200]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    dual.y_axis_configs[0].inverse = false;
+    dual.y_axis_configs[1].inverse = true;
+    let dual_svg = dual.svg().unwrap();
+
+    let (p_left, p_right) = data_bar_rect(&dual_svg, "data-series", "Primary");
+    let (s_left, s_right) = data_bar_rect(&dual_svg, "data-series", "Secondary");
+    let (pl_left, _pl_right) = value_label_span(&dual_svg, "40");
+    let (_sl_left, sl_right) = value_label_span(&dual_svg, "200");
+    assert!(
+        pl_left >= p_right - 0.1,
+        "primary positive label should sit outside right tip [{p_left}..{p_right}], got left={pl_left}\n{dual_svg}"
+    );
+    assert!(
+        sl_right <= s_left + 0.1,
+        "inversed secondary label should sit outside left tip [{s_left}..{s_right}], got right={sl_right}\n{dual_svg}"
+    );
+
+    let rect_tags: Vec<&str> = dual_svg
+        .split("<rect")
+        .skip(1)
+        .map(|p| &p[..p.find('>').unwrap()])
+        .filter(|t| t.contains("data-series="))
+        .collect();
+    assert!(
+        rect_tags[0].contains("transform-origin:left center"),
+        "expected left transform-origin on normal positive bar: {}\n{dual_svg}",
+        rect_tags[0]
+    );
+    assert!(
+        rect_tags[1].contains("transform-origin:right center"),
+        "expected right transform-origin on inversed secondary bar: {}\n{dual_svg}",
+        rect_tags[1]
+    );
+
+    // 2. Negative horizontal BarStyle::Bar label sits outside left tip, never inside the bar body.
+    let neg_svg = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 300,
+            "animation": true,
+            "y_axis_configs": [{"axis_min": -100, "axis_max": 100}],
+            "x_axis_data": ["Loss", "Gain"],
+            "series_list": [
+                {"name": "Delta", "label_show": true, "data": [-60, 40]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    let (neg_bar_left, _neg_bar_right) = data_bar_rect(&neg_svg, "data-value", "-60");
+    let (_nl_left, nl_right) = value_label_span(&neg_svg, "-60");
+    assert!(
+        nl_right <= neg_bar_left + 0.1,
+        "negative bar label `-60` must sit outside left tip ({neg_bar_left}), got right={nl_right}\n{neg_svg}"
+    );
+    let neg_tags: Vec<&str> = neg_svg
+        .split("<rect")
+        .skip(1)
+        .map(|p| &p[..p.find('>').unwrap()])
+        .filter(|t| t.contains("data-series="))
+        .collect();
+    assert!(
+        neg_tags[0].contains("transform-origin:right center"),
+        "negative bar must grow from right: {}",
+        neg_tags[0]
+    );
+    assert!(
+        neg_tags[1].contains("transform-origin:left center"),
+        "positive bar must grow from left: {}",
+        neg_tags[1]
+    );
+}

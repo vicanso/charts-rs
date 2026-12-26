@@ -3999,3 +3999,61 @@ fn mermaid_capabilities_covers_all_21_types_aliases_dark_theme_and_text_as_paths
         assert!(!dark_svg.contains("<text"), "{dark_svg}");
     }
 }
+
+#[test]
+fn dark_init_pie_and_gantt_render_readable_light_titles_and_respect_pinning() {
+    // 1. Default `mermaid_to_svg` honors %%{init: {'theme': 'dark'}}%% while `with_theme("light")` pins light.
+    let fc_dark = mermaid_to_svg("%%{init: {'theme': 'dark'}}%%\ngraph TD\n  A --> B").unwrap();
+    assert!(
+        fc_dark.to_ascii_lowercase().contains("#100c2a"),
+        "expected dark theme background:\n{fc_dark}"
+    );
+    let fc_pinned_light = mermaid_to_svg_with_theme(
+        "%%{init: {'theme': 'dark'}}%%\ngraph TD\n  A --> B",
+        "light",
+    )
+    .unwrap();
+    assert!(
+        !fc_pinned_light.to_ascii_lowercase().contains("#100c2a"),
+        "explicit \"light\" must override init directive:\n{fc_pinned_light}"
+    );
+
+    // 2. Dark-init `pie` and `gantt` charts with `title_text` must emit readable light titles.
+    let mut pie =
+        MermaidChart::new("%%{init: {'theme': 'dark'}}%%\npie\n  \"Rust\" : 70\n  \"Go\" : 30");
+    pie.title.text = "Dark Pie Heading".to_string();
+    let pie_svg = pie.svg().unwrap();
+    assert_valid_svg(&pie_svg);
+    let (_, pie_title_tag) = text_pos_head(&pie_svg, "Dark Pie Heading");
+    let pie_title_fill = common::attr_str(pie_title_tag, "fill").unwrap_or_default();
+    assert!(
+        !pie_title_fill.eq_ignore_ascii_case("#464646"),
+        "dark-init pie title must not stay light-theme #464646: {pie_title_tag}\n{pie_svg}"
+    );
+
+    let mut gantt = MermaidChart::new(
+        "%%{init: {'theme': 'dark'}}%%\ngantt\n  dateFormat YYYY-MM-DD\n  section Build\n  Task :a1, 2026-01-01, 4d",
+    );
+    gantt.title.text = "Dark Gantt Heading".to_string();
+    let gantt_svg = gantt.svg().unwrap();
+    assert_valid_svg(&gantt_svg);
+    let (_, gantt_title_tag) = text_pos_head(&gantt_svg, "Dark Gantt Heading");
+    let gantt_title_fill = common::attr_str(gantt_title_tag, "fill").unwrap_or_default();
+    assert!(
+        !gantt_title_fill.eq_ignore_ascii_case("#464646"),
+        "dark-init gantt title must not stay light-theme #464646: {gantt_title_tag}\n{gantt_svg}"
+    );
+
+    // 3. Explicit custom title color on dark-init pie is preserved.
+    let mut pie_explicit =
+        MermaidChart::new("%%{init: {'theme': 'dark'}}%%\npie\n  \"Rust\" : 70\n  \"Go\" : 30");
+    pie_explicit.title.text = "Custom Pie Heading".to_string();
+    pie_explicit.title.font.color = Color::from((255, 0, 128));
+    let explicit_svg = pie_explicit.svg().unwrap();
+    let (_, explicit_tag) = text_pos_head(&explicit_svg, "Custom Pie Heading");
+    assert_eq!(
+        common::attr_str(explicit_tag, "fill").unwrap_or_default(),
+        "#FF0080",
+        "explicit pie title color must be preserved:\n{explicit_svg}"
+    );
+}

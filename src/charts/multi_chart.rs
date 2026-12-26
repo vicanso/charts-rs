@@ -309,6 +309,12 @@ impl MultiChart {
             ..Default::default()
         }
     }
+    /// Records an explicit background color override (`Some(color)`) or
+    /// transparent opt-out (`None`) so adaptive dark-theme passes preserve it.
+    pub fn set_explicit_background(&mut self, color: Option<Color>) {
+        self.background_color = color;
+        self.frame.mark_explicit(ExplicitMask::BACKGROUND);
+    }
     /// Adds a child chart to multi chart.
     pub fn add(&mut self, c: ChildChart) {
         self.charts.push(c);

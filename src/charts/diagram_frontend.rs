@@ -92,7 +92,9 @@ impl DiagramDecodeState {
                 self.base.frame.bind_inline_theme(ctx.light_theme());
             }
             _ => {
-                self.base.frame.bind_default_theme();
+                self.base
+                    .frame
+                    .bind_default_theme_with_init(ctx.light_theme());
             }
         }
     }

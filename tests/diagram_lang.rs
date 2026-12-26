@@ -1817,3 +1817,31 @@ fn all_eight_diagram_languages_flip_header_contrast_on_background_polarity_chang
         );
     }
 }
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_default_init_directive_honors_dark_and_pinning_light_overrides() {
+    let dark_src = "%%{init: {'theme': 'dark'}}%%\ngraph TD\n  A --> B";
+    let free_svg = diagram_to_svg(DiagramLanguage::Mermaid, dark_src).unwrap();
+    let opt_svg = render_diagram(
+        DiagramLanguage::Mermaid,
+        dark_src,
+        &DiagramRenderOptions::default(),
+    )
+    .unwrap();
+    for svg in [&free_svg, &opt_svg] {
+        assert!(
+            svg.to_ascii_lowercase().contains("#100c2a"),
+            "expected dark theme background from %%{{init}}%% directive:\n{svg}"
+        );
+    }
+
+    let pinned_light =
+        diagram_to_svg_with_theme(DiagramLanguage::Mermaid, dark_src, "light").unwrap();
+    let lower_light = pinned_light.to_ascii_lowercase();
+    assert!(
+        !lower_light.contains("#100c2a")
+            && (lower_light.contains("#fff") || lower_light.contains("#ffffff")),
+        "explicit \"light\" pinning must override %%{{init}}%% dark theme:\n{pinned_light}"
+    );
+}

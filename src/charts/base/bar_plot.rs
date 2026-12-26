@@ -198,6 +198,7 @@ struct HBarLabel {
     text: String,
     side: HBarLabelSide,
     dot_r: f32,
+    extends_left: bool,
 }
 
 struct SlotAssignment<'a> {
@@ -1203,14 +1204,7 @@ fn render_horizontal(
             );
         }
 
-        render_horizontal_labels(
-            base,
-            &mut c1,
-            &series_labels_list,
-            &bottom_values,
-            unit_height,
-            spec,
-        );
+        render_horizontal_labels(base, &mut c1, &series_labels_list, unit_height, spec);
 
         let mut mark_c = c.child(Box {
             left: y_axis_width,
@@ -1380,6 +1374,7 @@ fn render_horizontal_dumbbell(
                         HBarLabelSide::RightOfDot
                     },
                     dot_r: r,
+                    extends_left: is_left,
                 });
             }
         }
@@ -1485,7 +1480,7 @@ fn render_horizontal_bars_or_lollipops(
             }
             let class = (!classes.is_empty()).then(|| classes.join(" "));
             let style = base.animation.as_ref().map(|a| {
-                let origin = if value < 0.0 { "right" } else { "left" };
+                let origin = if x < x_base { "right" } else { "left" };
                 format!(
                     "transform-origin:{origin} center;animation-delay:{}ms",
                     a.stagger_delay_ms(actual_i)
@@ -1549,8 +1544,8 @@ fn render_horizontal_bars_or_lollipops(
                     });
                 }
             }
+            let extends_left = x < x_base || (x == x_base && axis_values.inverse);
             if spec.bar_style == BarStyle::Lollipop {
-                let extends_left = x < x_base || (x == x_base && axis_values.inverse);
                 series_labels.push(HBarLabel {
                     point: (x, band_top + half_bar_height).into(),
                     text: label,
@@ -1560,6 +1555,7 @@ fn render_horizontal_bars_or_lollipops(
                         HBarLabelSide::RightOfDot
                     },
                     dot_r: head_r,
+                    extends_left,
                 });
             } else {
                 let label_x = if spec.series_label_position == Some(Position::Inside) {
@@ -1572,6 +1568,7 @@ fn render_horizontal_bars_or_lollipops(
                     text: label,
                     side: HBarLabelSide::Default,
                     dot_r: 0.0,
+                    extends_left,
                 });
             }
         }
@@ -1608,6 +1605,7 @@ fn render_horizontal_overlay_lines(
         line_series_idx += 1;
         let axis_values = axis_values_for(series, axes);
         let zero_x = tf.zero_pos(axis_values);
+        let zero_ref = tf.value_pos(axis_values, zero_x, 0.0);
         let color = get_color(&base.series.colors, series.index.unwrap_or(item.series_idx));
         let symbol = series.symbol.clone().or_else(|| base.series.symbol.clone());
         let series_smooth = series.smooth.unwrap_or(base.series.smooth);
@@ -1647,6 +1645,7 @@ fn render_horizontal_overlay_lines(
                     text: label.clone(),
                     side: HBarLabelSide::Default,
                     dot_r: 0.0,
+                    extends_left: x < zero_ref || (x == zero_ref && axis_values.inverse),
                 });
             }
             if base.tooltip.show {
@@ -1738,7 +1737,6 @@ fn render_horizontal_labels(
     base: &ChartBase,
     c1: &mut Canvas,
     series_labels_list: &[Vec<HBarLabel>],
-    bottom_values: &AxisValues,
     unit_height: f32,
     spec: &BarPlotSpec,
 ) {
@@ -1825,7 +1823,7 @@ fn render_horizontal_labels(
                             }
                         }
                         HBarLabelSide::Default => {
-                            let ideal_left = if bottom_values.inverse {
+                            let ideal_left = if series_label.extends_left {
                                 series_label.point.x - label_width - 3.0
                             } else {
                                 series_label.point.x + 3.0

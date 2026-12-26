@@ -501,6 +501,77 @@ fn external_dot_struct_constructed_outside_scope_renders_with_env_theme() {
     );
 }
 
+#[cfg(feature = "dot")]
+#[test]
+fn external_dot_tenant_dark_and_default_json_honor_env_themes() {
+    // 1. Tenant-themed DotChart with title_text and dark_theme constructed outside `env`
+    // must emit light dark-mode title text rather than leaving global #464646 unflipped.
+    let mut tenant_light = (*get_theme("light")).clone();
+    tenant_light.background_color = Color::from((240, 245, 255));
+    tenant_light.title.font.color = Color::from((18, 52, 86));
+    tenant_light.sub_title.font.color = Color::from((34, 68, 102));
+
+    let mut env_tenant = ChartEnv::new();
+    env_tenant.add_theme("tenant_adaptive_dot", tenant_light);
+
+    let mut dot = DotChart::new_with_theme("digraph { A -> B }", "tenant_adaptive_dot");
+    dot.title.text = "Tenant Adaptive Title".to_string();
+    dot.sub_title.text = "Tenant Adaptive Sub".to_string();
+    dot.dark_theme = Some(get_theme(THEME_DARK));
+
+    let dark_svg = env_tenant.render_chart(&dot).unwrap();
+    assert!(
+        dark_svg.contains("@media (prefers-color-scheme: dark)"),
+        "expected adaptive dark CSS:\n{dark_svg}"
+    );
+    let lower_dark = dark_svg.to_ascii_lowercase();
+    assert!(
+        !lower_dark.contains("#464646"),
+        "dark-mode title/subtitle must not keep global light #464646:\n{dark_svg}"
+    );
+    assert!(
+        lower_dark.contains("#eef1f8") || lower_dark.contains("#eee"),
+        "expected dark theme light title color in adaptive CSS:\n{dark_svg}"
+    );
+
+    // 2. DotChart::from_json without `"theme"` constructed outside `ChartEnv` must NOT
+    // misclassify global light `#ffffff` / `"Roboto"` / `#464646` as explicit overrides
+    // when rendered inside a `ChartEnv` that customized `"light"`.
+    let custom_font_bytes = renamed_roboto_with_advance_scale("TenLgt", 3, 2, 0xC3C3_0003);
+    let mut env_custom_light = ChartEnv::new();
+    env_custom_light
+        .add_font_buffers([custom_font_bytes])
+        .unwrap();
+    let mut light_override = (*get_theme("light")).clone();
+    light_override.background_color = Color::from((244, 248, 252));
+    light_override.font_family = "TenLgt".to_string();
+    light_override.title.font.color = Color::from((17, 34, 51));
+    env_custom_light.add_theme("light", light_override);
+
+    let json_dot = DotChart::from_json(
+        r#"{"source": "digraph { A -> B }", "title_text": "Default Light Title", "texts": [{"text": "EnvWatermark", "left": 8, "bottom": 8}]}"#,
+    )
+    .unwrap();
+    let rendered_default = env_custom_light.render_chart(&json_dot).unwrap();
+    let lower_def = rendered_default.to_ascii_lowercase();
+    assert!(
+        lower_def.contains("#f4f8fc"),
+        "expected customized light background #f4f8fc:\n{rendered_default}"
+    );
+    assert!(
+        lower_def.contains("#123") || lower_def.contains("#112233"),
+        "expected customized light title color #112233:\n{rendered_default}"
+    );
+    assert!(
+        rendered_default.contains(r#"font-family="TenLgt""#),
+        "expected customized light font TenLgt:\n{rendered_default}"
+    );
+    assert!(
+        rendered_default.contains("EnvWatermark") && !rendered_default.contains("Roboto"),
+        "watermark and canvas default font must use TenLgt without Roboto fallback:\n{rendered_default}"
+    );
+}
+
 #[cfg(all(feature = "sources", feature = "dot"))]
 #[test]
 fn convert_and_render_source_rolls_back_nodes_once_across_stages() {

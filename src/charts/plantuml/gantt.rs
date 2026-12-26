@@ -915,22 +915,31 @@ pub(crate) fn render(
         gantt.tooltip.title_only = true;
     }
 
-    if !chart.base.font_family.is_empty() {
-        gantt.font_family = chart.base.font_family.clone();
-    }
+    gantt.font_family = chart.base.resolved_font_family(&eff_theme);
     if chart.has_custom_background() {
         gantt.background_color = chart.base.background_color;
     }
 
+    let orig_theme = chart.base.frame.init_theme();
+    let custom_title_color = (!chart.base.title.font.color.is_zero()
+        && !chart.base.title.font.color.is_transparent()
+        && chart.base.title.font.color != orig_theme.title.font.color)
+        .then_some(chart.base.title.font.color);
+    let custom_sub_title_color = (!chart.base.sub_title.font.color.is_zero()
+        && !chart.base.sub_title.font.color.is_transparent()
+        && chart.base.sub_title.font.color != orig_theme.sub_title.font.color)
+        .then_some(chart.base.sub_title.font.color);
+
     if !chart.base.title.text.is_empty() {
         gantt.title = chart.base.title.clone();
-        if gantt.title.font.color.is_transparent() {
-            gantt.title.font.color = eff_theme.title.font.color;
-        }
+        gantt.title.font.color = custom_title_color.unwrap_or(eff_theme.title.font.color);
     } else if let Some(ref t) = prep.title
         && !t.is_empty()
     {
         gantt.title.text = t.clone();
+        if let Some(c) = custom_title_color {
+            gantt.title.font.color = c;
+        }
     }
     if let Some(tfs) = prep.skinparam.title_font_size
         && chart.base.title.font.size <= 0.0
@@ -945,9 +954,8 @@ pub(crate) fn render(
     }
     if !chart.base.sub_title.text.is_empty() {
         gantt.sub_title = chart.base.sub_title.clone();
-        if gantt.sub_title.font.color.is_transparent() {
-            gantt.sub_title.font.color = eff_theme.sub_title.font.color;
-        }
+        gantt.sub_title.font.color =
+            custom_sub_title_color.unwrap_or(eff_theme.sub_title.font.color);
     }
     if !chart.base.texts.is_empty() {
         gantt.texts = chart.base.texts.clone();
@@ -955,8 +963,12 @@ pub(crate) fn render(
 
     if !gantt.background_color.is_transparent() {
         let bg = gantt.background_color;
-        gantt.title.font.color = ensure_readable_text(bg, eff_theme.title.font.color);
-        gantt.sub_title.font.color = ensure_readable_text(bg, eff_theme.sub_title.font.color);
+        if custom_title_color.is_none() {
+            gantt.title.font.color = ensure_readable_text(bg, eff_theme.title.font.color);
+        }
+        if custom_sub_title_color.is_none() {
+            gantt.sub_title.font.color = ensure_readable_text(bg, eff_theme.sub_title.font.color);
+        }
         gantt.legend.font.color = ensure_readable_text(bg, eff_theme.legend.font.color);
         gantt.x_axis.font.color = ensure_readable_text(bg, eff_theme.x_axis.font.color);
         for ax in &mut gantt.y_axis_configs {

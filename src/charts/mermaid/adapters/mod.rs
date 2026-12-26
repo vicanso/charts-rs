@@ -60,18 +60,23 @@ pub(crate) fn apply_base_options(
         dst.tooltip.title_only = true;
     }
 
-    if !src.base.font_family.is_empty() {
-        dst.font_family = src.base.font_family.clone();
-    }
+    let dst_theme = dst.frame.active_theme();
+    dst.font_family = src.resolved_font_family(&dst_theme);
     if src.has_custom_background() {
         dst.background_color = src.base.background_color;
     }
+
+    let orig_theme = src.frame.init_theme();
+    let title_untouched = src.base.title.font.color.is_transparent()
+        || src.base.title.font.color == orig_theme.title.font.color;
+    let sub_untouched = src.base.sub_title.font.color.is_transparent()
+        || src.base.sub_title.font.color == orig_theme.sub_title.font.color;
 
     let dst_title_color = dst.title.font.color;
     let dst_sub_title_color = dst.sub_title.font.color;
     if !src.base.title.text.is_empty() {
         dst.title = src.base.title.clone();
-        if dst.title.font.color.is_transparent() {
+        if title_untouched {
             dst.title.font.color = dst_title_color;
         }
     } else if let Some(t) = parsed_title
@@ -80,7 +85,7 @@ pub(crate) fn apply_base_options(
         dst.title.text = t.to_string();
         if src.base.title.font.size > 0.0 {
             dst.title.font = src.base.title.font.clone();
-            if dst.title.font.color.is_transparent() {
+            if title_untouched {
                 dst.title.font.color = dst_title_color;
             }
         }
@@ -88,7 +93,7 @@ pub(crate) fn apply_base_options(
 
     if !src.base.sub_title.text.is_empty() {
         dst.sub_title = src.base.sub_title.clone();
-        if dst.sub_title.font.color.is_transparent() {
+        if sub_untouched {
             dst.sub_title.font.color = dst_sub_title_color;
         }
     }

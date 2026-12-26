@@ -108,7 +108,16 @@ impl std::ops::DerefMut for MermaidChart {
 impl MermaidChart {
     /// Creates a Mermaid chart with the default theme and automatic sizing.
     pub fn new(source: impl Into<String>) -> Self {
-        Self::new_with_theme(source, &get_default_theme_name())
+        let mut base = ChartBase::default();
+        base.init_diagram_default_theme();
+        Self {
+            base,
+            source: source.into(),
+            allow_links: true,
+            theme_variables: HashMap::new(),
+            effective_theme_variables: BTreeMap::new(),
+            effective_theme_is_base: false,
+        }
     }
 
     /// Creates a Mermaid chart with a specific theme and automatic sizing.
@@ -254,10 +263,11 @@ impl MermaidChart {
             }
         }
         let orig_theme = self.initial_theme();
+        let eff_theme_snapshot = self.base_theme(&effective_theme);
         let bg_flips_orig = self.has_custom_background()
             && !self.base.background_color.is_transparent()
             && self.base.background_color.is_light() != orig_theme.is_light;
-        if !merged_vars.is_empty() || bg_flips_orig {
+        if !merged_vars.is_empty() || bg_flips_orig || eff_theme_snapshot != orig_theme {
             if effective_chart.base.title.font.color == orig_theme.title.font.color {
                 effective_chart.base.title.font.color = super::color::Color::default();
             }

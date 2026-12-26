@@ -398,6 +398,8 @@ fn draw_diagram_header(
 
 fn create_scaled_diagram_canvas(
     base: &ChartBase,
+    theme: &Theme,
+    font_family: &str,
     content_w: f32,
     content_h: f32,
 ) -> (Canvas, f32, f32) {
@@ -420,16 +422,17 @@ fn create_scaled_diagram_canvas(
     canvas.explicit_chrome = true;
     canvas.retain_transparent = base.frame.retain_transparent;
     canvas.view_box = view_box;
-    if !base.font_family.is_empty() {
-        canvas.default_font_family = Some(std::rc::Rc::from(base.font_family.as_str()));
+    if !font_family.is_empty() {
+        canvas.default_font_family = Some(std::rc::Rc::from(font_family));
     }
     let texts: &[TextConfig] = &base.texts;
     if !texts.is_empty() {
-        canvas.set_texts(overlay_texts(
-            texts,
-            &base.font_family,
-            base.sub_title.font.color,
-        ));
+        let color = if !base.sub_title.font.color.is_zero() {
+            base.sub_title.font.color
+        } else {
+            theme.sub_title.font.color
+        };
+        canvas.set_texts(overlay_texts(texts, font_family, color));
     }
     (canvas, out_w, out_h)
 }
@@ -745,8 +748,13 @@ impl<'a> DiagramChrome<'a> {
             .max(spec.min_outer_size.1);
         let center_shift = (inner_w - spec.diagram_w).max(0.0) * 0.5;
 
-        let (mut canvas, out_w, out_h) =
-            create_scaled_diagram_canvas(&self.base, content_w, content_h);
+        let (mut canvas, out_w, out_h) = create_scaled_diagram_canvas(
+            &self.base,
+            &self.theme,
+            &self.font_family,
+            content_w,
+            content_h,
+        );
         if let Some(ref anim) = self.base.animation {
             canvas = canvas.with_style(&anim.diagram_fade_css());
         }
@@ -788,8 +796,13 @@ impl<'a> DiagramChrome<'a> {
         let title_text = self.resolve_title(fallback_title);
         let header_h =
             compute_diagram_header_height(&self.base, title_text.as_deref(), &self.theme);
-        let (mut canvas, out_w, out_h) =
-            create_scaled_diagram_canvas(&self.base, content_w, content_h);
+        let (mut canvas, out_w, out_h) = create_scaled_diagram_canvas(
+            &self.base,
+            &self.theme,
+            &self.font_family,
+            content_w,
+            content_h,
+        );
         if let Some(ref anim) = self.base.animation {
             canvas = canvas.with_style(&anim.diagram_fade_css());
         }

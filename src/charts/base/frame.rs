@@ -56,11 +56,11 @@ impl ExplicitMask {
 }
 
 /// How a frame is bound to its light/active theme.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ThemeBinding {
-    /// Follows the global default theme (and allows Mermaid frontmatter/init overrides).
-    #[default]
-    Default,
+    /// Follows the global default theme (and allows Mermaid frontmatter/init overrides),
+    /// optionally remembering the construction-time `init_theme` defaults.
+    Default(Option<Arc<Theme>>),
     /// Pinned named theme snapshot (resolves dynamically from the active registry
     /// by name while remembering the construction-time `init_theme` defaults).
     Named {
@@ -71,20 +71,27 @@ pub(crate) enum ThemeBinding {
     Inline(Arc<Theme>),
 }
 
+impl Default for ThemeBinding {
+    fn default() -> Self {
+        Self::Default(None)
+    }
+}
+
 impl ThemeBinding {
     /// Resolves the active theme snapshot for this binding.
     pub(crate) fn active_theme(&self) -> Arc<Theme> {
         match self {
             Self::Inline(theme) => Arc::clone(theme),
             Self::Named { name, .. } if !name.is_empty() => get_theme(name),
-            Self::Default | Self::Named { .. } => get_theme(&get_default_theme_name()),
+            Self::Default(_) | Self::Named { .. } => get_theme(&get_default_theme_name()),
         }
     }
 
     pub(crate) fn init_theme(&self) -> Arc<Theme> {
         match self {
             Self::Named { init_theme, .. } => Arc::clone(init_theme),
-            Self::Default | Self::Inline(_) => self.active_theme(),
+            Self::Default(Some(init_theme)) => Arc::clone(init_theme),
+            Self::Default(None) | Self::Inline(_) => self.active_theme(),
         }
     }
 
@@ -92,7 +99,7 @@ impl ThemeBinding {
     pub(crate) fn base_theme(&self, fallback_name: &str) -> Arc<Theme> {
         match self {
             Self::Inline(theme) => Arc::clone(theme),
-            Self::Default | Self::Named { .. } => get_theme(fallback_name),
+            Self::Default(_) | Self::Named { .. } => get_theme(fallback_name),
         }
     }
 
@@ -135,7 +142,7 @@ impl ThemeBinding {
 
     pub(crate) fn bind_named(&mut self, name: &str, init_theme: Arc<Theme>) {
         if name.is_empty() {
-            *self = Self::Default;
+            *self = Self::Default(Some(init_theme));
         } else {
             *self = Self::Named {
                 name: Arc::from(name),
@@ -148,8 +155,21 @@ impl ThemeBinding {
         *self = Self::Inline(theme);
     }
 
-    pub(crate) fn bind_default(&mut self) {
-        *self = Self::Default;
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn bind_default_with_init(&mut self, init_theme: Arc<Theme>) {
+        *self = Self::Default(Some(init_theme));
     }
 }
 
@@ -196,8 +216,21 @@ impl FrameState {
         self.theme.bind_named(name, init_theme);
     }
 
-    pub(crate) fn bind_default_theme(&mut self) {
-        self.theme.bind_default();
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn bind_default_theme_with_init(&mut self, init_theme: Arc<Theme>) {
+        self.theme.bind_default_with_init(init_theme);
     }
 
     pub(crate) fn mark_explicit(&mut self, flag: ExplicitMask) {
@@ -246,26 +279,30 @@ impl ChartBase {
         self.frame.active_theme()
     }
 
-    /// Records an explicit background color override.
-    pub(crate) fn set_explicit_background(&mut self, color: Color) {
+    /// Records an explicit background color override so adaptive dark-theme
+    /// passes and polarity helpers preserve it.
+    pub fn set_explicit_background(&mut self, color: Color) {
         self.background_color = color;
         self.frame.mark_explicit(ExplicitMask::BACKGROUND);
     }
 
-    /// Records an explicit font family override.
-    pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
+    /// Records an explicit font family override so active theme defaults do not
+    /// supersede it.
+    pub fn set_explicit_font_family(&mut self, font_family: String) {
         self.font_family = font_family;
         self.frame.mark_explicit(ExplicitMask::FONT_FAMILY);
     }
 
-    /// Records an explicit sketch override (including `None` for `"sketch": false`).
-    pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<SketchConfig>) {
+    /// Records an explicit sketch override (including `None` for `"sketch": false`,
+    /// opting out of parent `MultiChart` inheritance).
+    pub fn set_explicit_sketch(&mut self, sketch: Option<SketchConfig>) {
         self.sketch = sketch;
         self.frame.mark_explicit(ExplicitMask::SKETCH);
     }
 
-    /// Records an explicit animation override (including `None` for `"animation": false`).
-    pub(crate) fn set_explicit_animation(&mut self, animation: Option<AnimationConfig>) {
+    /// Records an explicit animation override (including `None` for `"animation": false`,
+    /// opting out of parent `MultiChart` inheritance).
+    pub fn set_explicit_animation(&mut self, animation: Option<AnimationConfig>) {
         self.animation = animation;
         self.frame.mark_explicit(ExplicitMask::ANIMATION);
     }
@@ -334,6 +371,31 @@ impl ChartBase {
         self.frame.bind_named_theme(theme, resolved);
     }
 
+    /// Initializes diagram theme defaults without pinning a named theme, while
+    /// preserving construction-time `init_theme` defaults and clearing `width`/`height`
+    /// to `0.0` so diagram layout engines auto-size.
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn init_diagram_default_theme(&mut self) {
+        let resolved = get_theme(&get_default_theme_name());
+        let mut y_axis_configs = vec![];
+        self.fill_theme(Arc::clone(&resolved), &mut y_axis_configs);
+        self.width = 0.0;
+        self.height = 0.0;
+        self.frame.bind_default_theme_with_init(resolved);
+    }
+
     /// Initializes diagram defaults from a resolved theme instance and clears
     /// `width`/`height` to `0.0` so diagram layout engines auto-size.
     pub(crate) fn init_diagram_resolved_theme(&mut self, theme: Arc<Theme>) {
@@ -358,7 +420,7 @@ impl ChartBase {
         match (options.custom_theme.as_ref(), options.theme.as_deref()) {
             (Some(custom), _) => self.init_diagram_resolved_theme(Arc::clone(custom)),
             (None, Some(theme)) => self.init_diagram_theme(theme),
-            (None, None) => self.init_diagram_theme(&get_default_theme_name()),
+            (None, None) => self.init_diagram_default_theme(),
         }
         if let Some(w) = options.width {
             self.width = w;
@@ -581,9 +643,10 @@ impl ChartBase {
         allow(dead_code)
     )]
     pub(crate) fn apply_diagram_dark_pass(&mut self, dark: &Arc<Theme>) {
+        let orig = self.frame.init_theme();
         let light = self.resolved_light_theme();
         let custom_bg = self.has_custom_background();
-        self.apply_diagram_dark_theme_delta(&light, dark, custom_bg);
+        self.apply_diagram_dark_theme_delta(&orig, &light, dark, custom_bg);
     }
 
     #[cfg_attr(
@@ -601,6 +664,7 @@ impl ChartBase {
     )]
     pub(crate) fn apply_diagram_dark_theme_delta(
         &mut self,
+        orig: &Theme,
         light: &Theme,
         dark: &Arc<Theme>,
         has_custom_background: bool,
@@ -612,10 +676,14 @@ impl ChartBase {
         if !has_custom_background {
             self.background_color = dark.background_color;
         }
-        if self.title.font.color == light.title.font.color {
+        if self.title.font.color == light.title.font.color
+            || self.title.font.color == orig.title.font.color
+        {
             self.title.font.color = dark.title.font.color;
         }
-        if self.sub_title.font.color == light.sub_title.font.color {
+        if self.sub_title.font.color == light.sub_title.font.color
+            || self.sub_title.font.color == orig.sub_title.font.color
+        {
             self.sub_title.font.color = dark.sub_title.font.color;
         }
         Self::apply_dark_texts_delta(&mut self.texts, light, dark);

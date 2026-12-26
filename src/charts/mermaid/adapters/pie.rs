@@ -167,11 +167,8 @@ pub(crate) fn render(
     if show_data {
         pie.series.label.formatter = "{a}: {c} ({d})".to_string();
     }
-    let label_font = if !chart.base.font_family.is_empty() {
-        chart.base.font_family.as_str()
-    } else {
-        pie.font_family.as_str()
-    };
+    let pie_theme = pie.frame.active_theme();
+    let label_font = chart.resolved_font_family(&pie_theme);
     let label_size = pie.series.label.font.size;
     let mut max_label_w = 0.0_f32;
     for s in &pie.series_list {
@@ -182,7 +179,7 @@ pub(crate) fn render(
         } else {
             format!("{}: {pct}%", s.name)
         };
-        if let Ok(b) = measure_text_width_family(label_font, label_size, &sample) {
+        if let Ok(b) = measure_text_width_family(&label_font, label_size, &sample) {
             max_label_w = max_label_w.max(b.width());
         }
     }

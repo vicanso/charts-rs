@@ -842,3 +842,58 @@ Rel(u, s, "Triggers")
         other => panic!("expected Error::Diagram, got {other:?}"),
     }
 }
+
+#[test]
+fn gantt_preserves_explicit_title_colors_and_uses_env_resolved_font() {
+    use charts_rs::{ChartEnv, FontConfig, TextConfig, get_theme};
+
+    let mut chart = PlantUmlChart::new(
+        "@startgantt\nProject starts 2026-01-01\n[Design] lasts 5 days\n@endgantt",
+    );
+    chart.title.text = "Explicit Title".to_string();
+    chart.title.font.color = Color::from((255, 0, 128));
+    chart.sub_title.text = "Explicit Sub".to_string();
+    chart.sub_title.font.color = Color::from((0, 128, 255));
+
+    let svg = chart.svg().unwrap();
+    assert_valid_svg(&svg);
+    assert!(
+        svg.contains(r##"fill="#FF0080""##),
+        "explicit PlantUML gantt title color must not be overwritten:\n{svg}"
+    );
+    assert!(
+        svg.contains(r##"fill="#0080FF""##),
+        "explicit PlantUML gantt subtitle color must not be overwritten:\n{svg}"
+    );
+
+    // Untouched external PlantUML gantt + Mermaid overlay text honor ChartEnv customized theme font.
+    let mut env = ChartEnv::new();
+    let mut custom_light = (*get_theme(THEME_LIGHT)).clone();
+    custom_light.font_family = "Courier New".to_string();
+    custom_light.title.font.color = Color::from((18, 52, 86));
+    env.add_theme("light", custom_light);
+
+    let mut env_gantt = PlantUmlChart::new(
+        "@startgantt\nProject starts 2026-01-01\n[Build] lasts 3 days\n@endgantt",
+    );
+    env_gantt.title.text = "Env Gantt Title".to_string();
+    env_gantt.texts.push(TextConfig {
+        text: "Watermark".to_string(),
+        left: Some(10.0),
+        top: Some(10.0),
+        font: FontConfig {
+            size: 12.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let env_svg = env.render_chart(&env_gantt).unwrap();
+    assert!(
+        env_svg.contains(r#"font-family="Courier New""#),
+        "PlantUML Gantt must use resolved ChartEnv font_family:\n{env_svg}"
+    );
+    assert!(
+        env_svg.contains(r##"fill="#123456""##),
+        "PlantUML Gantt untouched title must honor ChartEnv theme color:\n{env_svg}"
+    );
+}

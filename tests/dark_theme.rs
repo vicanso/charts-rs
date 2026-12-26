@@ -1144,3 +1144,85 @@ fn map_chart_point_labels_and_builder_label_color_under_dark_theme() {
         "explicit #eeeeee point label must NOT contrast-flip to #1f2328 in dark pass:\n{builder_svg}"
     );
 }
+
+#[test]
+fn builder_explicit_background_and_child_opt_out_under_dark_theme() {
+    use charts_rs::{AnimationConfig, ChildChart, SketchConfig};
+
+    let mut mc = MultiChart::new();
+    mc.columns = 2;
+    mc.set_explicit_background(Some(Color::white()));
+    mc.dark_theme = Some(get_theme("dark"));
+    mc.sketch = Some(SketchConfig::default());
+    mc.animation = Some(AnimationConfig::default());
+
+    let mut child_opt_out = BarChart::new(
+        vec![("S", vec![10.0, 20.0]).into()],
+        vec!["A".into(), "B".into()],
+    );
+    child_opt_out.set_explicit_background(Color::white());
+    child_opt_out.set_explicit_sketch(None);
+    child_opt_out.set_explicit_animation(None);
+    mc.add(ChildChart::Bar(child_opt_out, None));
+
+    let svg = mc.svg().unwrap();
+    assert_adaptive_svg(&svg, "builder_explicit_bg_and_opt_out");
+    let bg_rects: Vec<&str> = svg
+        .split("<rect")
+        .skip(1)
+        .map(|p| &p[..p.find('>').unwrap()])
+        .filter(|tag| !tag.contains("data-series="))
+        .collect();
+    assert_eq!(2, bg_rects.len(), "expected root + child bg rects:\n{svg}");
+    for tag in bg_rects {
+        let lower = tag.to_ascii_lowercase();
+        assert!(
+            lower.contains(r##"fill="#fff""##) || lower.contains(r##"fill="#ffffff""##),
+            "builder explicit white background must stay white ({tag}):\n{svg}"
+        );
+        assert!(
+            !lower.contains("class="),
+            "builder explicit white background must not adapt via dark class ({tag}):\n{svg}"
+        );
+    }
+    let has_crisp_bars = svg
+        .split("<rect")
+        .skip(1)
+        .any(|p| p[..p.find('>').unwrap()].contains("data-series="));
+    let has_sketch_bars = svg
+        .split("<path")
+        .skip(1)
+        .any(|p| p[..p.find('>').unwrap()].contains("data-series="));
+    assert!(
+        has_crisp_bars && !has_sketch_bars,
+        "child set_explicit_sketch(None) must keep crisp bars:\n{svg}"
+    );
+    assert!(
+        !svg.contains("@keyframes"),
+        "child set_explicit_animation(None) must suppress animation:\n{svg}"
+    );
+
+    // Builder `set_explicit_background(None)` keeps grid MultiChart transparent even under dark_theme.
+    let mut transparent_mc = MultiChart::new();
+    transparent_mc.columns = 2;
+    transparent_mc.set_explicit_background(None);
+    transparent_mc.dark_theme = Some(get_theme("dark"));
+    let mut child_t = BarChart::new(vec![("S", vec![5.0]).into()], vec!["X".into()]);
+    child_t.set_explicit_background(Color::transparent());
+    transparent_mc.add(ChildChart::Bar(child_t, None));
+
+    let t_svg = transparent_mc.svg().unwrap();
+    assert_adaptive_svg(&t_svg, "builder_explicit_transparent_bg");
+    let non_bar_rects: Vec<&str> = t_svg
+        .split("<rect")
+        .skip(1)
+        .map(|p| &p[..p.find('>').unwrap()])
+        .filter(|tag| !tag.contains("data-series="))
+        .collect();
+    assert!(
+        non_bar_rects
+            .iter()
+            .all(|tag| tag.contains("none") || tag.contains("fill-opacity")),
+        "set_explicit_background(None) must not inject opaque dark background rect: {non_bar_rects:?}\n{t_svg}"
+    );
+}
