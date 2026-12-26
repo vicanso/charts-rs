@@ -879,3 +879,363 @@ vpc: Production VPC {
         );
     }
 }
+
+fn parse_svg_viewbox(svg: &str) -> (f32, f32, f32, f32) {
+    let key = "viewBox=\"";
+    let start = svg.find(key).expect("missing viewBox") + key.len();
+    let end = start + svg[start..].find('"').unwrap();
+    let nums: Vec<f32> = svg[start..end]
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f32>().ok())
+        .collect();
+    assert_eq!(nums.len(), 4, "bad viewBox: {}", &svg[start..end]);
+    (nums[0], nums[1], nums[2], nums[3])
+}
+
+fn parse_attr_f32(tag: &str, key: &str) -> Option<f32> {
+    let pat = format!("{key}=\"");
+    let mut from = 0;
+    while let Some(rel) = tag[from..].find(&pat) {
+        let abs = from + rel;
+        if abs == 0 || tag.as_bytes()[abs - 1].is_ascii_whitespace() {
+            let s = abs + pat.len();
+            let e = s + tag[s..].find('"')?;
+            return tag[s..e].parse::<f32>().ok();
+        }
+        from = abs + pat.len();
+    }
+    None
+}
+
+fn extract_pill_rect_before_label(svg: &str, label: &str) -> (f32, f32, f32, f32) {
+    let marker = format!(">{label}</text>");
+    let t_pos = svg
+        .find(&marker)
+        .unwrap_or_else(|| panic!("missing label `{label}` in SVG:\n{svg}"));
+    let r_start = svg[..t_pos].rfind("<rect").expect("missing pill <rect");
+    let r_end = r_start + svg[r_start..].find('>').unwrap();
+    let tag = &svg[r_start..r_end];
+    (
+        parse_attr_f32(tag, "x").unwrap(),
+        parse_attr_f32(tag, "y").unwrap(),
+        parse_attr_f32(tag, "width").unwrap(),
+        parse_attr_f32(tag, "height").unwrap(),
+    )
+}
+
+#[test]
+fn styled_container_outer_dotted_edge_and_container_edges_render_cleanly() {
+    use charts_rs::{DiagramLanguage, RenderLimits, validate_diagram_with_limits};
+
+    // Styled container `a` followed by outer `a.b -> c`: 1 container `a` (#e0f2fe),
+    // 1 node `b`, 1 node `c` (exact 3 nodes, no orphan node `a`).
+    let container_src = "a: \"Container A\" { style.fill: \"#e0f2fe\" }\na.b -> c\n";
+    let mut exact = RenderLimits::default();
+    exact.max_nodes = 3;
+    assert!(validate_diagram_with_limits(DiagramLanguage::D2, container_src, &exact).valid);
+    let svg = d2_to_svg(container_src).unwrap();
+    assert_valid_svg(&svg);
+    assert!(svg.to_ascii_lowercase().contains("#e0f2fe"));
+    assert_eq!(
+        svg.matches(">Container A</text>").count(),
+        1,
+        "expected single container header without orphan duplicate:\n{svg}"
+    );
+
+    // Container-to-member edge (`vpc -> vpc.subnet`) and container self-loop (`cluster -> cluster`).
+    let enclosing_src = r#"
+vpc: VPC Core {
+  subnet: App Subnet
+}
+vpc -> vpc.subnet: "contains"
+cluster: Worker Cluster {
+  pod1: Pod 1
+  pod2: Pod 2
+  pod1 -> pod2
+}
+cluster -> cluster: "reconcile"
+"#;
+    let enc_svg = d2_to_svg(enclosing_src).unwrap();
+    assert_valid_svg(&enc_svg);
+    assert!(enc_svg.contains(">contains</text>"), "{enc_svg}");
+    assert!(enc_svg.contains(">reconcile</text>"), "{enc_svg}");
+    let (vx, vy, vw, vh) = parse_svg_viewbox(&enc_svg);
+    for lbl in ["contains", "reconcile"] {
+        let (rx, ry, rw, rh) = extract_pill_rect_before_label(&enc_svg, lbl);
+        assert!(
+            rx >= vx && ry >= vy && rx + rw <= vx + vw && ry + rh <= vy + vh,
+            "pill `{lbl}` ({rx},{ry},{rw},{rh}) clipped outside viewBox ({vx},{vy},{vw},{vh})"
+        );
+    }
+    // Verify `cluster -> cluster` attaches to `Worker Cluster` container right border, not `Pod 1`.
+    let pod1_rect_start = enc_svg.find("Worker Cluster").unwrap();
+    let _ = pod1_rect_start;
+    let cluster_rect_tag = {
+        let text_pos = enc_svg.find(">Worker Cluster</text>").unwrap();
+        let r_start = enc_svg[..text_pos].rfind("<rect").unwrap();
+        &enc_svg[r_start..r_start + enc_svg[r_start..].find('>').unwrap()]
+    };
+    let cluster_x = parse_attr_f32(cluster_rect_tag, "x").unwrap();
+    let cluster_w = parse_attr_f32(cluster_rect_tag, "width").unwrap();
+    let cluster_right = (cluster_x + cluster_w - 5.0).round();
+    assert!(
+        enc_svg.contains(&format!("M{cluster_right} "))
+            || enc_svg.contains(&format!("M{} ", (cluster_x + cluster_w - 5.0))),
+        "expected container self-loop path starting on container right border ({cluster_right}) in:\n{enc_svg}"
+    );
+}
+
+#[test]
+fn member_snapping_self_fk_and_override_key_work_in_both_directions() {
+    for dir in ["right", "down"] {
+        let src = format!(
+            "direction: {dir}\n\
+             orders: {{\n\
+               shape: sql_table\n\
+               id: int {{ constraint: primary_key }}\n\
+               user_id: int {{ constraint: foreign_key }}\n\
+               reviewer_id: int {{ constraint: foreign_key }}\n\
+             }}\n\
+             users: {{\n\
+               shape: sql_table\n\
+               id: int {{ constraint: primary_key }}\n\
+               manager_id: int {{ constraint: foreign_key }}\n\
+             }}\n\
+             Repo: {{\n\
+               shape: class\n\
+               -pool: DbPool\n\
+               +findUser(id: int): User\n\
+             }}\n\
+             orders.user_id -> users.id: owner\n\
+             orders.reviewer_id -> users.id: reviewer\n\
+             (orders.reviewer_id -> users.id)[0].style.stroke: \"#ef4444\"\n\
+             Repo.findUser -> users.id: queries\n\
+             users.manager_id -> users.id: reports\n"
+        );
+        let svg = d2_to_svg(&src).unwrap();
+        assert_valid_svg(&svg);
+        assert!(
+            svg.to_ascii_lowercase().contains("#ef4444"),
+            "{dir}: expected (orders.reviewer_id -> users.id)[0] stroke override:\n{svg}"
+        );
+        for lbl in ["owner", "reviewer", "queries", "reports"] {
+            assert!(svg.contains(lbl), "{dir}: missing edge label `{lbl}`");
+        }
+        // Only one edge should be red (`#ef4444`), proving `reviewer_id` did not collide with `user_id`.
+        let red_paths = svg.match_indices("stroke=\"#EF4444\"").count()
+            + svg.match_indices("stroke=\"#ef4444\"").count();
+        assert!(
+            (1..=3).contains(&red_paths),
+            "{dir}: expected single overridden edge + its markers to be #EF4444, found {red_paths}"
+        );
+    }
+
+    // Verify horizontal port stubs on multi-waypoint `direction: right` SQL edge (`pts.len() >= 3`).
+    let multi_way = r#"
+direction: right
+orders: {
+  shape: sql_table
+  id: int { constraint: primary_key }
+  user_id: int { constraint: foreign_key }
+  audit_id: int { constraint: foreign_key }
+}
+users: { shape: sql_table; id: int { constraint: primary_key } }
+audit: { shape: sql_table; id: int { constraint: primary_key } }
+orders.user_id -> users.id
+orders.audit_id -> audit.id
+"#;
+    let svg = d2_to_svg(multi_way).unwrap();
+    assert_valid_svg(&svg);
+    // Extract each edge `<path d="...">` and verify initial and final segments are horizontal (`y0 == y1`).
+    for seg in svg.split("<path ").skip(1) {
+        let d_start = seg.find("d=\"").unwrap() + 3;
+        let d_end = d_start + seg[d_start..].find('"').unwrap();
+        let d = &seg[d_start..d_end];
+        if !d.contains(" Q") {
+            continue;
+        }
+        let coords: Vec<(f32, f32)> = d
+            .split(['M', 'L', 'Q', ','])
+            .filter_map(|part| {
+                let mut it = part.split_whitespace();
+                let x = it.next()?.parse::<f32>().ok()?;
+                let y = it.next()?.parse::<f32>().ok()?;
+                Some((x, y))
+            })
+            .collect();
+        if coords.len() >= 4 {
+            assert!(
+                (coords[0].1 - coords[1].1).abs() < 0.2,
+                "start stub not horizontal in `{d}`"
+            );
+            let n = coords.len();
+            assert!(
+                (coords[n - 2].1 - coords[n - 1].1).abs() < 0.2,
+                "end stub not horizontal in `{d}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn code_block_label_syntax_and_markdown_backticks_preserve_formatting() {
+    let src = r#"
+snippet: {
+  label: |go
+    func greet() string {
+      return "hi"
+    }
+  |
+}
+notes: |md
+  Call `__init__` and inspect `*ptr` before **commit**.
+|
+snippet -> notes
+"#;
+    let svg = d2_to_svg(src).unwrap();
+    assert_valid_svg(&svg);
+    let mono_pos = svg
+        .find("font-family=\"monospace\"")
+        .expect("expected CodeBlock monospace font");
+    let g_end = mono_pos + svg[mono_pos..].find("</g>").unwrap();
+    let code_group = &svg[mono_pos..g_end];
+    assert!(
+        !code_group.contains("text-anchor=\"middle\""),
+        "expected left-aligned code block text (no middle anchor):\n{code_group}"
+    );
+    let xs: Vec<&str> = code_group
+        .match_indices("<text x=\"")
+        .map(|(i, _)| {
+            let s = i + "<text x=\"".len();
+            &code_group[s..s + code_group[s..].find('"').unwrap()]
+        })
+        .collect();
+    assert_eq!(
+        xs.len(),
+        3,
+        "expected 3 left-aligned code lines: {code_group}"
+    );
+    assert!(
+        xs.windows(2).all(|w| w[0] == w[1]),
+        "code lines must share left x: {xs:?}"
+    );
+    assert!(
+        svg.contains("__init__"),
+        "expected literal underscores inside `` `__init__` ``:\n{svg}"
+    );
+    assert!(
+        svg.contains("*ptr"),
+        "expected literal asterisk inside `` `*ptr` ``:\n{svg}"
+    );
+    assert!(
+        svg.contains("<tspan font-weight=\"bold\">commit</tspan>"),
+        "expected bold **commit** alongside code spans:\n{svg}"
+    );
+    assert!(
+        !svg.contains("font-weight=\"bold\">init"),
+        "backticked `__init__` must not turn into bold `init`:\n{svg}"
+    );
+}
+
+#[test]
+fn grid_layout_root_icon_and_root_style_return_unsupported_syntax_while_column_names_work() {
+    let bad_cases = [
+        ("root_grid_rows", "grid-rows: 2\na -> b"),
+        ("root_grid_columns", "grid-columns: 3\na -> b"),
+        ("root_grid_gap", "grid-gap: 10\na -> b"),
+        ("container_grid_rows", "box: {\n  grid-rows: 2\n  a -> b\n}"),
+        ("root_icon", "icon: https://example.com/logo.svg\na -> b"),
+        ("root_style_fill", "style.fill: \"#f8fafc\"\na -> b"),
+    ];
+    for (name, src) in bad_cases {
+        for (phase, err) in [
+            ("validate", d2_validate(src).unwrap_err()),
+            ("render", d2_to_svg(src).unwrap_err()),
+        ] {
+            match err {
+                Error::Diagram {
+                    language,
+                    code,
+                    message,
+                    ..
+                } => {
+                    assert_eq!(language, "d2", "{name}/{phase}");
+                    assert_eq!(code, "unsupported_syntax", "{name}/{phase}: {message}");
+                }
+                other => panic!("{name}/{phase}: expected Error::Diagram, got {other:?}"),
+            }
+        }
+    }
+
+    // Column/member named `grid-rows` inside `sql_table` remains valid.
+    let col_src = "cfg: { shape: sql_table; grid-rows: int; icon: varchar }\ncfg -> app";
+    assert!(d2_validate(col_src).is_ok());
+    assert_valid_svg(&d2_to_svg(col_src).unwrap());
+}
+
+#[test]
+fn empty_container_animation_and_multiple_right_dir_self_loops_render_cleanly() {
+    let anim_json = r#"{
+        "animation": { "delay": 100 },
+        "source": "a: Start\nempty_zone: Planned {}\na -> empty_zone"
+    }"#;
+    let anim_svg = D2Chart::from_json(anim_json).unwrap().svg().unwrap();
+    assert_valid_svg(&anim_svg);
+    assert!(anim_svg.contains("Planned"));
+    let zone_pos = anim_svg.find("Planned").unwrap();
+    let g_pos = anim_svg[..zone_pos]
+        .rfind("<g class=\"diag-anim\"")
+        .unwrap();
+    let g_tag = &anim_svg[g_pos..zone_pos];
+    assert!(
+        g_tag.contains("animation-delay:100ms") || g_tag.contains("animation-delay:200ms"),
+        "expected non-zero animation delay on downstream empty container:\n{anim_svg}"
+    );
+
+    let loops_src = r#"
+direction: right
+worker: Retry Worker
+dlq: Dead Letter Queue
+worker -> worker: "exponential backoff with jitter"
+worker -> worker: "circuit breaker cool-down period"
+worker -> dlq: "exhausted"
+"#;
+    let loops_svg = d2_to_svg(loops_src).unwrap();
+    assert_valid_svg(&loops_svg);
+    let (vx, vy, vw, vh) = parse_svg_viewbox(&loops_svg);
+
+    let lbl1 = "exponential backoff with jitter";
+    let lbl2 = "circuit breaker cool-down period";
+    let p1 = extract_pill_rect_before_label(&loops_svg, lbl1);
+    let p2 = extract_pill_rect_before_label(&loops_svg, lbl2);
+    let p3 = extract_pill_rect_before_label(&loops_svg, "exhausted");
+    for (lbl, p) in [(lbl1, p1), (lbl2, p2), ("exhausted", p3)] {
+        assert!(
+            p.0 >= vx + 1.0
+                && p.1 >= vy + 1.0
+                && p.0 + p.2 <= vx + vw - 1.0
+                && p.1 + p.3 <= vy + vh - 1.0,
+            "pill `{lbl}` {p:?} clipped outside viewBox ({vx},{vy},{vw},{vh}) in:\n{loops_svg}"
+        );
+    }
+    let overlap_y = p1.1 < p2.1 + p2.3 && p2.1 < p1.1 + p1.3;
+    let overlap_x = p1.0 < p2.0 + p2.2 && p2.0 < p1.0 + p1.2;
+    assert!(
+        !(overlap_x && overlap_y),
+        "multiple self-loop pills must not overlap: p1={p1:?}, p2={p2:?}"
+    );
+
+    let paths: Vec<&str> = loops_svg
+        .match_indices("<path d=\"")
+        .map(|(idx, _)| {
+            let s = idx + "<path d=\"".len();
+            let e = s + loops_svg[s..].find('"').unwrap();
+            &loops_svg[s..e]
+        })
+        .collect();
+    assert!(
+        paths.len() >= 3,
+        "expected 3 distinct edge paths: {paths:?}"
+    );
+    assert_ne!(paths[0], paths[1], "self-loop paths must be distinct");
+}

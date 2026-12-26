@@ -172,7 +172,6 @@ pub(crate) fn lower_d2(source: &str) -> Result<ParsedFlowchart> {
                 D2Shape::Text => NodeShape::TextOnly,
             };
             let body = match n.shape {
-                D2Shape::Code => NodeBody::CodeBlock,
                 D2Shape::Image => NodeBody::ImageCard,
                 D2Shape::SqlTable => NodeBody::SqlTable {
                     columns: n
@@ -195,6 +194,7 @@ pub(crate) fn lower_d2(source: &str) -> Result<ParsedFlowchart> {
                         .class_fields
                         .iter()
                         .map(|m| ClassMemberSpec {
+                            name: m.name.clone(),
                             text: format_class_member(m),
                         })
                         .collect(),
@@ -202,10 +202,13 @@ pub(crate) fn lower_d2(source: &str) -> Result<ParsedFlowchart> {
                         .class_methods
                         .iter()
                         .map(|m| ClassMemberSpec {
+                            name: m.name.clone(),
                             text: format_class_member(m),
                         })
                         .collect(),
                 },
+                D2Shape::Code => NodeBody::CodeBlock,
+                _ if n.is_code_block => NodeBody::CodeBlock,
                 _ => NodeBody::Text,
             };
             let rich_mode = if n.is_code_block || n.shape == D2Shape::Code {

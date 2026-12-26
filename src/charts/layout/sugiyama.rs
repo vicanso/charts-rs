@@ -856,23 +856,35 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
         rank_y[r + 1] = rank_y[r] + rank_heights[r] * 0.5 + gap + rank_heights[r + 1] * 0.5;
     }
 
-    let mut right_loop_pad = vec![0.0_f32; n];
-    if !is_horizontal {
-        let loop_out = if graph.routing == EdgeRouting::Orthogonal {
+    let mut self_loop_pad = vec![0.0_f32; n];
+    {
+        let base_out = if graph.routing == EdgeRouting::Orthogonal {
             ORTHO_LOOP_OUT
         } else {
             36.0
         };
+        let mut loop_counts = vec![0usize; n];
         for e in &graph.edges {
             if e.from == e.to && e.from < n {
-                let label_half = if let Some((lw, _)) = e.label_size {
-                    lw * 0.5
+                let k = loop_counts[e.from];
+                loop_counts[e.from] += 1;
+                let loop_out = base_out + k as f32 * 28.0;
+                let label_pad = if !is_horizontal {
+                    if let Some((lw, _)) = e.label_size {
+                        lw * 0.5
+                    } else if e.has_label {
+                        24.0
+                    } else {
+                        0.0
+                    }
+                } else if let Some((_, lh)) = e.label_size {
+                    lh * 0.5
                 } else if e.has_label {
-                    24.0
+                    14.0
                 } else {
                     0.0
                 };
-                right_loop_pad[e.from] = right_loop_pad[e.from].max(loop_out + label_half);
+                self_loop_pad[e.from] = self_loop_pad[e.from].max(loop_out + label_pad);
             }
         }
     }
@@ -888,14 +900,15 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                 _ => node_sep,
             }
         };
-        if !is_horizontal && let RankItem::Real(au) = items[a] {
-            let pad = right_loop_pad[au];
+        if let RankItem::Real(au) = items[a] {
+            let pad = self_loop_pad[au];
             if pad > 0.0 {
-                let attached_right_note = matches!(
-                    items[b],
-                    RankItem::Real(bu)
-                        if graph.nodes[bu].attach_to == Some((au, NoteSide::Right))
-                );
+                let attached_right_note = !is_horizontal
+                    && matches!(
+                        items[b],
+                        RankItem::Real(bu)
+                            if graph.nodes[bu].attach_to == Some((au, NoteSide::Right))
+                    );
                 if attached_right_note {
                     sep += pad;
                 } else {
@@ -935,7 +948,7 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                     && target < n
                 {
                     let loop_pad = if !is_horizontal && side == NoteSide::Right {
-                        right_loop_pad[target]
+                        self_loop_pad[target]
                     } else {
                         0.0
                     };
@@ -1496,9 +1509,38 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
             global_max_y = global_max_y.max(dy + 10.0);
         }
     }
-    // Account for self-loop bulge space.
-    let has_self_loop = graph.edges.iter().any(|e| e.from == e.to);
-    let self_loop_extra = if has_self_loop { 42.0 } else { 0.0 };
+    // Account for self-loop bulge space and wide label pills.
+    let has_self_loop = graph.edges.iter().any(|e| e.from == e.to && e.from < n);
+    let mut self_loop_extra: f32 = if has_self_loop { 42.0 } else { 0.0 };
+    if has_self_loop {
+        let base_out = if graph.routing == EdgeRouting::Orthogonal {
+            ORTHO_LOOP_OUT
+        } else {
+            36.0
+        };
+        let mut loop_counts = vec![0usize; n];
+        for e in &graph.edges {
+            if e.from == e.to && e.from < n {
+                let k = loop_counts[e.from];
+                loop_counts[e.from] += 1;
+                let loop_out = base_out + k as f32 * 28.0;
+                let (nx, ny) = screen_pos[real_to_item[e.from]];
+                let node = &graph.nodes[e.from];
+                let (lbl_half_w, lbl_half_h) = e
+                    .label_size
+                    .map(|(lw, lh)| (lw * 0.5 + 8.0, lh * 0.5 + 4.0))
+                    .unwrap_or((0.0, 0.0));
+                if is_horizontal && graph.routing != EdgeRouting::Polyline {
+                    global_max_y = global_max_y.max(ny + node.height * 0.5 + loop_out + lbl_half_h);
+                    global_min_x = global_min_x.min(nx - lbl_half_w);
+                    global_max_x = global_max_x.max(nx + lbl_half_w);
+                } else {
+                    let right_extent = nx + node.width * 0.5 + loop_out + lbl_half_w;
+                    self_loop_extra = self_loop_extra.max(right_extent - global_max_x);
+                }
+            }
+        }
+    }
 
     let shift_x = CANVAS_PAD - global_min_x;
     let shift_y = CANVAS_PAD - global_min_y;
@@ -1537,12 +1579,15 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                 dag_by_orig.insert(d.orig_idx, slot);
             }
 
+            let mut poly_loop_seen = vec![0usize; n];
             let mut routed_edges = Vec::with_capacity(graph.edges.len());
             for (idx, e) in graph.edges.iter().enumerate() {
                 if e.from == e.to && e.from < n {
+                    let k = poly_loop_seen[e.from];
+                    poly_loop_seen[e.from] += 1;
                     let center = nodes[e.from];
                     let node = &graph.nodes[e.from];
-                    let loop_dx = node.width * 0.5 + 36.0;
+                    let loop_dx = node.width * 0.5 + 36.0 + k as f32 * 28.0;
                     let loop_dy = (node.height * 0.4).max(18.0);
                     let waypoints = vec![
                         Point::from((center.cx + node.width * 0.3, center.cy - node.height * 0.5)),
@@ -2872,17 +2917,46 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
         dag_by_orig.insert(d.orig_idx, slot);
     }
 
+    let mut self_loop_seen = vec![0usize; n];
     g.edges
         .iter()
         .enumerate()
         .map(|(idx, e)| {
             if e.from == e.to && e.from < n {
+                let k = self_loop_seen[e.from];
+                self_loop_seen[e.from] += 1;
                 let (cx, cy) = inp.screen_pos[inp.real_to_item[e.from]];
                 let node = &g.nodes[e.from];
-                let waypoints = if orthogonal {
+                let out = if orthogonal {
+                    ORTHO_LOOP_OUT + k as f32 * 28.0
+                } else {
+                    36.0 + k as f32 * 28.0
+                };
+                let waypoints = if is_horizontal {
+                    if orthogonal {
+                        let y0 = cy + node.height * 0.5;
+                        let dx = (node.width * 0.25).clamp(6.0, 22.0);
+                        let y1 = y0 + out;
+                        vec![
+                            Point::from((cx - dx, y0)),
+                            Point::from((cx - dx, y1)),
+                            Point::from((cx + dx, y1)),
+                            Point::from((cx + dx, y0)),
+                        ]
+                    } else {
+                        let loop_dy = node.height * 0.5 + out;
+                        let loop_dx = (node.width * 0.4).max(18.0);
+                        vec![
+                            Point::from((cx - node.width * 0.3, cy + node.height * 0.5)),
+                            Point::from((cx - loop_dx, cy + loop_dy)),
+                            Point::from((cx + loop_dx, cy + loop_dy)),
+                            Point::from((cx + node.width * 0.3, cy + node.height * 0.5)),
+                        ]
+                    }
+                } else if orthogonal {
                     let x0 = cx + node.width * 0.5;
                     let dy = (node.height * 0.25).clamp(6.0, 14.0);
-                    let x1 = x0 + ORTHO_LOOP_OUT;
+                    let x1 = x0 + out;
                     vec![
                         Point::from((x0, cy - dy)),
                         Point::from((x1, cy - dy)),
@@ -2890,7 +2964,7 @@ fn route_with_ports(inp: &PortRouteInput) -> Vec<RoutedEdge> {
                         Point::from((x0, cy + dy)),
                     ]
                 } else {
-                    let loop_dx = node.width * 0.5 + 36.0;
+                    let loop_dx = node.width * 0.5 + out;
                     let loop_dy = (node.height * 0.4).max(18.0);
                     vec![
                         Point::from((cx + node.width * 0.3, cy - node.height * 0.5)),

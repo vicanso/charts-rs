@@ -509,8 +509,7 @@ fn strip_md_heading_prefix(line: &str) -> Option<&str> {
 
 #[cfg(feature = "d2")]
 fn parse_md_spans_backtick_stripped(raw: &str) -> (Vec<TextSpan>, bool, bool) {
-    let stripped = raw.replace('`', "");
-    let chars: Vec<char> = stripped.chars().collect();
+    let chars: Vec<char> = raw.chars().collect();
     let n = chars.len();
     let mut spans: Vec<TextSpan> = Vec::new();
     let mut plain = String::new();
@@ -534,9 +533,40 @@ fn parse_md_spans_backtick_stripped(raw: &str) -> (Vec<TextSpan>, bool, bool) {
         });
     };
 
+    let find_code_close = |open_end: usize, bt_len: usize| -> Option<usize> {
+        let mut j = open_end;
+        while j + bt_len <= n {
+            if chars[j] == '`' {
+                let mut run = 1usize;
+                while j + run < n && chars[j + run] == '`' {
+                    run += 1;
+                }
+                if run == bt_len && j > open_end {
+                    return Some(j);
+                }
+                j += run;
+                continue;
+            }
+            j += 1;
+        }
+        None
+    };
+
     let find_close = |start: usize, delim: char, count: usize| -> Option<usize> {
         let mut j = start;
         while j + count <= n {
+            if chars[j] == '`' {
+                let mut bt_len = 1usize;
+                while j + bt_len < n && chars[j + bt_len] == '`' {
+                    bt_len += 1;
+                }
+                if let Some(end) = find_code_close(j + bt_len, bt_len) {
+                    j = end + bt_len;
+                    continue;
+                }
+                j += bt_len;
+                continue;
+            }
             if (0..count).all(|k| chars[j + k] == delim) {
                 if delim == '_' && count == 1 && j + 1 < n && chars[j + 1].is_alphanumeric() {
                     j += 1;
@@ -553,6 +583,30 @@ fn parse_md_spans_backtick_stripped(raw: &str) -> (Vec<TextSpan>, bool, bool) {
 
     while i < n {
         let ch = chars[i];
+        if ch == '`' {
+            let mut bt_len = 1usize;
+            while i + bt_len < n && chars[i + bt_len] == '`' {
+                bt_len += 1;
+            }
+            if let Some(end) = find_code_close(i + bt_len, bt_len) {
+                push_span(&mut spans, &plain, false, false);
+                plain.clear();
+                let mut inner: String = chars[i + bt_len..end].iter().collect();
+                if bt_len > 1
+                    && inner.len() >= 2
+                    && inner.starts_with(' ')
+                    && inner.ends_with(' ')
+                    && inner.chars().any(|c| c != ' ')
+                {
+                    inner = inner[1..inner.len() - 1].to_string();
+                }
+                push_span(&mut spans, &inner, false, false);
+                i = end + bt_len;
+                continue;
+            }
+            i += bt_len;
+            continue;
+        }
         if ch == '*' || ch == '_' {
             let prev_alnum = i > 0 && chars[i - 1].is_alphanumeric();
             let mut matched = false;
@@ -568,7 +622,11 @@ fn parse_md_spans_backtick_stripped(raw: &str) -> (Vec<TextSpan>, bool, bool) {
                 {
                     push_span(&mut spans, &plain, false, false);
                     plain.clear();
-                    let inner: String = chars[i + count..end].iter().collect();
+                    let inner: String = chars[i + count..end]
+                        .iter()
+                        .copied()
+                        .filter(|&c| c != '`')
+                        .collect();
                     push_span(&mut spans, &inner, bold, italic);
                     i = end + count;
                     matched = true;

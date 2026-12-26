@@ -420,10 +420,10 @@ pub(crate) enum D2Endpoint {
 }
 
 impl D2Endpoint {
-    fn base_key(&self) -> (bool, usize) {
-        match *self {
-            Self::Node { index, .. } => (false, index),
-            Self::Container(idx) => (true, idx),
+    fn base_key(&self) -> (bool, usize, Option<String>) {
+        match self {
+            Self::Node { index, member } => (false, *index, member.clone()),
+            Self::Container(idx) => (true, *idx, None),
         }
     }
 }
@@ -2585,6 +2585,21 @@ impl LowerCtx {
         let is_class = matches!(peek_shape, Some(D2Shape::Class));
         let full_path = path_segs.join(".");
 
+        if !is_sql && !is_class {
+            for (k, child) in &entity.children {
+                let kl = k.to_ascii_lowercase();
+                if matches!(kl.as_str(), "grid-rows" | "grid-columns" | "grid-gap") {
+                    return Err(d2_tagged_err(
+                        child.line,
+                        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                        super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
+                        format!("D2 grid layout property `{k}` is outside the supported subset"),
+                        "use nested containers and `direction` instead of D2 grid layout",
+                    ));
+                }
+            }
+        }
+
         // Determine whether this entity has child nodes/containers or internal edges.
         let has_child_entities = !is_sql
             && !is_class
@@ -2592,7 +2607,7 @@ impl LowerCtx {
                 .children
                 .iter()
                 .any(|(k, _)| !is_reserved_attr_key(&k.to_ascii_lowercase()));
-        let has_internal_edges = self.container_paths.contains(&full_path);
+        let has_internal_edges = !is_sql && !is_class && self.container_paths.contains(&full_path);
         let is_empty_explicit_container =
             entity.had_block && entity.children.is_empty() && !is_sql && !is_class;
         let is_container = has_child_entities || has_internal_edges || is_empty_explicit_container;
@@ -2880,12 +2895,23 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
 
     let mut ctx = LowerCtx::new();
 
-    // Mark every container scope that directly contains an edge statement.
+    // Mark every container scope that directly contains an edge statement, plus
+    // all strict prefixes of dotted endpoint paths across every scope.
     for item in &edge_stmts {
-        if let ScopedEdgeStmt::Edge { scope, .. } = item
-            && !scope.is_empty()
+        if let ScopedEdgeStmt::Edge {
+            scope, line, chain, ..
+        } = item
         {
-            ctx.container_paths.insert(scope.join("."));
+            if !scope.is_empty() {
+                ctx.container_paths.insert(scope.join("."));
+            }
+            for (raw_segs, _) in chain {
+                if let Ok(full_segs) = resolve_scope_path(scope, raw_segs, *line) {
+                    for split in 1..full_segs.len() {
+                        ctx.container_paths.insert(full_segs[..split].join("."));
+                    }
+                }
+            }
         }
     }
 
@@ -2908,6 +2934,39 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
         if matches!(kl.as_str(), "direction" | "classes") {
             continue;
         }
+        if matches!(kl.as_str(), "grid-rows" | "grid-columns" | "grid-gap") {
+            return Err(d2_tagged_err(
+                child.line,
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
+                format!("D2 grid layout property `{k}` is outside the supported subset"),
+                "use nested containers and `direction` instead of D2 grid layout",
+            ));
+        }
+        if kl == "icon" {
+            return Err(d2_tagged_err(
+                child.line,
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
+                "root-level `icon` is outside the supported D2 subset",
+                "attach `icon` inside a node with `shape: image` instead of diagram root",
+            ));
+        }
+        if kl == "style" {
+            let err_line = child
+                .children
+                .first()
+                .map(|(_, c)| c.line)
+                .filter(|&l| l > 0)
+                .unwrap_or(child.line);
+            return Err(d2_tagged_err(
+                err_line,
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                "root-level `style.*` is outside the supported D2 subset",
+                "set canvas styling via `background_color` or `theme` in chart options instead",
+            ));
+        }
         if matches!(kl.as_str(), "vars" | "scenarios" | "layers" | "steps")
             && (child.had_block || !child.children.is_empty())
         {
@@ -2924,7 +2983,11 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
 
     // 3. Lower all edge declarations and `(a -> b)[idx]` overrides.
     // Track edges in deterministic order per normalized key for `[idx]` / `[*]`.
-    type EdgeKey = ((bool, usize), D2EdgeOp, (bool, usize));
+    type EdgeKey = (
+        (bool, usize, Option<String>),
+        D2EdgeOp,
+        (bool, usize, Option<String>),
+    );
     let mut keyed_indices: BTreeMap<EdgeKey, Vec<usize>> = BTreeMap::new();
 
     for item in edge_stmts {

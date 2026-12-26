@@ -124,6 +124,7 @@ pub(crate) struct SqlColumnSpec {
 #[cfg(feature = "d2")]
 #[derive(Clone, Debug)]
 pub(crate) struct ClassMemberSpec {
+    pub(crate) name: String,
     pub(crate) text: String,
 }
 
@@ -172,7 +173,7 @@ pub(crate) struct FcNode {
     pub(crate) link: Option<ClickLink>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Endpoint {
     Node(usize),
     Subgraph(usize),
@@ -513,6 +514,7 @@ struct MeasuredClassBox {
     title_ft: FormattedText,
     header_h: f32,
     fields_h: f32,
+    row_ys: HashMap<String, f32>,
 }
 
 #[cfg(feature = "d2")]
@@ -690,6 +692,23 @@ fn measure_declarative_node(node: &FcNode, default_font: &str) -> MeasuredNode {
             if let Some(eh) = node.explicit_height {
                 h = h.max(eh);
             }
+            let mut row_ys = HashMap::new();
+            let mut insert_member_y = |name: &str, rel_y: f32| {
+                row_ys.entry(name.to_string()).or_insert(rel_y);
+                let clean = name.trim_start_matches(['+', '-', '#', '~']).trim();
+                row_ys.entry(clean.to_string()).or_insert(rel_y);
+                if let Some((base, _)) = clean.split_once('(') {
+                    row_ys.entry(base.trim().to_string()).or_insert(rel_y);
+                }
+            };
+            for (i, m) in fields.iter().enumerate() {
+                let rel_y = -h * 0.5 + header_h + 5.0 + (i as f32 + 0.5) * CLASS_ROW_H;
+                insert_member_y(&m.name, rel_y);
+            }
+            for (i, m) in methods.iter().enumerate() {
+                let rel_y = -h * 0.5 + header_h + fields_h + 5.0 + (i as f32 + 0.5) * CLASS_ROW_H;
+                insert_member_y(&m.name, rel_y);
+            }
             MeasuredNode {
                 width: w,
                 height: h,
@@ -697,6 +716,7 @@ fn measure_declarative_node(node: &FcNode, default_font: &str) -> MeasuredNode {
                     title_ft,
                     header_h,
                     fields_h,
+                    row_ys,
                 }),
             }
         }
@@ -1216,28 +1236,249 @@ fn declarative_edge_tooltip(fc: &ParsedFlowchart, e: &FcEdge) -> Option<String> 
 }
 
 #[cfg(feature = "d2")]
+fn lookup_member_row_y(measured: &MeasuredNode, member: &str) -> Option<f32> {
+    let clean = member.trim_start_matches(['+', '-', '#', '~']).trim();
+    let base = clean.split('(').next().unwrap_or(clean).trim();
+    match &measured.body {
+        MeasuredBody::SqlTable(tbl) => tbl
+            .row_ys
+            .get(member)
+            .or_else(|| tbl.row_ys.get(clean))
+            .copied(),
+        MeasuredBody::ClassBox(cls) => cls
+            .row_ys
+            .get(member)
+            .or_else(|| cls.row_ys.get(clean))
+            .or_else(|| cls.row_ys.get(base))
+            .copied(),
+        MeasuredBody::Standard { .. } => None,
+    }
+}
+
+#[cfg(feature = "d2")]
+fn dedup_collinear_points(pts: &mut Vec<Point>) {
+    let mut out: Vec<Point> = Vec::with_capacity(pts.len());
+    for &p in pts.iter() {
+        if out
+            .last()
+            .is_some_and(|last| (last.x - p.x).abs() < 0.2 && (last.y - p.y).abs() < 0.2)
+        {
+            continue;
+        }
+        if out.len() >= 2 {
+            let a = out[out.len() - 2];
+            let b = out[out.len() - 1];
+            let same_x = (a.x - b.x).abs() < 0.2 && (b.x - p.x).abs() < 0.2;
+            let same_y = (a.y - b.y).abs() < 0.2 && (b.y - p.y).abs() < 0.2;
+            if (same_x && ((a.y <= b.y && b.y <= p.y) || (a.y >= b.y && b.y >= p.y)))
+                || (same_y && ((a.x <= b.x && b.x <= p.x) || (a.x >= b.x && b.x >= p.x)))
+            {
+                out.pop();
+            }
+        }
+        out.push(p);
+    }
+    if out.len() >= 2 {
+        *pts = out;
+    }
+}
+
+#[cfg(feature = "d2")]
 fn snap_member_endpoint(
     ep: &Endpoint,
+    is_start: bool,
     node_to_layout: &[Option<usize>],
     layout: &LayeredLayout,
     measured_nodes: &[MeasuredNode],
-    pt: &mut Point,
+    pts: &mut Vec<Point>,
 ) {
-    if let (Some(u), Some(col_name)) = (ep.node_idx(), ep.member_name())
-        && let Some(l_idx) = node_to_layout[u]
-        && let MeasuredBody::SqlTable(ref tbl) = measured_nodes[u].body
-        && let Some(&rel_y) = tbl.row_ys.get(col_name)
-    {
-        let pos = layout.nodes[l_idx];
-        let half_w = measured_nodes[u].width * 0.5;
-        if (pt.x - (pos.cx - half_w))
-            .abs()
-            .min((pt.x - (pos.cx + half_w)).abs())
-            < 2.0
-        {
-            pt.y = pos.cy + rel_y;
+    let (Some(u), Some(col_name)) = (ep.node_idx(), ep.member_name()) else {
+        return;
+    };
+    let Some(l_idx) = node_to_layout[u] else {
+        return;
+    };
+    let Some(rel_y) = lookup_member_row_y(&measured_nodes[u], col_name) else {
+        return;
+    };
+    if pts.len() < 2 {
+        return;
+    }
+    let pos = layout.nodes[l_idx];
+    let half_w = measured_nodes[u].width * 0.5;
+    let target_y = pos.cy + rel_y;
+    let end_idx = if is_start { 0 } else { pts.len() - 1 };
+    let pt = pts[end_idx];
+
+    let on_side_border = (pt.x - (pos.cx - half_w))
+        .abs()
+        .min((pt.x - (pos.cx + half_w)).abs())
+        < 2.0;
+
+    if on_side_border {
+        let old_y = pt.y;
+        pts[end_idx].y = target_y;
+        if pts.len() >= 3 {
+            let adj_idx = if is_start { 1 } else { pts.len() - 2 };
+            let adj = pts[adj_idx];
+            if (adj.y - old_y).abs() < 1.5 && (adj.x - pt.x).abs() > 1.5 {
+                pts[adj_idx].y = target_y;
+            }
+        }
+        return;
+    }
+
+    // TopBottom / BottomTop: exit/enter horizontally from left/right side at `target_y`.
+    let other_x = if is_start {
+        pts[pts.len() - 1].x
+    } else {
+        pts[0].x
+    };
+    let side = if other_x < pos.cx - 2.0 { -1.0 } else { 1.0 };
+    let edge_x = pos.cx + side * half_w;
+    let stub_x = edge_x + side * 18.0;
+
+    if is_start {
+        if pts.len() == 2 {
+            let mid_y = (pts[0].y + pts[1].y) * 0.5;
+            let end_pt = pts[1];
+            *pts = vec![
+                Point::from((edge_x, target_y)),
+                Point::from((stub_x, target_y)),
+                Point::from((stub_x, mid_y)),
+                Point::from((end_pt.x, mid_y)),
+                end_pt,
+            ];
+        } else {
+            let p0 = pts[0];
+            let p1 = pts[1];
+            let next_y = p1.y;
+            let tail = if (p0.x - p1.x).abs() < 1.5 && (p1.y - pts[2].y).abs() < 1.5 {
+                pts[2..].to_vec()
+            } else {
+                pts[1..].to_vec()
+            };
+            *pts = vec![
+                Point::from((edge_x, target_y)),
+                Point::from((stub_x, target_y)),
+                Point::from((stub_x, next_y)),
+            ];
+            pts.extend(tail);
+        }
+    } else {
+        let last = pts.len() - 1;
+        if pts.len() == 2 {
+            let mid_y = (pts[0].y + pts[1].y) * 0.5;
+            let start_pt = pts[0];
+            *pts = vec![
+                start_pt,
+                Point::from((start_pt.x, mid_y)),
+                Point::from((stub_x, mid_y)),
+                Point::from((stub_x, target_y)),
+                Point::from((edge_x, target_y)),
+            ];
+        } else {
+            let p_prev = pts[last - 1];
+            let p_last = pts[last];
+            let prev_y = p_prev.y;
+            if (p_last.x - p_prev.x).abs() < 1.5 && (p_prev.y - pts[last - 2].y).abs() < 1.5 {
+                pts.truncate(last - 1);
+            } else {
+                pts.truncate(last);
+            }
+            pts.push(Point::from((stub_x, prev_y)));
+            pts.push(Point::from((stub_x, target_y)));
+            pts.push(Point::from((edge_x, target_y)));
         }
     }
+    dedup_collinear_points(pts);
+}
+
+#[cfg(feature = "d2")]
+fn build_container_member_waypoints(
+    fc: &ParsedFlowchart,
+    e: &FcEdge,
+    node_to_layout: &[Option<usize>],
+    layout: &LayeredLayout,
+    measured_nodes: &[MeasuredNode],
+) -> Option<Vec<Point>> {
+    let rect_of = |ep: &Endpoint| -> Option<(f32, f32, f32, f32, Option<f32>)> {
+        match *ep {
+            Endpoint::Subgraph(sg) => {
+                let b = *layout.subgraphs.get(sg)?;
+                b.visible.then_some((b.x, b.y, b.width, b.height, None))
+            }
+            _ => {
+                let u = ep.node_idx()?;
+                let l_idx = node_to_layout[u]?;
+                let pos = layout.nodes[l_idx];
+                let m = &measured_nodes[u];
+                let row_y = ep
+                    .member_name()
+                    .and_then(|mem| lookup_member_row_y(m, mem))
+                    .map(|ry| pos.cy + ry);
+                Some((
+                    pos.cx - m.width * 0.5,
+                    pos.cy - m.height * 0.5,
+                    m.width,
+                    m.height,
+                    row_y,
+                ))
+            }
+        }
+    };
+
+    let (outer_ep, inner_ep, outer_is_from) = match (&e.from, &e.to) {
+        (Endpoint::Subgraph(c), to) if to.node_idx().is_some() => (&e.from, &e.to, true),
+        (from, Endpoint::Subgraph(c)) if from.node_idx().is_some() => {
+            let _ = c;
+            (&e.to, &e.from, false)
+        }
+        (Endpoint::Subgraph(c1), Endpoint::Subgraph(c2)) => {
+            if sg_within(&fc.subgraphs, Some(*c2), *c1) {
+                (&e.from, &e.to, true)
+            } else {
+                (&e.to, &e.from, false)
+            }
+        }
+        _ => return None,
+    };
+
+    let (ox, oy, ow, oh, _) = rect_of(outer_ep)?;
+    let (ix, iy, iw, ih, row_y) = rect_of(inner_ep)?;
+    let target_y = row_y.unwrap_or(iy + ih * 0.5);
+    let d_left = (ix - ox).max(0.0);
+    let d_right = (ox + ow - (ix + iw)).max(0.0);
+    let d_bottom = (oy + oh - (iy + ih)).max(0.0);
+
+    let (p_outer, p_inner) =
+        if row_y.is_some() || (d_left <= d_bottom && d_right >= 0.0 && d_left <= d_right) {
+            if d_left <= d_right {
+                (Point::from((ox, target_y)), Point::from((ix, target_y)))
+            } else {
+                (
+                    Point::from((ox + ow, target_y)),
+                    Point::from((ix + iw, target_y)),
+                )
+            }
+        } else if d_right < d_bottom {
+            (
+                Point::from((ox + ow, target_y)),
+                Point::from((ix + iw, target_y)),
+            )
+        } else {
+            (
+                Point::from((ix + iw * 0.5, oy + oh)),
+                Point::from((ix + iw * 0.5, iy + ih)),
+            )
+        };
+
+    let pts = if outer_is_from {
+        vec![p_outer, p_inner]
+    } else {
+        vec![p_inner, p_outer]
+    };
+    Some(pts)
 }
 
 #[cfg(feature = "d2")]
@@ -1650,7 +1891,10 @@ pub(crate) fn render(
     let mut edge_layout_map: Vec<Option<(usize, bool)>> = Vec::with_capacity(fc.edges.len());
 
     for e in &fc.edges {
-        if is_declarative && edge_encloses_endpoint(fc, e) {
+        if is_declarative
+            && (edge_encloses_endpoint(fc, e)
+                || (e.from == e.to && matches!(e.from, Endpoint::Subgraph(_))))
+        {
             edge_layout_map.push(None);
             continue;
         }
@@ -1750,6 +1994,8 @@ pub(crate) fn render(
             .unwrap_or(0.0)
     };
 
+    let layout_node_subgraphs: Vec<Option<usize>> =
+        layout_nodes.iter().map(|n| n.subgraph).collect();
     let has_graph_nodes = !layout_nodes.is_empty();
     let layout = if has_graph_nodes || !is_declarative {
         Some(sugiyama::layout(&LayeredGraph {
@@ -1765,6 +2011,175 @@ pub(crate) fn render(
     } else {
         None
     };
+
+    #[cfg(feature = "d2")]
+    let mut d2_prepared_edges: Vec<Option<(Vec<Point>, bool)>> = vec![None; fc.edges.len()];
+    #[cfg(feature = "d2")]
+    let (d2_extra_left, d2_extra_right) = if is_declarative && let Some(ref layout) = layout {
+        let mut extra_left = 0.0_f32;
+        let mut extra_right = 0.0_f32;
+        let mut sg_loop_seen = vec![0usize; fc.subgraphs.len()];
+        let mut member_loop_seen = vec![0usize; fc.nodes.len()];
+        for (edge_idx, e) in fc.edges.iter().enumerate() {
+            let lbl_half_w = e
+                .label
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|lbl| {
+                    let e_fs = e.rich_style.font_size().unwrap_or(D2_EDGE_FONT_SIZE);
+                    format_and_measure_rich(
+                        lbl,
+                        RichTextMode::PlainLiteral,
+                        e.rich_style,
+                        font_family,
+                        e_fs,
+                    )
+                    .width
+                        * 0.5
+                        + 12.0
+                })
+                .unwrap_or(0.0);
+
+            if let Some((le_idx, swapped)) = edge_layout_map[edge_idx] {
+                let routed = &layout.edges[le_idx];
+                if routed.waypoints.len() < 2 {
+                    continue;
+                }
+                let mut pts = routed.waypoints.clone();
+                if swapped {
+                    pts.reverse();
+                }
+                if routed.self_loop {
+                    if (e.from.member_name().is_some() || e.to.member_name().is_some())
+                        && let Some(u) = e.from.node_idx()
+                        && let Some(l_idx) = node_to_layout[u]
+                    {
+                        let pos = layout.nodes[l_idx];
+                        let m = &d2_measured_nodes[u];
+                        let y_from = e
+                            .from
+                            .member_name()
+                            .and_then(|mem| lookup_member_row_y(m, mem))
+                            .map(|ry| pos.cy + ry);
+                        let y_to =
+                            e.to.member_name()
+                                .and_then(|mem| lookup_member_row_y(m, mem))
+                                .map(|ry| pos.cy + ry);
+                        if y_from.is_some() || y_to.is_some() {
+                            let mut y0 = y_from.unwrap_or(pos.cy - 10.0);
+                            let mut y1 = y_to.unwrap_or(pos.cy + 10.0);
+                            if (y0 - y1).abs() < 2.0 {
+                                y0 -= 5.0;
+                                y1 += 5.0;
+                            }
+                            let k = member_loop_seen[u];
+                            member_loop_seen[u] += 1;
+                            let x0 = pos.cx + m.width * 0.5;
+                            let x1 = x0 + 28.0 + k as f32 * 26.0;
+                            pts = vec![
+                                Point::from((x0, y0)),
+                                Point::from((x1, y0)),
+                                Point::from((x1, y1)),
+                                Point::from((x0, y1)),
+                            ];
+                            extra_right = extra_right.max((x1 + lbl_half_w) - layout.width);
+                        }
+                    }
+                    d2_prepared_edges[edge_idx] = Some((pts, true));
+                    continue;
+                }
+
+                let end_of = |ep: &Endpoint| -> Option<EdgeEnd> {
+                    match *ep {
+                        Endpoint::Subgraph(sg) => {
+                            let b = layout.subgraphs[sg];
+                            Some(EdgeEnd::Box {
+                                x: b.x,
+                                y: b.y,
+                                w: b.width,
+                                h: b.height,
+                            })
+                        }
+                        _ => {
+                            let u = ep.node_idx()?;
+                            let l_idx = node_to_layout[u]?;
+                            let pos = layout.nodes[l_idx];
+                            let m = &d2_measured_nodes[u];
+                            Some(EdgeEnd::Shape {
+                                shape: fc.nodes[u].shape.unwrap_or(NodeShape::Rect),
+                                cx: pos.cx,
+                                cy: pos.cy,
+                                w: m.width,
+                                h: m.height,
+                            })
+                        }
+                    }
+                };
+                if let (Some(fe), Some(te)) = (end_of(&e.from), end_of(&e.to)) {
+                    attach_edge_ends(&mut pts, routing, fe, te, is_horizontal);
+                }
+                snap_member_endpoint(
+                    &e.from,
+                    true,
+                    &node_to_layout,
+                    layout,
+                    &d2_measured_nodes,
+                    &mut pts,
+                );
+                snap_member_endpoint(
+                    &e.to,
+                    false,
+                    &node_to_layout,
+                    layout,
+                    &d2_measured_nodes,
+                    &mut pts,
+                );
+                for &p in &pts {
+                    extra_left = extra_left.max(8.0 - p.x);
+                    extra_right = extra_right.max(p.x + 8.0 - layout.width);
+                }
+                d2_prepared_edges[edge_idx] = Some((pts, false));
+            } else if e.from == e.to
+                && let Endpoint::Subgraph(sg) = e.from
+                && let Some(b) = layout.subgraphs.get(sg).copied().filter(|b| b.visible)
+            {
+                let k = sg_loop_seen[sg];
+                sg_loop_seen[sg] += 1;
+                let x0 = b.x + b.width;
+                let cy = b.y + b.height * 0.5;
+                let dy = (b.height * 0.25).clamp(8.0, 24.0);
+                let x1 = x0 + 28.0 + k as f32 * 26.0;
+                let pts = vec![
+                    Point::from((x0, cy - dy)),
+                    Point::from((x1, cy - dy)),
+                    Point::from((x1, cy + dy)),
+                    Point::from((x0, cy + dy)),
+                ];
+                extra_right = extra_right.max((x1 + lbl_half_w) - layout.width);
+                d2_prepared_edges[edge_idx] = Some((pts, true));
+            } else if edge_encloses_endpoint(fc, e)
+                && let Some(pts) = build_container_member_waypoints(
+                    fc,
+                    e,
+                    &node_to_layout,
+                    layout,
+                    &d2_measured_nodes,
+                )
+            {
+                if pts.len() >= 2 {
+                    let mid_x = (pts[0].x + pts[1].x) * 0.5;
+                    extra_left = extra_left.max(lbl_half_w - mid_x);
+                    extra_right = extra_right.max(mid_x + lbl_half_w - layout.width);
+                }
+                d2_prepared_edges[edge_idx] = Some((pts, false));
+            }
+        }
+        (extra_left, extra_right)
+    } else {
+        (0.0_f32, 0.0_f32)
+    };
+    #[cfg(not(feature = "d2"))]
+    let (d2_extra_left, d2_extra_right) = (0.0_f32, 0.0_f32);
 
     #[cfg(feature = "d2")]
     let banner_metrics = if is_declarative {
@@ -1795,9 +2210,11 @@ pub(crate) fn render(
     let graph_w = layout.as_ref().map_or(0.0, |l| l.width);
     let graph_h = layout.as_ref().map_or(banner_only_h, |l| l.height);
     let (total_diagram_w, total_diagram_h, graph_shift_x, frame_title) = if is_declarative {
-        let w = (graph_w + left_pad + right_pad).max(banner_min_w).max(80.0);
+        let eff_left = left_pad + d2_extra_left;
+        let eff_right = right_pad + d2_extra_right;
+        let w = (graph_w + eff_left + eff_right).max(banner_min_w).max(80.0);
         let h = (graph_h + top_pad + bot_pad).max(60.0);
-        let shift = left_pad + ((w - left_pad - right_pad - graph_w).max(0.0) * 0.5);
+        let shift = eff_left + ((w - eff_left - eff_right - graph_w).max(0.0) * 0.5);
         (w, h, shift, None)
     } else {
         (graph_w, graph_h, 0.0, fc.title.as_deref())
@@ -1816,9 +2233,14 @@ pub(crate) fn render(
             .map(|i| {
                 let mut d = 0usize;
                 let mut cur = fc.subgraphs[i].parent;
+                let mut steps = 0usize;
                 while let Some(p) = cur {
+                    steps += 1;
+                    if steps > fc.subgraphs.len() {
+                        break;
+                    }
                     d += 1;
-                    cur = fc.subgraphs[p].parent;
+                    cur = fc.subgraphs.get(p).and_then(|s| s.parent);
                 }
                 (d, i)
             })
@@ -1829,11 +2251,7 @@ pub(crate) fn render(
         let sg_steps = compute_subgraph_steps(
             fc.subgraphs.len(),
             &layout.ranks,
-            fc.nodes
-                .iter()
-                .enumerate()
-                .filter(|(idx, _)| !is_banner[*idx])
-                .map(|(_, n)| n.subgraph),
+            layout_node_subgraphs.iter().copied(),
             &sg_parents,
         );
 
@@ -2019,84 +2437,69 @@ pub(crate) fn render(
             if !is_declarative && e.stroke == EdgeStroke::Invisible {
                 continue;
             }
-            let Some((le_idx, swapped)) = edge_layout_map[edge_idx] else {
-                continue;
-            };
-            let routed = &layout.edges[le_idx];
-            if routed.waypoints.len() < 2 {
-                continue;
-            }
-
-            let mut pts = routed.waypoints.clone();
-            if swapped {
-                pts.reverse();
-            }
-
-            if !routed.self_loop {
-                let end_of = |ep: &Endpoint| -> Option<EdgeEnd> {
-                    match *ep {
-                        Endpoint::Subgraph(sg) => {
-                            let b = layout.subgraphs[sg];
-                            Some(EdgeEnd::Box {
-                                x: b.x,
-                                y: b.y,
-                                w: b.width,
-                                h: b.height,
-                            })
-                        }
-                        _ => {
-                            let u = ep.node_idx()?;
-                            let l_idx = node_to_layout[u]?;
-                            let pos = layout.nodes[l_idx];
-                            let (w, h) = if is_declarative {
-                                #[cfg(feature = "d2")]
-                                {
-                                    let m = &d2_measured_nodes[u];
-                                    (m.width, m.height)
-                                }
-                                #[cfg(not(feature = "d2"))]
-                                unreachable!()
-                            } else {
-                                #[cfg(any(feature = "mermaid", feature = "plantuml"))]
-                                {
-                                    fc_node_sizes[u]
-                                }
-                                #[cfg(not(any(feature = "mermaid", feature = "plantuml")))]
-                                unreachable!()
-                            };
-                            Some(EdgeEnd::Shape {
-                                shape: fc.nodes[u].shape.unwrap_or(NodeShape::Rect),
-                                cx: pos.cx,
-                                cy: pos.cy,
-                                w,
-                                h,
-                            })
-                        }
-                    }
-                };
-                if let (Some(fe), Some(te)) = (end_of(&e.from), end_of(&e.to)) {
-                    attach_edge_ends(&mut pts, routing, fe, te, is_horizontal);
-                }
-
+            let pts: Vec<Point> = if is_declarative {
                 #[cfg(feature = "d2")]
-                if is_declarative {
-                    snap_member_endpoint(
-                        &e.from,
-                        &node_to_layout,
-                        layout,
-                        &d2_measured_nodes,
-                        &mut pts[0],
-                    );
-                    let last = pts.len() - 1;
-                    snap_member_endpoint(
-                        &e.to,
-                        &node_to_layout,
-                        layout,
-                        &d2_measured_nodes,
-                        &mut pts[last],
-                    );
+                {
+                    let Some((prepared, _)) = d2_prepared_edges[edge_idx].as_ref() else {
+                        continue;
+                    };
+                    if prepared.len() < 2 {
+                        continue;
+                    }
+                    prepared.clone()
                 }
-            }
+                #[cfg(not(feature = "d2"))]
+                unreachable!()
+            } else {
+                let Some((le_idx, swapped)) = edge_layout_map[edge_idx] else {
+                    continue;
+                };
+                let routed = &layout.edges[le_idx];
+                if routed.waypoints.len() < 2 {
+                    continue;
+                }
+
+                let mut pts = routed.waypoints.clone();
+                if swapped {
+                    pts.reverse();
+                }
+
+                if !routed.self_loop {
+                    let end_of = |ep: &Endpoint| -> Option<EdgeEnd> {
+                        match *ep {
+                            Endpoint::Subgraph(sg) => {
+                                let b = layout.subgraphs[sg];
+                                Some(EdgeEnd::Box {
+                                    x: b.x,
+                                    y: b.y,
+                                    w: b.width,
+                                    h: b.height,
+                                })
+                            }
+                            _ => {
+                                let u = ep.node_idx()?;
+                                let l_idx = node_to_layout[u]?;
+                                let pos = layout.nodes[l_idx];
+                                #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+                                let (w, h) = fc_node_sizes[u];
+                                #[cfg(not(any(feature = "mermaid", feature = "plantuml")))]
+                                let (w, h) = unreachable!();
+                                Some(EdgeEnd::Shape {
+                                    shape: fc.nodes[u].shape.unwrap_or(NodeShape::Rect),
+                                    cx: pos.cx,
+                                    cy: pos.cy,
+                                    w,
+                                    h,
+                                })
+                            }
+                        }
+                    };
+                    if let (Some(fe), Some(te)) = (end_of(&e.from), end_of(&e.to)) {
+                        attach_edge_ends(&mut pts, routing, fe, te, is_horizontal);
+                    }
+                }
+                pts
+            };
 
             let edge_step = {
                 let s1 = resolve_layout_node(&e.from)
