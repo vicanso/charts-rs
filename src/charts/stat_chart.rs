@@ -116,7 +116,7 @@ codec::define_object_spec! {
                         t.items = items;
                     }
                 },
-            "columns" => ValueShape::Uint, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Stat)
+            "columns" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Stat)
                 => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.columns = n; } },
             "gap" => ValueShape::Number, default = DefaultMeta::Int(12), essential = EssentialMask::NONE
                 => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.gap = n; } },

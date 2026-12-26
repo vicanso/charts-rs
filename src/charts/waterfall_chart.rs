@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::base::ChartBase;
+use super::base::{ChartBase, get_y_axis_config};
 use super::canvas;
 use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
@@ -312,7 +312,7 @@ impl WaterfallChart {
         // Collect all boundary values for the y-axis range
         let all_vals: Vec<f32> = cum.iter().flat_map(|(b, t)| [*b, *t]).collect();
 
-        let y_axis_config = &self.y_axis_configs[0];
+        let y_axis_config = get_y_axis_config(&self.y_axis_configs, 0);
         let y_axis_values = get_axis_values(AxisValueParams {
             data_list: all_vals,
             split_number: y_axis_config.split_number,

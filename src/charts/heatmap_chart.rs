@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::base::ChartBase;
+use super::base::{ChartBase, get_y_axis_config};
 use super::canvas;
 use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
@@ -283,11 +283,14 @@ impl super::adaptive::CoreChartHost for HeatmapChart {
 
 impl HeatmapChart {
     fn fill_default(&mut self) {
-        if self.y_axis_configs[0].stroke_color.is_zero() {
-            self.y_axis_configs[0].stroke_color = self.x_axis.stroke_color;
+        let x_stroke_color = self.x_axis.stroke_color;
+        if let Some(y0) = self.y_axis_configs.first_mut() {
+            if y0.stroke_color.is_zero() {
+                y0.stroke_color = x_stroke_color;
+            }
+            y0.name_align = Some(Align::Center);
+            y0.split_number += 1;
         }
-        self.y_axis_configs[0].name_align = Some(Align::Center);
-        self.y_axis_configs[0].split_number += 1;
         if self.heatmap_series.max_color.is_zero() {
             self.heatmap_series.max_color = (191, 68, 76).into();
         }
@@ -405,7 +408,7 @@ impl HeatmapChart {
         if !self.y_axis_hidden {
             let max_text_width_box = measure_max_text_width_family(
                 &self.font_family,
-                self.y_axis_configs[0].font.size,
+                get_y_axis_config(&self.y_axis_configs, 0).font.size,
                 self.y_axis_data.iter().map(|item| item.as_str()).collect(),
             )?;
             y_axis_width = max_text_width_box.width() + self.margin.left;

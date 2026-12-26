@@ -1007,8 +1007,14 @@ define_object_spec! {
             "y_axis_configs" => ValueShape::ArrayOf(&Y_AXIS_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
                 => |t, v, ctx| {
                     let base_y = ctx.light_theme().y_axis.clone();
-                    if let Some(cfgs) = engine::evaluate_array_of(&Y_AXIS_SPEC, move || base_y.clone(), v, ctx) {
-                        t.y_axis_configs = cfgs;
+                    if let Some(cfgs) =
+                        engine::evaluate_array_of(&Y_AXIS_SPEC, move || base_y.clone(), v, ctx)
+                    {
+                        t.y_axis_configs = if cfgs.is_empty() {
+                            vec![ctx.light_theme().y_axis.clone()]
+                        } else {
+                            cfgs
+                        };
                     }
                 },
             "grid_stroke_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
@@ -1184,10 +1190,10 @@ pub(crate) fn resolve_dark_theme_value_with_lookup<'doc>(
                 return None;
             }
             let dark = ctx.registry.resolve_theme(name);
-            if ctx.mode == super::DecodeMode::FailFast
-                && let Err(err) = adaptive::check_themes_geometry_compatible(compare_light, &dark)
-            {
-                ctx.push_diag(Diag::from_public_error(None, err, None));
+            if let Err(err) = adaptive::check_themes_geometry_compatible(compare_light, &dark) {
+                ctx.push_diag(
+                    Diag::from_public_error(None, err, None).with_path(ctx.current_path()),
+                );
                 return None;
             }
             if light_base_name.is_some() {
@@ -1199,6 +1205,7 @@ pub(crate) fn resolve_dark_theme_value_with_lookup<'doc>(
             }
         }
         serde_json::Value::Object(obj) => {
+            let mut valid_extends = true;
             let base_name = match obj.get("extends") {
                 None | Some(serde_json::Value::Null) => {
                     crate::charts::theme::THEME_DARK.to_string()
@@ -1211,6 +1218,7 @@ pub(crate) fn resolve_dark_theme_value_with_lookup<'doc>(
                         if ctx.mode == super::DecodeMode::FailFast {
                             return None;
                         }
+                        valid_extends = false;
                         crate::charts::theme::THEME_DARK.to_string()
                     } else if s.is_empty() {
                         crate::charts::theme::THEME_DARK.to_string()
@@ -1225,15 +1233,18 @@ pub(crate) fn resolve_dark_theme_value_with_lookup<'doc>(
                     if ctx.mode == super::DecodeMode::FailFast {
                         return None;
                     }
+                    valid_extends = false;
                     crate::charts::theme::THEME_DARK.to_string()
                 }
             };
             let dark_base = ctx.registry.resolve_theme(&base_name);
-            if ctx.mode == super::DecodeMode::FailFast
+            if valid_extends
                 && let Err(err) =
                     adaptive::check_themes_geometry_compatible(compare_light, &dark_base)
             {
-                ctx.push_diag(Diag::from_public_error(None, err, None));
+                ctx.push_diag(
+                    Diag::from_public_error(None, err, None).with_path(ctx.current_path()),
+                );
                 return None;
             }
             let mut merged = light_theme.clone();

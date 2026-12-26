@@ -1562,3 +1562,227 @@ fn feature_tag_enum_bijects_active_registry() {
         assert_eq!(parsed.as_str(), info.code);
     }
 }
+
+#[test]
+fn empty_and_invalid_y_axis_configs_do_not_panic() {
+    use crate::charts::codec::CoreChartCodec;
+    use crate::{HeatmapChart, ScatterChart, WaterfallChart, WaterfallData};
+
+    let fixtures = [
+        (
+            "heatmap",
+            json!({
+                "x_axis_data": ["12a", "6a"],
+                "y_axis_data": ["Sat", "Sun"],
+                "series": {"data": [[0, 1], [1, 2]]}
+            }),
+        ),
+        (
+            "scatter",
+            json!({
+                "series_list": [{"name": "S", "data": [1, 2, 3, 4]}]
+            }),
+        ),
+        (
+            "waterfall",
+            json!({
+                "x_axis_data": ["A", "B"],
+                "data": [[10, false], [0, true]]
+            }),
+        ),
+    ];
+
+    for (chart_type, base_doc) in fixtures {
+        let mut empty_doc = base_doc.clone();
+        empty_doc["y_axis_configs"] = json!([]);
+        assert!(
+            validate_chart_json(chart_type, &empty_doc)
+                .unwrap()
+                .is_empty(),
+            "{chart_type}: empty y_axis_configs should validate cleanly"
+        );
+        let repaired_empty = repair_chart_json(chart_type, &empty_doc).unwrap();
+        assert!(repaired_empty.remaining.is_empty(), "{chart_type}");
+        let svg = render_chart_from_value(chart_type, &empty_doc).unwrap();
+        assert!(svg.contains("<svg"), "{chart_type}");
+
+        let mut typo_doc = base_doc;
+        typo_doc["y_axis_configs"] = json!([{"typo": 1}]);
+        let issues = validate_chart_json(chart_type, &typo_doc).unwrap();
+        assert_eq!(issues.len(), 1, "{chart_type}: {issues:?}");
+        assert_eq!(issues[0].code, "unknown_field");
+        assert_eq!(issues[0].path, "y_axis_configs[0].typo");
+        let repaired_typo = repair_chart_json(chart_type, &typo_doc).unwrap();
+        assert_eq!(repaired_typo.remaining.len(), 1, "{chart_type}");
+        assert!(render_chart_from_value(chart_type, &typo_doc).is_err());
+    }
+
+    let mut hm = HeatmapChart::new(
+        vec![(0, 1.0), (1, 2.0)],
+        vec!["12a".into(), "6a".into()],
+        vec!["Sat".into()],
+    );
+    CoreChartCodec::base_and_y_axis_mut(&mut hm).1.clear();
+    assert!(hm.svg().unwrap().contains("<svg"));
+
+    let mut sc = ScatterChart::new(vec![("S", vec![1.0, 2.0, 3.0, 4.0]).into()]);
+    sc.y_axis_configs.clear();
+    assert!(sc.svg().unwrap().contains("<svg"));
+
+    let mut wf = WaterfallChart::new(
+        vec![
+            WaterfallData {
+                value: 10.0,
+                is_total: false,
+            },
+            WaterfallData {
+                value: 0.0,
+                is_total: true,
+            },
+        ],
+        vec!["A".into(), "B".into()],
+    );
+    CoreChartCodec::base_and_y_axis_mut(&mut wf).1.clear();
+    assert!(wf.svg().unwrap().contains("<svg"));
+}
+
+#[test]
+fn map_from_json_derives_colors_from_series_colors_and_background_color() {
+    use crate::charts::color::Color;
+
+    let geo = json!({
+        "type": "Feature",
+        "properties": {"name": "A"},
+        "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+    });
+    let doc = json!({
+        "series_colors": ["#ff0000"],
+        "background_color": "#112233",
+        "geo_json": geo,
+        "data": [["A", 5]]
+    });
+    let map = crate::MapChart::from_json(&doc.to_string()).unwrap();
+    assert_eq!(map.max_color, Color::from((255, 0, 0)));
+    assert_eq!(map.border_color, Color::from((0x11, 0x22, 0x33)));
+    let tint = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * 0.15).round() as u8;
+    assert_eq!(
+        map.min_color,
+        Color {
+            r: tint(255, 0x11),
+            g: tint(0, 0x22),
+            b: tint(0, 0x33),
+            a: 255,
+        }
+    );
+
+    let explicit_doc = json!({
+        "series_colors": ["#ff0000"],
+        "background_color": "#112233",
+        "max_color": "#00ff00",
+        "min_color": "#0000ff",
+        "border_color": "#abcdef",
+        "geo_json": geo,
+        "data": [["A", 5]]
+    });
+    let explicit_map = crate::MapChart::from_json(&explicit_doc.to_string()).unwrap();
+    assert_eq!(explicit_map.max_color, Color::from((0, 255, 0)));
+    assert_eq!(explicit_map.min_color, Color::from((0, 0, 255)));
+    assert_eq!(explicit_map.border_color, Color::from((0xab, 0xcd, 0xef)));
+}
+
+#[test]
+fn map_points_invalid_coord_emits_single_diagnostic() {
+    let invalid = validate_chart_json(
+        "map",
+        &json!({"points": [{"name": "Bad", "coord": [999, 0]}]}),
+    )
+    .unwrap();
+    assert_eq!(invalid.len(), 1, "{invalid:?}");
+    assert_eq!(invalid[0].code, "out_of_range");
+    assert_eq!(invalid[0].path, "points[0].coord[0]");
+
+    for doc in [
+        json!({"points": [{"name": "Missing"}]}),
+        json!({"points": [{"name": "Null", "coord": null}]}),
+    ] {
+        let missing = validate_chart_json("map", &doc).unwrap();
+        assert_eq!(missing.len(), 1, "{doc}: {missing:?}");
+        assert_eq!(missing[0].code, "invalid_type");
+        assert_eq!(missing[0].path, "points[0].coord");
+    }
+}
+
+#[test]
+fn stat_columns_enforces_count_range() {
+    let too_many = validate_chart_json(
+        "stat",
+        &json!({"columns": 1001, "items": [{"label": "A", "value": 1}]}),
+    )
+    .unwrap();
+    assert_eq!(too_many.len(), 1, "{too_many:?}");
+    assert_eq!(too_many[0].code, "out_of_range");
+    assert_eq!(too_many[0].path, "columns");
+    assert!(
+        crate::StatChart::from_json(r#"{"columns": 1001, "items": [{"label": "A", "value": 1}]}"#)
+            .is_err()
+    );
+
+    let max_ok = json!({"columns": 1000, "items": [{"label": "A", "value": 1}]});
+    assert!(validate_chart_json("stat", &max_ok).unwrap().is_empty());
+    assert!(crate::StatChart::from_json(&max_ok.to_string()).is_ok());
+}
+
+#[test]
+fn validate_chart_json_reports_dark_theme_incompatible() {
+    let mut env = crate::ChartEnv::new();
+    let mut incompat = (*env.get_theme(crate::THEME_DARK)).clone();
+    incompat.title.font.size = 28.0;
+    env.add_theme("incompat_dark", incompat);
+
+    for dark_val in [json!("incompat_dark"), json!({"extends": "incompat_dark"})] {
+        let doc = json!({
+            "theme": "light",
+            "dark_theme": dark_val,
+            "x_axis_data": ["A", "B"],
+            "series_list": [{"name": "S", "data": [1, 2]}]
+        });
+        let issues = env.validate_chart_json("bar", &doc).unwrap();
+        assert_eq!(issues.len(), 1, "{doc}: {issues:?}");
+        assert_eq!(issues[0].code, "dark_theme_incompatible");
+        assert_eq!(issues[0].path, "dark_theme");
+
+        let err = env
+            .scope(|| crate::BarChart::from_json(&doc.to_string()))
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::DarkThemeIncompatible { .. }),
+            "{err:?}"
+        );
+    }
+
+    let bad_extends_doc = json!({
+        "theme": "incompat_dark",
+        "dark_theme": {"extends": "missing_dark"},
+        "x_axis_data": ["A", "B"],
+        "series_list": [{"name": "S", "data": [1, 2]}]
+    });
+    let extends_issues = env.validate_chart_json("bar", &bad_extends_doc).unwrap();
+    assert!(!extends_issues.is_empty(), "{extends_issues:?}");
+    assert!(
+        extends_issues
+            .iter()
+            .all(|i| i.code == "unknown_theme" && i.path == "dark_theme.extends"),
+        "{extends_issues:?}"
+    );
+
+    let incompat_light_doc = json!({
+        "theme": "incompat_dark",
+        "dark_theme": "dark",
+        "x_axis_data": ["A", "B"],
+        "series_list": [{"name": "S", "data": [1, 2]}]
+    });
+    let light_issues = env.validate_chart_json("bar", &incompat_light_doc).unwrap();
+    assert_eq!(light_issues.len(), 1, "{light_issues:?}");
+    assert_eq!(light_issues[0].code, "dark_theme_incompatible");
+    assert_eq!(light_issues[0].path, "dark_theme");
+}

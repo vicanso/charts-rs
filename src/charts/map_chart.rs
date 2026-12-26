@@ -674,11 +674,24 @@ struct MapPointDecode {
     category: String,
 }
 
+fn map_min_tint(first: Color, background: Color) -> Color {
+    let tint = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * 0.15).round() as u8;
+    Color {
+        r: tint(first.r, background.r),
+        g: tint(first.g, background.g),
+        b: tint(first.b, background.b),
+        a: 255,
+    }
+}
+
 codec::define_object_spec! {
     static MAP_POINT_SPEC: ObjectSpec<MapPointDecode> {
         doc_section: "points",
-        finish: |t, _, ctx| {
-            if t.coord.is_none() && !ctx.is_full() {
+        finish: |t, obj, ctx| {
+            if t.coord.is_none()
+                && !ctx.is_full()
+                && obj.get("coord").is_none_or(|v| v.is_null())
+            {
                 ctx.path.push(codec::PathPart::Key("coord"));
                 let p = ctx.current_path();
                 ctx.push_diag(crate::charts::diag::Diag::params(
@@ -720,6 +733,21 @@ codec::define_object_spec! {
                 .and_then(scalars::parse_color)
                 .is_none()
                 .then_some(t.series.label.font.color);
+            let first = get_color(&t.series.colors, 0);
+            let bg = t.background_color;
+            if obj.get("max_color").and_then(scalars::parse_color).is_none() {
+                t.max_color = first;
+            }
+            if obj.get("min_color").and_then(scalars::parse_color).is_none() {
+                t.min_color = map_min_tint(first, bg);
+            }
+            if obj
+                .get("border_color")
+                .and_then(scalars::parse_color)
+                .is_none()
+            {
+                t.border_color = bg;
+            }
             if let Some(geo_json) = obj.get("geo_json") && !geo_json.is_null() {
                 let name_property = obj
                     .get("name_property")
@@ -842,15 +870,9 @@ impl super::adaptive::CoreChartHost for MapChart {
         light: &super::theme::Theme,
         dark: &std::sync::Arc<super::theme::Theme>,
     ) {
-        let tint = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * 0.15).round() as u8;
         let light_first = get_color(&light.series.colors, 0);
         let light_bg = light.background_color;
-        let light_min = Color {
-            r: tint(light_first.r, light_bg.r),
-            g: tint(light_first.g, light_bg.g),
-            b: tint(light_first.b, light_bg.b),
-            a: 255,
-        };
+        let light_min = map_min_tint(light_first, light_bg);
         let light_empty: Color = if light.is_light {
             (235, 237, 240).into()
         } else {
@@ -858,12 +880,7 @@ impl super::adaptive::CoreChartHost for MapChart {
         };
         let dark_first = get_color(&dark.series.colors, 0);
         let dark_bg = dark.background_color;
-        let dark_min = Color {
-            r: tint(dark_first.r, dark_bg.r),
-            g: tint(dark_first.g, dark_bg.g),
-            b: tint(dark_first.b, dark_bg.b),
-            a: 255,
-        };
+        let dark_min = map_min_tint(dark_first, dark_bg);
         let dark_empty: Color = if dark.is_light {
             (235, 237, 240).into()
         } else {
@@ -891,14 +908,8 @@ impl MapChart {
     fn fill_default(&mut self) {
         let first = get_color(&self.series.colors, 0);
         let background = self.background_color;
-        let tint = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * 0.15).round() as u8;
         self.max_color = first;
-        self.min_color = Color {
-            r: tint(first.r, background.r),
-            g: tint(first.g, background.g),
-            b: tint(first.b, background.b),
-            a: 255,
-        };
+        self.min_color = map_min_tint(first, background);
         self.empty_color = if self.is_light {
             (235, 237, 240).into()
         } else {

@@ -440,13 +440,16 @@ impl ScatterChart {
         self.fill_default_with_x_config(self.x_axis_config.split_number == 0);
     }
     fn fill_default_with_x_config(&mut self, inherit_x_axis_config: bool) {
-        if self.y_axis_configs[0].stroke_color.is_zero() {
-            self.y_axis_configs[0].stroke_color = self.x_axis.stroke_color;
-        }
-        if inherit_x_axis_config {
-            self.x_axis_config = self.y_axis_configs[0].clone();
-            // The y axis' title is not the x axis' (that is `x_axis.title`).
-            self.x_axis_config.title = None;
+        let x_stroke_color = self.x_axis.stroke_color;
+        if let Some(y0) = self.y_axis_configs.first_mut() {
+            if y0.stroke_color.is_zero() {
+                y0.stroke_color = x_stroke_color;
+            }
+            if inherit_x_axis_config {
+                self.x_axis_config = y0.clone();
+                // The y axis' title is not the x axis' (that is `x_axis.title`).
+                self.x_axis_config.title = None;
+            }
         }
         self.x_axis.boundary_gap = Some(false);
         if !self.bubble_min_size.is_finite() || self.bubble_min_size <= 0.0 {
