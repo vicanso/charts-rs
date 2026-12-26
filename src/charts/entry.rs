@@ -1234,6 +1234,102 @@ impl ChildChart {
         }
     }
 
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "c4",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )),
+        allow(unused_variables)
+    )]
+    fn from_diagram_state(
+        lang: DiagramLanguage,
+        decoded: super::diagram_frontend::DiagramDecodeState,
+        position: Option<(f32, f32)>,
+    ) -> Option<Self> {
+        match lang {
+            #[cfg(feature = "mermaid")]
+            DiagramLanguage::Mermaid => {
+                let mut chart = MermaidChart::default();
+                chart.base = decoded.base;
+                chart.source = decoded.source;
+                chart.allow_links = decoded.allow_links;
+                chart.theme_variables = decoded.theme_variables;
+                Some(ChildChart::Mermaid(chart, position))
+            }
+            #[cfg(feature = "dot")]
+            DiagramLanguage::Dot => Some(ChildChart::Dot(
+                DotChart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "wavedrom")]
+            DiagramLanguage::WaveDrom => Some(ChildChart::WaveDrom(
+                WaveDromChart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "svgbob")]
+            DiagramLanguage::Svgbob => Some(ChildChart::Svgbob(
+                SvgbobChart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "c4")]
+            DiagramLanguage::C4 => Some(ChildChart::C4(
+                C4Chart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "dbml")]
+            DiagramLanguage::Dbml => Some(ChildChart::Dbml(
+                DbmlChart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "plantuml")]
+            DiagramLanguage::PlantUml => Some(ChildChart::PlantUml(
+                PlantUmlChart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[cfg(feature = "d2")]
+            DiagramLanguage::D2 => Some(ChildChart::D2(
+                D2Chart {
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                },
+                position,
+            )),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+
     pub(crate) fn collect_leaf<'doc>(
         chart_type: &str,
         value: &'doc serde_json::Value,
@@ -1286,7 +1382,7 @@ impl ChildChart {
             "waterfall" => collect_core!(WaterfallChart, Waterfall),
             "word_cloud" => collect_core!(WordCloudChart, WordCloud),
             "table" => {
-                let mut t = TableChart::new_with_theme(vec![], "");
+                let mut t = TableChart::default();
                 let _ = codec::evaluate_object_only(
                     &mut t,
                     &super::table_chart::SPEC,
@@ -1303,14 +1399,18 @@ impl ChildChart {
                 if let Some(lang) = DiagramLanguage::from_chart_type(chart_type)
                     && lang.spec().is_enabled
                 {
-                    let _ = super::diagram_frontend::evaluate_diagram_options(
+                    let decoded = super::diagram_frontend::evaluate_diagram_options(
                         lang,
                         value,
                         ctx,
                         required,
                         extra_metas,
                     );
-                    Ok(None)
+                    Ok(if need_chart {
+                        Self::from_diagram_state(lang, decoded, position)
+                    } else {
+                        None
+                    })
                 } else {
                     Err(unknown_chart_type(chart_type))
                 }
@@ -1331,39 +1431,74 @@ pub(crate) enum LimitItem {
 pub(crate) type LimitChild = (Option<usize>, LimitItem);
 pub(crate) type CollectOutcome = (Vec<ValidationIssue>, Vec<LimitChild>);
 
+pub(crate) enum MultiCollectTarget<'a> {
+    Decode(&'a mut MultiChart),
+    Validate {
+        root_dark: Option<&'a Arc<Theme>>,
+        issues: &'a mut Vec<ValidationIssue>,
+        limit_children: &'a mut Vec<LimitChild>,
+    },
+}
+
 pub(crate) fn collect_multi_children<'doc>(
-    mut multi: Option<&mut MultiChart>,
+    mut target: MultiCollectTarget<'_>,
     obj: &'doc serde_json::Map<String, serde_json::Value>,
     ctx: &mut codec::EvalCtx<'doc, '_>,
     limits: Option<&RenderLimits>,
     diagram_mode: DiagramCheckMode,
-    mut diagram_issues: Option<&mut Vec<ValidationIssue>>,
-    mut limit_children: Option<&mut Vec<LimitChild>>,
 ) {
     let Some(values) = obj.get("child_charts").and_then(|v| v.as_array()) else {
         return;
     };
+    let root_dark = match &target {
+        MultiCollectTarget::Decode(mc) => mc.dark_theme.clone(),
+        MultiCollectTarget::Validate { root_dark, .. } => root_dark.cloned(),
+    };
+    let has_parent_issue = |field: &str| {
+        if let MultiCollectTarget::Validate { ref issues, .. } = target {
+            let dotted = format!("{field}.");
+            issues
+                .iter()
+                .any(|i| i.path == field || i.path.starts_with(&dotted))
+        } else {
+            false
+        }
+    };
     let inherited = InheritedMultiOpts {
-        theme: obj.get("theme"),
-        sketch: obj.get("sketch").filter(|v| !v.is_null()),
-        animation: obj.get("animation").filter(|v| !v.is_null()),
-        text_as_paths: obj.get("text_as_paths").filter(|v| !v.is_null()),
+        theme: (!has_parent_issue("theme"))
+            .then(|| {
+                obj.get("theme")
+                    .filter(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()))
+            })
+            .flatten(),
+        sketch: (!has_parent_issue("sketch"))
+            .then(|| obj.get("sketch").filter(|v| !v.is_null()))
+            .flatten(),
+        animation: (!has_parent_issue("animation"))
+            .then(|| obj.get("animation").filter(|v| !v.is_null()))
+            .flatten(),
+        text_as_paths: (!has_parent_issue("text_as_paths"))
+            .then(|| obj.get("text_as_paths").filter(|v| !v.is_null()))
+            .flatten(),
     };
 
-    let flush_diags = |ctx: &mut codec::EvalCtx<'_, '_>,
-                       out_opt: Option<&mut Vec<ValidationIssue>>| {
-        if let Some(out) = out_opt {
+    let flush_diags = |ctx: &mut codec::EvalCtx<'_, '_>, target: &mut MultiCollectTarget<'_>| {
+        if let MultiCollectTarget::Validate { issues, .. } = target {
             for diag in ctx.diags.drain(..) {
-                if out.len() < codec::MAX_VALIDATION_ISSUES {
-                    out.push(diag.into_validation_issue());
+                if issues.len() < codec::MAX_VALIDATION_ISSUES {
+                    issues.push(diag.into_validation_issue());
                 }
             }
-            ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(out.len());
+            ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(issues.len());
         }
     };
 
     for (index, item) in values.iter().enumerate() {
-        let total_issues = ctx.diags.len() + diagram_issues.as_ref().map_or(0, |v| v.len());
+        let issue_count = match &target {
+            MultiCollectTarget::Validate { issues, .. } => issues.len(),
+            MultiCollectTarget::Decode(_) => 0,
+        };
+        let total_issues = ctx.diags.len() + issue_count;
         if total_issues >= codec::MAX_VALIDATION_ISSUES || ctx.is_full() {
             break;
         }
@@ -1384,7 +1519,7 @@ pub(crate) fn collect_multi_children<'doc>(
             if ctx.mode == codec::DecodeMode::FailFast {
                 return;
             }
-            flush_diags(ctx, diagram_issues.as_deref_mut());
+            flush_diags(ctx, &mut target);
             continue;
         };
 
@@ -1418,7 +1553,7 @@ pub(crate) fn collect_multi_children<'doc>(
                     if ctx.mode == codec::DecodeMode::FailFast {
                         return;
                     }
-                    flush_diags(ctx, diagram_issues.as_deref_mut());
+                    flush_diags(ctx, &mut target);
                     continue;
                 }
                 s.as_str()
@@ -1432,7 +1567,7 @@ pub(crate) fn collect_multi_children<'doc>(
                 if ctx.mode == codec::DecodeMode::FailFast {
                     return;
                 }
-                flush_diags(ctx, diagram_issues.as_deref_mut());
+                flush_diags(ctx, &mut target);
                 continue;
             }
         };
@@ -1443,127 +1578,165 @@ pub(crate) fn collect_multi_children<'doc>(
             continue;
         };
 
-        let before = ctx.diags.len();
-        let collect_for_limits = limit_children.is_some();
+        for (key, v) in orig_obj {
+            if ctx.is_full() {
+                break;
+            }
+            if key == "type" || v.is_null() {
+                continue;
+            }
+            if let Some((_, _, field)) =
+                codec::lookup_field(&[&codec::shared::CHILD_CHART_EXTRA_META], key)
+            {
+                ctx.path.push(codec::PathPart::Key(key.as_str()));
+                codec::engine::validate_value(
+                    v,
+                    field.shape,
+                    &[&codec::shared::CHILD_CHART_EXTRA_META],
+                    ctx,
+                    false,
+                    0,
+                    1,
+                );
+                ctx.path.pop();
+                if ctx.mode == codec::DecodeMode::FailFast && ctx.is_full() {
+                    ctx.path.pop();
+                    ctx.path.pop();
+                    return;
+                }
+            }
+        }
+
+        let mut x = 0.0;
+        let mut y = 0.0;
+        let mut exists_position = false;
+        if let Some(v) = orig_obj.get("x").and_then(scalars::parse_f32) {
+            x = v;
+            exists_position = true;
+        }
+        if let Some(v) = orig_obj.get("y").and_then(scalars::parse_f32) {
+            y = v;
+            exists_position = true;
+        }
+        let position = exists_position.then_some((x, y));
+        let col_span = orig_obj
+            .get("col_span")
+            .and_then(scalars::parse_usize)
+            .unwrap_or(1);
+        let row_span = orig_obj
+            .get("row_span")
+            .and_then(scalars::parse_usize)
+            .unwrap_or(1);
+
+        let mut child_map = orig_obj.clone();
+        for field in codec::shared::CHILD_CHART_EXTRA_META.fields {
+            child_map.remove(field.name);
+        }
+        if let Some(theme) = inherited.theme
+            && !child_map.contains_key("theme")
+        {
+            child_map.insert("theme".to_string(), theme.clone());
+        }
+        if let Some(sk) = inherited.sketch
+            && !child_map.contains_key("sketch")
+        {
+            child_map.insert("sketch".to_string(), sk.clone());
+        }
+        if let Some(anim) = inherited.animation
+            && !child_map.contains_key("animation")
+        {
+            child_map.insert("animation".to_string(), anim.clone());
+        }
+        if let Some(tap) = inherited.text_as_paths
+            && !child_map.contains_key("text_as_paths")
+        {
+            child_map.insert("text_as_paths".to_string(), tap.clone());
+        }
+        let child_val = serde_json::Value::Object(child_map);
+
+        let mut child_ctx = codec::EvalCtx::new(ctx.mode, ctx.registry);
+        child_ctx.limit = ctx.limit.saturating_sub(ctx.diags.len());
+        child_ctx.path = vec![
+            codec::PathPart::Key("child_charts"),
+            codec::PathPart::Index(index),
+        ];
         let decoded = ChildChart::collect_leaf(
             child_type,
-            item,
-            ctx,
+            &child_val,
+            &mut child_ctx,
             child_spec.required,
             &[
                 &codec::shared::CHILD_CHART_EXTRA_META,
                 &codec::shared::ENVELOPE_META,
             ],
-            None,
-            collect_for_limits,
+            position,
+            true,
         );
-        if ctx.mode == codec::DecodeMode::FailFast && ctx.diags.len() > before {
+        let child_had_diags = !child_ctx.diags.is_empty();
+        for diag in child_ctx.diags {
+            ctx.push_diag(diag);
+        }
+        if ctx.mode == codec::DecodeMode::FailFast && child_had_diags {
             ctx.path.pop();
             ctx.path.pop();
             return;
         }
 
-        flush_diags(ctx, diagram_issues.as_deref_mut());
-        if let Some(out) = diagram_issues.as_deref_mut() {
-            if out.len() < codec::MAX_VALIDATION_ISSUES
-                && let Some(lang) = DiagramLanguage::from_chart_type(child_type)
-                && let Some(src) = orig_obj.get("source").and_then(|v| v.as_str())
-            {
-                ctx.path.push(codec::PathPart::Key("source"));
-                let src_path = ctx.current_path();
+        if !child_had_diags
+            && let Some(ref root_dt) = root_dark
+            && orig_obj.get("dark_theme").is_none_or(|v| v.is_null())
+            && let Ok(Some(ref ch)) = decoded
+            && let Err(err) = ch.check_dark_theme_compatible(Some(root_dt))
+        {
+            let path = if orig_obj.get("theme").is_some_and(|v| !v.is_null()) {
+                format!("child_charts[{index}].theme")
+            } else {
+                format!("child_charts[{index}]")
+            };
+            ctx.push_diag(Diag::from_public_error(None, err, None).with_path(path));
+            if ctx.mode == codec::DecodeMode::FailFast {
                 ctx.path.pop();
-                if let Some(lc) = limit_children.as_deref_mut()
-                    && limits.is_some()
+                ctx.path.pop();
+                return;
+            }
+        }
+
+        flush_diags(ctx, &mut target);
+        let is_diagram = DiagramLanguage::from_chart_type(child_type).is_some();
+        match &mut target {
+            MultiCollectTarget::Validate {
+                issues,
+                limit_children,
+                ..
+            } => {
+                if issues.len() < codec::MAX_VALIDATION_ISSUES
+                    && let Some(lang) = DiagramLanguage::from_chart_type(child_type)
+                    && let Some(src) = orig_obj.get("source").and_then(|v| v.as_str())
                 {
-                    lc.push((
-                        Some(index),
-                        LimitItem::Diagram {
-                            lang,
-                            source: src.to_string(),
-                            path: src_path,
-                        },
-                    ));
-                } else {
-                    lang.validate_for_schema(src, src_path, limits, diagram_mode, out);
+                    ctx.path.push(codec::PathPart::Key("source"));
+                    let src_path = ctx.current_path();
+                    ctx.path.pop();
+                    if limits.is_some() {
+                        limit_children.push((
+                            Some(index),
+                            LimitItem::Diagram {
+                                lang,
+                                source: src.to_string(),
+                                path: src_path,
+                            },
+                        ));
+                    } else {
+                        lang.validate_for_schema(src, src_path, limits, diagram_mode, issues);
+                    }
+                }
+                ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(issues.len());
+                if !is_diagram && let Ok(Some(ch)) = decoded {
+                    limit_children.push((Some(index), LimitItem::Core(std::boxed::Box::new(ch))));
                 }
             }
-            ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(out.len());
-        }
-
-        if let Some(lc) = limit_children.as_deref_mut()
-            && let Ok(Some(ch)) = decoded
-        {
-            lc.push((Some(index), LimitItem::Core(std::boxed::Box::new(ch))));
-        }
-
-        if let Some(mc) = multi.as_deref_mut()
-            && ctx.mode == codec::DecodeMode::FailFast
-        {
-            let mut x = 0.0;
-            let mut y = 0.0;
-            let mut exists_position = false;
-            if let Some(v) = item.get("x").and_then(scalars::parse_f32) {
-                x = v;
-                exists_position = true;
-            }
-            if let Some(v) = item.get("y").and_then(scalars::parse_f32) {
-                y = v;
-                exists_position = true;
-            }
-            let position = exists_position.then_some((x, y));
-            let col_span = item
-                .get("col_span")
-                .and_then(scalars::parse_usize)
-                .unwrap_or(1);
-            let row_span = item
-                .get("row_span")
-                .and_then(scalars::parse_usize)
-                .unwrap_or(1);
-
-            let mut child_map = orig_obj.clone();
-            for field in codec::shared::CHILD_CHART_EXTRA_META.fields {
-                child_map.remove(field.name);
-            }
-            if let Some(theme) = inherited.theme
-                && !child_map.contains_key("theme")
-            {
-                child_map.insert("theme".to_string(), theme.clone());
-            }
-            if let Some(sk) = inherited.sketch
-                && !child_map.contains_key("sketch")
-            {
-                child_map.insert("sketch".to_string(), sk.clone());
-            }
-            if let Some(anim) = inherited.animation
-                && !child_map.contains_key("animation")
-            {
-                child_map.insert("animation".to_string(), anim.clone());
-            }
-            if let Some(tap) = inherited.text_as_paths
-                && !child_map.contains_key("text_as_paths")
-            {
-                child_map.insert("text_as_paths".to_string(), tap.clone());
-            }
-            let child_val = serde_json::Value::Object(child_map);
-            match ChildChart::decode_leaf_checked(child_type, &child_val, true, position) {
-                Ok(child) => mc.add_with_span(child, col_span, row_span),
-                Err(err) => {
-                    let message = match err {
-                        Error::Params { message }
-                            if !message.contains(&format!("child_charts[{index}]")) =>
-                        {
-                            format!("child_charts[{index}]: {message}")
-                        }
-                        other => other.to_string(),
-                    };
-                    ctx.push_diag(Diag::params(
-                        ErrorCode::Params,
-                        format!("child_charts[{index}]"),
-                        message,
-                    ));
-                    ctx.path.pop();
-                    ctx.path.pop();
-                    return;
+            MultiCollectTarget::Decode(mc) => {
+                if let Ok(Some(ch)) = decoded {
+                    mc.add_with_span(ch, col_span, row_span);
                 }
             }
         }
@@ -1612,13 +1785,15 @@ impl ChartEntry {
             {
                 ctx.limit = codec::MAX_VALIDATION_ISSUES - issues.len();
                 collect_multi_children(
-                    None,
+                    MultiCollectTarget::Validate {
+                        root_dark: mc.dark_theme.as_ref(),
+                        issues: &mut issues,
+                        limit_children: &mut limit_children,
+                    },
                     obj,
                     &mut ctx,
                     limits,
                     diagram_mode,
-                    Some(&mut issues),
-                    Some(&mut limit_children),
                 );
             }
             issues.truncate(codec::MAX_VALIDATION_ISSUES);

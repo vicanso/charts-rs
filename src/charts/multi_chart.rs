@@ -220,13 +220,11 @@ codec::define_object_spec! {
             }
             if ctx.mode == codec::DecodeMode::FailFast {
                 super::entry::collect_multi_children(
-                    Some(t),
+                    super::entry::MultiCollectTarget::Decode(t),
                     obj,
                     ctx,
                     None,
                     DiagramCheckMode::Full,
-                    None,
-                    None,
                 );
             }
         },

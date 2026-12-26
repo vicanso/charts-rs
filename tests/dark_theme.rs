@@ -677,3 +677,132 @@ fn explicit_sketch_and_animation_false_opt_out_of_multichart_inheritance() {
         );
     }
 }
+
+#[test]
+fn multichart_inherited_theme_and_root_dark_theme_compatibility() {
+    let mut env = charts_rs::ChartEnv::new();
+    let mut wide_light = (*env.get_theme("light")).clone();
+    wide_light.width = 800.0;
+    env.add_theme("wide_light", wide_light);
+
+    let mut wide_dark = (*env.get_theme("dark")).clone();
+    wide_dark.width = 800.0;
+    env.add_theme("wide_dark", wide_dark);
+
+    // 1. Parent wide_light (800) + child dark_theme wide_dark (800) succeeds in both
+    // validate_chart_json and MultiChart::from_json -> .svg().
+    let compat_doc = serde_json::json!({
+        "theme": "wide_light",
+        "child_charts": [
+            {
+                "type": "bar",
+                "dark_theme": "wide_dark",
+                "x_axis_data": ["A", "B"],
+                "series_list": [{"name": "S", "data": [10, 20]}]
+            }
+        ]
+    });
+    let compat_issues = env.validate_chart_json("multi", &compat_doc).unwrap();
+    assert!(compat_issues.is_empty(), "{compat_issues:?}");
+    let compat_svg = env
+        .scope(|| MultiChart::from_json(&compat_doc.to_string())?.svg())
+        .unwrap();
+    assert_adaptive_svg(&compat_svg, "multi_wide_compat");
+    assert!(compat_svg.contains("width=\"820\""), "{compat_svg}");
+
+    // 2. Parent wide_light (800) + child dark_theme "dark" (600) reports
+    // dark_theme_incompatible in validate_chart_json and returns Error::DarkThemeIncompatible.
+    let child_incompat_doc = serde_json::json!({
+        "theme": "wide_light",
+        "child_charts": [
+            {
+                "type": "bar",
+                "dark_theme": "dark",
+                "x_axis_data": ["A", "B"],
+                "series_list": [{"name": "S", "data": [10, 20]}]
+            }
+        ]
+    });
+    let child_issues = env
+        .validate_chart_json("multi", &child_incompat_doc)
+        .unwrap();
+    assert_eq!(child_issues.len(), 1, "{child_issues:?}");
+    assert_eq!(child_issues[0].code, "dark_theme_incompatible");
+    assert_eq!(child_issues[0].path, "child_charts[0].dark_theme");
+    let child_err = env
+        .scope(|| MultiChart::from_json(&child_incompat_doc.to_string()))
+        .unwrap_err();
+    assert!(
+        matches!(child_err, Error::DarkThemeIncompatible { .. }),
+        "expected Error::DarkThemeIncompatible, got {child_err:?}"
+    );
+
+    // 3. Root wide_light (800) + root wide_dark (800) + child overriding theme "light" (600).
+    let child_override_incompat = serde_json::json!({
+        "theme": "wide_light",
+        "dark_theme": "wide_dark",
+        "child_charts": [
+            {
+                "type": "bar",
+                "theme": "light",
+                "x_axis_data": ["A", "B"],
+                "series_list": [{"name": "S", "data": [10, 20]}]
+            }
+        ]
+    });
+    let override_issues = env
+        .validate_chart_json("multi", &child_override_incompat)
+        .unwrap();
+    assert_eq!(override_issues.len(), 1, "{override_issues:?}");
+    assert_eq!(override_issues[0].code, "dark_theme_incompatible");
+    assert_eq!(override_issues[0].path, "child_charts[0].theme");
+    let override_err = env
+        .scope(|| MultiChart::from_json(&child_override_incompat.to_string()))
+        .unwrap_err();
+    assert!(
+        matches!(override_err, Error::DarkThemeIncompatible { .. }),
+        "expected Error::DarkThemeIncompatible, got {override_err:?}"
+    );
+
+    // 4. Root MultiChart incompatible dark_theme reported by validate_chart_json and from_json.
+    for root_incompat in [
+        serde_json::json!({
+            "theme": "wide_light",
+            "dark_theme": "dark",
+            "child_charts": []
+        }),
+        serde_json::json!({
+            "theme": "light",
+            "dark_theme": "wide_dark",
+            "child_charts": []
+        }),
+    ] {
+        let root_issues = env.validate_chart_json("multi", &root_incompat).unwrap();
+        assert_eq!(root_issues.len(), 1, "{root_incompat}: {root_issues:?}");
+        assert_eq!(root_issues[0].code, "dark_theme_incompatible");
+        assert_eq!(root_issues[0].path, "dark_theme");
+        let root_err = env
+            .scope(|| MultiChart::from_json(&root_incompat.to_string()))
+            .unwrap_err();
+        assert!(
+            matches!(root_err, Error::DarkThemeIncompatible { .. }),
+            "expected Error::DarkThemeIncompatible, got {root_err:?}"
+        );
+    }
+
+    // 5. Invalid parent theme reports once on root without leaking into child_charts[0].theme.
+    let bad_parent_theme = serde_json::json!({
+        "theme": "nonexistent_parent_theme",
+        "child_charts": [
+            {
+                "type": "bar",
+                "x_axis_data": ["A", "B"],
+                "series_list": [{"name": "S", "data": [10, 20]}]
+            }
+        ]
+    });
+    let parent_issues = env.validate_chart_json("multi", &bad_parent_theme).unwrap();
+    assert_eq!(parent_issues.len(), 1, "{parent_issues:?}");
+    assert_eq!(parent_issues[0].code, "unknown_theme");
+    assert_eq!(parent_issues[0].path, "theme");
+}
