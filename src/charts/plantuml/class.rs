@@ -1068,8 +1068,6 @@ pub(crate) fn render(
     if cd.title.is_none() {
         cd.title = prep.title.clone();
     }
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name, &prep.skinparam, None);
     diag_class::render(&ctx, &mut cd)
 }

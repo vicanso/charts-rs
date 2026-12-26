@@ -66,6 +66,7 @@ impl CompBuilder {
         }
     }
 
+    #[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
     fn ensure_node(
         &mut self,
         raw_id: &str,
@@ -94,6 +95,7 @@ impl CompBuilder {
                 subgraph: current_sg,
                 classes: Vec::new(),
                 inline_style: StyleProps::default(),
+                ..Default::default()
             });
             new_idx
         };
@@ -612,6 +614,7 @@ fn keyword_shape(kw: &str) -> Option<NodeShape> {
 }
 
 /// Parses PlantUML component, deployment, and use-case lines into [`ParsedFlowchart`].
+#[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
 pub(crate) fn parse(
     lines: &[SourceLine],
     direction: Option<LayoutDirection>,
@@ -673,6 +676,7 @@ pub(crate) fn parse(
                             end_marker: EdgeMarker::None,
                             label: None,
                             min_len: 1,
+                            ..Default::default()
                         });
                     }
                 }
@@ -765,6 +769,7 @@ pub(crate) fn parse(
                         end_marker: EdgeMarker::None,
                         label: None,
                         min_len: 1,
+                        ..Default::default()
                     });
                 }
             } else {
@@ -865,6 +870,7 @@ pub(crate) fn parse(
                     parent: current_sg,
                     inline_style: style,
                     direction: None,
+                    ..Default::default()
                 });
                 scopes.push(Scope::Subgraph {
                     idx: sg_idx,
@@ -913,6 +919,7 @@ pub(crate) fn parse(
                 end_marker,
                 label,
                 min_len: 1,
+                ..Default::default()
             });
             continue;
         }
@@ -971,14 +978,13 @@ pub(crate) fn render(
     if fc.title.is_none() {
         fc.title = prep.title.clone();
     }
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name, &prep.skinparam, None);
     let options = FlowchartOptions {
         font_size: prep.skinparam.default_font_size,
         routing: EdgeRouting::Orthogonal,
         node_spacing: None,
         rank_spacing: None,
+        ..Default::default()
     };
-    diag_fc::render(&ctx, &mut fc, &options)
+    diag_fc::render(&ctx, &fc, &options)
 }

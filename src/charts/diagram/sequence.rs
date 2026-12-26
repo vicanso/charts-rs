@@ -18,12 +18,12 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::util::{Box as MarginBox, Point, format_float};
+use super::super::util::{Point, format_float};
 use super::style::{
     EDGE_STROKE_WIDTH, NODE_RADIUS, NODE_STROKE_WIDTH, ensure_readable_text, mix_color,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{DiagramRenderContext, plain_formatted_text};
+use super::{DiagramRenderContext, FrameSpec, plain_formatted_text};
 
 const PARTICIPANT_PAD_X: f32 = 16.0;
 const PARTICIPANT_MIN_W: f32 = 84.0;
@@ -379,8 +379,8 @@ pub(crate) fn render(
         });
     }
 
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let mirror_actors = options.mirror_actors;
     let font_size = options.font_size.unwrap_or(13.5_f32);
     let msg_font_size = options
@@ -960,21 +960,8 @@ pub(crate) fn render(
     let layout_h = lifeline_bottom + footer_slot_h + CANVAS_PAD;
     let layout_w = content_w_inner.max(120.0);
 
-    let title_text = ctx.resolve_title(seq.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), layout_w);
-    let content_h = (layout_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut content_canvas = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(layout_w, layout_h, seq.title.as_deref()));
+    let mut content_canvas = framed.child(ctx.base(), 0.0, 0.0);
 
     // 1. Participant `box` groups behind everything.
     for b in &seq.boxes {
@@ -1477,5 +1464,5 @@ pub(crate) fn render(
         }
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

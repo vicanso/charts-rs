@@ -36,10 +36,7 @@ mod options;
 
 pub(crate) use line::LineAnimState;
 #[allow(unused_imports)]
-pub(crate) use options::{
-    DiagramState, compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
-    is_safe_link_url,
-};
+pub(crate) use options::DiagramState;
 
 /// The options shared by every chart type: canvas size and position, the data
 /// series, font/background, the title, sub-title and legend blocks, the x/y

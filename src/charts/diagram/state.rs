@@ -18,7 +18,7 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::util::{Box as MarginBox, Point};
+use super::super::util::Point;
 use super::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, clip_point_to_rect,
     clip_point_to_shape, draw_edge_label, draw_edge_marker, draw_node, draw_note_box,
@@ -32,7 +32,9 @@ use super::style::{
     ensure_readable_text, resolve_style,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
+use super::{
+    ClickLink, DiagramRenderContext, FrameSpec, compute_subgraph_steps, plain_formatted_text,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StateKind {
@@ -262,8 +264,8 @@ pub(crate) fn render(
         st.nodes[u].attach_to = Some(anchor);
     }
 
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let font_size = 13.5_f32;
     let desc_font_size = 12.0_f32;
     let edge_font_size = 12.0_f32;
@@ -507,22 +509,12 @@ pub(crate) fn render(
         layout = sugiyama::layout(&graph);
     }
 
-    let title_text = ctx.resolve_title(st.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), layout.width);
-    let content_h =
-        (layout.height + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(
+        layout.width,
+        layout.height,
+        st.title.as_deref(),
+    ));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     // 1. Composite state containers (outer-to-inner; skip border rects on concurrent regions).
     let mut sg_depths: Vec<(usize, usize)> = (0..st.subgraphs.len())
@@ -1033,5 +1025,5 @@ pub(crate) fn render(
         ctx.end_linked_item(&mut cc, item);
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

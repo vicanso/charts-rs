@@ -362,6 +362,48 @@ fn parse_markdown_line(line: &str) -> FormattedLine {
     }
 }
 
+#[cfg(feature = "d2")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TextTransform {
+    #[default]
+    None,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+}
+
+#[cfg(feature = "d2")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RichTextMode {
+    #[default]
+    HtmlOrBacktickMd,
+    PlainLiteral,
+    MarkdownBlock,
+    CodePreformatted,
+}
+
+#[cfg(feature = "d2")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RichTextStyle {
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) underline: bool,
+    pub(crate) mono_font: bool,
+    pub(crate) font_size_scaled: Option<u32>,
+    pub(crate) transform: TextTransform,
+}
+
+#[cfg(feature = "d2")]
+impl RichTextStyle {
+    pub(crate) fn font_size(&self) -> Option<f32> {
+        self.font_size_scaled.map(|s| s as f32 / 100.0)
+    }
+
+    pub(crate) fn from_font_size(size: Option<f32>) -> Option<u32> {
+        size.map(|s| (s * 100.0).round().clamp(0.0, u32::MAX as f32) as u32)
+    }
+}
+
 /// Cleans, wraps (`<br/>` / `\n`) and measures a diagram label.
 pub(crate) fn format_and_measure(raw: &str, font_family: &str, font_size: f32) -> FormattedText {
     let trimmed = raw.trim();
@@ -419,6 +461,248 @@ pub(crate) fn format_and_measure(raw: &str, font_family: &str, font_size: f32) -
     FormattedText {
         lines,
         width: max_width,
+        height,
+        line_height,
+    }
+}
+
+#[cfg(feature = "d2")]
+pub(crate) fn measure_text_advance_approx(font_family: &str, font_size: f32, s: &str) -> f32 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    measure_text_width_family(font_family, font_size, s)
+        .map(|b| b.width())
+        .unwrap_or_else(|_| s.chars().count() as f32 * font_size * 0.6)
+}
+
+#[cfg(feature = "d2")]
+fn apply_text_transform(raw: &str, tr: TextTransform) -> String {
+    match tr {
+        TextTransform::None => raw.to_string(),
+        TextTransform::Uppercase => raw.to_uppercase(),
+        TextTransform::Lowercase => raw.to_lowercase(),
+        TextTransform::Capitalize => raw
+            .split_inclusive(char::is_whitespace)
+            .map(|word| {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect(),
+    }
+}
+
+#[cfg(feature = "d2")]
+fn strip_md_heading_prefix(line: &str) -> Option<&str> {
+    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) {
+        let rest = &line[hashes..];
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+#[cfg(feature = "d2")]
+fn parse_md_spans_backtick_stripped(raw: &str) -> (Vec<TextSpan>, bool, bool) {
+    let stripped = raw.replace('`', "");
+    let chars: Vec<char> = stripped.chars().collect();
+    let n = chars.len();
+    let mut spans: Vec<TextSpan> = Vec::new();
+    let mut plain = String::new();
+    let mut i = 0;
+
+    let push_span = |spans: &mut Vec<TextSpan>, text: &str, bold: bool, italic: bool| {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = spans.last_mut()
+            && last.bold == bold
+            && last.italic == italic
+        {
+            last.text.push_str(text);
+            return;
+        }
+        spans.push(TextSpan {
+            text: text.to_string(),
+            bold,
+            italic,
+        });
+    };
+
+    let find_close = |start: usize, delim: char, count: usize| -> Option<usize> {
+        let mut j = start;
+        while j + count <= n {
+            if (0..count).all(|k| chars[j + k] == delim) {
+                if delim == '_' && count == 1 && j + 1 < n && chars[j + 1].is_alphanumeric() {
+                    j += 1;
+                    continue;
+                }
+                if j > start {
+                    return Some(j);
+                }
+            }
+            j += 1;
+        }
+        None
+    };
+
+    while i < n {
+        let ch = chars[i];
+        if ch == '*' || ch == '_' {
+            let prev_alnum = i > 0 && chars[i - 1].is_alphanumeric();
+            let mut matched = false;
+            for (count, bold, italic) in [(3usize, true, true), (2, true, false), (1, false, true)]
+            {
+                if count == 1 && ch == '_' && prev_alnum {
+                    continue;
+                }
+                if i + count < n
+                    && (0..count).all(|k| chars[i + k] == ch)
+                    && !chars[i + count].is_whitespace()
+                    && let Some(end) = find_close(i + count, ch, count)
+                {
+                    push_span(&mut spans, &plain, false, false);
+                    plain.clear();
+                    let inner: String = chars[i + count..end].iter().collect();
+                    push_span(&mut spans, &inner, bold, italic);
+                    i = end + count;
+                    matched = true;
+                    break;
+                }
+            }
+            if matched {
+                continue;
+            }
+        }
+        plain.push(ch);
+        i += 1;
+    }
+    push_span(&mut spans, &plain, false, false);
+
+    if spans.is_empty() {
+        (Vec::new(), false, false)
+    } else if spans.len() == 1 {
+        let s = &spans[0];
+        let b = s.bold;
+        let it = s.italic;
+        (Vec::new(), b, it)
+    } else {
+        (spans, false, false)
+    }
+}
+
+/// Measures text supporting both standard diagram HTML/backtick-markdown
+/// labels and declarative rich-text modes (`PlainLiteral`, `MarkdownBlock`,
+/// `CodePreformatted`).
+#[cfg(feature = "d2")]
+pub(crate) fn format_and_measure_rich(
+    raw: &str,
+    mode: RichTextMode,
+    style: RichTextStyle,
+    font_family: &str,
+    font_size: f32,
+) -> FormattedText {
+    if mode == RichTextMode::HtmlOrBacktickMd {
+        return format_and_measure(raw, font_family, font_size);
+    }
+
+    let is_markdown = mode == RichTextMode::MarkdownBlock;
+    let is_code = mode == RichTextMode::CodePreformatted;
+    let transformed = apply_text_transform(raw, style.transform);
+    let normalized = transformed.replace("\\n", "\n");
+    let raw_lines: Vec<String> = if is_code {
+        normalized
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect()
+    } else {
+        normalized
+            .split('\n')
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+
+    let line_height = (font_size * 1.35).ceil();
+    let default_bold = style.bold.unwrap_or(false);
+    let default_italic = style.italic.unwrap_or(false);
+    let mut lines = Vec::with_capacity(raw_lines.len());
+    let mut max_w = 0.0_f32;
+
+    for raw_line in raw_lines {
+        let (text_line, md_bold, md_italic, spans) = if is_markdown {
+            let trimmed = raw_line.trim();
+            if let Some(after_hashes) = strip_md_heading_prefix(trimmed) {
+                let (sp, _, it) = parse_md_spans_backtick_stripped(after_hashes);
+                let plain = if sp.is_empty() {
+                    after_hashes.replace('`', "")
+                } else {
+                    sp.iter().map(|s| s.text.as_str()).collect()
+                };
+                (plain, true, it, sp)
+            } else if let Some(rest) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+            {
+                let bullet_text = format!("• {rest}");
+                let (sp, b, it) = parse_md_spans_backtick_stripped(&bullet_text);
+                let plain = if sp.is_empty() {
+                    bullet_text.replace('`', "")
+                } else {
+                    sp.iter().map(|s| s.text.as_str()).collect()
+                };
+                (plain, b, it, sp)
+            } else {
+                let (sp, b, it) = parse_md_spans_backtick_stripped(trimmed);
+                let plain = if sp.is_empty() {
+                    trimmed.replace('`', "")
+                } else {
+                    sp.iter().map(|s| s.text.as_str()).collect()
+                };
+                (plain, b, it, sp)
+            }
+        } else {
+            (raw_line, false, false, Vec::new())
+        };
+
+        let bold = default_bold || md_bold;
+        let italic = default_italic || md_italic;
+        let mut w = if !spans.is_empty() {
+            spans
+                .iter()
+                .map(|sp| {
+                    let sw = measure_text_advance_approx(font_family, font_size, &sp.text);
+                    if sp.bold || bold { sw * 1.05 } else { sw }
+                })
+                .sum()
+        } else {
+            let sw = measure_text_advance_approx(font_family, font_size, &text_line);
+            if bold { sw * 1.05 } else { sw }
+        };
+        if is_code {
+            w = w.max(measure_text_advance_approx(font_family, font_size, &text_line) * 1.03);
+        }
+        max_w = max_w.max(w);
+        lines.push(FormattedLine {
+            text: text_line,
+            bold,
+            italic,
+            spans,
+        });
+    }
+
+    let height = if lines.is_empty() {
+        0.0
+    } else {
+        lines.len() as f32 * line_height
+    };
+    FormattedText {
+        lines,
+        width: max_w,
         height,
         line_height,
     }

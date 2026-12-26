@@ -23,11 +23,11 @@ use super::base::{ChartBase, DiagramState};
 use super::canvas::Canvas;
 use super::color::Color;
 use super::component::{Component, RawPath};
+use super::diagram::{DiagramOverrides, PolarityDefaults};
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 use super::error::Result;
 use super::font::{measure_text_width_family, text_ellipsis};
-use super::theme::Theme;
 use super::util::{Box as RectBox, write_float};
 
 /// A WaveDrom diagram (digital timing `signal` waveform or register `reg`
@@ -65,10 +65,22 @@ impl_diagram_chart!(
 impl WaveDromChart {
     fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         let spec = parser::parse_wavedrom(&self.source)?;
-        let theme = self.active_theme();
+        let skin = match &spec {
+            parser::WaveDromSpec::Signal(sig) => sig.config.skin,
+            parser::WaveDromSpec::Bitfield(_) => parser::WaveSkin::Default,
+        };
+        let force_dark = (skin == parser::WaveSkin::Dark).then_some(Color::from((24, 24, 28)));
+        let chrome = self.prepare_chrome_with(
+            DiagramOverrides {
+                force_dark_background: force_dark,
+                ..Default::default()
+            },
+            PolarityDefaults::WAVEDROM,
+        )?;
+        let pal = palette::WaveDromPalette::from_polarity(&chrome.theme, chrome.polarity, skin);
         match spec {
-            parser::WaveDromSpec::Signal(sig) => signal::render(self, &sig, &theme),
-            parser::WaveDromSpec::Bitfield(reg) => bitfield::render(self, &reg, &theme),
+            parser::WaveDromSpec::Signal(sig) => signal::render(&chrome, &sig, &pal),
+            parser::WaveDromSpec::Bitfield(reg) => bitfield::render(&chrome, &reg, &pal),
         }
     }
 }
@@ -104,38 +116,6 @@ pub(crate) fn fit_label_in_width(
         }
     }
     (min_size, text_ellipsis(font_family, min_size, label, avail))
-}
-
-pub(crate) fn compute_chart_header_min_width(
-    chart: &WaveDromChart,
-    font_family: &str,
-    theme: &Theme,
-) -> f32 {
-    let mut min_w = 0.0_f32;
-    for (text, cfg, fallback) in [
-        (
-            &chart.base.title.text,
-            &chart.base.title,
-            theme.title.font.size,
-        ),
-        (
-            &chart.base.sub_title.text,
-            &chart.base.sub_title,
-            theme.sub_title.font.size,
-        ),
-    ] {
-        if text.is_empty() {
-            continue;
-        }
-        let sz = if cfg.font.size > 0.0 {
-            cfg.font.size
-        } else {
-            fallback
-        };
-        let m = cfg.margin.unwrap_or_default();
-        min_w = min_w.max(measure_text(font_family, sz, text) + m.left + m.right + 16.0);
-    }
-    min_w
 }
 
 pub(crate) fn draw_diagonal_hatch(

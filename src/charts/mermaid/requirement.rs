@@ -518,10 +518,8 @@ pub(crate) fn render(
         });
     }
     cd.title = fm_title.map(str::to_string);
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
-    wrap_requirement_fields(&mut cd, &font_family);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name);
+    wrap_requirement_fields(&mut cd, ctx.font_family());
     diag_class::render(&ctx, &mut cd)
 }
 

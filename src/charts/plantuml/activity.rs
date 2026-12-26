@@ -110,6 +110,7 @@ impl ActivityBuilder {
         self.partitions.len() + self.ctrl.len() + usize::from(self.current_swimlane.is_some()) + 1
     }
 
+    #[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
     fn push_node(
         &mut self,
         prefix: &str,
@@ -134,6 +135,7 @@ impl ActivityBuilder {
             subgraph: self.current_sg(),
             classes: Vec::new(),
             inline_style: style,
+            ..Default::default()
         });
         Ok(idx)
     }
@@ -144,6 +146,7 @@ impl ActivityBuilder {
         Ok(())
     }
 
+    #[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
     fn connect_tails(&mut self, to_idx: usize, line_no: usize) -> Result<()> {
         for tail in std::mem::take(&mut self.tails) {
             self.push_edge(
@@ -160,6 +163,7 @@ impl ActivityBuilder {
                     end_marker: EdgeMarker::Arrow,
                     label: tail.label,
                     min_len: 1,
+                    ..Default::default()
                 },
             )?;
         }
@@ -309,6 +313,7 @@ fn parse_note_line(trimmed: &str) -> Option<(bool, Option<String>)> {
 }
 
 /// Parses modern PlantUML activity lines into [`ParsedFlowchart`].
+#[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
 pub(crate) fn parse(
     lines: &[SourceLine],
     direction: Option<LayoutDirection>,
@@ -361,6 +366,7 @@ pub(crate) fn parse(
                             end_marker: EdgeMarker::None,
                             label: None,
                             min_len: 1,
+                            ..Default::default()
                         },
                     )?;
                 }
@@ -412,6 +418,7 @@ pub(crate) fn parse(
                     parent: None,
                     inline_style: StyleProps::default(),
                     direction: None,
+                    ..Default::default()
                 });
                 idx
             };
@@ -460,6 +467,7 @@ pub(crate) fn parse(
                 parent: b.current_sg(),
                 inline_style: style,
                 direction: None,
+                ..Default::default()
             });
             if no_color.trim().ends_with('{') {
                 b.partitions.push((sg_idx, sl.line_no));
@@ -608,6 +616,7 @@ pub(crate) fn parse(
                     end_marker: EdgeMarker::Arrow,
                     label: prev_diamond.1,
                     min_len: 1,
+                    ..Default::default()
                 },
             )?;
             if let Some(CtrlFrame::If { diamond, .. }) = b.ctrl.last_mut() {
@@ -729,6 +738,7 @@ pub(crate) fn parse(
                                 end_marker: EdgeMarker::Arrow,
                                 label: tail.label,
                                 min_len: 1,
+                                ..Default::default()
                             },
                         )?;
                     }
@@ -784,6 +794,7 @@ pub(crate) fn parse(
                                 end_marker: EdgeMarker::Arrow,
                                 label: yes_lbl,
                                 min_len: 1,
+                                ..Default::default()
                             },
                         )?;
                     }
@@ -955,6 +966,7 @@ pub(crate) fn parse(
                                         end_marker: EdgeMarker::Arrow,
                                         label: tail.label,
                                         min_len: 1,
+                                        ..Default::default()
                                     },
                                 )?;
                             }
@@ -997,6 +1009,7 @@ pub(crate) fn parse(
                             end_marker: EdgeMarker::None,
                             label: None,
                             min_len: 1,
+                            ..Default::default()
                         },
                     )?;
                 }
@@ -1078,14 +1091,13 @@ pub(crate) fn render(
     if fc.title.is_none() {
         fc.title = prep.title.clone();
     }
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name, &prep.skinparam, None);
     let options = FlowchartOptions {
         font_size: prep.skinparam.default_font_size,
         routing: EdgeRouting::Orthogonal,
         node_spacing: None,
         rank_spacing: None,
+        ..Default::default()
     };
-    diag_fc::render(&ctx, &mut fc, &options)
+    diag_fc::render(&ctx, &fc, &options)
 }

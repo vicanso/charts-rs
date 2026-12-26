@@ -15,7 +15,7 @@
 use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{RawPath, Rect, Text};
-use super::super::diagram::{close_diagram_group, finish_diagram_canvas, open_diagram_group};
+use super::super::diagram::FrameSpec;
 use super::super::error::{Error, Result};
 use super::super::font::text_ellipsis;
 use super::super::limits::{charge_nodes_diagram, check_nesting_diagram};
@@ -264,15 +264,9 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(Canvas, f32, f32)> {
     let columns = parse_kanban(lines)?;
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
-
-    let title_text = if !chart.base.title.text.is_empty() {
-        Some(chart.base.title.text.clone())
-    } else {
-        fm_title.map(str::to_string)
-    };
-    let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
+    let ctx = chart.prepare_context(theme_name);
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family().to_string();
 
     let text_w = COL_W - 2.0 * COL_PAD - 2.0 * CARD_PAD_X - PRIORITY_W;
 
@@ -312,26 +306,14 @@ pub(crate) fn render(
 
     let n = columns.len() as f32;
     let diag_w = n * COL_W + (n - 1.0) * COL_GAP;
-    let (content_w, center_shift) =
-        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
-    let content_h = chart.base.margin.top + header_h + max_col_h + chart.base.margin.bottom;
-
-    let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    canvas.background_rect(palette.bg, content_w, content_h);
-    super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
-
-    let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left + center_shift,
-        top: chart.base.margin.top + header_h,
-        right: chart.base.margin.right,
-        bottom: chart.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(diag_w, max_col_h, fm_title));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     let meta_max_w = (text_w * 0.5 - 4.0).max(1.0);
     for (i, (col, cards)) in columns.iter().zip(col_layouts.iter()).enumerate() {
         let x = i as f32 * (COL_W + COL_GAP);
         let col_bg = palette.subgraph_fill(0);
-        let col_group = open_diagram_group(&mut cc, &chart.base, Some(i), Some(&col.title));
+        let col_group = ctx.open_group(&mut cc, Some(i), Some(&col.title));
         cc.rect(Rect {
             left: x,
             top: 0.0,
@@ -363,7 +345,7 @@ pub(crate) fn render(
             dominant_baseline: Some("central".to_string()),
             ..Default::default()
         });
-        close_diagram_group(&mut cc, col_group);
+        ctx.close_group(&mut cc, col_group);
 
         let mut y = COL_HEADER_H + COL_PAD;
         let card_x = x + COL_PAD;
@@ -383,12 +365,7 @@ pub(crate) fn render(
                 card_tip.push_str(assigned);
                 card_tip.push(')');
             }
-            let card_group = open_diagram_group(
-                &mut cc,
-                &chart.base,
-                Some(i + 1 + card_idx),
-                Some(&card_tip),
-            );
+            let card_group = ctx.open_group(&mut cc, Some(i + 1 + card_idx), Some(&card_tip));
             cc.rect(Rect {
                 left: card_x,
                 top: y,
@@ -484,10 +461,10 @@ pub(crate) fn render(
                 });
             }
 
-            close_diagram_group(&mut cc, card_group);
+            ctx.close_group(&mut cc, card_group);
             y += cl.height + CARD_GAP;
         }
     }
 
-    Ok((finish_diagram_canvas(&chart.base, canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

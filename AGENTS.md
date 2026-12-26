@@ -84,7 +84,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/error.rs` & `error_codes.rs` | Structured `Error` variants plus semver-governed `error_codes()` (`CodeInfo`) and `feature_tags()` (`FeatureTagInfo`) registries |
 | `src/charts/fingerprint.rs` | Deterministic `render_fingerprint()` combining crate version with font, theme, and GeoJSON registry digests |
 | `src/charts/layout/` | Shared internal graph layout primitives (`force`, `sugiyama`) decoupled from diagram language features |
-| `src/charts/diagram/` | Shared language-agnostic diagram IR & rendering engines (`flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `journey`, `block`, `architecture`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
+| `src/charts/diagram/` | Shared language-agnostic diagram chrome & multi-front-end IR/rendering engines (`chrome`, `flowchart`, `sequence`, `state`, `class`, `er`, `mindmap`, `c4`, `draw`, `style`, `text`), gated tightly per submodule |
 | `src/charts/diagram_lang.rs` | Always-compiled unified diagram API (`DiagramLanguage`, `list_diagram_languages()`, `validate_diagram()`, `render_diagram()`, `diagram_to_svg()`) |
 | `src/charts/mermaid/` | `MermaidChart`, preprocessor, and front-end adapters lowering into `diagram::*` (21 diagram types), gated on `mermaid` feature |
 | `src/charts/dot/` | `DotChart`, DOT lexer/parser, and pure-SVG Graphviz DOT renderer (Sugiyama `digraph` + force/circular `graph`), gated on `dot` feature |

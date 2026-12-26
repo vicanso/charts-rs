@@ -1332,3 +1332,51 @@ fn dbml_raster_png_export_smoke() {
         "expected PNG magic bytes"
     );
 }
+
+#[test]
+fn dbml_validate_and_render_limits_parity_with_stub_tables() {
+    use charts_rs::validate_diagram_with_limits;
+
+    // `Table a` (1) + `TableGroup grp` (1) + undeclared stub `c` (1) + undeclared stub `b` (1) = 4 nodes.
+    let src = "Table a {\n  id int [pk]\n}\nRef: b.a_id > a.id\nTableGroup grp {\n  c\n}\n";
+
+    let mut exact = RenderLimits::default();
+    exact.max_nodes = 4;
+    let ok_val = validate_diagram_with_limits(DiagramLanguage::Dbml, src, &exact);
+    assert!(ok_val.valid, "{:?}", ok_val.issues);
+    assert!(
+        render_diagram_with_limits(
+            DiagramLanguage::Dbml,
+            src,
+            &DiagramRenderOptions::default(),
+            &exact
+        )
+        .is_ok()
+    );
+
+    for max_nodes in [3, 2] {
+        let mut tighter = RenderLimits::default();
+        tighter.max_nodes = max_nodes;
+        let bad_val = validate_diagram_with_limits(DiagramLanguage::Dbml, src, &tighter);
+        assert!(
+            !bad_val.valid,
+            "max_nodes={max_nodes}: validation should reject stub tables"
+        );
+        assert!(
+            bad_val
+                .issues
+                .iter()
+                .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_nodes")),
+            "max_nodes={max_nodes}: unexpected issues {:?}",
+            bad_val.issues
+        );
+        let err = render_diagram_with_limits(
+            DiagramLanguage::Dbml,
+            src,
+            &DiagramRenderOptions::default(),
+            &tighter,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "limit_exceeded", "max_nodes={max_nodes}: {err}");
+    }
+}

@@ -28,11 +28,14 @@ use super::base::{ChartBase, DiagramState, check_theme_name};
 use super::canvas::Canvas;
 use super::color::{Color, ensure_readable_text};
 use super::common::SketchConfig;
-use super::diagram::{DiagramRenderContext, style};
+use super::diagram::chrome::flip_theme_text_polarity;
+use super::diagram::{
+    DiagramChrome, DiagramOverrides, DiagramRenderContext, PolarityDefaults, style,
+};
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::{DiagramIssue, DiagramLanguage, DiagramSeverity, DiagramValidation};
 use super::error::{Error, Result};
-use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
+use super::theme::{Theme, get_default_theme_name};
 use preprocess::{PlantUmlKind, Preprocessed, SkinParamConfig, diagram_err, preprocess};
 
 /// A PlantUML subset diagram rendered into pure SVG (and optionally raster
@@ -69,19 +72,34 @@ impl_diagram_chart!(
 );
 
 impl PlantUmlChart {
-    pub(crate) fn diagram_context<'a>(
+    pub(crate) fn prepare_context<'a>(
         &'a self,
-        theme: &'a Theme,
-        palette: &'a style::DiagramPalette,
-        font_family: &'a str,
+        theme_name: &str,
+        skin: &SkinParamConfig,
+        fallback_sub_title: Option<&str>,
     ) -> DiagramRenderContext<'a> {
-        DiagramRenderContext {
-            base: &self.base,
+        let orig_theme = self.initial_theme();
+        let bg_override = self
+            .has_custom_background()
+            .then_some(self.base.background_color)
+            .or(skin.background_color);
+        let (theme, mut palette) = self.resolve_theme_and_palette(theme_name, skin);
+        let chrome = DiagramChrome::resolve(
+            &self.base,
+            &orig_theme,
             theme,
-            palette,
-            font_family,
-            allow_links: self.allow_links,
+            DiagramOverrides {
+                background_color: bg_override,
+                sub_title: fallback_sub_title.map(str::to_string),
+                ..Default::default()
+            },
+            PolarityDefaults::ENGINE,
+            self.allow_links,
+        );
+        if skin.monochrome == Some(true) {
+            palette.text_color = ensure_readable_text(palette.opaque_bg, palette.text_color);
         }
+        DiagramRenderContext { chrome, palette }
     }
 
     pub(crate) fn resolve_theme_and_palette(
@@ -104,19 +122,7 @@ impl PlantUmlChart {
             }
         }
         if resolved.is_light != base_theme.is_light {
-            let polar_theme = get_theme(if resolved.is_light {
-                THEME_LIGHT
-            } else {
-                THEME_DARK
-            });
-            resolved.title.font.color = polar_theme.title.font.color;
-            resolved.sub_title.font.color = polar_theme.sub_title.font.color;
-            resolved.legend.font.color = polar_theme.legend.font.color;
-            resolved.x_axis.font.color = polar_theme.x_axis.font.color;
-            resolved.y_axis.font.color = polar_theme.y_axis.font.color;
-            resolved.series.label.font.color = polar_theme.series.label.font.color;
-            resolved.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
-            resolved.grid.stroke_color = polar_theme.grid.stroke_color;
+            flip_theme_text_polarity(&mut resolved);
         }
         if let Some(tfs) = skin.title_font_size {
             resolved.title.font.size = tfs;
@@ -176,8 +182,12 @@ impl PlantUmlChart {
             effective_chart.set_explicit_background_color(bg);
         }
         // Reset theme-filled default title color if background polarity flipped so
-        // `draw_diagram_header` chooses readable contrast automatically.
-        if let Some(bg) = prep.skinparam.background_color
+        // `DiagramChrome` chooses readable contrast automatically.
+        let eff_bg = effective_chart
+            .has_custom_background()
+            .then_some(effective_chart.base.background_color)
+            .or(prep.skinparam.background_color);
+        if let Some(bg) = eff_bg
             && !bg.is_transparent()
             && bg.is_light() != orig_theme.is_light
         {
@@ -302,27 +312,8 @@ fn render_preprocessed(
         PlantUmlKind::C4 => {
             let parsed =
                 super::c4::parse_plantuml_c4(&chart.source).map_err(retag_c4_err_as_plantuml)?;
-            let (resolved_theme, palette) =
-                chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
-            let font_family = chart.resolved_font_family(&resolved_theme);
-            let mut base_owned;
-            let base_ref = if chart.base.sub_title.text.is_empty()
-                && let Some(ref sub) = parsed.subtitle
-                && !sub.is_empty()
-            {
-                base_owned = chart.base.clone();
-                base_owned.sub_title.text = sub.clone();
-                &base_owned
-            } else {
-                &chart.base
-            };
-            let ctx = DiagramRenderContext {
-                base: base_ref,
-                theme: &resolved_theme,
-                palette: &palette,
-                font_family: &font_family,
-                allow_links: chart.allow_links,
-            };
+            let ctx =
+                chart.prepare_context(theme_name, &prep.skinparam, parsed.subtitle.as_deref());
             super::diagram::c4::render(&ctx, &parsed).map_err(retag_c4_err_as_plantuml)
         }
     }

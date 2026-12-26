@@ -25,7 +25,8 @@ use super::super::component::{Circle, Line, RawPath, Rect, Text};
 use super::super::error::{Error, Result};
 use super::super::font::measure_text_width_family;
 use super::super::theme::Theme;
-use super::super::util::{Box as MarginBox, Point, format_float};
+use super::super::util::{Point, format_float};
+use super::chrome::ItemInteraction;
 use super::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, draw_edge_label,
     draw_edge_marker,
@@ -36,7 +37,9 @@ use super::layout::{
 };
 use super::style::DiagramPalette;
 use super::text::{FormattedLine, FormattedText, draw_multiline_text_styled, format_and_measure};
-use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
+use super::{
+    ClickLink, DiagramRenderContext, FrameSpec, compute_subgraph_steps, plain_formatted_text,
+};
 
 const CARD_MIN_W: f32 = 138.0;
 const CARD_MAX_TEXT_W: f32 = 220.0;
@@ -1303,9 +1306,9 @@ pub(crate) fn render(
         });
     }
 
-    let palette = ctx.palette;
-    let c4_pal = C4Palette::build(ctx.theme, palette);
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let c4_pal = C4Palette::build(ctx.theme(), palette);
+    let font_family = ctx.font_family();
 
     // 1. Measure all real elements.
     let mut elements = diagram.elements.clone();
@@ -1586,22 +1589,13 @@ pub(crate) fn render(
     let diagram_w = layout.width.max(legend_w);
     let diagram_h = layout.height + legend_gap + legend_h;
 
-    let title_text = ctx.resolve_title(diagram.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), diagram_w);
-    let content_h = (diagram_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
+    let framed = ctx.frame(FrameSpec::engine(
+        diagram_w,
+        diagram_h,
+        diagram.title.as_deref(),
+    ));
     let graph_shift_x = (diagram_w - layout.width).max(0.0) * 0.5;
-    let mut content_canvas = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift + graph_shift_x,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let mut content_canvas = framed.child(ctx.base(), graph_shift_x, 0.0);
 
     // 1. Draw boundaries outer-to-inner.
     let b_parents: Vec<Option<usize>> = diagram.boundaries.iter().map(|b| b.parent).collect();
@@ -1656,95 +1650,100 @@ pub(crate) fn render(
         } else {
             Some(b.label.clone())
         };
-        let item = ctx.begin_linked_item(
+        ctx.chrome.with_item(
             &mut content_canvas,
-            b.link.as_ref(),
-            Some(b_steps[b_idx]),
-            b_tip.as_deref(),
+            ItemInteraction {
+                step: Some(b_steps[b_idx]),
+                link: b.link.as_ref(),
+                fallback_tooltip: b_tip.as_deref(),
+                ..Default::default()
+            },
+            |cc, _| {
+                cc.rect(Rect {
+                    left: b_box.x,
+                    top: b_box.y,
+                    width: b_box.width,
+                    height: b_box.height,
+                    rx: Some(if b.kind == C4BoundaryKind::DeploymentNode {
+                        4.0
+                    } else {
+                        8.0
+                    }),
+                    ry: Some(if b.kind == C4BoundaryKind::DeploymentNode {
+                        4.0
+                    } else {
+                        8.0
+                    }),
+                    fill: Some(fill.into()),
+                    color: Some(stroke),
+                    stroke_width: Some(stroke_w),
+                    stroke_dash_array: dashed.then(|| "6,4".to_string()),
+                    ..Default::default()
+                });
+
+                let (ref title_ft, ref sub_ft) = boundary_headers[b_idx];
+                let title_color = b
+                    .style
+                    .font_color
+                    .unwrap_or_else(|| ensure_readable_text(fill, palette.fg));
+                let sub_color = ensure_readable_text(fill, mix_color(fill, title_color, 0.72));
+
+                let header_w = title_ft.width.max(sub_ft.as_ref().map_or(0.0, |s| s.width));
+                let ty = b_box.y + 8.0 + title_ft.height * 0.5;
+                let header_h_span =
+                    title_ft.height + sub_ft.as_ref().map_or(0.0, |s| 2.0 + s.height);
+                let title_intersects = |tx0: f32, tx1: f32| -> bool {
+                    let ry0 = b_box.y + 4.0;
+                    let ry1 = b_box.y + 10.0 + header_h_span;
+                    layout.edges.iter().any(|re| {
+                        re.waypoints
+                            .windows(2)
+                            .any(|w| segment_intersects_rect(w[0], w[1], tx0, ry0, tx1, ry1))
+                    })
+                };
+                let cx = b_box.x + b_box.width * 0.5;
+                let (tx, anchor) = if !title_intersects(b_box.x + 8.0, b_box.x + 14.0 + header_w) {
+                    (b_box.x + 12.0, "start")
+                } else if !title_intersects(cx - header_w * 0.5 - 4.0, cx + header_w * 0.5 + 4.0) {
+                    (cx, "middle")
+                } else if !title_intersects(
+                    b_box.x + b_box.width - 14.0 - header_w,
+                    b_box.x + b_box.width - 8.0,
+                ) {
+                    (b_box.x + b_box.width - 12.0, "end")
+                } else {
+                    (b_box.x + 12.0, "start")
+                };
+
+                draw_multiline_text_styled(
+                    cc,
+                    tx,
+                    ty,
+                    title_ft,
+                    font_family,
+                    BOUNDARY_TITLE_SIZE,
+                    title_color,
+                    anchor,
+                    true,
+                    false,
+                );
+                if let Some(sub) = sub_ft {
+                    let sy = b_box.y + 8.0 + title_ft.height + 2.0 + sub.height * 0.5;
+                    draw_multiline_text_styled(
+                        cc,
+                        tx,
+                        sy,
+                        sub,
+                        font_family,
+                        BOUNDARY_SUB_SIZE,
+                        sub_color,
+                        anchor,
+                        false,
+                        false,
+                    );
+                }
+            },
         );
-        content_canvas.rect(Rect {
-            left: b_box.x,
-            top: b_box.y,
-            width: b_box.width,
-            height: b_box.height,
-            rx: Some(if b.kind == C4BoundaryKind::DeploymentNode {
-                4.0
-            } else {
-                8.0
-            }),
-            ry: Some(if b.kind == C4BoundaryKind::DeploymentNode {
-                4.0
-            } else {
-                8.0
-            }),
-            fill: Some(fill.into()),
-            color: Some(stroke),
-            stroke_width: Some(stroke_w),
-            stroke_dash_array: dashed.then(|| "6,4".to_string()),
-            ..Default::default()
-        });
-
-        let (ref title_ft, ref sub_ft) = boundary_headers[b_idx];
-        let title_color = b
-            .style
-            .font_color
-            .unwrap_or_else(|| ensure_readable_text(fill, palette.fg));
-        let sub_color = ensure_readable_text(fill, mix_color(fill, title_color, 0.72));
-
-        let header_w = title_ft.width.max(sub_ft.as_ref().map_or(0.0, |s| s.width));
-        let ty = b_box.y + 8.0 + title_ft.height * 0.5;
-        let header_h_span = title_ft.height + sub_ft.as_ref().map_or(0.0, |s| 2.0 + s.height);
-        let title_intersects = |tx0: f32, tx1: f32| -> bool {
-            let ry0 = b_box.y + 4.0;
-            let ry1 = b_box.y + 10.0 + header_h_span;
-            layout.edges.iter().any(|re| {
-                re.waypoints
-                    .windows(2)
-                    .any(|w| segment_intersects_rect(w[0], w[1], tx0, ry0, tx1, ry1))
-            })
-        };
-        let cx = b_box.x + b_box.width * 0.5;
-        let (tx, anchor) = if !title_intersects(b_box.x + 8.0, b_box.x + 14.0 + header_w) {
-            (b_box.x + 12.0, "start")
-        } else if !title_intersects(cx - header_w * 0.5 - 4.0, cx + header_w * 0.5 + 4.0) {
-            (cx, "middle")
-        } else if !title_intersects(
-            b_box.x + b_box.width - 14.0 - header_w,
-            b_box.x + b_box.width - 8.0,
-        ) {
-            (b_box.x + b_box.width - 12.0, "end")
-        } else {
-            (b_box.x + 12.0, "start")
-        };
-
-        draw_multiline_text_styled(
-            &mut content_canvas,
-            tx,
-            ty,
-            title_ft,
-            font_family,
-            BOUNDARY_TITLE_SIZE,
-            title_color,
-            anchor,
-            true,
-            false,
-        );
-        if let Some(sub) = sub_ft {
-            let sy = b_box.y + 8.0 + title_ft.height + 2.0 + sub.height * 0.5;
-            draw_multiline_text_styled(
-                &mut content_canvas,
-                tx,
-                sy,
-                sub,
-                font_family,
-                BOUNDARY_SUB_SIZE,
-                sub_color,
-                anchor,
-                false,
-                false,
-            );
-        }
-        ctx.end_linked_item(&mut content_canvas, item);
     }
 
     // 2. Draw edge paths & arrowheads (collecting label pills for top pass).
@@ -1808,37 +1807,45 @@ pub(crate) fn render(
         let dash = pr.dashed.then(|| "6,4".to_string());
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
 
-        let rel_group = ctx.open_group(&mut content_canvas, Some(rel_step), rel_tip.as_deref());
-        content_canvas.raw_path(RawPath {
-            d,
-            fill: None,
-            stroke: Some(stroke_color),
-            stroke_width: pr.stroke_width,
-            stroke_dash_array: dash,
-            stroke_linecap: Some("round"),
-            stroke_linejoin: Some("round"),
-            ..Default::default()
-        });
+        ctx.chrome.with_item(
+            &mut content_canvas,
+            ItemInteraction {
+                step: Some(rel_step),
+                fallback_tooltip: rel_tip.as_deref(),
+                ..Default::default()
+            },
+            |cc, _| {
+                cc.raw_path(RawPath {
+                    d,
+                    fill: None,
+                    stroke: Some(stroke_color),
+                    stroke_width: pr.stroke_width,
+                    stroke_dash_array: dash,
+                    stroke_linecap: Some("round"),
+                    stroke_linejoin: Some("round"),
+                    ..Default::default()
+                });
 
-        draw_edge_marker(
-            &mut content_canvas,
-            pr.start_marker,
-            pts[0],
-            (-start_dir.0, -start_dir.1),
-            stroke_color,
-            palette.opaque_bg,
-            pr.stroke_width,
+                draw_edge_marker(
+                    cc,
+                    pr.start_marker,
+                    pts[0],
+                    (-start_dir.0, -start_dir.1),
+                    stroke_color,
+                    palette.opaque_bg,
+                    pr.stroke_width,
+                );
+                draw_edge_marker(
+                    cc,
+                    pr.end_marker,
+                    *pts.last().unwrap(),
+                    end_dir,
+                    stroke_color,
+                    palette.opaque_bg,
+                    pr.stroke_width,
+                );
+            },
         );
-        draw_edge_marker(
-            &mut content_canvas,
-            pr.end_marker,
-            *pts.last().unwrap(),
-            end_dir,
-            stroke_color,
-            palette.opaque_bg,
-            pr.stroke_width,
-        );
-        ctx.close_group(&mut content_canvas, rel_group);
 
         if let Some(ref ft) = pr.label_ft {
             let txt_color = pr
@@ -1887,63 +1894,82 @@ pub(crate) fn render(
         {
             el_tip.push_str(&format!(": {}", desc.trim()));
         }
-        let item = ctx.begin_linked_item(
+        ctx.chrome.with_item(
             &mut content_canvas,
-            el.link.as_ref(),
-            Some(step),
-            Some(&el_tip),
+            ItemInteraction {
+                step: Some(step),
+                link: el.link.as_ref(),
+                fallback_tooltip: Some(&el_tip),
+                ..Default::default()
+            },
+            |cc, _| {
+                draw_c4_card(
+                    cc,
+                    card,
+                    pos.cx,
+                    pos.cy,
+                    fill,
+                    stroke,
+                    stroke_w,
+                    dashed,
+                    el.style.shadowing,
+                    title_color,
+                    sub_color,
+                    font_family,
+                );
+            },
         );
-        draw_c4_card(
-            &mut content_canvas,
-            card,
-            pos.cx,
-            pos.cy,
-            fill,
-            stroke,
-            stroke_w,
-            dashed,
-            el.style.shadowing,
-            title_color,
-            sub_color,
-            font_family,
-        );
-        ctx.end_linked_item(&mut content_canvas, item);
     }
 
     // 4. Draw pill-backed edge labels on top so labels stay clear and legible.
     for (mid, ft, txt_color, rel_step, rel_tip) in deferred_labels {
-        let lbl_group = ctx.open_group(&mut content_canvas, Some(rel_step), rel_tip.as_deref());
-        draw_edge_label(
+        ctx.chrome.with_item(
             &mut content_canvas,
-            mid,
-            &ft,
-            palette,
-            txt_color,
-            font_family,
-            EDGE_FONT_SIZE,
+            ItemInteraction {
+                step: Some(rel_step),
+                fallback_tooltip: rel_tip.as_deref(),
+                ..Default::default()
+            },
+            |cc, _| {
+                draw_edge_label(
+                    cc,
+                    mid,
+                    &ft,
+                    palette,
+                    txt_color,
+                    font_family,
+                    EDGE_FONT_SIZE,
+                );
+            },
         );
-        ctx.close_group(&mut content_canvas, lbl_group);
     }
 
     // 5. Optional legend at bottom.
     if !legend_rows.is_empty() {
         let max_rank = layout.ranks.iter().copied().max().unwrap_or(0);
-        let leg_group = ctx.open_group(&mut content_canvas, Some(max_rank), None);
-        let lx = ((layout.width - legend_w) * 0.5).max(0.0);
-        let ly = layout.height + legend_gap - 12.0;
-        draw_legend_box(
+        ctx.chrome.with_item(
             &mut content_canvas,
-            &legend_entries,
-            &legend_rows,
-            lx,
-            ly,
-            legend_w,
-            legend_h,
-            palette,
-            font_family,
+            ItemInteraction {
+                step: Some(max_rank),
+                ..Default::default()
+            },
+            |cc, _| {
+                let lx = ((layout.width - legend_w) * 0.5).max(0.0);
+                let ly = layout.height + legend_gap - 12.0;
+                draw_legend_box(
+                    cc,
+                    &legend_entries,
+                    &legend_rows,
+                    lx,
+                    ly,
+                    legend_w,
+                    legend_h,
+                    palette,
+                    font_family,
+                );
+            },
         );
-        ctx.close_group(&mut content_canvas, leg_group);
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

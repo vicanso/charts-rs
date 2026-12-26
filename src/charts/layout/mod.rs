@@ -51,19 +51,30 @@ use super::util::Point;
 pub(crate) enum LayoutDirection {
     #[default]
     TopBottom,
+    #[cfg_attr(
+        not(any(feature = "mermaid", feature = "dot", feature = "c4", feature = "d2")),
+        allow(dead_code)
+    )]
     BottomTop,
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
     LeftRight,
+    #[cfg_attr(
+        not(any(feature = "mermaid", feature = "dot", feature = "c4", feature = "d2")),
+        allow(dead_code)
+    )]
     RightLeft,
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "dot"))]
 impl LayoutDirection {
     /// Parses a standard short code (`TB`, `TD`, `BT`, `LR`, `RL`), case-insensitively.
     pub(crate) fn from_token(token: &str) -> Option<Self> {
@@ -88,7 +99,12 @@ impl LayoutDirection {
 ))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoteSide {
+    #[cfg_attr(not(any(feature = "mermaid", feature = "plantuml")), allow(dead_code))]
     Left,
+    #[cfg_attr(
+        not(any(feature = "mermaid", feature = "plantuml", feature = "d2")),
+        allow(dead_code)
+    )]
     Right,
 }
 
@@ -198,8 +214,10 @@ pub(crate) enum EdgeRouting {
     #[default]
     Orthogonal,
     /// Smooth spline through port stubs and dummy waypoints.
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     Spline,
     /// Legacy straight polyline through node centers (clipped by renderers).
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     Polyline,
 }
 

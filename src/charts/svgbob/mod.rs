@@ -20,7 +20,7 @@ use super::base::{ChartBase, DiagramState};
 use super::canvas::Canvas;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
-use super::error::Result;
+use super::error::{Error, Result};
 
 /// An ASCII / Unicode diagram rendered into pure SVG (and optionally raster
 /// images) via svgbob-style geometric recognition.
@@ -62,10 +62,32 @@ impl_diagram_chart!(
 
 impl SvgbobChart {
     fn render_single(&self) -> Result<(Canvas, f32, f32)> {
+        if !self.base.width.is_finite()
+            || !self.base.height.is_finite()
+            || self.base.width < 0.0
+            || self.base.height < 0.0
+        {
+            return Err(Error::Diagram {
+                language: "svgbob",
+                line: None,
+                code: "invalid_dimensions",
+                message: format!(
+                    "canvas width/height must be finite non-negative numbers (got {}x{})",
+                    self.base.width, self.base.height
+                ),
+                suggestion: Some(
+                    "Set width and height to 0.0 for auto-sizing or positive finite pixel sizes."
+                        .to_string(),
+                ),
+            });
+        }
         let grid = grid::parse_and_classify(&self.source)?;
         let scene = extract::extract_scene(&grid)?;
-        let theme = self.active_theme();
-        render::render(self, &grid, &scene, &theme)
+        let chrome = self.prepare_chrome_with(
+            super::diagram::DiagramOverrides::default(),
+            super::diagram::PolarityDefaults::SLATE,
+        )?;
+        render::render(&chrome, &grid, &scene)
     }
 }
 

@@ -13,21 +13,58 @@
 //! Theme-derived diagram palette and inline CSS style (`style` / `classDef` /
 //! `linkStyle`) resolution.
 
-use std::collections::{BTreeMap, HashMap};
+#[cfg(feature = "mermaid")]
+use std::collections::BTreeMap;
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "dbml"))]
+use std::collections::HashMap;
 
-pub(crate) use super::super::color::{Color, ensure_readable_text, mix_color, parse_css_color};
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "dbml",
+    feature = "d2"
+))]
+pub(crate) use super::super::color::ensure_readable_text;
+#[cfg(feature = "mermaid")]
+pub(crate) use super::super::color::parse_css_color;
+pub(crate) use super::super::color::{Color, mix_color};
 use super::super::theme::Theme;
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
+use super::chrome::PolarityDefaults;
+use super::chrome::ThemePolarity;
 
 /// Shared visual constants for the native diagram engines (flat, thin-stroke
 /// style). Inline `style` / `classDef` overrides still take precedence.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "d2"
+))]
 pub(crate) const NODE_STROKE_WIDTH: f32 = 1.0;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "d2"
+))]
 pub(crate) const EDGE_STROKE_WIDTH: f32 = 1.25;
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) const EDGE_THICK_STROKE_WIDTH: f32 = 2.2;
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) const NODE_RADIUS: f32 = 6.0;
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 pub(crate) const SUBGRAPH_RADIUS: f32 = 8.0;
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 pub(crate) const SUBGRAPH_STROKE_WIDTH: f32 = 1.0;
 
 /// Whether nodes are tinted with the theme accent (otherwise neutral fg mix).
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "d2"
+))]
 const USE_ACCENT_NODES: bool = true;
 
 /// Harmonious colors derived from a `charts-rs` [`Theme`].
@@ -40,34 +77,97 @@ pub(crate) struct DiagramPalette {
     pub(crate) is_light: bool,
     pub(crate) bg: Color,
     pub(crate) opaque_bg: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    ))]
     pub(crate) fg: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) node_fill: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) node_stroke: Color,
     pub(crate) edge_stroke: Color,
     pub(crate) text_color: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) node_text_color: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) muted_text: Color,
     pub(crate) edge_label_bg: Color,
     pub(crate) edge_label_stroke: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) header_fill: Color,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    ))]
     pub(crate) subgraph_stroke: Color,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
     pub(crate) note_fill: Color,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
     pub(crate) note_stroke: Color,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
     pub(crate) note_text_color: Color,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) activation_fill: Color,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) secondary_fill: Color,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) tertiary_fill: Color,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) subgraph_fill_override: Option<Color>,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    ))]
     pub(crate) accent: Color,
+    #[cfg(feature = "mermaid")]
     pub(crate) has_primary_override: bool,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) actor_line_color: Option<Color>,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) activation_bkg_color: Option<Color>,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) activation_border_color: Option<Color>,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) actor_bkg_color: Option<Color>,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) actor_border_color: Option<Color>,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) actor_text_color: Option<Color>,
 }
 
+#[cfg(feature = "mermaid")]
 pub(crate) fn lookup_theme_var<'a>(
     vars: &'a BTreeMap<String, String>,
     key: &str,
@@ -79,46 +179,17 @@ pub(crate) fn lookup_theme_var<'a>(
     })
 }
 
+#[cfg(feature = "mermaid")]
 pub(crate) fn lookup_theme_color(vars: &BTreeMap<String, String>, key: &str) -> Option<Color> {
     lookup_theme_var(vars, key).and_then(parse_css_color)
 }
 
 impl DiagramPalette {
-    pub(crate) fn from_theme(theme: &Theme, bg_override: Option<Color>) -> Self {
-        let bg = bg_override.unwrap_or(theme.background_color);
-        let is_light = if bg.is_transparent() {
-            theme.is_light
-        } else {
-            bg.is_light()
-        };
-        let opaque_bg = if bg.is_transparent() {
-            if is_light {
-                Color::white()
-            } else {
-                (24, 24, 27).into()
-            }
-        } else {
-            bg.with_alpha(255)
-        };
-
-        let accent = theme
-            .series
-            .colors
-            .iter()
-            .copied()
-            .find(|c| !c.is_transparent() && !c.is_zero())
-            .unwrap_or((84, 112, 198).into());
-
-        let fg: Color = if theme.is_light == is_light
-            && !theme.title.font.color.is_zero()
-            && !theme.title.font.color.is_transparent()
-        {
-            theme.title.font.color.with_alpha(255)
-        } else if is_light {
-            (32, 37, 46).into()
-        } else {
-            (235, 240, 248).into()
-        };
+    pub(crate) fn from_polarity(_theme: &Theme, polarity: ThemePolarity) -> Self {
+        let is_light = polarity.is_light;
+        let bg = polarity.bg;
+        let opaque_bg = polarity.opaque_bg;
+        let fg = polarity.fg;
         let ui_fg = if !is_light {
             let fg_luma = 0.299 * fg.r as f32 + 0.587 * fg.g as f32 + 0.114 * fg.b as f32;
             if fg_luma < 190.0 {
@@ -132,92 +203,194 @@ impl DiagramPalette {
         let m = |t: f32| mix_color(opaque_bg, fg, t);
         let mui = |t: f32| mix_color(opaque_bg, ui_fg, t);
 
-        let (node_fill, node_stroke) = if USE_ACCENT_NODES {
-            if is_light {
-                (
-                    mix_color(opaque_bg, accent, 0.08),
-                    mix_color(mix_color(opaque_bg, accent, 0.62), fg, 0.12),
-                )
-            } else {
-                (
-                    mix_color(opaque_bg, accent, 0.16),
-                    mix_color(mix_color(opaque_bg, accent, 0.70), fg, 0.15),
-                )
-            }
-        } else if is_light {
-            (m(0.04), m(0.38))
-        } else {
-            (m(0.07), m(0.40))
-        };
+        #[cfg(not(any(
+            feature = "mermaid",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        )))]
+        let _ = polarity.accent;
 
         let edge_stroke = mui(0.55);
-        let muted_text = if is_light { mui(0.60) } else { mui(0.62) };
         let edge_label_stroke = if is_light { m(0.12) } else { m(0.18) };
-        let header_fill = if USE_ACCENT_NODES {
+        #[cfg(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        ))]
+        let subgraph_stroke = if is_light { mui(0.18) } else { mui(0.22) };
+
+        #[cfg(any(
+            feature = "mermaid",
+            feature = "dbml",
+            feature = "plantuml",
+            feature = "d2"
+        ))]
+        let (accent, node_fill, node_stroke, muted_text, header_fill) = {
+            let accent = polarity.accent;
+            let (node_fill, node_stroke) = if USE_ACCENT_NODES {
+                if is_light {
+                    (
+                        mix_color(opaque_bg, accent, 0.08),
+                        mix_color(mix_color(opaque_bg, accent, 0.62), fg, 0.12),
+                    )
+                } else {
+                    (
+                        mix_color(opaque_bg, accent, 0.16),
+                        mix_color(mix_color(opaque_bg, accent, 0.70), fg, 0.15),
+                    )
+                }
+            } else if is_light {
+                (m(0.04), m(0.38))
+            } else {
+                (m(0.07), m(0.40))
+            };
+            let muted_text = if is_light { mui(0.60) } else { mui(0.62) };
+            let header_fill = if USE_ACCENT_NODES {
+                if is_light {
+                    mix_color(opaque_bg, accent, 0.14)
+                } else {
+                    mix_color(opaque_bg, accent, 0.26)
+                }
+            } else if is_light {
+                m(0.07)
+            } else {
+                m(0.11)
+            };
+            (accent, node_fill, node_stroke, muted_text, header_fill)
+        };
+
+        #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
+        let (note_fill, note_stroke) = {
+            let note_base: Color = (250, 204, 21).into();
+            let note_fill = if is_light {
+                mix_color(opaque_bg, note_base, 0.14)
+            } else {
+                mix_color(opaque_bg, (180, 140, 30).into(), 0.20)
+            };
+            let note_stroke = mix_color(mix_color(opaque_bg, (202, 138, 4).into(), 0.70), fg, 0.10);
+            (note_fill, note_stroke)
+        };
+
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+        let (activation_fill, secondary_fill, tertiary_fill) = (
+            if is_light {
+                mix_color(opaque_bg, accent, 0.18)
+            } else {
+                mix_color(opaque_bg, accent, 0.28)
+            },
             if is_light {
                 mix_color(opaque_bg, accent, 0.14)
             } else {
-                mix_color(opaque_bg, accent, 0.26)
-            }
-        } else if is_light {
-            m(0.07)
-        } else {
-            m(0.11)
-        };
-        let subgraph_stroke = if is_light { mui(0.18) } else { mui(0.22) };
-
-        let note_base: Color = (250, 204, 21).into();
-        let note_fill = if is_light {
-            mix_color(opaque_bg, note_base, 0.14)
-        } else {
-            mix_color(opaque_bg, (180, 140, 30).into(), 0.20)
-        };
-        let note_stroke = mix_color(mix_color(opaque_bg, (202, 138, 4).into(), 0.70), fg, 0.10);
-        let activation_fill = if is_light {
-            mix_color(opaque_bg, accent, 0.18)
-        } else {
-            mix_color(opaque_bg, accent, 0.28)
-        };
-        let secondary_fill = if is_light {
-            mix_color(opaque_bg, accent, 0.14)
-        } else {
-            mix_color(opaque_bg, accent, 0.22)
-        };
-        let tertiary_fill = if is_light { m(0.04) } else { m(0.07) };
+                mix_color(opaque_bg, accent, 0.22)
+            },
+            if is_light { m(0.04) } else { m(0.07) },
+        );
 
         Self {
             is_light,
             bg,
             opaque_bg,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "plantuml",
+                feature = "c4",
+                feature = "d2"
+            ))]
             fg,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             node_fill,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             node_stroke,
             edge_stroke,
             text_color: fg,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             node_text_color: fg,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             muted_text,
             edge_label_bg: opaque_bg,
             edge_label_stroke,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             header_fill,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "plantuml",
+                feature = "c4",
+                feature = "d2"
+            ))]
             subgraph_stroke,
+            #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
             note_fill,
+            #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
             note_stroke,
+            #[cfg(any(feature = "mermaid", feature = "dbml", feature = "plantuml"))]
             note_text_color: fg,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             activation_fill,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             secondary_fill,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             tertiary_fill,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             subgraph_fill_override: None,
+            #[cfg(any(
+                feature = "mermaid",
+                feature = "dbml",
+                feature = "plantuml",
+                feature = "d2"
+            ))]
             accent,
+            #[cfg(feature = "mermaid")]
             has_primary_override: false,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             actor_line_color: None,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             activation_bkg_color: None,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             activation_border_color: None,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             actor_bkg_color: None,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             actor_border_color: None,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
             actor_text_color: None,
         }
     }
 
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+    pub(crate) fn from_theme(theme: &Theme, bg_override: Option<Color>) -> Self {
+        let polarity =
+            ThemePolarity::resolve_with(theme, bg_override, None, PolarityDefaults::ENGINE);
+        Self::from_polarity(theme, polarity)
+    }
+
+    #[cfg(feature = "mermaid")]
     pub(crate) fn apply_theme_variables(
         &mut self,
         vars: &BTreeMap<String, String>,
@@ -355,9 +528,18 @@ impl DiagramPalette {
         self.actor_border_color = lookup_theme_color(vars, "actorBorder");
         self.actor_text_color = lookup_theme_color(vars, "actorTextColor");
     }
+}
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+impl DiagramPalette {
     pub(crate) fn subgraph_fill(&self, depth: usize) -> Color {
         let d = depth.min(4) as f32;
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
         if let Some(base) = self.subgraph_fill_override {
             return if depth == 0 {
                 base
@@ -372,6 +554,7 @@ impl DiagramPalette {
         }
     }
 
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) fn box_fill(&self) -> Color {
         if self.is_light {
             mix_color(self.opaque_bg, self.fg, 0.035)
@@ -379,9 +562,19 @@ impl DiagramPalette {
             mix_color(self.opaque_bg, self.fg, 0.05)
         }
     }
+
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+    pub(crate) fn has_subgraph_fill_override(&self) -> bool {
+        self.subgraph_fill_override.is_some()
+    }
 }
 
-/// Inline CSS properties supported on diagram nodes, edges and classes.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "dbml",
+    feature = "d2"
+))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StyleProps {
     pub(crate) fill: Option<Color>,
@@ -391,6 +584,7 @@ pub(crate) struct StyleProps {
     pub(crate) color: Option<Color>,
 }
 
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "dbml"))]
 impl StyleProps {
     pub(crate) fn merge_from(&mut self, other: &StyleProps) {
         if other.fill.is_some() {
@@ -411,6 +605,7 @@ impl StyleProps {
     }
 }
 
+#[cfg(feature = "mermaid")]
 pub(crate) fn parse_style_props(raw: &str) -> StyleProps {
     let mut props = StyleProps::default();
     let mut decls = Vec::new();
@@ -471,6 +666,7 @@ pub(crate) fn parse_style_props(raw: &str) -> StyleProps {
 }
 
 /// Strips matching double or single surrounding quotes and unescapes `\"`.
+#[cfg(any(feature = "mermaid", feature = "dbml"))]
 pub(crate) fn unquote_text(raw: &str) -> String {
     let t = raw.trim();
     if t.len() >= 2
@@ -483,6 +679,7 @@ pub(crate) fn unquote_text(raw: &str) -> String {
 }
 
 /// Splits optional inline `:::cls1,cls2` class suffix from an identifier token.
+#[cfg(any(feature = "mermaid", feature = "dbml"))]
 pub(crate) fn split_inline_classes(token: &str) -> (&str, Vec<String>) {
     if let Some((head, cls)) = token.split_once(":::") {
         let classes = cls
@@ -497,6 +694,7 @@ pub(crate) fn split_inline_classes(token: &str) -> (&str, Vec<String>) {
     }
 }
 
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "dbml"))]
 pub(crate) fn resolve_style(
     classes: &[String],
     inline: &StyleProps,
@@ -512,7 +710,7 @@ pub(crate) fn resolve_style(
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "mermaid"))]
 mod tests {
     use super::*;
 

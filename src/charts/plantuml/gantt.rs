@@ -881,7 +881,7 @@ pub(crate) fn render(
         .collect();
 
     let default_height = (gantt_tasks.len().max(1) as f32 * 36.0 + 130.0).clamp(240.0, 1200.0);
-    let mut gantt = GanttChart::new_with_resolved_theme(gantt_tasks, chart.base_theme(theme_name));
+    let mut gantt = GanttChart::new_with_resolved_theme(gantt_tasks, eff_theme.clone());
 
     if let Some(interval) = parsed.tick_interval {
         gantt.tick_interval = Some(interval);
@@ -927,6 +927,9 @@ pub(crate) fn render(
 
     if !chart.base.title.text.is_empty() {
         gantt.title = chart.base.title.clone();
+        if gantt.title.font.color.is_transparent() {
+            gantt.title.font.color = eff_theme.title.font.color;
+        }
     } else if let Some(ref t) = prep.title
         && !t.is_empty()
     {
@@ -945,6 +948,9 @@ pub(crate) fn render(
     }
     if !chart.base.sub_title.text.is_empty() {
         gantt.sub_title = chart.base.sub_title.clone();
+        if gantt.sub_title.font.color.is_transparent() {
+            gantt.sub_title.font.color = eff_theme.sub_title.font.color;
+        }
     }
     if !chart.base.texts.is_empty() {
         gantt.texts = chart.base.texts.clone();

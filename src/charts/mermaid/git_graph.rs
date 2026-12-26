@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect, Text};
-use super::super::diagram::{close_diagram_group, finish_diagram_canvas, open_diagram_group};
+use super::super::diagram::FrameSpec;
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
 use super::super::limits;
@@ -533,15 +533,10 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(Canvas, f32, f32)> {
     let parsed = parse_git_graph(lines)?;
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
-
-    let title_text = if !chart.base.title.text.is_empty() {
-        Some(chart.base.title.text.clone())
-    } else {
-        fm_title.map(str::to_string)
-    };
-    let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
+    let ctx = chart.prepare_context(theme_name);
+    let theme = ctx.theme();
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family().to_string();
 
     let mut has_own_commit = vec![false; parsed.branches.len()];
     for c in &parsed.commits {
@@ -692,31 +687,15 @@ pub(crate) fn render(
         }
     }
 
-    let (content_w, center_shift) =
-        super::compute_canvas_width(chart, title_text.as_deref(), &theme, max_right);
-    let content_h = chart.base.margin.top
-        + header_h
-        + top_pad
-        + (lanes - 1) as f32 * LANE_GAP
-        + BOTTOM_PAD
-        + chart.base.margin.bottom;
-
-    let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    canvas.background_rect(palette.bg, content_w, content_h);
-    super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
-
-    let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left + center_shift,
-        top: chart.base.margin.top + header_h,
-        right: chart.base.margin.right,
-        bottom: chart.base.margin.bottom,
-    });
+    let diag_h = top_pad + (lanes - 1) as f32 * LANE_GAP + BOTTOM_PAD;
+    let framed = ctx.frame(FrameSpec::engine(max_right, diag_h, fm_title));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     let inner_right = max_right.max(label_w + 16.0);
     for (lane, &(b_idx, _, _)) in shown_branches.iter().enumerate() {
         let y = top_pad + lane as f32 * LANE_GAP;
         let branch_name = &parsed.branches[b_idx].name;
-        let lane_group = open_diagram_group(&mut cc, &chart.base, Some(0), Some(branch_name));
+        let lane_group = ctx.open_group(&mut cc, Some(0), Some(branch_name));
         cc.line(Line {
             color: Some(palette.subgraph_stroke),
             stroke_width: 1.0,
@@ -760,7 +739,7 @@ pub(crate) fn render(
             dominant_baseline: Some("central".to_string()),
             ..Default::default()
         });
-        close_diagram_group(&mut cc, lane_group);
+        ctx.close_group(&mut cc, lane_group);
     }
 
     let commit_pos = |idx: usize| -> (f32, f32, usize) {
@@ -772,7 +751,7 @@ pub(crate) fn render(
 
     for (idx, c) in parsed.commits.iter().enumerate() {
         let (cx, cy, c_lane) = commit_pos(idx);
-        let edge_group = open_diagram_group(&mut cc, &chart.base, Some(1 + idx), None);
+        let edge_group = ctx.open_group(&mut cc, Some(1 + idx), None);
         for (pi, &p_idx) in c.parents.iter().enumerate() {
             let (px, py, p_lane) = commit_pos(p_idx);
             let (d, color) = if p_lane == c_lane {
@@ -812,7 +791,7 @@ pub(crate) fn render(
                 ..Default::default()
             });
         }
-        close_diagram_group(&mut cc, edge_group);
+        ctx.close_group(&mut cc, edge_group);
     }
 
     let bg = palette.opaque_bg;
@@ -826,8 +805,7 @@ pub(crate) fn render(
         } else {
             format!("{commit_id} [{}] ({branch_name})", c.tags.join(", "))
         };
-        let commit_group =
-            open_diagram_group(&mut cc, &chart.base, Some(1 + idx), Some(&commit_tip));
+        let commit_group = ctx.open_group(&mut cc, Some(1 + idx), Some(&commit_tip));
         match c.kind {
             Kind::Normal => {
                 cc.circle(Circle {
@@ -991,8 +969,8 @@ pub(crate) fn render(
                 ..Default::default()
             });
         }
-        close_diagram_group(&mut cc, commit_group);
+        ctx.close_group(&mut cc, commit_group);
     }
 
-    Ok((finish_diagram_canvas(&chart.base, canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

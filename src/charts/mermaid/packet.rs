@@ -14,7 +14,7 @@
 
 use super::super::canvas::Canvas;
 use super::super::component::{Rect, Text};
-use super::super::diagram::{close_diagram_group, finish_diagram_canvas, open_diagram_group};
+use super::super::diagram::FrameSpec;
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_width_family, text_ellipsis};
 use super::super::limits::charge_nodes_diagram;
@@ -147,15 +147,11 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(Canvas, f32, f32)> {
     let (body_title, fields) = parse_packet(lines)?;
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
+    let ctx = chart.prepare_context(theme_name);
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family().to_string();
 
-    let title_text = if !chart.base.title.text.is_empty() {
-        Some(chart.base.title.text.clone())
-    } else {
-        body_title.or_else(|| fm_title.map(str::to_string))
-    };
-    let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
+    let fallback_title = body_title.or_else(|| fm_title.map(str::to_string));
 
     let last_end = fields.last().map(|f| f.end).unwrap_or(0);
     let (bit_w, bitnum_font) = if last_end >= 1000 {
@@ -170,23 +166,9 @@ pub(crate) fn render(
     };
     let rows = (last_end / BITS_PER_ROW) + 1;
     let diag_w = BITS_PER_ROW as f32 * bit_w;
-    let (content_w, center_shift) =
-        super::compute_canvas_width(chart, title_text.as_deref(), &theme, diag_w);
-    let content_h = chart.base.margin.top
-        + header_h
-        + rows as f32 * (BITNUM_H + ROW_H)
-        + chart.base.margin.bottom;
-
-    let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    canvas.background_rect(palette.bg, content_w, content_h);
-    super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
-
-    let mut cc = canvas.child(super::super::util::Box {
-        left: chart.base.margin.left + center_shift,
-        top: chart.base.margin.top + header_h,
-        right: chart.base.margin.right,
-        bottom: chart.base.margin.bottom,
-    });
+    let diag_h = rows as f32 * (BITNUM_H + ROW_H);
+    let framed = ctx.frame(FrameSpec::engine(diag_w, diag_h, fallback_title.as_deref()));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     for field in &fields {
         let start_row = field.start / BITS_PER_ROW;
@@ -209,7 +191,7 @@ pub(crate) fn render(
             } else {
                 format!("{}-{}: {}", field.start, field.end, field.label)
             };
-            let grp = open_diagram_group(&mut cc, &chart.base, Some(r as usize), Some(&tip));
+            let grp = ctx.open_group(&mut cc, Some(r as usize), Some(&tip));
 
             cc.rect(Rect {
                 left: x + 1.0,
@@ -302,9 +284,9 @@ pub(crate) fn render(
                     ..Default::default()
                 });
             }
-            close_diagram_group(&mut cc, grp);
+            ctx.close_group(&mut cc, grp);
         }
     }
 
-    Ok((finish_diagram_canvas(&chart.base, canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

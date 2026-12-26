@@ -1608,3 +1608,212 @@ fn repair_diagram_and_with_limits_respect_feature_gates_and_limits() {
         }
     }
 }
+
+#[cfg(all(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+#[test]
+fn all_eight_diagram_languages_flip_header_contrast_on_background_polarity_change() {
+    use charts_rs::render_chart_from_value;
+    use serde_json::json;
+
+    fn parse_rgb(raw: &str) -> Color {
+        let trimmed = raw.trim();
+        if let Some(inner) = trimmed
+            .strip_prefix("rgb(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let parts: Vec<u8> = inner
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u8>().ok())
+                .collect();
+            if parts.len() >= 3 {
+                return Color::from((parts[0], parts[1], parts[2]));
+            }
+        }
+        Color::from(trimmed)
+    }
+
+    fn channel_lum(c: u8) -> f32 {
+        let s = c as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn wcag_contrast(a: Color, b: Color) -> f32 {
+        let la = 0.2126 * channel_lum(a.r) + 0.7152 * channel_lum(a.g) + 0.0722 * channel_lum(a.b);
+        let lb = 0.2126 * channel_lum(b.r) + 0.7152 * channel_lum(b.g) + 0.0722 * channel_lum(b.b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    fn find_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+        let pat = format!("{key}=\"");
+        let mut search_from = 0;
+        while let Some(rel) = tag[search_from..].find(&pat) {
+            let abs = search_from + rel;
+            if abs == 0 || tag.as_bytes()[abs - 1].is_ascii_whitespace() {
+                let start = abs + pat.len();
+                let end = start + tag[start..].find('"')?;
+                return Some(&tag[start..end]);
+            }
+            search_from = abs + pat.len();
+        }
+        None
+    }
+
+    fn extract_text_fill(svg: &str, needle: &str) -> Color {
+        let marker = format!(">{needle}</text>");
+        let pos = svg
+            .find(&marker)
+            .unwrap_or_else(|| panic!("missing `{marker}` in SVG: {svg}"));
+        let tag_start = svg[..pos]
+            .rfind("<text")
+            .unwrap_or_else(|| panic!("missing `<text` before `{needle}`"));
+        let text_tag = &svg[tag_start..pos];
+        if let Some(raw) = find_attr(text_tag, "fill") {
+            return parse_rgb(raw);
+        }
+        let mut scan = &svg[..tag_start];
+        while let Some(g_pos) = scan.rfind("<g") {
+            if let Some(g_end) = scan[g_pos..].find('>') {
+                let g_tag = &scan[g_pos..g_pos + g_end];
+                if let Some(raw) = find_attr(g_tag, "fill") {
+                    return parse_rgb(raw);
+                }
+            }
+            scan = &scan[..g_pos];
+        }
+        panic!("missing fill attribute for `{needle}` in SVG: {text_tag}");
+    }
+
+    let cases = [
+        ("mermaid", "flowchart LR\n  A --> B"),
+        ("dot", "digraph G { A -> B; }"),
+        ("dbml", "Table users { id int [pk] }"),
+        (
+            "wavedrom",
+            r#"{ "signal": [{ "name": "clk", "wave": "p.." }] }"#,
+        ),
+        ("svgbob", "+---+\n| A |\n+---+"),
+        ("plantuml", "@startuml\nAlice -> Bob : hi\n@enduml"),
+        (
+            "c4",
+            "C4Context\n  Person(u, \"User\")\n  System(s, \"Sys\")\n  Rel(u, s, \"Uses\")",
+        ),
+        ("d2", "a -> b"),
+    ];
+
+    let dark_bg = Color::from("#0f172a");
+    let light_bg = Color::from("#ffffff");
+
+    for (chart_type, src) in cases {
+        let dark_svg = render_chart_from_value(
+            chart_type,
+            &json!({
+                "theme": "light",
+                "background_color": "#0f172a",
+                "title_text": "Header Contrast",
+                "sub_title_text": "Sub Contrast",
+                "source": src,
+            }),
+        )
+        .unwrap_or_else(|e| panic!("{chart_type} dark-bg render failed: {e}"));
+        for label in ["Header Contrast", "Sub Contrast"] {
+            let fg = extract_text_fill(&dark_svg, label);
+            let ratio = wcag_contrast(fg, dark_bg);
+            assert!(
+                ratio >= 4.5,
+                "{chart_type} `{label}` on dark bg contrast {ratio:.2} < 4.5 (fg={fg:?})"
+            );
+        }
+
+        let light_svg = render_chart_from_value(
+            chart_type,
+            &json!({
+                "theme": "dark",
+                "background_color": "#ffffff",
+                "title_text": "Header Contrast",
+                "sub_title_text": "Sub Contrast",
+                "source": src,
+            }),
+        )
+        .unwrap_or_else(|e| panic!("{chart_type} light-bg render failed: {e}"));
+        for label in ["Header Contrast", "Sub Contrast"] {
+            let fg = extract_text_fill(&light_svg, label);
+            let ratio = wcag_contrast(fg, light_bg);
+            assert!(
+                ratio >= 4.5,
+                "{chart_type} `{label}` on light bg contrast {ratio:.2} < 4.5 (fg={fg:?})"
+            );
+        }
+
+        let explicit_svg = render_chart_from_value(
+            chart_type,
+            &json!({
+                "theme": "light",
+                "background_color": "#0f172a",
+                "title_text": "Header Contrast",
+                "sub_title_text": "Sub Contrast",
+                "title_font_color": "#ff00aa",
+                "source": src,
+            }),
+        )
+        .unwrap_or_else(|e| panic!("{chart_type} explicit title color failed: {e}"));
+        assert_eq!(
+            extract_text_fill(&explicit_svg, "Header Contrast"),
+            Color::from("#ff00aa"),
+            "{chart_type} must preserve explicit title_font_color"
+        );
+    }
+
+    // Inline background polarity triggers under `theme: "light"` without JSON background_color.
+    let dot_inline_svg = render_chart_from_value(
+        "dot",
+        &json!({
+            "theme": "light",
+            "title_text": "Header Contrast",
+            "sub_title_text": "Sub Contrast",
+            "source": "digraph G { bgcolor=\"#0f172a\"; a -> b; }",
+        }),
+    )
+    .unwrap();
+    for label in ["Header Contrast", "Sub Contrast"] {
+        let fg = extract_text_fill(&dot_inline_svg, label);
+        let ratio = wcag_contrast(fg, dark_bg);
+        assert!(
+            ratio >= 4.5,
+            "DOT inline dark bgcolor `{label}` contrast {ratio:.2} < 4.5 (fg={fg:?})"
+        );
+    }
+
+    let wd_skin_bg = Color::from((24, 24, 28));
+    let wd_inline_svg = render_chart_from_value(
+        "wavedrom",
+        &json!({
+            "theme": "light",
+            "title_text": "Header Contrast",
+            "sub_title_text": "Sub Contrast",
+            "source": r#"{ "signal": [{ "name": "clk", "wave": "p.." }], "config": { "skin": "dark" } }"#,
+        }),
+    )
+    .unwrap();
+    for label in ["Header Contrast", "Sub Contrast"] {
+        let fg = extract_text_fill(&wd_inline_svg, label);
+        let ratio = wcag_contrast(fg, wd_skin_bg);
+        assert!(
+            ratio >= 4.5,
+            "WaveDrom inline dark skin `{label}` contrast {ratio:.2} < 4.5 (fg={fg:?})"
+        );
+    }
+}

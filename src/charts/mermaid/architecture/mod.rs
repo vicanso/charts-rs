@@ -10,23 +10,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Mermaid `architecture-beta` / `architecture` parser delegating layout &
-//! rendering to [`diagram::architecture`].
+//! Mermaid `architecture-beta` / `architecture` parser and pure-SVG renderer.
+
+mod render;
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::canvas::Canvas;
-use super::super::diagram::architecture as diag_arch;
-pub(crate) use super::super::diagram::architecture::{
+use self::render::{
     ArchGroup, ArchJunction, ArchService, ArchTarget, ArchitectureOptions, ParsedArchitecture,
     PortSide, ResolvedEdge,
 };
-use super::super::error::{Error, Result};
-use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 use super::MermaidChart;
 use super::draw::{EdgeMarker, EdgeStroke};
 use super::preprocess::{MermaidInitConfig, SourceLine};
 use super::style::unquote_text;
+use crate::charts::canvas::Canvas;
+use crate::charts::error::{Error, Result};
+use crate::charts::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
 
 struct RawEdge {
     line_no: usize,
@@ -746,11 +746,9 @@ pub(crate) fn render(
     if parsed.title.is_none() {
         parsed.title = fm_title.map(str::to_string);
     }
-    let (theme, palette) = chart.resolve_theme_and_palette(effective_theme);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(effective_theme);
     let options = ArchitectureOptions {
         font_size: init_cfg.font_size,
     };
-    diag_arch::render(&ctx, &parsed, &options)
+    render::render(&ctx, &parsed, &options)
 }

@@ -19,10 +19,10 @@ use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, RawPath, Rect};
 use super::super::error::{Error, Result};
-use super::super::util::{Box as MarginBox, format_float, write_float};
+use super::super::util::{format_float, write_float};
 use super::style::{StyleProps, mix_color, resolve_style};
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{DiagramRenderContext, plain_formatted_text};
+use super::{DiagramRenderContext, FrameSpec, plain_formatted_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MindShape {
@@ -173,12 +173,9 @@ pub(crate) fn render(
         });
     }
 
-    let theme = ctx.theme;
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
-
-    let title_text = ctx.resolve_title(mm.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
+    let theme = ctx.theme();
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
 
     struct MeasuredNode {
         ft: FormattedText,
@@ -379,18 +376,8 @@ pub(crate) fn render(
     let shift_x = pad - min_x;
     let shift_y = pad - min_y;
 
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), graph_w);
-    let content_h = (graph_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(graph_w, graph_h, mm.title.as_deref()));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     let branch_colors = if theme.series.colors.is_empty() {
         fallback_branch_palette().to_vec()
@@ -633,5 +620,5 @@ pub(crate) fn render(
         ctx.close_group(&mut cc, node_group);
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

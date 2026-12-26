@@ -13,13 +13,12 @@
 //! Theme-derived color palette for WaveDrom timing and bitfield diagrams.
 
 use super::super::color::{Color, contrast_ratio, ensure_readable_text, mix_color};
+use super::super::diagram::ThemePolarity;
 use super::super::theme::Theme;
 use super::parser::{BitfieldColor, WaveSkin};
 
 #[derive(Clone, Debug)]
 pub(crate) struct WaveDromPalette {
-    pub(crate) bg: Color,
-    pub(crate) opaque_bg: Color,
     pub(crate) fg: Color,
     pub(crate) muted_text: Color,
     pub(crate) wave_stroke: Color,
@@ -36,49 +35,11 @@ pub(crate) struct WaveDromPalette {
 }
 
 impl WaveDromPalette {
-    pub(crate) fn from_theme(theme: &Theme, bg_override: Option<Color>, skin: WaveSkin) -> Self {
-        let mut bg = bg_override.unwrap_or(theme.background_color);
-        let mut is_light = if bg.is_transparent() {
-            theme.is_light
-        } else {
-            bg.is_light()
-        };
-
-        if skin == WaveSkin::Dark && bg_override.is_none() && is_light {
-            bg = (24, 24, 28).into();
-            is_light = false;
-        }
-
-        let opaque_bg = if bg.is_transparent() {
-            if is_light {
-                Color::white()
-            } else {
-                (24, 24, 28).into()
-            }
-        } else {
-            bg.with_alpha(255)
-        };
-
-        let accent = theme
-            .series
-            .colors
-            .iter()
-            .copied()
-            .find(|c| !c.is_transparent() && !c.is_zero())
-            .unwrap_or((59, 130, 246).into())
-            .with_alpha(255);
-
-        let preferred_fg = if theme.is_light == is_light
-            && !theme.title.font.color.is_zero()
-            && !theme.title.font.color.is_transparent()
-        {
-            theme.title.font.color.with_alpha(255)
-        } else if is_light {
-            (31, 35, 40).into()
-        } else {
-            (232, 236, 244).into()
-        };
-        let fg = ensure_readable_text(opaque_bg, preferred_fg);
+    pub(crate) fn from_polarity(theme: &Theme, polarity: ThemePolarity, skin: WaveSkin) -> Self {
+        let is_light = polarity.is_light;
+        let opaque_bg = polarity.opaque_bg;
+        let accent = polarity.accent;
+        let fg = polarity.fg;
         let muted_text = mix_color(opaque_bg, fg, if is_light { 0.58 } else { 0.62 });
 
         let lowkey = skin == WaveSkin::Lowkey;
@@ -166,8 +127,6 @@ impl WaveDromPalette {
         }
 
         Self {
-            bg,
-            opaque_bg,
             fg,
             muted_text,
             wave_stroke,
@@ -207,7 +166,7 @@ impl WaveDromPalette {
                 if c.is_transparent() {
                     self.data_neutral_fill
                 } else if c.a < 255 {
-                    mix_color(self.opaque_bg, c.with_alpha(255), c.a as f32 / 255.0)
+                    mix_color(self.edge_label_bg, c.with_alpha(255), c.a as f32 / 255.0)
                 } else {
                     c
                 }

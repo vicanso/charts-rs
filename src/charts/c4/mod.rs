@@ -31,9 +31,7 @@ pub(crate) use structurizr::parse_structurizr;
 
 use super::base::{ChartBase, DiagramState};
 use super::canvas::Canvas;
-use super::diagram::DiagramRenderContext;
 use super::diagram::c4::ParsedC4Diagram;
-use super::diagram::style::DiagramPalette;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 use super::error::Result;
@@ -264,32 +262,7 @@ impl_diagram_chart!(
 impl C4Chart {
     fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         let parsed = parse_c4_auto(&self.source)?;
-        let theme = self.active_theme();
-        let bg_override = self
-            .has_custom_background()
-            .then_some(self.base.background_color);
-        let palette = DiagramPalette::from_theme(&theme, bg_override);
-        let font_family = self.resolved_font_family(&theme);
-
-        let mut base_owned;
-        let base_ref = if self.base.sub_title.text.is_empty()
-            && let Some(ref sub) = parsed.subtitle
-            && !sub.is_empty()
-        {
-            base_owned = self.base.clone();
-            base_owned.sub_title.text = sub.clone();
-            &base_owned
-        } else {
-            &self.base
-        };
-
-        let ctx = DiagramRenderContext {
-            base: base_ref,
-            theme: &theme,
-            palette: &palette,
-            font_family: &font_family,
-            allow_links: self.allow_links,
-        };
+        let ctx = self.prepare_context_with(parsed.subtitle.as_deref())?;
         super::diagram::c4::render(&ctx, &parsed)
     }
 }

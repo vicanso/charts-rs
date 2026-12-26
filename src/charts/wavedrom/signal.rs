@@ -15,25 +15,19 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use super::super::base::{
-    compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
-};
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text};
-use super::super::common::{AnimationConfig, Fill};
+use super::super::common::Fill;
 use super::super::component::{Line, Polygon, RawPath, Rect, Text};
+use super::super::diagram::{DiagramChrome, FrameSpec, ItemInteraction};
 use super::super::error::Result;
-use super::super::theme::Theme;
 use super::super::util::{Point, format_float, write_float};
 use super::palette::WaveDromPalette;
 use super::parser::{
     EdgePathKind, EdgeSpec, HeaderFooter, SignalDiagram, SignalItem, SignalLane, WaveSkin,
     WaveToken,
 };
-use super::{
-    WaveDromChart, compute_chart_header_min_width, draw_diagonal_hatch, fit_label_in_width,
-    measure_text,
-};
+use super::{draw_diagonal_hatch, fit_label_in_width, measure_text};
 
 const LANE_H: f32 = 22.0;
 const LANE_PITCH: f32 = 34.0;
@@ -114,15 +108,11 @@ struct WaveSegment {
 }
 
 pub(crate) fn render(
-    chart: &WaveDromChart,
+    chrome: &DiagramChrome<'_>,
     diagram: &SignalDiagram,
-    theme: &Theme,
+    palette: &WaveDromPalette,
 ) -> Result<(Canvas, f32, f32)> {
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = WaveDromPalette::from_theme(theme, bg_override, diagram.config.skin);
-    let font_family = chart.resolved_font_family(theme);
+    let font_family = chrome.font_family.clone();
 
     let mut rows: Vec<FlatRow<'_>> = Vec::new();
     let mut brackets: Vec<GroupBracket<'_>> = Vec::new();
@@ -202,38 +192,21 @@ pub(crate) fn render(
         + foot_text_h
         + BOTTOM_PAD;
 
-    let title_text = (!chart.base.title.text.is_empty()).then_some(chart.base.title.text.as_str());
-    let chart_header_h = compute_diagram_header_height(&chart.base, title_text, theme);
-    let header_min_w = compute_chart_header_min_width(chart, &font_family, theme);
+    let framed = chrome.frame(FrameSpec {
+        diagram_w: inner_diag_w,
+        diagram_h: inner_diag_h,
+        extra_vertical: 0.0,
+        extra_min_header_w: 0.0,
+        min_outer_size: (120.0, 80.0),
+        fallback_title: None,
+        cap_header_to_width: false,
+        background: None,
+    });
+    let mut canvas = framed.canvas;
+    let tooltip_show = chrome.base.tooltip.show;
 
-    let inner_w = inner_diag_w.max(header_min_w);
-    let content_w = (inner_w + chart.base.margin.left + chart.base.margin.right).max(120.0);
-    let content_h =
-        (chart.base.margin.top + chart_header_h + inner_diag_h + chart.base.margin.bottom)
-            .max(80.0);
-    let center_shift = (inner_w - inner_diag_w).max(0.0) * 0.5;
-
-    let (mut canvas, out_w, out_h) =
-        create_scaled_diagram_canvas(&chart.base, content_w, content_h);
-    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
-    let tooltip_show = chart.base.tooltip.show;
-    if let Some(a) = anim {
-        canvas = canvas.with_style(&a.diagram_fade_css());
-    }
-    canvas.background_rect(palette.bg, content_w, content_h);
-    if chart_header_h > 0.0 {
-        draw_diagram_header(
-            &mut canvas,
-            &chart.base,
-            &font_family,
-            title_text,
-            theme,
-            content_w,
-        );
-    }
-
-    let ox = chart.base.margin.left + center_shift;
-    let oy = chart.base.margin.top + chart_header_h + TOP_PAD;
+    let ox = chrome.base.margin.left + framed.center_shift;
+    let oy = chrome.base.margin.top + framed.header_h + TOP_PAD;
     let wave_x0 = ox + gutter_w;
     let lanes_y0 = oy + head_text_h + head_ticks_h;
 
@@ -250,7 +223,7 @@ pub(crate) fn render(
             oy,
             lanes_y0,
             &font_family,
-            &palette,
+            palette,
         );
     }
     if let Some(foot) = &diagram.foot {
@@ -265,7 +238,7 @@ pub(crate) fn render(
             lanes_y0 + lanes_total_h,
             lanes_y0 + lanes_total_h + foot_ticks_h,
             &font_family,
-            &palette,
+            palette,
         );
     }
 
@@ -277,7 +250,7 @@ pub(crate) fn render(
         lanes_y0,
         total_cols,
         base_cycle_w,
-        &palette,
+        palette,
     );
 
     // 3. Group brackets and labels on the left gutter.
@@ -289,7 +262,7 @@ pub(crate) fn render(
         ox + group_gutter_w,
         lanes_y0,
         &font_family,
-        &palette,
+        palette,
     );
 
     // 4. Signal names, waveforms, and node coordinate collection.
@@ -303,50 +276,48 @@ pub(crate) fn render(
         let lane_y = row_y + (LANE_PITCH - LANE_H) * 0.5;
         let lane_cy = lane_y + LANE_H * 0.5;
 
-        let row_tip = tooltip_show.then(|| lane_tooltip(lane)).flatten();
-        let wrap_row = anim.is_some() || row_tip.is_some();
-        if wrap_row {
-            canvas.push_group_open(
-                anim.map(|_| "diag-anim".to_string()),
-                anim.map(|a| a.delay_style(row_idx)),
-                row_tip,
-            );
-        }
-
-        if !lane.name.is_empty() {
-            canvas.text_unmeasured(Text {
-                text: lane.name.clone(),
-                font_family: Some(font_family.clone()),
-                font_size: Some(NAME_FONT_SIZE),
-                font_color: Some(palette.signal_name_color),
-                x: Some(wave_x0 - 10.0),
-                y: Some(lane_cy),
-                text_anchor: Some("end".to_string()),
-                dominant_baseline: Some("central".to_string()),
+        let row_tip = lane_tooltip(lane);
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(row_idx),
+                fallback_tooltip: row_tip.as_deref(),
                 ..Default::default()
-            });
-        }
+            },
+            |c, _| {
+                if !lane.name.is_empty() {
+                    c.text_unmeasured(Text {
+                        text: lane.name.clone(),
+                        font_family: Some(font_family.clone()),
+                        font_size: Some(NAME_FONT_SIZE),
+                        font_color: Some(palette.signal_name_color),
+                        x: Some(wave_x0 - 10.0),
+                        y: Some(lane_cy),
+                        text_anchor: Some("end".to_string()),
+                        dominant_baseline: Some("central".to_string()),
+                        ..Default::default()
+                    });
+                }
 
-        let lane_cw = base_cycle_w * lane.period * lane.hscale;
-        if !lane.wave.is_empty() {
-            draw_lane_waveform(
-                &mut canvas,
-                lane,
-                wave_x0,
-                lane_y,
-                wave_w,
-                lane_cw,
-                &font_family,
-                &palette,
-                tooltip_show,
-            );
-        }
-
-        if wrap_row {
-            canvas.push_group_close();
-        }
+                let lane_cw = base_cycle_w * lane.period * lane.hscale;
+                if !lane.wave.is_empty() {
+                    draw_lane_waveform(
+                        c,
+                        lane,
+                        wave_x0,
+                        lane_y,
+                        wave_w,
+                        lane_cw,
+                        &font_family,
+                        palette,
+                        tooltip_show,
+                    );
+                }
+            },
+        );
         row_idx += 1;
 
+        let lane_cw = base_cycle_w * lane.period * lane.hscale;
         for (idx, ch) in lane.node.chars().enumerate() {
             if ch != '.' && ch != ' ' {
                 let nx = wave_x0 + ((idx as f32 - lane.phase) * lane_cw).clamp(0.0, wave_w);
@@ -359,23 +330,19 @@ pub(crate) fn render(
     // 5. Edge connections & labels on top of waveforms.
     for edge in &diagram.edges {
         if let (Some(&p1), Some(&p2)) = (node_coords.get(&edge.from), node_coords.get(&edge.to)) {
-            let edge_tip = (tooltip_show && !edge.label.is_empty()).then(|| edge.label.clone());
-            let wrap_edge = anim.is_some() || edge_tip.is_some();
-            if wrap_edge {
-                canvas.push_group_open(
-                    anim.map(|_| "diag-anim".to_string()),
-                    anim.map(|a| a.delay_style(row_count)),
-                    edge_tip,
-                );
-            }
-            draw_edge(&mut canvas, edge, p1, p2, &font_family, &palette);
-            if wrap_edge {
-                canvas.push_group_close();
-            }
+            chrome.with_item(
+                &mut canvas,
+                ItemInteraction {
+                    step: Some(row_count),
+                    fallback_tooltip: Some(edge.label.as_str()),
+                    ..Default::default()
+                },
+                |c, _| draw_edge(c, edge, p1, p2, &font_family, palette),
+            );
         }
     }
 
-    Ok((canvas, out_w, out_h))
+    Ok((canvas, framed.out_w, framed.out_h))
 }
 
 fn wave_token_char(tok: WaveToken) -> char {
@@ -1489,7 +1456,7 @@ fn draw_gap_break(canvas: &mut Canvas, cx: f32, y_top: f32, y_bot: f32, palette:
     );
     canvas.append(super::super::component::Component::RawPath(RawPath {
         d: fill_d,
-        fill: Some(palette.opaque_bg),
+        fill: Some(palette.edge_label_bg),
         stroke: None,
         ..Default::default()
     }));

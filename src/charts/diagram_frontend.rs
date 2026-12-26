@@ -457,7 +457,6 @@ pub(crate) fn map_backend_error(language: DiagramLanguage, err: Error) -> Error 
     feature = "dbml",
     feature = "wavedrom",
     feature = "svgbob",
-    feature = "plantuml",
     feature = "c4",
     feature = "d2"
 ))]
@@ -1302,11 +1301,60 @@ macro_rules! impl_diagram_chart {
                 self.state.set_explicit_sketch(&mut self.base, sketch);
             }
 
-            pub(crate) fn resolved_font_family(
+            #[allow(dead_code)]
+            pub(crate) fn prepare_chrome_with(
                 &self,
-                theme: &$crate::charts::theme::Theme,
-            ) -> String {
-                $crate::charts::base::DiagramState::resolved_font_family(&self.base, theme)
+                overrides: $crate::charts::diagram::DiagramOverrides,
+                defaults: $crate::charts::diagram::PolarityDefaults,
+            ) -> $crate::charts::error::Result<$crate::charts::diagram::DiagramChrome<'_>> {
+                if self.state.custom_theme.is_none()
+                    && let Some(ref theme_name) = self.state.theme_name
+                {
+                    $crate::charts::base::check_theme_name(theme_name)?;
+                }
+                let theme = self.active_theme();
+                let mut merged = overrides;
+                if merged.background_color.is_none() && self.has_custom_background() {
+                    merged.background_color = Some(self.base.background_color);
+                }
+                let orig_theme = std::sync::Arc::clone(&theme);
+                Ok($crate::charts::diagram::DiagramChrome::resolve(
+                    &self.base,
+                    &orig_theme,
+                    theme,
+                    merged,
+                    defaults,
+                    self.allow_links,
+                ))
+            }
+
+            #[cfg(any(feature = "dbml", feature = "plantuml", feature = "c4", feature = "d2"))]
+            #[allow(dead_code)]
+            pub(crate) fn prepare_context_with(
+                &self,
+                fallback_sub_title: Option<&str>,
+            ) -> $crate::charts::error::Result<$crate::charts::diagram::DiagramRenderContext<'_>> {
+                if self.state.custom_theme.is_none()
+                    && let Some(ref theme_name) = self.state.theme_name
+                {
+                    $crate::charts::base::check_theme_name(theme_name)?;
+                }
+                let theme = self.active_theme();
+                let bg_override = self
+                    .has_custom_background()
+                    .then_some(self.base.background_color);
+                let orig_theme = std::sync::Arc::clone(&theme);
+                Ok($crate::charts::diagram::DiagramRenderContext::from_resolved(
+                    &self.base,
+                    &orig_theme,
+                    theme,
+                    $crate::charts::diagram::DiagramOverrides {
+                        background_color: bg_override,
+                        sub_title: fallback_sub_title.map(str::to_string),
+                        ..Default::default()
+                    },
+                    self.allow_links,
+                ))
             }
         }
 
@@ -1324,6 +1372,40 @@ macro_rules! impl_diagram_chart {
         ) -> $crate::charts::error::Result<String> {
             $crate::charts::base::check_theme_name(theme)?;
             $chart_ty::new_with_theme(source, theme).svg()
+        }
+    };
+    (
+        $chart_ty:ident,
+        $lang:expr,
+        $feature_name:literal,
+        $to_svg_fn:ident,
+        $to_svg_with_theme_fn:ident,
+        validate = $(#[$validate_meta:meta])* $validate_fn:ident,
+        lower = $lower_fn:path,
+        render = $render_fn:path $(,)?
+    ) => {
+        $crate::charts::diagram_frontend::impl_diagram_chart!(
+            $chart_ty,
+            $lang,
+            $feature_name,
+            $to_svg_fn,
+            $to_svg_with_theme_fn
+        );
+
+        impl $chart_ty {
+            fn render_single(
+                &self,
+            ) -> $crate::charts::error::Result<($crate::charts::canvas::Canvas, f32, f32)> {
+                let ir = $lower_fn(&self.source)?;
+                let ctx = self.prepare_context_with(None)?;
+                $render_fn(&ctx, &ir)
+            }
+        }
+
+        $(#[$validate_meta])*
+        #[cfg_attr(docsrs, doc(cfg(feature = $feature_name)))]
+        pub fn $validate_fn(source: &str) -> $crate::charts::error::Result<()> {
+            $lower_fn(source).map(|_| ())
         }
     };
 }

@@ -20,7 +20,7 @@ use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::font::{measure_text_advance_family, measure_text_width_family};
 use super::super::limits;
-use super::super::util::{Box as MarginBox, Point};
+use super::super::util::Point;
 use super::draw::{
     EdgeEnd, EdgeMarker, NodeShape, attach_edge_ends, build_routed_path, clip_point_to_rect,
     draw_cardinality_label, draw_edge_label, draw_edge_marker, draw_note_box,
@@ -36,7 +36,9 @@ use super::style::{
 use super::text::{
     FormattedText, draw_multiline_text, draw_multiline_text_styled, format_and_measure,
 };
-use super::{ClickLink, DiagramRenderContext, compute_subgraph_steps, plain_formatted_text};
+use super::{
+    ClickLink, DiagramRenderContext, FrameSpec, compute_subgraph_steps, plain_formatted_text,
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ClassMember {
@@ -123,8 +125,8 @@ pub(crate) fn render(
         }
     }
 
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let header_font_size = 13.5_f32;
     let ann_font_size = 11.5_f32;
     let member_font_size = 12.0_f32;
@@ -637,21 +639,8 @@ pub(crate) fn render(
     let layout_w = layout.width.max(max_x + shift_x + 24.0);
     let layout_h = layout.height.max(max_y + shift_y + 24.0);
 
-    let title_text = ctx.resolve_title(cd.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), layout_w);
-    let content_h = (layout_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(layout_w, layout_h, cd.title.as_deref()));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     // 1. Namespaces.
     let ns_parents: Vec<Option<usize>> = cd.namespaces.iter().map(|s| s.parent).collect();
@@ -1032,7 +1021,7 @@ pub(crate) fn render(
         ctx.end_linked_item(&mut cc, item);
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }
 
 fn pill_aabb(cx: f32, cy: f32, ft: &FormattedText) -> (f32, f32, f32, f32) {

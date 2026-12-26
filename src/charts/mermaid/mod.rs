@@ -34,14 +34,13 @@ pub(crate) use super::diagram::{ClickLink, DiagramRenderContext, draw, layout, s
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::base::{
-    ChartBase, DiagramState, check_theme_name, compute_diagram_header_height,
-    create_scaled_diagram_canvas, draw_diagram_header,
-};
+use super::base::{ChartBase, DiagramState, check_theme_name};
 use super::canvas::Canvas;
+use super::diagram::chrome::flip_theme_text_polarity;
+use super::diagram::{DiagramChrome, DiagramOverrides, PolarityDefaults};
 use super::diagram_lang::{DiagramLanguage, DiagramRenderOptions};
 use super::error::{Error, Result};
-use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name, get_theme};
+use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name};
 use preprocess::{DiagramKind, preprocess};
 
 /// A Mermaid diagram rendered into pure SVG (and optionally raster images).
@@ -279,7 +278,10 @@ impl MermaidChart {
             }
         }
         let orig_theme = self.initial_theme();
-        if !merged_vars.is_empty() {
+        let bg_flips_orig = self.has_custom_background()
+            && !self.base.background_color.is_transparent()
+            && self.base.background_color.is_light() != orig_theme.is_light;
+        if !merged_vars.is_empty() || bg_flips_orig {
             if effective_chart.base.title.font.color == orig_theme.title.font.color {
                 effective_chart.base.title.font.color = super::color::Color::default();
             }
@@ -458,27 +460,8 @@ impl MermaidChart {
             DiagramKind::C4 => {
                 let parsed =
                     super::c4::parse_mermaid_c4(&self.source).map_err(retag_c4_err_as_mermaid)?;
-                let (resolved_theme, palette) =
-                    chart_ref.resolve_theme_and_palette(&effective_theme);
-                let font_family = chart_ref.resolved_font_family(&resolved_theme);
-                let mut base_owned;
-                let base_ref = if chart_ref.base.sub_title.text.is_empty()
-                    && let Some(ref sub) = parsed.subtitle
-                    && !sub.is_empty()
-                {
-                    base_owned = chart_ref.base.clone();
-                    base_owned.sub_title.text = sub.clone();
-                    &base_owned
-                } else {
-                    &chart_ref.base
-                };
-                let ctx = DiagramRenderContext {
-                    base: base_ref,
-                    theme: &resolved_theme,
-                    palette: &palette,
-                    font_family: &font_family,
-                    allow_links: chart_ref.allow_links,
-                };
+                let ctx =
+                    chart_ref.prepare_context_with(&effective_theme, parsed.subtitle.as_deref());
                 super::diagram::c4::render(&ctx, &parsed).map_err(retag_c4_err_as_mermaid)
             }
         }?;
@@ -519,10 +502,6 @@ impl MermaidChart {
         self.state.set_explicit_sketch(&mut self.base, sketch);
     }
 
-    pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
-        DiagramState::resolved_font_family(&self.base, theme)
-    }
-
     pub(crate) fn theme_var(&self, key: &str) -> Option<&str> {
         style::lookup_theme_var(&self.effective_theme_variables, key)
     }
@@ -531,19 +510,33 @@ impl MermaidChart {
         style::lookup_theme_color(&self.effective_theme_variables, key)
     }
 
-    pub(crate) fn diagram_context<'a>(
-        &'a self,
-        theme: &'a Theme,
-        palette: &'a style::DiagramPalette,
-        font_family: &'a str,
-    ) -> DiagramRenderContext<'a> {
-        DiagramRenderContext {
-            base: &self.base,
+    pub(crate) fn prepare_context(&self, theme_name: &str) -> DiagramRenderContext<'_> {
+        self.prepare_context_with(theme_name, None)
+    }
+
+    pub(crate) fn prepare_context_with(
+        &self,
+        theme_name: &str,
+        fallback_sub_title: Option<&str>,
+    ) -> DiagramRenderContext<'_> {
+        let orig_theme = self.initial_theme();
+        let bg_override = self
+            .has_custom_background()
+            .then_some(self.base.background_color);
+        let (theme, palette) = self.resolve_theme_and_palette(theme_name);
+        let chrome = DiagramChrome::resolve(
+            &self.base,
+            &orig_theme,
             theme,
-            palette,
-            font_family,
-            allow_links: self.allow_links,
-        }
+            DiagramOverrides {
+                background_color: bg_override,
+                sub_title: fallback_sub_title.map(str::to_string),
+                ..Default::default()
+            },
+            PolarityDefaults::ENGINE,
+            self.allow_links,
+        );
+        DiagramRenderContext { chrome, palette }
     }
 
     pub(crate) fn resolve_theme_and_palette(
@@ -554,7 +547,9 @@ impl MermaidChart {
         let bg_override = self
             .has_custom_background()
             .then_some(self.base.background_color);
-        if self.effective_theme_variables.is_empty() {
+        let bg_flips_base = bg_override
+            .is_some_and(|bg| !bg.is_transparent() && bg.is_light() != base_theme.is_light);
+        if self.effective_theme_variables.is_empty() && !bg_flips_base {
             return (
                 base_theme.clone(),
                 style::DiagramPalette::from_theme(&base_theme, bg_override),
@@ -587,19 +582,7 @@ impl MermaidChart {
             resolved.is_light = bg.is_light();
         }
         if resolved.is_light != base_theme.is_light {
-            let polar_theme = get_theme(if resolved.is_light {
-                THEME_LIGHT
-            } else {
-                THEME_DARK
-            });
-            resolved.title.font.color = polar_theme.title.font.color;
-            resolved.sub_title.font.color = polar_theme.sub_title.font.color;
-            resolved.legend.font.color = polar_theme.legend.font.color;
-            resolved.x_axis.font.color = polar_theme.x_axis.font.color;
-            resolved.y_axis.font.color = polar_theme.y_axis.font.color;
-            resolved.series.label.font.color = polar_theme.series.label.font.color;
-            resolved.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
-            resolved.grid.stroke_color = polar_theme.grid.stroke_color;
+            flip_theme_text_polarity(&mut resolved);
         }
         if let Some(tc) = self
             .theme_var_color("textColor")
@@ -755,18 +738,6 @@ pub(crate) fn parse_click_link(rest: &str) -> Option<(String, ClickLink)> {
             target,
         },
     ))
-}
-
-/// Opens an SVG `<a>` link on `canvas` if `chart.allow_links` is true and
-/// `link` has an allowlisted URL. Returns `true` when `push_link_close` must
-/// be called after drawing the node.
-#[allow(dead_code)]
-pub(crate) fn maybe_open_link(
-    canvas: &mut Canvas,
-    chart: &MermaidChart,
-    link: Option<&ClickLink>,
-) -> bool {
-    super::diagram::maybe_open_link(canvas, chart.allow_links, link)
 }
 
 /// Validates a Mermaid diagram source string without returning the SVG output.
@@ -998,72 +969,4 @@ pub fn mermaid_capabilities() -> MermaidCapabilities {
             "gitGraph: only left-to-right layout (TB/BT are accepted but rendered left-to-right); mainBranchName, showBranches, showCommitLabel, rotateCommitLabel and parallelCommits config are not supported; auto-generated commit ids are not labeled",
         ],
     }
-}
-
-pub(crate) fn compute_header_min_width(
-    font_family: &str,
-    title: &super::common::TitleConfig,
-    title_text: Option<&str>,
-    sub_title: &super::common::TitleConfig,
-    default_title_size: f32,
-    default_sub_title_size: f32,
-) -> f32 {
-    super::diagram::compute_header_min_width(
-        font_family,
-        title,
-        title_text,
-        sub_title,
-        default_title_size,
-        default_sub_title_size,
-    )
-}
-
-pub(crate) fn compute_canvas_width(
-    chart: &MermaidChart,
-    title_text: Option<&str>,
-    theme: &Arc<Theme>,
-    diagram_w: f32,
-) -> (f32, f32) {
-    let font_family = chart.resolved_font_family(theme);
-    super::diagram::compute_diagram_canvas_width(
-        &chart.base,
-        &font_family,
-        title_text,
-        theme,
-        diagram_w,
-    )
-}
-
-pub(crate) fn compute_header_height(
-    chart: &MermaidChart,
-    title_text: Option<&str>,
-    theme: &Arc<Theme>,
-) -> f32 {
-    compute_diagram_header_height(&chart.base, title_text, theme)
-}
-
-pub(crate) fn draw_header(
-    canvas: &mut Canvas,
-    chart: &MermaidChart,
-    title_text: Option<&str>,
-    theme: &Arc<Theme>,
-    content_w: f32,
-) {
-    let font_family = chart.resolved_font_family(theme);
-    draw_diagram_header(
-        canvas,
-        &chart.base,
-        &font_family,
-        title_text,
-        theme,
-        content_w,
-    );
-}
-
-pub(crate) fn create_scaled_canvas(
-    chart: &MermaidChart,
-    content_w: f32,
-    content_h: f32,
-) -> (Canvas, f32, f32) {
-    create_scaled_diagram_canvas(&chart.base, content_w, content_h)
 }

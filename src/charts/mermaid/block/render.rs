@@ -16,23 +16,23 @@
 
 use std::collections::HashMap;
 
-use super::super::canvas::Canvas;
-use super::super::color::Color;
-use super::super::component::{Polygon, RawPath, Rect};
-use super::super::error::{Error, Result};
-use super::super::limits;
-use super::super::util::{Box as MarginBox, Point};
-use super::draw::{
+use crate::charts::canvas::Canvas;
+use crate::charts::color::Color;
+use crate::charts::component::{Polygon, RawPath, Rect};
+use crate::charts::diagram::draw::{
     EdgeMarker, EdgeStroke, NodeShape, build_orthogonal_edge_path, clip_point_to_shape,
     draw_edge_label, draw_edge_marker, draw_node,
 };
-use super::layout::EdgeRouting;
-use super::style::{
+use crate::charts::diagram::layout::EdgeRouting;
+use crate::charts::diagram::style::{
     DiagramPalette, EDGE_STROKE_WIDTH, EDGE_THICK_STROKE_WIDTH, NODE_STROKE_WIDTH, SUBGRAPH_RADIUS,
     SUBGRAPH_STROKE_WIDTH, StyleProps, ensure_readable_text,
 };
-use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{DiagramRenderContext, plain_formatted_text};
+use crate::charts::diagram::text::{FormattedText, draw_multiline_text, format_and_measure};
+use crate::charts::diagram::{DiagramRenderContext, FrameSpec, plain_formatted_text};
+use crate::charts::error::{Error, Result};
+use crate::charts::limits;
+use crate::charts::util::Point;
 
 const COL_GAP: f32 = 24.0;
 const ROW_GAP: f32 = 26.0;
@@ -47,15 +47,18 @@ const ORTHO_RADIUS: f32 = 6.0;
 
 /// Position and column span assigned to one item inside a row-major grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct GridCellPlacement {
-    pub col: usize,
-    pub row: usize,
-    pub col_span: usize,
+pub(in crate::charts::mermaid) struct GridCellPlacement {
+    pub(in crate::charts::mermaid) col: usize,
+    pub(in crate::charts::mermaid) row: usize,
+    pub(in crate::charts::mermaid) col_span: usize,
 }
 
 /// Packs items of column widths `spans` left-to-right into rows of `cols` columns,
 /// returning `(row_count, placements)`.
-pub(crate) fn pack_row_major(spans: &[usize], cols: usize) -> (usize, Vec<GridCellPlacement>) {
+pub(in crate::charts::mermaid) fn pack_row_major(
+    spans: &[usize],
+    cols: usize,
+) -> (usize, Vec<GridCellPlacement>) {
     let cols = cols.max(1);
     let mut placements = Vec::with_capacity(spans.len());
     let mut row = 0usize;
@@ -90,7 +93,7 @@ pub(crate) fn pack_row_major(spans: &[usize], cols: usize) -> (usize, Vec<GridCe
 /// Computes clean orthogonal waypoints connecting axis-aligned rectangles
 /// `src = (x, y, w, h)` and `dst = (x, y, w, h)` with optional perpendicular
 /// `port_offset` for separating parallel edges.
-pub(crate) fn route_grid_box_edge(
+fn route_grid_box_edge(
     src: (f32, f32, f32, f32),
     dst: (f32, f32, f32, f32),
     port_offset: f32,
@@ -166,72 +169,72 @@ pub(crate) fn route_grid_box_edge(
 // ── Block AST ──────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ArrowDirs {
-    pub(crate) left: bool,
-    pub(crate) right: bool,
-    pub(crate) up: bool,
-    pub(crate) down: bool,
+pub(super) struct ArrowDirs {
+    pub(super) left: bool,
+    pub(super) right: bool,
+    pub(super) up: bool,
+    pub(super) down: bool,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum LeafKind {
+pub(super) enum LeafKind {
     Shape(NodeShape),
     BlockArrow(ArrowDirs),
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct LeafBlock {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) kind: LeafKind,
-    pub(crate) span: usize,
-    pub(crate) classes: Vec<String>,
-    pub(crate) inline_style: StyleProps,
+pub(super) struct LeafBlock {
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) kind: LeafKind,
+    pub(super) span: usize,
+    pub(super) classes: Vec<String>,
+    pub(super) inline_style: StyleProps,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct CompositeScope {
-    pub(crate) title: Option<String>,
-    pub(crate) span: usize,
-    pub(crate) columns: Option<usize>,
-    pub(crate) items: Vec<ScopeItem>,
-    pub(crate) classes: Vec<String>,
-    pub(crate) inline_style: StyleProps,
+pub(super) struct CompositeScope {
+    pub(super) title: Option<String>,
+    pub(super) span: usize,
+    pub(super) columns: Option<usize>,
+    pub(super) items: Vec<ScopeItem>,
+    pub(super) classes: Vec<String>,
+    pub(super) inline_style: StyleProps,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum ScopeItem {
+pub(super) enum ScopeItem {
     Leaf(usize),
     Composite(usize),
     Space(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TargetRef {
+pub(super) enum TargetRef {
     Leaf(usize),
     Composite(usize),
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct BlockEdge {
-    pub(crate) from: TargetRef,
-    pub(crate) to: TargetRef,
-    pub(crate) stroke: EdgeStroke,
-    pub(crate) start_marker: EdgeMarker,
-    pub(crate) end_marker: EdgeMarker,
-    pub(crate) label: Option<String>,
+pub(super) struct BlockEdge {
+    pub(super) from: TargetRef,
+    pub(super) to: TargetRef,
+    pub(super) stroke: EdgeStroke,
+    pub(super) start_marker: EdgeMarker,
+    pub(super) end_marker: EdgeMarker,
+    pub(super) label: Option<String>,
 }
 
-pub(crate) struct ParsedBlockDiagram {
-    pub(crate) title: Option<String>,
-    pub(crate) leaves: Vec<LeafBlock>,
-    pub(crate) scopes: Vec<CompositeScope>, // index 0 is root
-    pub(crate) targets: HashMap<String, TargetRef>,
-    pub(crate) edges: Vec<BlockEdge>,
-    pub(crate) class_defs: HashMap<String, StyleProps>,
-    pub(crate) pending_classes: Vec<(Vec<String>, String)>,
-    pub(crate) pending_styles: Vec<(String, StyleProps)>,
-    pub(crate) auto_seq: usize,
+pub(super) struct ParsedBlockDiagram {
+    pub(super) title: Option<String>,
+    pub(super) leaves: Vec<LeafBlock>,
+    pub(super) scopes: Vec<CompositeScope>, // index 0 is root
+    pub(super) targets: HashMap<String, TargetRef>,
+    pub(super) edges: Vec<BlockEdge>,
+    pub(super) class_defs: HashMap<String, StyleProps>,
+    pub(super) pending_classes: Vec<(Vec<String>, String)>,
+    pub(super) pending_styles: Vec<(String, StyleProps)>,
+    pub(super) auto_seq: usize,
 }
 
 // ── Layout ─────────────────────────────────────────────────────────────────────
@@ -581,9 +584,9 @@ fn draw_block_arrow(
         let mut d = String::new();
         for (i, p) in points.iter().enumerate() {
             d.push(if i == 0 { 'M' } else { 'L' });
-            super::super::util::write_float(&mut d, p.x);
+            crate::charts::util::write_float(&mut d, p.x);
             d.push(' ');
-            super::super::util::write_float(&mut d, p.y);
+            crate::charts::util::write_float(&mut d, p.y);
             d.push(' ');
         }
         d.push('Z');
@@ -644,12 +647,12 @@ fn target_rect(
 
 /// Options controlling grid-block diagram rendering.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct BlockOptions {
-    pub(crate) font_size: Option<f32>,
+pub(super) struct BlockOptions {
+    pub(super) font_size: Option<f32>,
 }
 
 /// Renders a parsed grid-block diagram into pure SVG.
-pub(crate) fn render(
+pub(super) fn render(
     ctx: &DiagramRenderContext<'_>,
     parsed: &ParsedBlockDiagram,
     options: &BlockOptions,
@@ -659,13 +662,10 @@ pub(crate) fn render(
             message: "block diagram has no blocks".to_string(),
         });
     }
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let font_size = options.font_size.unwrap_or(13.0);
     let title_font_size = (font_size - 0.5).max(11.0);
-
-    let title_text = ctx.resolve_title(parsed.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
 
     let mut leaf_fts = Vec::with_capacity(parsed.leaves.len());
     let mut leaf_sizes = Vec::with_capacity(parsed.leaves.len());
@@ -1005,19 +1005,8 @@ pub(crate) fn render(
 
     let diag_w = (root_w + OUTER_PAD * 2.0).max(max_x + extra_left + OUTER_PAD);
     let diag_h = (root_h + OUTER_PAD * 2.0).max(max_y + extra_top + OUTER_PAD);
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), diag_w);
-    let content_h = (diag_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(diag_w, diag_h, parsed.title.as_deref()));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     // 1. Draw composite block containers (outer to inner order preserves nesting paint).
     draw_composites_recursive(
@@ -1171,7 +1160,7 @@ pub(crate) fn render(
     }
 
     let _ = EdgeRouting::Orthogonal;
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }
 
 fn is_scope_ancestor(

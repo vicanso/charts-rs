@@ -44,6 +44,7 @@ impl ParsedFlowchart {
         }
     }
 
+    #[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
     fn ensure_node(
         &mut self,
         id: &str,
@@ -81,6 +82,7 @@ impl ParsedFlowchart {
             subgraph: current_subgraph,
             classes: classes.to_vec(),
             inline_style: StyleProps::default(),
+            ..Default::default()
         });
         Ok(idx)
     }
@@ -871,6 +873,7 @@ fn parse_subgraph_header(rest: &str, line_no: usize) -> Result<(String, String)>
     Ok((r.to_string(), r.to_string()))
 }
 
+#[cfg_attr(not(feature = "d2"), allow(clippy::needless_update))]
 fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedFlowchart> {
     let mut fc = ParsedFlowchart::new(direction);
     let mut sg_stack: Vec<(usize, usize)> = Vec::new(); // (subgraph_idx, opening line_no)
@@ -934,6 +937,7 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                     parent,
                     inline_style: StyleProps::default(),
                     direction: None,
+                    ..Default::default()
                 });
                 sg_stack.push((sg_idx, sl.line_no));
                 continue;
@@ -1074,6 +1078,7 @@ fn parse_flowchart(direction: Direction, lines: &[SourceLine]) -> Result<ParsedF
                             end_marker: op.end_marker,
                             label: op.label.clone(),
                             min_len: op.min_len,
+                            ..Default::default()
                         });
                     }
                 }
@@ -1149,9 +1154,7 @@ pub(crate) fn render(
     }
     fc.title = fm_title.map(str::to_string);
 
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name);
     let routing = match init_cfg.flowchart_curve {
         None | Some(EdgeCurve::Step) => EdgeRouting::Orthogonal,
         Some(EdgeCurve::Smooth) => EdgeRouting::Spline,
@@ -1162,8 +1165,9 @@ pub(crate) fn render(
         routing,
         node_spacing: init_cfg.flowchart_node_spacing,
         rank_spacing: init_cfg.flowchart_rank_spacing,
+        ..Default::default()
     };
-    diag_fc::render(&ctx, &mut fc, &options)
+    diag_fc::render(&ctx, &fc, &options)
 }
 
 #[cfg(test)]

@@ -16,14 +16,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
-use super::super::base::{
-    compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
-    is_safe_link_url,
-};
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text, mix_color, parse_css_color};
-use super::super::common::{Align, AnimationConfig, Fill};
+use super::super::common::{Align, Fill};
 use super::super::component::{Circle, Line, RawPath, Rect, Text, TextSpan};
+use super::super::diagram::chrome::is_safe_link_url;
+use super::super::diagram::{
+    ClickLink, DiagramChrome, DiagramOverrides, FrameSpec, ItemInteraction, PolarityDefaults,
+    ThemePolarity,
+};
 use super::super::error::Result;
 use super::super::font::{measure_text_advance_family, measure_text_width_family};
 use super::super::layout::{
@@ -241,30 +242,10 @@ struct DotPalette {
 }
 
 impl DotPalette {
-    fn from_theme(theme: &Theme, bg_override: Option<Color>) -> Self {
-        let bg = bg_override.unwrap_or(theme.background_color);
-        let is_light = if bg.is_transparent() {
-            theme.is_light
-        } else {
-            bg.is_light()
-        };
-        let opaque_bg = if bg.is_transparent() {
-            if is_light {
-                (255, 255, 255).into()
-            } else {
-                (24, 24, 28).into()
-            }
-        } else {
-            bg.with_alpha(255)
-        };
-
-        let accent = theme
-            .series
-            .colors
-            .first()
-            .copied()
-            .unwrap_or_else(|| (84, 112, 198).into())
-            .with_alpha(255);
+    fn from_polarity(theme: &Theme, polarity: ThemePolarity) -> Self {
+        let is_light = polarity.is_light;
+        let opaque_bg = polarity.opaque_bg;
+        let accent = polarity.accent;
 
         let node_fill = if is_light {
             mix_color((255, 255, 255).into(), accent, 0.04)
@@ -301,13 +282,7 @@ impl DotPalette {
             (148, 163, 184).into()
         };
 
-        let preferred_text = if !theme.title.font.color.is_zero() {
-            theme.title.font.color.with_alpha(255)
-        } else if is_light {
-            (31, 35, 40).into()
-        } else {
-            (229, 231, 235).into()
-        };
+        let preferred_text = polarity.fg;
         let node_text = ensure_readable_text(node_fill, preferred_text);
         let edge_stroke = mix_color(node_text, node_stroke, 0.35);
         let edge_text = ensure_readable_text(opaque_bg, preferred_text);
@@ -1675,30 +1650,26 @@ fn uses_layered_layout(graph: &DotGraph) -> bool {
     graph.is_directed
 }
 
-pub(crate) fn render(
-    chart: &DotChart,
-    graph: &DotGraph,
-    theme: &Theme,
-) -> Result<(Canvas, f32, f32)> {
+pub(crate) fn render(chart: &DotChart, graph: &DotGraph) -> Result<(Canvas, f32, f32)> {
     let dot_bg = if !chart.has_custom_background() {
         attr_str(&graph.graph_attrs, "bgcolor").and_then(resolve_dot_color)
     } else {
         None
     };
-    let palette = DotPalette::from_theme(
-        theme,
-        chart
-            .has_custom_background()
-            .then_some(chart.base.background_color)
-            .or(dot_bg),
-    );
-    let mut font_family = chart.resolved_font_family(theme);
-    if !chart.has_custom_font_family()
-        && let Some(gn_font) = attr_plain(&graph.graph_attrs, "fontname")
-        && !gn_font.trim().is_empty()
-    {
-        font_family = gn_font;
-    }
+    let gn_font = (!chart.has_custom_font_family())
+        .then(|| attr_plain(&graph.graph_attrs, "fontname"))
+        .flatten()
+        .filter(|s| !s.trim().is_empty());
+    let chrome = chart.prepare_chrome_with(
+        DiagramOverrides {
+            background_color: dot_bg,
+            font_family: gn_font,
+            ..Default::default()
+        },
+        PolarityDefaults::SLATE,
+    )?;
+    let palette = DotPalette::from_polarity(&chrome.theme, chrome.polarity);
+    let font_family = chrome.font_family.clone();
 
     let rankdir = render_direction(graph);
     let sketch_active = chart
@@ -1770,11 +1741,11 @@ pub(crate) fn render(
             (w, h, cb, routed, steps)
         };
 
-    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
-    let tooltip_show = chart.base.tooltip.show;
+    let has_anim = chrome.base.animation.is_some();
+    let tooltip_show = chrome.base.tooltip.show;
 
     let mut cluster_steps = vec![usize::MAX; graph.clusters.len()];
-    if anim.is_some() {
+    if has_anim {
         for cid in (0..graph.clusters.len()).rev() {
             let mut min_step = cluster_steps[cid];
             for &ni in &graph.clusters[cid].node_indices {
@@ -1829,11 +1800,6 @@ pub(crate) fn render(
         (0.0, 0.0)
     };
 
-    let json_title = if chart.base.title.text.is_empty() {
-        None
-    } else {
-        Some(chart.base.title.text.clone())
-    };
     let graph_label_lines = graph
         .graph_attrs
         .get("label")
@@ -1853,7 +1819,6 @@ pub(crate) fn render(
         0.0
     };
 
-    let header_h = compute_diagram_header_height(&chart.base, json_title.as_deref(), theme);
     let top_graph_label_h = if graph_label_loc == "t" {
         graph_label_h
     } else {
@@ -1865,95 +1830,45 @@ pub(crate) fn render(
         0.0
     };
 
-    let mut min_header_w = if graph_label_lines.is_empty() {
+    let extra_min_header_w = if graph_label_lines.is_empty() {
         0.0
     } else {
         graph_label_w(&graph_label_lines, &font_family, graph_label_fs) + 24.0
     };
-    if let Some(t) = json_title.as_deref()
-        && !t.is_empty()
-    {
-        let size = if chart.base.title.font.size > 0.0 {
-            chart.base.title.font.size
-        } else {
-            theme.title.font.size
-        };
-        let m = chart.base.title.margin.unwrap_or_default();
-        let tw = measure_text_width_family(&font_family, size, t)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        min_header_w = min_header_w.max(tw + m.left + m.right + 16.0);
-    }
-    if !chart.base.sub_title.text.is_empty() {
-        let size = if chart.base.sub_title.font.size > 0.0 {
-            chart.base.sub_title.font.size
-        } else {
-            theme.sub_title.font.size
-        };
-        let m = chart.base.sub_title.margin.unwrap_or_default();
-        let tw = measure_text_width_family(&font_family, size, &chart.base.sub_title.text)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        min_header_w = min_header_w.max(tw + m.left + m.right + 16.0);
-    }
 
-    let inner_w = diagram_w.max(min_header_w);
-    let content_w = (inner_w + chart.base.margin.left + chart.base.margin.right).max(120.0);
-    let content_h = (header_h
-        + top_graph_label_h
-        + diagram_h
-        + bot_graph_label_h
-        + chart.base.margin.top
-        + chart.base.margin.bottom)
-        .max(80.0);
-
-    let offset_x = chart.base.margin.left + (inner_w - diagram_w) * 0.5 + extra_left;
-    let offset_y = chart.base.margin.top + header_h + top_graph_label_h + extra_top;
-    let base_offset_y = chart.base.margin.top + header_h + top_graph_label_h;
+    let framed = chrome.frame(FrameSpec {
+        diagram_w,
+        diagram_h,
+        extra_vertical: top_graph_label_h + bot_graph_label_h,
+        extra_min_header_w,
+        min_outer_size: (120.0, 80.0),
+        fallback_title: None,
+        cap_header_to_width: false,
+        background: None,
+    });
+    let offset_x = chrome.base.margin.left + framed.center_shift + extra_left;
+    let offset_y = chrome.base.margin.top + framed.header_h + top_graph_label_h + extra_top;
+    let base_offset_y = chrome.base.margin.top + framed.header_h + top_graph_label_h;
 
     for v in &mut visuals {
         v.cx += offset_x;
         v.cy += offset_y;
     }
 
-    let (mut canvas, out_w, out_h) =
-        create_scaled_diagram_canvas(&chart.base, content_w, content_h);
-    if let Some(a) = anim {
-        canvas = canvas.with_style(&a.diagram_fade_css());
-    }
-    let canvas_bg = if chart.has_custom_background() {
-        chart.base.background_color
-    } else if let Some(bg) = dot_bg {
-        bg
-    } else {
-        theme.background_color
-    };
-    canvas.background_rect(canvas_bg, content_w, content_h);
-
-    if header_h > 0.0 {
-        draw_diagram_header(
-            &mut canvas,
-            &chart.base,
-            &font_family,
-            json_title.as_deref(),
-            theme,
-            content_w,
-        );
-    }
-
+    let mut canvas = framed.canvas;
     if !graph_label_lines.is_empty() {
         let gl_color = attr_str(&graph.graph_attrs, "fontcolor")
             .and_then(resolve_dot_color)
             .unwrap_or(palette.edge_text);
         let y_base = if graph_label_loc == "t" {
-            chart.base.margin.top + header_h + 6.0
+            chrome.base.margin.top + framed.header_h + 6.0
         } else {
             base_offset_y + diagram_h + 4.0
         };
         draw_lines_centered(
             &mut canvas,
             &graph_label_lines,
-            content_w * 0.5,
+            framed.content_w * 0.5,
             y_base,
             graph_label_w(&graph_label_lines, &font_family, graph_label_fs),
             &font_family,
@@ -1965,6 +1880,7 @@ pub(crate) fn render(
     // 1. Draw clusters back-to-front (outer parents before inner children)
     draw_clusters(
         &mut canvas,
+        &chrome,
         &graph.clusters,
         &cluster_boxes,
         &cluster_steps,
@@ -1972,22 +1888,18 @@ pub(crate) fn render(
         offset_y,
         &palette,
         &font_family,
-        chart.allow_links,
-        tooltip_show,
-        anim,
     );
 
     // 2. Draw edges behind nodes
     if !hide_edges {
         draw_prepared_edges(
             &mut canvas,
+            &chrome,
             &prepared_edges,
             &node_steps,
             offset_x,
             offset_y,
             &palette,
-            chart.allow_links,
-            anim,
         );
     }
 
@@ -1997,32 +1909,22 @@ pub(crate) fn render(
             continue;
         }
         let step = node_steps.get(ni).copied().unwrap_or(0);
-        draw_node(
-            &mut canvas,
-            &graph.nodes[ni].id,
-            v,
-            &palette,
-            chart.allow_links,
-            tooltip_show,
-            anim,
-            step,
-        );
+        draw_node(&mut canvas, &chrome, &graph.nodes[ni].id, v, &palette, step);
     }
 
     // 4. Draw interior record / HTML table port stubs over cell borders
     if !hide_edges {
         draw_prepared_edge_stubs(
             &mut canvas,
+            &chrome,
             &prepared_edges,
             &node_steps,
             offset_x,
             offset_y,
-            chart.allow_links,
-            anim,
         );
     }
 
-    Ok((canvas, out_w, out_h))
+    Ok((canvas, framed.out_w, framed.out_h))
 }
 
 fn compute_undirected_bfs_steps(node_count: usize, edges: &[DotEdge]) -> Vec<usize> {
@@ -2880,6 +2782,7 @@ fn cluster_label_layout(
 #[allow(clippy::too_many_arguments)]
 fn draw_clusters(
     canvas: &mut Canvas,
+    chrome: &DiagramChrome<'_>,
     clusters: &[DotCluster],
     boxes: &[SubgraphBox],
     cluster_steps: &[usize],
@@ -2887,9 +2790,6 @@ fn draw_clusters(
     offset_y: f32,
     palette: &DotPalette,
     base_font_family: &str,
-    allow_links: bool,
-    tooltip_show: bool,
-    anim: Option<&AnimationConfig>,
 ) {
     for (cid, cluster) in clusters.iter().enumerate() {
         let Some(b) = boxes.get(cid).copied() else {
@@ -2926,97 +2826,90 @@ fn draw_clusters(
             .clamp(0.4, 6.0);
         let dash = dash_array_for_style(&style);
 
-        let link_url = attr_plain(&cluster.attrs, "url")
+        let target = attr_plain(&cluster.attrs, "target").filter(|s| !s.trim().is_empty());
+        let link = attr_plain(&cluster.attrs, "url")
             .or_else(|| attr_plain(&cluster.attrs, "href"))
             .map(|s| s.trim().to_string())
-            .filter(|s| allow_links && is_safe_link_url(s));
+            .filter(|s| !s.is_empty())
+            .map(|href| ClickLink {
+                href,
+                tooltip: None,
+                target,
+            });
         let explicit_tooltip =
             attr_plain(&cluster.attrs, "tooltip").filter(|s| !s.trim().is_empty());
-        let eff_tooltip = explicit_tooltip.or_else(|| {
-            if !tooltip_show {
-                return None;
-            }
-            let lbl = cluster
+        let fallback_label = if chrome.base.tooltip.show {
+            cluster
                 .attrs
                 .get("label")
                 .map(|v| parse_plain_lines(v, None, None))
                 .map(|lines| text_lines_plain(&lines))
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| cluster.id.clone());
-            (!lbl.is_empty()).then_some(lbl)
-        });
-        let step = cluster_steps.get(cid).copied().unwrap_or(0);
-        let wrap_group = anim.is_some() || (link_url.is_none() && eff_tooltip.is_some());
-        if wrap_group {
-            canvas.push_group_open(
-                anim.map(|_| "diag-anim".to_string()),
-                anim.map(|a| a.delay_style(step)),
-                if link_url.is_none() {
-                    eff_tooltip.clone()
-                } else {
-                    None
-                },
-            );
-        }
-        if let Some(url) = &link_url {
-            let target = attr_plain(&cluster.attrs, "target").filter(|s| !s.trim().is_empty());
-            canvas.push_link_open(url.clone(), target, eff_tooltip);
-        }
-
-        if style.rounded {
-            draw_rounded_box_path(
-                canvas,
-                x,
-                y,
-                w,
-                h,
-                8.0,
-                Some(fill),
-                Some(stroke),
-                stroke_w,
-                dash,
-            );
+                .unwrap_or_else(|| cluster.id.clone())
         } else {
-            canvas.rect(Rect {
-                fill: Some(Fill::Solid(fill)),
-                color: Some(stroke),
-                stroke_width: Some(stroke_w),
-                stroke_dash_array: dash.map(str::to_string),
-                left: x,
-                top: y,
-                width: w,
-                height: h,
+            String::new()
+        };
+        let step = cluster_steps.get(cid).copied().unwrap_or(0);
+
+        chrome.with_item(
+            canvas,
+            ItemInteraction {
+                step: Some(step),
+                link: link.as_ref(),
+                explicit_tooltip: explicit_tooltip.as_deref(),
+                fallback_tooltip: (!fallback_label.is_empty()).then_some(fallback_label.as_str()),
                 ..Default::default()
-            });
-        }
+            },
+            |canvas, _| {
+                if style.rounded {
+                    draw_rounded_box_path(
+                        canvas,
+                        x,
+                        y,
+                        w,
+                        h,
+                        8.0,
+                        Some(fill),
+                        Some(stroke),
+                        stroke_w,
+                        dash,
+                    );
+                } else {
+                    canvas.rect(Rect {
+                        fill: Some(Fill::Solid(fill)),
+                        color: Some(stroke),
+                        stroke_width: Some(stroke_w),
+                        stroke_dash_array: dash.map(str::to_string),
+                        left: x,
+                        top: y,
+                        width: w,
+                        height: h,
+                        ..Default::default()
+                    });
+                }
 
-        if let Some(layout) = cluster_label_layout(cluster, x, y, w, h, base_font_family) {
-            let eff_bg = if fill.is_transparent() {
-                palette.opaque_bg
-            } else {
-                fill
-            };
-            let fg = attr_str(&cluster.attrs, "fontcolor")
-                .and_then(resolve_dot_color)
-                .unwrap_or_else(|| ensure_readable_text(eff_bg, palette.cluster_text));
-            draw_lines_centered(
-                canvas,
-                &layout.lines,
-                layout.label_x,
-                layout.label_y,
-                layout.tw,
-                &layout.font_family,
-                layout.font_size,
-                fg,
-            );
-        }
-
-        if link_url.is_some() {
-            canvas.push_link_close();
-        }
-        if wrap_group {
-            canvas.push_group_close();
-        }
+                if let Some(layout) = cluster_label_layout(cluster, x, y, w, h, base_font_family) {
+                    let eff_bg = if fill.is_transparent() {
+                        palette.opaque_bg
+                    } else {
+                        fill
+                    };
+                    let fg = attr_str(&cluster.attrs, "fontcolor")
+                        .and_then(resolve_dot_color)
+                        .unwrap_or_else(|| ensure_readable_text(eff_bg, palette.cluster_text));
+                    draw_lines_centered(
+                        canvas,
+                        &layout.lines,
+                        layout.label_x,
+                        layout.label_y,
+                        layout.tw,
+                        &layout.font_family,
+                        layout.font_size,
+                        fg,
+                    );
+                }
+            },
+        );
     }
 }
 
@@ -4562,16 +4455,14 @@ fn prepared_edges_bounds(edges: &[PreparedEdge]) -> (f32, f32, f32, f32) {
     (b.min_x, b.min_y, b.max_x, b.max_y)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_prepared_edges(
     canvas: &mut Canvas,
+    chrome: &DiagramChrome<'_>,
     edges: &[PreparedEdge],
     node_steps: &[usize],
     offset_x: f32,
     offset_y: f32,
     palette: &DotPalette,
-    allow_links: bool,
-    anim: Option<&AnimationConfig>,
 ) {
     for e in edges {
         let pts: Vec<Point> = e
@@ -4589,90 +4480,82 @@ fn draw_prepared_edges(
             .copied()
             .unwrap_or(0)
             .max(node_steps.get(e.to).copied().unwrap_or(0));
-        let link_url = allow_links.then_some(e.link_url.as_deref()).flatten();
-        let wrap_group = anim.is_some() || (link_url.is_none() && e.tooltip.is_some());
-        if wrap_group {
-            canvas.push_group_open(
-                anim.map(|_| "diag-anim".to_string()),
-                anim.map(|a| a.delay_style(edge_step)),
-                if link_url.is_none() {
-                    e.tooltip.clone()
-                } else {
-                    None
-                },
-            );
-        }
-        if let Some(url) = link_url {
-            canvas.push_link_open(url.to_string(), e.link_target.clone(), e.tooltip.clone());
-        }
-
-        canvas.raw_path(RawPath {
-            d,
-            fill: None,
-            stroke: Some(e.stroke),
-            stroke_width: e.stroke_width,
-            stroke_dash_array: e.dash.map(str::to_string),
-            stroke_linecap: Some("round"),
-            stroke_linejoin: Some("round"),
-            offset: (0.0, 0.0),
-            ..Default::default()
+        let link = e.link_url.as_ref().map(|href| ClickLink {
+            href: href.clone(),
+            tooltip: None,
+            target: e.link_target.clone(),
         });
 
-        if pts.len() >= 2 {
-            if e.draw_head && e.arrowhead != "none" {
-                let tip = pts[pts.len() - 1];
-                let tail = pts[pts.len() - 2];
-                draw_arrowhead(
-                    canvas,
-                    tail,
-                    tip,
-                    &e.arrowhead,
-                    e.arrow_scale,
-                    e.stroke,
-                    e.stroke_width,
-                    palette.opaque_bg,
-                );
-            }
-            if e.draw_tail && e.arrowtail != "none" {
-                let tip = pts[0];
-                let next = pts[1];
-                draw_arrowhead(
-                    canvas,
-                    next,
-                    tip,
-                    &e.arrowtail,
-                    e.arrow_scale,
-                    e.stroke,
-                    e.stroke_width,
-                    palette.opaque_bg,
-                );
-            }
-        }
+        chrome.with_item(
+            canvas,
+            ItemInteraction {
+                step: Some(edge_step),
+                link: link.as_ref(),
+                explicit_tooltip: e.tooltip.as_deref(),
+                ..Default::default()
+            },
+            |canvas, _| {
+                canvas.raw_path(RawPath {
+                    d,
+                    fill: None,
+                    stroke: Some(e.stroke),
+                    stroke_width: e.stroke_width,
+                    stroke_dash_array: e.dash.map(str::to_string),
+                    stroke_linecap: Some("round"),
+                    stroke_linejoin: Some("round"),
+                    offset: (0.0, 0.0),
+                    ..Default::default()
+                });
 
-        for p in [&e.main_pill, &e.head_pill, &e.tail_pill]
-            .into_iter()
-            .flatten()
-        {
-            draw_prepared_pill(canvas, p, offset_x, offset_y, palette.label_pill_bg);
-        }
+                if pts.len() >= 2 {
+                    if e.draw_head && e.arrowhead != "none" {
+                        let tip = pts[pts.len() - 1];
+                        let tail = pts[pts.len() - 2];
+                        draw_arrowhead(
+                            canvas,
+                            tail,
+                            tip,
+                            &e.arrowhead,
+                            e.arrow_scale,
+                            e.stroke,
+                            e.stroke_width,
+                            palette.opaque_bg,
+                        );
+                    }
+                    if e.draw_tail && e.arrowtail != "none" {
+                        let tip = pts[0];
+                        let next = pts[1];
+                        draw_arrowhead(
+                            canvas,
+                            next,
+                            tip,
+                            &e.arrowtail,
+                            e.arrow_scale,
+                            e.stroke,
+                            e.stroke_width,
+                            palette.opaque_bg,
+                        );
+                    }
+                }
 
-        if link_url.is_some() {
-            canvas.push_link_close();
-        }
-        if wrap_group {
-            canvas.push_group_close();
-        }
+                for p in [&e.main_pill, &e.head_pill, &e.tail_pill]
+                    .into_iter()
+                    .flatten()
+                {
+                    draw_prepared_pill(canvas, p, offset_x, offset_y, palette.label_pill_bg);
+                }
+            },
+        );
     }
 }
 
 fn draw_prepared_edge_stubs(
     canvas: &mut Canvas,
+    chrome: &DiagramChrome<'_>,
     edges: &[PreparedEdge],
     node_steps: &[usize],
     offset_x: f32,
     offset_y: f32,
-    allow_links: bool,
-    anim: Option<&AnimationConfig>,
 ) {
     for e in edges {
         if e.interior_stubs.is_empty() {
@@ -4683,47 +4566,45 @@ fn draw_prepared_edge_stubs(
             .copied()
             .unwrap_or(0)
             .max(node_steps.get(e.to).copied().unwrap_or(0));
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(edge_step)),
-                None,
-            );
-        }
-        let link_url = allow_links.then_some(e.link_url.as_deref()).flatten();
-        if let Some(url) = link_url {
-            canvas.push_link_open(url.to_string(), e.link_target.clone(), e.tooltip.clone());
-        }
-        for stub in &e.interior_stubs {
-            if stub.len() < 2 {
-                continue;
-            }
-            let pts: Vec<Point> = stub
-                .iter()
-                .map(|p| Point {
-                    x: p.x + offset_x,
-                    y: p.y + offset_y,
-                })
-                .collect();
-            let d = build_edge_svg_path(&pts, false);
-            canvas.raw_path(RawPath {
-                d,
-                fill: None,
-                stroke: Some(e.stroke),
-                stroke_width: e.stroke_width,
-                stroke_dash_array: e.dash.map(str::to_string),
-                stroke_linecap: Some("round"),
-                stroke_linejoin: Some("round"),
-                offset: (0.0, 0.0),
+        let link = e.link_url.as_ref().map(|href| ClickLink {
+            href: href.clone(),
+            tooltip: e.tooltip.clone(),
+            target: e.link_target.clone(),
+        });
+        chrome.with_item(
+            canvas,
+            ItemInteraction {
+                step: Some(edge_step),
+                link: link.as_ref(),
                 ..Default::default()
-            });
-        }
-        if link_url.is_some() {
-            canvas.push_link_close();
-        }
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+            },
+            |canvas, _| {
+                for stub in &e.interior_stubs {
+                    if stub.len() < 2 {
+                        continue;
+                    }
+                    let pts: Vec<Point> = stub
+                        .iter()
+                        .map(|p| Point {
+                            x: p.x + offset_x,
+                            y: p.y + offset_y,
+                        })
+                        .collect();
+                    let d = build_edge_svg_path(&pts, false);
+                    canvas.raw_path(RawPath {
+                        d,
+                        fill: None,
+                        stroke: Some(e.stroke),
+                        stroke_width: e.stroke_width,
+                        stroke_dash_array: e.dash.map(str::to_string),
+                        stroke_linecap: Some("round"),
+                        stroke_linejoin: Some("round"),
+                        offset: (0.0, 0.0),
+                        ..Default::default()
+                    });
+                }
+            },
+        );
     }
 }
 
@@ -5434,83 +5315,67 @@ fn draw_lines_centered(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_node(
     canvas: &mut Canvas,
+    chrome: &DiagramChrome<'_>,
     node_id: &str,
     v: &NodeVisual,
     palette: &DotPalette,
-    allow_links: bool,
-    tooltip_show: bool,
-    anim: Option<&AnimationConfig>,
     step: usize,
 ) {
-    let eff_tooltip = v
-        .tooltip
-        .clone()
-        .or_else(|| tooltip_show.then(|| node_fallback_label(node_id, &v.content)));
-    let link_url = v
-        .link_url
-        .as_deref()
-        .filter(|url| allow_links && is_safe_link_url(url));
-    let wrap_group = anim.is_some() || (link_url.is_none() && eff_tooltip.is_some());
-    if wrap_group {
-        canvas.push_group_open(
-            anim.map(|_| "diag-anim".to_string()),
-            anim.map(|a| a.delay_style(step)),
-            if link_url.is_none() {
-                eff_tooltip.clone()
-            } else {
-                None
-            },
-        );
-    }
-    if let Some(url) = link_url {
-        canvas.push_link_open(url.to_string(), v.link_target.clone(), eff_tooltip);
-    }
+    let link = v.link_url.as_ref().map(|href| ClickLink {
+        href: href.clone(),
+        tooltip: None,
+        target: v.link_target.clone(),
+    });
+    let fallback_label = (v.tooltip.is_none() && chrome.base.tooltip.show)
+        .then(|| node_fallback_label(node_id, &v.content));
 
     let x = v.cx - v.width * 0.5;
     let y = v.cy - v.height * 0.5;
     let dash = dash_array_for_style(&v.style);
 
-    match &v.content {
-        LabelContent::HtmlTable(tbl) => {
-            draw_html_table(canvas, v, tbl, palette, dash);
-        }
-        LabelContent::Record(root) => {
-            draw_record_node(canvas, v, root, dash);
-        }
-        LabelContent::Plain(lines) => {
-            draw_node_shape(canvas, v, x, y, v.width, v.height, dash);
-            if v.shape != ShapeKind::Point && !lines.is_empty() {
-                let (tw, th) = measure_text_lines(lines, &v.font_family, v.font_size);
-                let y_shift = match v.shape {
-                    ShapeKind::Cylinder | ShapeKind::House | ShapeKind::Tab => 4.0,
-                    ShapeKind::Folder => 3.5,
-                    ShapeKind::InvHouse => -4.0,
-                    _ => 0.0,
-                };
-                let text_top = v.cy - th * 0.5 + y_shift;
-                draw_lines_centered(
-                    canvas,
-                    lines,
-                    v.cx,
-                    text_top,
-                    tw,
-                    &v.font_family,
-                    v.font_size,
-                    v.font_color,
-                );
+    chrome.with_item(
+        canvas,
+        ItemInteraction {
+            step: Some(step),
+            link: link.as_ref(),
+            explicit_tooltip: v.tooltip.as_deref(),
+            fallback_tooltip: fallback_label.as_deref(),
+            ..Default::default()
+        },
+        |canvas, _| match &v.content {
+            LabelContent::HtmlTable(tbl) => {
+                draw_html_table(canvas, v, tbl, palette, dash);
             }
-        }
-    }
-
-    if link_url.is_some() {
-        canvas.push_link_close();
-    }
-    if wrap_group {
-        canvas.push_group_close();
-    }
+            LabelContent::Record(root) => {
+                draw_record_node(canvas, v, root, dash);
+            }
+            LabelContent::Plain(lines) => {
+                draw_node_shape(canvas, v, x, y, v.width, v.height, dash);
+                if v.shape != ShapeKind::Point && !lines.is_empty() {
+                    let (tw, th) = measure_text_lines(lines, &v.font_family, v.font_size);
+                    let y_shift = match v.shape {
+                        ShapeKind::Cylinder | ShapeKind::House | ShapeKind::Tab => 4.0,
+                        ShapeKind::Folder => 3.5,
+                        ShapeKind::InvHouse => -4.0,
+                        _ => 0.0,
+                    };
+                    let text_top = v.cy - th * 0.5 + y_shift;
+                    draw_lines_centered(
+                        canvas,
+                        lines,
+                        v.cx,
+                        text_top,
+                        tw,
+                        &v.font_family,
+                        v.font_size,
+                        v.font_color,
+                    );
+                }
+            }
+        },
+    );
 }
 
 fn draw_polygon_path(

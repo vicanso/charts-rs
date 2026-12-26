@@ -1720,7 +1720,7 @@ fn extract_safe_link_token(text: &str) -> Option<String> {
             matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | '"')
         });
         if (tok.starts_with("https://") || tok.starts_with("http://"))
-            && super::super::base::is_safe_link_url(tok)
+            && super::super::diagram::chrome::is_safe_link_url(tok)
         {
             return Some(tok.to_string());
         }

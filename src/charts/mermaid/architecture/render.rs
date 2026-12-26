@@ -16,22 +16,22 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::super::canvas::Canvas;
-use super::super::color::Color;
-use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
-use super::super::error::Result;
-use super::super::limits;
-use super::super::util::{Box as MarginBox, Point, write_float};
-use super::block::{GridCellPlacement, pack_row_major};
-use super::draw::{
+use super::super::block::{GridCellPlacement, pack_row_major};
+use crate::charts::canvas::Canvas;
+use crate::charts::color::Color;
+use crate::charts::component::{Circle, Line, Polygon, RawPath, Rect};
+use crate::charts::diagram::draw::{
     EdgeMarker, EdgeStroke, build_orthogonal_edge_path, draw_edge_label, draw_edge_marker,
 };
-use super::style::{
+use crate::charts::diagram::style::{
     DiagramPalette, EDGE_STROKE_WIDTH, SUBGRAPH_RADIUS, SUBGRAPH_STROKE_WIDTH,
     ensure_readable_text, mix_color,
 };
-use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{DiagramRenderContext, plain_formatted_text};
+use crate::charts::diagram::text::{FormattedText, draw_multiline_text, format_and_measure};
+use crate::charts::diagram::{DiagramRenderContext, FrameSpec, plain_formatted_text};
+use crate::charts::error::Result;
+use crate::charts::limits;
+use crate::charts::util::{Point, write_float};
 
 const ICON_SIZE: f32 = 52.0;
 const ICON_RADIUS: f32 = 11.0;
@@ -49,7 +49,7 @@ const ORTHO_RADIUS: f32 = 6.0;
 // ── AST & Validation ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PortSide {
+pub(super) enum PortSide {
     Left,
     Right,
     Top,
@@ -57,7 +57,7 @@ pub(crate) enum PortSide {
 }
 
 impl PortSide {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub(super) fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_uppercase().as_str() {
             "L" => Some(Self::Left),
             "R" => Some(Self::Right),
@@ -67,7 +67,7 @@ impl PortSide {
         }
     }
 
-    pub(crate) fn unit_normal(self) -> (f32, f32) {
+    pub(super) fn unit_normal(self) -> (f32, f32) {
         match self {
             Self::Left => (-1.0, 0.0),
             Self::Right => (1.0, 0.0),
@@ -78,52 +78,52 @@ impl PortSide {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ArchTarget {
+pub(super) enum ArchTarget {
     Group(usize),   // index into `groups` (0 is virtual root, user groups start at 1)
     Service(usize), // index into `services`
     Junction(usize),
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ArchGroup {
-    pub(crate) id: String,
-    pub(crate) icon: Option<String>,
-    pub(crate) title: String,
-    pub(crate) parent: usize, // group index; 0 = root
-    pub(crate) line_no: usize,
-    pub(crate) children: Vec<ArchTarget>,
+pub(super) struct ArchGroup {
+    pub(super) id: String,
+    pub(super) icon: Option<String>,
+    pub(super) title: String,
+    pub(super) parent: usize, // group index; 0 = root
+    pub(super) line_no: usize,
+    pub(super) children: Vec<ArchTarget>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ArchService {
-    pub(crate) icon: String,
-    pub(crate) title: String,
-    pub(crate) parent: usize, // group index; 0 = root
+pub(super) struct ArchService {
+    pub(super) icon: String,
+    pub(super) title: String,
+    pub(super) parent: usize, // group index; 0 = root
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ArchJunction {
-    pub(crate) parent: usize, // group index; 0 = root
+pub(super) struct ArchJunction {
+    pub(super) parent: usize, // group index; 0 = root
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ResolvedEdge {
-    pub(crate) from: ArchTarget,
-    pub(crate) from_side: PortSide,
-    pub(crate) to: ArchTarget,
-    pub(crate) to_side: PortSide,
-    pub(crate) stroke: EdgeStroke,
-    pub(crate) start_marker: EdgeMarker,
-    pub(crate) end_marker: EdgeMarker,
-    pub(crate) label: Option<String>,
+pub(super) struct ResolvedEdge {
+    pub(super) from: ArchTarget,
+    pub(super) from_side: PortSide,
+    pub(super) to: ArchTarget,
+    pub(super) to_side: PortSide,
+    pub(super) stroke: EdgeStroke,
+    pub(super) start_marker: EdgeMarker,
+    pub(super) end_marker: EdgeMarker,
+    pub(super) label: Option<String>,
 }
 
-pub(crate) struct ParsedArchitecture {
-    pub(crate) title: Option<String>,
-    pub(crate) groups: Vec<ArchGroup>, // index 0 is virtual root
-    pub(crate) services: Vec<ArchService>,
-    pub(crate) junctions: Vec<ArchJunction>,
-    pub(crate) edges: Vec<ResolvedEdge>,
+pub(super) struct ParsedArchitecture {
+    pub(super) title: Option<String>,
+    pub(super) groups: Vec<ArchGroup>, // index 0 is virtual root
+    pub(super) services: Vec<ArchService>,
+    pub(super) junctions: Vec<ArchJunction>,
+    pub(super) edges: Vec<ResolvedEdge>,
 }
 
 // ── Hierarchical Constraint Grid Layout ────────────────────────────────────────
@@ -1713,23 +1713,20 @@ fn draw_groups_recursive(gidx: usize, depth: usize, ctx: &GroupDrawCtx<'_>, cc: 
 
 /// Options controlling architecture diagram rendering.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ArchitectureOptions {
-    pub(crate) font_size: Option<f32>,
+pub(super) struct ArchitectureOptions {
+    pub(super) font_size: Option<f32>,
 }
 
 /// Renders a parsed architecture diagram into pure SVG.
-pub(crate) fn render(
+pub(super) fn render(
     ctx: &DiagramRenderContext<'_>,
     parsed: &ParsedArchitecture,
     options: &ArchitectureOptions,
 ) -> Result<(Canvas, f32, f32)> {
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let font_size = options.font_size.unwrap_or(12.0);
     let group_title_fs = (font_size + 0.5).clamp(11.5, 14.0);
-
-    let title_text = ctx.resolve_title(parsed.title.as_deref());
-    let header_h = ctx.compute_header_height(title_text.as_deref());
 
     let svc_fts: Vec<FormattedText> = parsed
         .services
@@ -1892,19 +1889,8 @@ pub(crate) fn render(
     let diag_w = (extra_max_x + shift_x).max(root_w + OUTER_PAD * 2.0);
     let diag_h = (extra_max_y + shift_y).max(root_h + OUTER_PAD * 2.0);
 
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), diag_w);
-    let content_h = (diag_h + header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + shift_x + center_shift,
-        top: ctx.base.margin.top + header_h + shift_y,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(diag_w, diag_h, parsed.title.as_deref()));
+    let mut cc = framed.child(ctx.base(), shift_x, shift_y);
 
     // Compute topological steps for services/junctions, and derive group steps.
     let n_svc = parsed.services.len();
@@ -2163,5 +2149,5 @@ pub(crate) fn render(
         ctx.close_group(&mut cc, lbl_group);
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

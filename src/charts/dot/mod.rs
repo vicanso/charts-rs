@@ -64,8 +64,7 @@ impl DotChart {
             });
         }
         let graph = parser::parse_dot(&self.source)?;
-        let theme = self.active_theme();
-        render::render(self, &graph, &theme)
+        render::render(self, &graph)
     }
 }
 

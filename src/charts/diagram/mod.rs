@@ -10,167 +10,170 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Shared, language-agnostic diagram engines (IR, theme palette, multiline
-//! text measurement, pure-SVG shape/edge drawing, and per-diagram layout +
-//! rendering).
+//! Shared, language-agnostic diagram engines (`chrome`, IR, theme palette,
+//! multiline text measurement, pure-SVG shape/edge drawing, and per-diagram
+//! layout + rendering).
 //!
-//! Decoupled from individual diagram language front-ends (Mermaid, PlantUML,
-//! DBML, D2, etc.) so multiple front-ends share identical rendering pipelines.
+//! Decoupled from individual diagram language front-ends (Mermaid, DOT,
+//! WaveDrom, svgbob, PlantUML, DBML, C4, D2) so all diagram languages share the
+//! same polarity/header/interaction outer chrome and multi-front-end diagram
+//! engines.
 
-#[cfg(feature = "mermaid")]
-pub(crate) mod architecture;
-#[cfg(feature = "mermaid")]
-pub(crate) mod block;
 #[cfg(feature = "c4")]
 pub(crate) mod c4;
+pub(crate) mod chrome;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod class;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) mod draw;
 #[cfg(any(feature = "mermaid", feature = "dbml"))]
 pub(crate) mod er;
-#[cfg(any(feature = "mermaid", feature = "plantuml"))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 pub(crate) mod flowchart;
-#[cfg(feature = "mermaid")]
-pub(crate) mod journey;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod mindmap;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod sequence;
 #[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) mod state;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) mod style;
-#[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) mod text;
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) use super::layout;
 
-use super::base::{
-    ChartBase, compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
-    is_safe_link_url,
+#[allow(unused_imports)]
+pub(crate) use chrome::{
+    ClickLink, DiagramChrome, DiagramOverrides, FrameSpec, FramedCanvas, ItemInteraction,
+    PolarityDefaults, ThemePolarity, TooltipPlacement,
 };
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+use super::base::ChartBase;
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 use super::canvas::Canvas;
-use super::common::TitleConfig;
-use super::font::measure_text_width_family;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 use super::theme::Theme;
 
-/// Hyperlink attached to a diagram node.
-#[cfg_attr(
-    not(any(
-        feature = "mermaid",
-        feature = "plantuml",
-        feature = "c4",
-        feature = "d2"
-    )),
-    allow(dead_code)
-)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ClickLink {
-    pub(crate) href: String,
-    pub(crate) tooltip: Option<String>,
-    pub(crate) target: Option<String>,
-}
-
 /// Language-agnostic chart options, resolved theme, palette, and font context
-/// passed into every diagram engine renderer.
+/// passed into every multi-front-end diagram engine.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) struct DiagramRenderContext<'a> {
-    pub(crate) base: &'a ChartBase,
-    pub(crate) theme: &'a Theme,
-    pub(crate) palette: &'a style::DiagramPalette,
-    pub(crate) font_family: &'a str,
-    #[cfg_attr(
-        not(any(
-            feature = "mermaid",
-            feature = "plantuml",
-            feature = "c4",
-            feature = "d2"
-        )),
-        allow(dead_code)
-    )]
-    pub(crate) allow_links: bool,
+    pub(crate) chrome: DiagramChrome<'a>,
+    pub(crate) palette: style::DiagramPalette,
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 impl<'a> DiagramRenderContext<'a> {
-    pub(crate) fn resolve_title(&self, ir_title: Option<&str>) -> Option<String> {
-        if !self.base.title.text.is_empty() {
-            Some(self.base.title.text.clone())
-        } else {
-            ir_title.map(str::to_string)
-        }
-    }
-
-    pub(crate) fn compute_header_height(&self, title_text: Option<&str>) -> f32 {
-        compute_diagram_header_height(self.base, title_text, self.theme)
-    }
-
-    pub(crate) fn compute_canvas_width(
-        &self,
-        title_text: Option<&str>,
-        diagram_w: f32,
-    ) -> (f32, f32) {
-        compute_diagram_canvas_width(
-            self.base,
-            self.font_family,
-            title_text,
-            self.theme,
-            diagram_w,
-        )
-    }
-
-    pub(crate) fn create_scaled_canvas(
-        &self,
-        content_w: f32,
-        content_h: f32,
-    ) -> (Canvas, f32, f32) {
-        create_scaled_diagram_canvas(self.base, content_w, content_h)
-    }
-
-    pub(crate) fn paint_background(&self, canvas: &mut Canvas, content_w: f32, content_h: f32) {
-        canvas.background_rect(self.palette.bg, content_w, content_h);
-    }
-
-    pub(crate) fn draw_header(
-        &self,
-        canvas: &mut Canvas,
-        title_text: Option<&str>,
-        content_w: f32,
-    ) {
-        draw_diagram_header(
-            canvas,
-            self.base,
-            self.font_family,
-            title_text,
-            self.theme,
-            content_w,
+    #[cfg(any(feature = "dbml", feature = "plantuml", feature = "c4", feature = "d2"))]
+    pub(crate) fn from_resolved(
+        base: &'a ChartBase,
+        orig_theme: &Theme,
+        theme: std::sync::Arc<Theme>,
+        overrides: DiagramOverrides,
+        allow_links: bool,
+    ) -> Self {
+        let chrome = DiagramChrome::resolve(
+            base,
+            orig_theme,
+            theme,
+            overrides,
+            PolarityDefaults::ENGINE,
+            allow_links,
         );
+        let palette = style::DiagramPalette::from_polarity(&chrome.theme, chrome.polarity);
+        Self { chrome, palette }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn maybe_open_link(&self, canvas: &mut Canvas, link: Option<&ClickLink>) -> bool {
-        maybe_open_link(canvas, self.allow_links, link)
+    pub(crate) fn base(&self) -> &ChartBase {
+        &self.chrome.base
     }
 
-    #[allow(dead_code)]
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "c4"
+    ))]
+    pub(crate) fn theme(&self) -> &Theme {
+        &self.chrome.theme
+    }
+
+    pub(crate) fn font_family(&self) -> &str {
+        &self.chrome.font_family
+    }
+
+    pub(crate) fn frame(&self, mut spec: FrameSpec<'_>) -> FramedCanvas {
+        spec.background = Some(self.palette.bg);
+        self.chrome.frame(spec)
+    }
+
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) fn open_group(
         &self,
         canvas: &mut Canvas,
         step: Option<usize>,
         title: Option<&str>,
     ) -> bool {
-        open_diagram_group(canvas, self.base, step, title)
+        self.chrome.open_group(canvas, step, title)
     }
 
-    #[allow(dead_code)]
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) fn close_group(&self, canvas: &mut Canvas, opened: bool) {
-        close_diagram_group(canvas, opened);
+        self.chrome.close_group(canvas, opened);
     }
 
-    /// Opens an optional animation/tooltip `<g>` wrapper and an optional
-    /// `<a href="...">` link wrapper for a diagram item, guaranteeing at most
-    /// one `<title>` child even when both `allow_links` and `tooltip.show`
-    /// are active. Returns `(grouped, linked)` to pass to [`end_linked_item`](Self::end_linked_item).
-    #[allow(dead_code)]
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) fn begin_linked_item(
         &self,
         canvas: &mut Canvas,
@@ -178,93 +181,22 @@ impl<'a> DiagramRenderContext<'a> {
         step: Option<usize>,
         fallback_title: Option<&str>,
     ) -> (bool, bool) {
-        let safe_link = link.filter(|l| self.allow_links && is_safe_link_url(&l.href));
-        if let Some(l) = safe_link {
-            let grouped = self.open_group(canvas, step, None);
-            let link_tip = l
-                .tooltip
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| {
-                    fallback_title
-                        .filter(|_| self.base.tooltip.show)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                });
-            canvas.push_link_open(l.href.clone(), l.target.clone(), link_tip);
-            (grouped, true)
-        } else {
-            let grouped = self.open_group(canvas, step, fallback_title);
-            (grouped, false)
-        }
+        self.chrome
+            .begin_linked_item(canvas, link, step, fallback_title)
     }
 
-    #[allow(dead_code)]
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     pub(crate) fn end_linked_item(&self, canvas: &mut Canvas, state: (bool, bool)) {
-        if state.1 {
-            canvas.push_link_close();
-        }
-        if state.0 {
-            canvas.push_group_close();
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn finish_canvas(&self, canvas: Canvas) -> Canvas {
-        finish_diagram_canvas(self.base, canvas)
+        self.chrome.end_linked_item(canvas, state);
     }
 }
 
-/// Opens an optional `<g class="diag-anim" style="animation-delay:...">` and/or
-/// `<title>...</title>` wrapper when `base.animation` or `base.tooltip.show`
-/// warrants it. Returns `false` (emitting nothing) when neither applies.
-#[allow(dead_code)]
-pub(crate) fn open_diagram_group(
-    canvas: &mut Canvas,
-    base: &ChartBase,
-    step: Option<usize>,
-    title: Option<&str>,
-) -> bool {
-    let tip = title
-        .filter(|_| base.tooltip.show)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let anim = base
-        .animation
-        .as_ref()
-        .zip(step)
-        .map(|(cfg, s)| ("diag-anim".to_string(), Some(cfg.delay_style(s))));
-    match (anim, tip) {
-        (None, None) => false,
-        (None, Some(t)) => {
-            canvas.push_group_open(None, None, Some(t));
-            true
-        }
-        (Some((cls, sty)), t) => {
-            canvas.push_group_open(Some(cls), sty, t);
-            true
-        }
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn close_diagram_group(canvas: &mut Canvas, opened: bool) {
-    if opened {
-        canvas.push_group_close();
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn finish_diagram_canvas(base: &ChartBase, canvas: Canvas) -> Canvas {
-    match &base.animation {
-        Some(anim) => canvas.with_style(&anim.diagram_fade_css()),
-        None => canvas,
-    }
-}
-
-#[allow(dead_code)]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "c4"
+))]
 pub(crate) fn plain_formatted_text(ft: &text::FormattedText) -> String {
     ft.lines
         .iter()
@@ -276,7 +208,12 @@ pub(crate) fn plain_formatted_text(ft: &text::FormattedText) -> String {
 
 /// Computes the earliest topological rank among member nodes enclosed in each
 /// subgraph (including nested descendant subgraphs), falling back to `0`.
-#[allow(dead_code)]
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) fn compute_subgraph_steps(
     num_subgraphs: usize,
     node_ranks: &[usize],
@@ -304,97 +241,4 @@ pub(crate) fn compute_subgraph_steps(
         }
     }
     steps
-}
-
-/// Opens an SVG `<a>` link on `canvas` if `allow_links` is true and `link` has
-/// an allowlisted URL. Returns `true` when `push_link_close` must be called
-/// after drawing the node.
-#[cfg_attr(
-    not(any(
-        feature = "mermaid",
-        feature = "plantuml",
-        feature = "c4",
-        feature = "d2"
-    )),
-    allow(dead_code)
-)]
-pub(crate) fn maybe_open_link(
-    canvas: &mut Canvas,
-    allow_links: bool,
-    link: Option<&ClickLink>,
-) -> bool {
-    if !allow_links {
-        return false;
-    }
-    let Some(link) = link else {
-        return false;
-    };
-    if !is_safe_link_url(&link.href) {
-        return false;
-    }
-    canvas.push_link_open(link.href.clone(), link.target.clone(), link.tooltip.clone());
-    true
-}
-
-pub(crate) fn compute_header_min_width(
-    font_family: &str,
-    title: &TitleConfig,
-    title_text: Option<&str>,
-    sub_title: &TitleConfig,
-    default_title_size: f32,
-    default_sub_title_size: f32,
-) -> f32 {
-    let mut min_w = 0.0_f32;
-    let mut consider = |text: &str, cfg: &TitleConfig, fallback_size: f32| {
-        if text.is_empty() {
-            return;
-        }
-        let size = if cfg.font.size > 0.0 {
-            cfg.font.size
-        } else {
-            fallback_size
-        };
-        let m = cfg.margin.unwrap_or_default();
-        let tw = measure_text_width_family(font_family, size, text)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        min_w = min_w.max(tw + m.left + m.right + 16.0);
-    };
-    if let Some(t) = title_text {
-        consider(t, title, default_title_size);
-    }
-    consider(&sub_title.text, sub_title, default_sub_title_size);
-    min_w
-}
-
-pub(crate) fn compute_diagram_canvas_width(
-    base: &ChartBase,
-    font_family: &str,
-    title_text: Option<&str>,
-    theme: &Theme,
-    diagram_w: f32,
-) -> (f32, f32) {
-    let header_min_w = compute_header_min_width(
-        font_family,
-        &base.title,
-        title_text,
-        &base.sub_title,
-        theme.title.font.size,
-        theme.sub_title.font.size,
-    );
-    let margins = base.margin.left + base.margin.right;
-    let min_header_w = if base.width > 0.0 {
-        if diagram_w + margins < base.width {
-            let max_inner = (base.width - margins).max(0.0);
-            header_min_w.min(max_inner)
-        } else {
-            0.0
-        }
-    } else {
-        header_min_w
-    };
-    let inner_w = diagram_w.max(min_header_w);
-    let content_w = (inner_w + margins).max(1.0);
-    let center_shift = (inner_w - diagram_w).max(0.0) * 0.5;
-    (content_w, center_shift)
 }

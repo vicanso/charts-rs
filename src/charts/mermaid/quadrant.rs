@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect, Text};
-use super::super::diagram::{close_diagram_group, finish_diagram_canvas, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::limits::charge_nodes_diagram;
 use super::super::util::format_float;
@@ -375,44 +374,39 @@ pub(crate) fn render(
     lines: &[SourceLine],
 ) -> Result<(Canvas, f32, f32)> {
     let q = parse_quadrant(lines)?;
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
+    let ctx = chart.prepare_context(theme_name);
+    let theme = ctx.theme();
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family().to_string();
 
-    let title_text = if !chart.base.title.text.is_empty() {
-        Some(chart.base.title.text.clone())
-    } else {
-        fm_title.map(str::to_string).or(q.title.clone())
-    };
-    let header_h = super::compute_header_height(chart, title_text.as_deref(), &theme);
+    let fallback_title = fm_title.map(str::to_string).or(q.title.clone());
+    let title_text = ctx.chrome.resolve_title(fallback_title.as_deref());
+    let header_h = ctx.chrome.header_height(fallback_title.as_deref());
 
-    let content_w = if chart.width > 0.0 {
-        chart.width
+    let content_w = if ctx.base().width > 0.0 {
+        ctx.base().width
     } else {
-        let default_inner = (640.0 - chart.base.margin.left - chart.base.margin.right).max(1.0);
-        super::compute_canvas_width(chart, title_text.as_deref(), &theme, default_inner).0
+        let default_inner = (640.0 - ctx.base().margin.left - ctx.base().margin.right).max(1.0);
+        ctx.chrome
+            .compute_canvas_width(title_text.as_deref(), default_inner, 0.0, true)
+            .0
     };
-    let content_h = if chart.height > 0.0 {
-        chart.height
+    let content_h = if ctx.base().height > 0.0 {
+        ctx.base().height
     } else {
         500.0
     };
 
-    let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    canvas.background_rect(palette.bg, content_w, content_h);
-    super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
+    let framed =
+        ctx.chrome
+            .frame_fixed(content_w, content_h, fallback_title.as_deref(), palette.bg);
+    let ox = ctx.base().margin.left;
+    let oy = ctx.base().margin.top + header_h;
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
-    let ox = chart.base.margin.left;
-    let oy = chart.base.margin.top + header_h;
-    let mut cc = canvas.child(super::super::util::Box {
-        left: ox,
-        top: oy,
-        right: chart.base.margin.right,
-        bottom: chart.base.margin.bottom,
-    });
-
-    let avail_w = (content_w - chart.base.margin.left - chart.base.margin.right).max(200.0);
+    let avail_w = (content_w - ctx.base().margin.left - ctx.base().margin.right).max(200.0);
     let avail_h =
-        (content_h - header_h - chart.base.margin.top - chart.base.margin.bottom).max(180.0);
+        (content_h - header_h - ctx.base().margin.top - ctx.base().margin.bottom).max(180.0);
 
     let has_y_axis = q.y_bottom.is_some() || q.y_top.is_some();
     let has_x_axis = q.x_left.is_some() || q.x_right.is_some();
@@ -671,7 +665,7 @@ pub(crate) fn render(
     for (pi, rp) in resolved.iter().enumerate() {
         let pt_src = &q.points[pi];
         let pt_tip = format!("{}: ({:.2}, {:.2})", rp.label, pt_src.x, pt_src.y);
-        let pt_group = open_diagram_group(&mut cc, &chart.base, Some(pi), Some(&pt_tip));
+        let pt_group = ctx.open_group(&mut cc, Some(pi), Some(&pt_tip));
         cc.circle(Circle {
             cx: rp.px,
             cy: rp.py,
@@ -782,10 +776,10 @@ pub(crate) fn render(
             anchor,
             false,
         );
-        close_diagram_group(&mut cc, pt_group);
+        ctx.close_group(&mut cc, pt_group);
     }
 
-    Ok((finish_diagram_canvas(&chart.base, canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }
 
 #[cfg(test)]

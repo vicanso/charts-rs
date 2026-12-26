@@ -13,18 +13,17 @@
 //! Pure-Rust SVG renderer for extracted svgbob geometry and column-aligned
 //! text, inheriting styling from the active [`Theme`] and supporting `sketch`.
 
-use super::super::base::{
-    compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
-};
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text, mix_color};
-use super::super::common::{AnimationConfig, Fill};
+use super::super::common::Fill;
 use super::super::component::{Circle, Line, Polygon, RawPath, Rect, Text};
-use super::super::error::{Error, Result};
+use super::super::diagram::{
+    ClickLink, DiagramChrome, FrameSpec, ItemInteraction, ThemePolarity, TooltipPlacement,
+};
+use super::super::error::Result;
 use super::super::font::measure_text_width_family;
 use super::super::theme::Theme;
 use super::super::util::{Point, write_float};
-use super::SvgbobChart;
 use super::extract::{
     ArcElem, ArcShapeKind, ArrowElem, BoxShape, LineSegment, MarkerElem, PolygonShape, Scene,
     StrokePattern, TextAnchor, TextElem,
@@ -53,30 +52,10 @@ struct SvgbobPalette {
 }
 
 impl SvgbobPalette {
-    fn from_theme(theme: &Theme, bg_override: Option<Color>) -> Self {
-        let bg = bg_override.unwrap_or(theme.background_color);
-        let is_light = if bg.is_transparent() {
-            theme.is_light
-        } else {
-            bg.is_light()
-        };
-        let opaque_bg = if bg.is_transparent() {
-            if is_light {
-                (255, 255, 255).into()
-            } else {
-                (24, 24, 28).into()
-            }
-        } else {
-            bg.with_alpha(255)
-        };
-
-        let accent = theme
-            .series
-            .colors
-            .first()
-            .copied()
-            .unwrap_or_else(|| (84, 112, 198).into())
-            .with_alpha(255);
+    fn from_polarity(theme: &Theme, polarity: ThemePolarity) -> Self {
+        let is_light = polarity.is_light;
+        let opaque_bg = polarity.opaque_bg;
+        let accent = polarity.accent;
 
         let box_fill = if is_light {
             mix_color((255, 255, 255).into(), accent, 0.04)
@@ -114,14 +93,7 @@ impl SvgbobPalette {
             (148, 163, 184).into()
         };
 
-        let preferred_text = if !theme.title.font.color.is_zero() {
-            theme.title.font.color.with_alpha(255)
-        } else if is_light {
-            (31, 35, 40).into()
-        } else {
-            (229, 231, 235).into()
-        };
-
+        let preferred_text = polarity.fg;
         let text_color = ensure_readable_text(box_fill, preferred_text);
         let stroke = ensure_readable_text(opaque_bg, stroke);
         let heavy_stroke = ensure_readable_text(opaque_bg, mix_color(text_color, stroke, 0.4));
@@ -149,38 +121,12 @@ struct PreparedText {
 }
 
 pub(crate) fn render(
-    chart: &SvgbobChart,
+    chrome: &DiagramChrome<'_>,
     grid: &DiagramGrid,
     scene: &Scene,
-    theme: &Theme,
 ) -> Result<(Canvas, f32, f32)> {
-    if !chart.base.width.is_finite()
-        || !chart.base.height.is_finite()
-        || chart.base.width < 0.0
-        || chart.base.height < 0.0
-    {
-        return Err(Error::Diagram {
-            language: "svgbob",
-            line: None,
-            code: "invalid_dimensions",
-            message: format!(
-                "canvas width/height must be finite non-negative numbers (got {}x{})",
-                chart.base.width, chart.base.height
-            ),
-            suggestion: Some(
-                "Set width and height to 0.0 for auto-sizing or positive finite pixel sizes."
-                    .to_string(),
-            ),
-        });
-    }
-
-    let palette = SvgbobPalette::from_theme(
-        theme,
-        chart
-            .has_custom_background()
-            .then_some(chart.base.background_color),
-    );
-    let font_family = chart.resolved_font_family(theme);
+    let palette = SvgbobPalette::from_polarity(&chrome.theme, chrome.polarity);
+    let font_family = chrome.font_family.clone();
 
     let grid_w = (scene.cols as f32 * CELL_W).max(CELL_W);
     let grid_h = (scene.rows as f32 * CELL_H).max(CELL_H);
@@ -214,210 +160,162 @@ pub(crate) fn render(
     let diagram_w = max_text_right + left_shift + CANVAS_PAD * 2.0;
     let diagram_h = grid_h + CANVAS_PAD * 2.0;
 
-    let json_title = if chart.base.title.text.is_empty() {
-        None
-    } else {
-        Some(chart.base.title.text.clone())
-    };
-    let header_h = compute_diagram_header_height(&chart.base, json_title.as_deref(), theme);
+    let framed = chrome.frame(FrameSpec {
+        diagram_w,
+        diagram_h,
+        extra_vertical: 0.0,
+        extra_min_header_w: 0.0,
+        min_outer_size: (80.0, 60.0),
+        fallback_title: None,
+        cap_header_to_width: false,
+        background: None,
+    });
+    let mut canvas = framed.canvas;
+    let tooltip_show = chrome.base.tooltip.show;
+    let offset_x = chrome.base.margin.left + framed.center_shift + CANVAS_PAD + left_shift;
+    let offset_y = chrome.base.margin.top + framed.header_h + CANVAS_PAD;
 
-    let mut min_header_w = 0.0_f32;
-    if let Some(t) = json_title.as_deref()
-        && !t.is_empty()
-    {
-        let size = if chart.base.title.font.size > 0.0 {
-            chart.base.title.font.size
-        } else {
-            theme.title.font.size
-        };
-        let m = chart.base.title.margin.unwrap_or_default();
-        let tw = measure_text_width_family(&font_family, size, t)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        min_header_w = min_header_w.max(tw + m.left + m.right + 16.0);
-    }
-    if !chart.base.sub_title.text.is_empty() {
-        let size = if chart.base.sub_title.font.size > 0.0 {
-            chart.base.sub_title.font.size
-        } else {
-            theme.sub_title.font.size
-        };
-        let m = chart.base.sub_title.margin.unwrap_or_default();
-        let tw = measure_text_width_family(&font_family, size, &chart.base.sub_title.text)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        min_header_w = min_header_w.max(tw + m.left + m.right + 16.0);
-    }
-
-    let inner_w = diagram_w.max(min_header_w);
-    let content_w = (inner_w + chart.base.margin.left + chart.base.margin.right).max(80.0);
-    let content_h =
-        (header_h + diagram_h + chart.base.margin.top + chart.base.margin.bottom).max(60.0);
-
-    let offset_x = chart.base.margin.left + (inner_w - diagram_w) * 0.5 + CANVAS_PAD + left_shift;
-    let offset_y = chart.base.margin.top + header_h + CANVAS_PAD;
-
-    let (mut canvas, out_w, out_h) =
-        create_scaled_diagram_canvas(&chart.base, content_w, content_h);
-    let anim: Option<&AnimationConfig> = chart.base.animation.as_ref();
-    let tooltip_show = chart.base.tooltip.show;
-    if let Some(a) = anim {
-        canvas = canvas.with_style(&a.diagram_fade_css());
-    }
-
-    let canvas_bg = if chart.has_custom_background() {
-        chart.base.background_color
-    } else {
-        theme.background_color
-    };
-    canvas.background_rect(canvas_bg, content_w, content_h);
-
-    if header_h > 0.0 {
-        draw_diagram_header(
-            &mut canvas,
-            &chart.base,
-            &font_family,
-            json_title.as_deref(),
-            theme,
-            content_w,
-        );
-    }
-
-    let plan = build_render_plan(scene, tooltip_show, chart.allow_links, anim.is_some());
+    let plan = build_render_plan(
+        scene,
+        tooltip_show,
+        chrome.allow_links,
+        chrome.base.animation.is_some(),
+    );
 
     // 1. Draw closed box and polygon fills back-to-front (outer containers first).
     for (bi, b) in scene.boxes.iter().enumerate() {
-        let tip = plan.box_titles[bi].clone();
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.box_steps[bi])),
-                tip,
-            );
-            draw_box_fill(&mut canvas, b, offset_x, offset_y, &palette, None);
-            canvas.push_group_close();
-        } else {
-            draw_box_fill(&mut canvas, b, offset_x, offset_y, &palette, tip);
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.box_steps.get(bi).copied().unwrap_or(0)),
+                fallback_tooltip: plan.box_titles[bi].as_deref(),
+                tooltip_placement: TooltipPlacement::InlineWhenUnanimated,
+                ..Default::default()
+            },
+            |c, inline_tip| {
+                draw_box_fill(
+                    c,
+                    b,
+                    offset_x,
+                    offset_y,
+                    &palette,
+                    inline_tip.map(str::to_string),
+                );
+            },
+        );
     }
     for (pi, p) in scene.polygons.iter().enumerate() {
-        let tip = plan.poly_titles[pi].clone();
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.poly_steps[pi])),
-                tip,
-            );
-            draw_polygon_fill(&mut canvas, p, offset_x, offset_y, &palette, None);
-            canvas.push_group_close();
-        } else {
-            draw_polygon_fill(&mut canvas, p, offset_x, offset_y, &palette, tip);
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.poly_steps.get(pi).copied().unwrap_or(0)),
+                fallback_tooltip: plan.poly_titles[pi].as_deref(),
+                tooltip_placement: TooltipPlacement::InlineWhenUnanimated,
+                ..Default::default()
+            },
+            |c, inline_tip| {
+                draw_polygon_fill(
+                    c,
+                    p,
+                    offset_x,
+                    offset_y,
+                    &palette,
+                    inline_tip.map(str::to_string),
+                );
+            },
+        );
     }
 
     // 2. Draw merged line segments (solid, heavy, double, dashed, dotted, diagonal).
     for (li, seg) in scene.lines.iter().enumerate() {
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.line_steps[li])),
-                None,
-            );
-        }
-        draw_line_segment(&mut canvas, seg, grid, offset_x, offset_y, &palette);
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.line_steps.get(li).copied().unwrap_or(0)),
+                ..Default::default()
+            },
+            |c, _| draw_line_segment(c, seg, grid, offset_x, offset_y, &palette),
+        );
     }
 
     // 3. Draw rounded corners, side arcs, and bridge hops.
     for (ai, arc) in scene.arcs.iter().enumerate() {
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.arc_steps[ai])),
-                None,
-            );
-        }
-        draw_arc(&mut canvas, arc, offset_x, offset_y, &palette);
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.arc_steps.get(ai).copied().unwrap_or(0)),
+                ..Default::default()
+            },
+            |c, _| draw_arc(c, arc, offset_x, offset_y, &palette),
+        );
     }
 
     // 4. Draw arrowheads.
     for (awi, arrow) in scene.arrows.iter().enumerate() {
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.arrow_steps[awi])),
-                None,
-            );
-        }
-        draw_arrow(&mut canvas, arrow, offset_x, offset_y, &palette);
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.arrow_steps.get(awi).copied().unwrap_or(0)),
+                ..Default::default()
+            },
+            |c, _| draw_arrow(c, arrow, offset_x, offset_y, &palette),
+        );
     }
 
     // 5. Draw circle/bullet/diamond markers on top of incoming line endpoints.
     for (mi, marker) in scene.markers.iter().enumerate() {
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.marker_steps[mi])),
-                None,
-            );
-        }
-        draw_marker(&mut canvas, marker, offset_x, offset_y, &palette);
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.marker_steps.get(mi).copied().unwrap_or(0)),
+                ..Default::default()
+            },
+            |c, _| draw_marker(c, marker, offset_x, offset_y, &palette),
+        );
     }
 
     // 6. Draw text labels on top.
     for (ti, pt) in prepared_texts.into_iter().enumerate() {
-        let text_color = if pt.link_url.is_some() && chart.allow_links {
+        let text_color = if pt.link_url.is_some() && chrome.allow_links {
             ensure_readable_text(palette.box_fill, palette.accent)
         } else {
             palette.text_color
         };
-        let emit_link = chart.allow_links.then_some(()).and(pt.link_url);
+        let emit_link = chrome.allow_links.then_some(()).and(pt.link_url);
         let link_tip = if emit_link.is_some() && tooltip_show {
             Some(pt.text.clone())
         } else {
             None
         };
-        if let Some(a) = anim {
-            canvas.push_group_open(
-                Some("diag-anim".to_string()),
-                Some(a.delay_style(plan.text_steps[ti])),
-                None,
-            );
-        }
-        if let Some(url) = &emit_link {
-            canvas.push_link_open(url.clone(), None, link_tip);
-        }
-        canvas.text_unmeasured(Text {
-            text: pt.text,
-            font_family: Some(font_family.clone()),
-            font_size: Some(pt.font_size),
-            font_color: Some(text_color),
-            x: Some(offset_x + pt.x),
-            y: Some(offset_y + pt.y),
-            text_anchor: Some(pt.anchor.to_string()),
-            dominant_baseline: Some("central".to_string()),
-            ..Default::default()
+        let link_obj = emit_link.map(|href| ClickLink {
+            href,
+            tooltip: link_tip,
+            target: None,
         });
-        if emit_link.is_some() {
-            canvas.push_link_close();
-        }
-        if anim.is_some() {
-            canvas.push_group_close();
-        }
+        chrome.with_item(
+            &mut canvas,
+            ItemInteraction {
+                step: Some(plan.text_steps.get(ti).copied().unwrap_or(0)),
+                link: link_obj.as_ref(),
+                ..Default::default()
+            },
+            |c, _| {
+                c.text_unmeasured(Text {
+                    text: pt.text,
+                    font_family: Some(font_family.clone()),
+                    font_size: Some(pt.font_size),
+                    font_color: Some(text_color),
+                    x: Some(offset_x + pt.x),
+                    y: Some(offset_y + pt.y),
+                    text_anchor: Some(pt.anchor.to_string()),
+                    dominant_baseline: Some("central".to_string()),
+                    ..Default::default()
+                });
+            },
+        );
     }
 
-    Ok((canvas, out_w, out_h))
+    Ok((canvas, framed.out_w, framed.out_h))
 }
 
 #[derive(Clone, Copy)]

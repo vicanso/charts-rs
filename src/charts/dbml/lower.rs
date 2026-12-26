@@ -10,22 +10,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Lowers a parsed [`DbmlDocument`] into [`ParsedErDiagram`] and renders via
-//! the shared [`diagram::er`] engine.
+//! Pure-data lowering from a parsed DBML document into [`ParsedErDiagram`].
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::canvas::Canvas;
-use super::super::color::{Color, contrast_ratio, mix_color, parse_css_color};
-use super::super::diagram::DiagramRenderContext;
+use super::super::color::parse_css_color;
 use super::super::diagram::draw::EdgeMarker;
-use super::super::diagram::er::{self as diag_er, ErAttr, ErEntity, ErRelation, ParsedErDiagram};
-use super::super::diagram::style::{DiagramPalette, StyleProps};
+use super::super::diagram::er::{ErAttr, ErCardTint, ErEntity, ErRelation, ParsedErDiagram};
+use super::super::diagram::style::StyleProps;
 use super::super::error::Result;
 use super::super::limits;
-use super::super::theme::Theme;
-use super::DbmlChart;
-use super::parser::{DbmlDocument, DbmlEndpoint, DbmlRefOp, DbmlTable};
+use super::parser::{DbmlDocument, DbmlEndpoint, DbmlRefOp, DbmlTable, parse_dbml};
 
 fn qualified_name(schema: Option<&str>, name: &str) -> String {
     match schema {
@@ -104,14 +99,11 @@ impl TableResolver {
 
     fn resolve_table(&self, schema: Option<&str>, name: &str) -> Option<usize> {
         let schema_key = schema.map(str::to_string);
-        let name_key = name.to_string();
-        if let Some(&idx) = self
-            .by_qualified
-            .get(&(schema_key.clone(), name_key.clone()))
-        {
+        let key = (schema_key, name.to_string());
+        if let Some(&idx) = self.by_qualified.get(&key) {
             return Some(idx);
         }
-        if let Some(&idx) = self.by_schema_alias.get(&(schema_key, name_key)) {
+        if let Some(&idx) = self.by_schema_alias.get(&key) {
             return Some(idx);
         }
         if schema.is_none() {
@@ -277,6 +269,7 @@ fn push_relation(
             EdgeMarker::ErZeroOrOne => 2,
             EdgeMarker::ErOneOrMore => 3,
             EdgeMarker::ErZeroOrMore => 4,
+            #[allow(unreachable_patterns)]
             _ => 0,
         }
     };
@@ -365,34 +358,15 @@ fn build_relation(
     }
 }
 
-fn header_style_for_color(hc: Color, palette: &DiagramPalette) -> StyleProps {
-    let stroke = if contrast_ratio(hc.with_alpha(255), palette.opaque_bg) >= 1.4 {
-        hc
-    } else {
-        mix_color(hc, palette.node_stroke, 0.45)
-    };
-    let fill = mix_color(
-        palette.opaque_bg,
-        hc,
-        if palette.is_light { 0.11 } else { 0.18 },
-    );
-    StyleProps {
-        fill: Some(fill),
-        stroke: Some(stroke),
-        ..Default::default()
-    }
-}
-
-fn lower_to_er(
-    doc: &DbmlDocument,
-    theme: &Theme,
-    palette: &DiagramPalette,
-) -> Result<ParsedErDiagram> {
+/// Parses and lowers DBML source into a theme-independent [`ParsedErDiagram`],
+/// enforcing structural limits identically for validation and rendering.
+pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
+    let doc = parse_dbml(source)?;
     let mut er = ParsedErDiagram::new();
     er.title = doc.project.as_ref().and_then(|p| p.name.clone());
 
     let resolver = TableResolver::from_tables(&doc.tables);
-    let flags = collect_fk_and_index_flags(doc, &resolver);
+    let flags = collect_fk_and_index_flags(&doc, &resolver);
 
     let mut table_entity_indices = Vec::with_capacity(doc.tables.len());
     for (tbl_idx, tbl) in doc.tables.iter().enumerate() {
@@ -438,11 +412,11 @@ fn lower_to_er(
             });
         }
 
-        let inline_style = tbl
+        let card_tint = tbl
             .header_color
             .as_deref()
             .and_then(parse_css_color)
-            .map(|hc| header_style_for_color(hc, palette))
+            .map(ErCardTint::HeaderColor)
             .unwrap_or_default();
 
         let ent_idx = er.entities.len();
@@ -452,55 +426,27 @@ fn lower_to_er(
             display_name,
             attrs,
             classes: Vec::new(),
-            inline_style,
+            group_tints: Vec::new(),
+            card_tint,
+            inline_style: StyleProps::default(),
         });
         table_entity_indices.push(ent_idx);
     }
 
-    // Apply TableGroup class definitions and assignments.
-    let accent_series: Vec<Color> = theme
-        .series
-        .colors
-        .iter()
-        .copied()
-        .filter(|c| !c.is_transparent() && !c.is_zero())
-        .collect();
+    // Record TableGroup tint metadata and charge any undeclared stub tables unconditionally.
     for (g_idx, tg) in doc.table_groups.iter().enumerate() {
-        let explicit_color = tg.color.as_deref().and_then(parse_css_color);
-        let group_color = explicit_color.or_else(|| {
-            (!accent_series.is_empty()).then(|| accent_series[g_idx % accent_series.len()])
-        });
-        if let Some(c) = group_color {
-            let cls = format!("dbml_tg_{g_idx}");
-            let stroke = mix_color(
-                palette.node_stroke,
-                c,
-                if explicit_color.is_some() { 0.85 } else { 0.50 },
-            );
-            let fill = mix_color(
-                palette.opaque_bg,
-                c,
-                if palette.is_light { 0.06 } else { 0.11 },
-            );
-            er.class_defs.insert(
-                cls.clone(),
-                StyleProps {
-                    fill: Some(fill),
-                    stroke: Some(stroke),
-                    ..Default::default()
-                },
-            );
-            for tref in &tg.tables {
-                let ent_idx = ensure_table_entity(
-                    &mut er,
-                    &resolver,
-                    &table_entity_indices,
-                    tref.schema.as_deref(),
-                    &tref.name,
-                )?;
-                if !er.entities[ent_idx].classes.contains(&cls) {
-                    er.entities[ent_idx].classes.push(cls.clone());
-                }
+        er.group_tints
+            .push(tg.color.as_deref().and_then(parse_css_color));
+        for tref in &tg.tables {
+            let ent_idx = ensure_table_entity(
+                &mut er,
+                &resolver,
+                &table_entity_indices,
+                tref.schema.as_deref(),
+                &tref.name,
+            )?;
+            if !er.entities[ent_idx].group_tints.contains(&g_idx) {
+                er.entities[ent_idx].group_tints.push(g_idx);
             }
         }
     }
@@ -526,16 +472,9 @@ fn lower_to_er(
             display_name: Some(format!("«enum» {full}")),
             attrs,
             classes: Vec::new(),
-            inline_style: StyleProps {
-                fill: Some(mix_color(
-                    palette.opaque_bg,
-                    palette.header_fill,
-                    if palette.is_light { 0.35 } else { 0.30 },
-                )),
-                stroke: Some(mix_color(palette.node_stroke, palette.muted_text, 0.35)),
-                stroke_dasharray: Some("4,2".to_string()),
-                ..Default::default()
-            },
+            group_tints: Vec::new(),
+            card_tint: ErCardTint::EnumCard,
+            inline_style: StyleProps::default(),
         });
     }
 
@@ -566,12 +505,9 @@ fn lower_to_er(
             display_name,
             attrs,
             classes: Vec::new(),
-            inline_style: StyleProps {
-                fill: Some(palette.note_fill),
-                stroke: Some(palette.note_stroke),
-                color: Some(palette.note_text_color),
-                ..Default::default()
-            },
+            group_tints: Vec::new(),
+            card_tint: ErCardTint::StickyNote,
+            inline_style: StyleProps::default(),
         });
     }
 
@@ -590,7 +526,7 @@ fn lower_to_er(
                     iref.target.schema.as_deref(),
                     &iref.target.table,
                 )?;
-                let to_nullable = column_is_explicitly_nullable(doc, &resolver, &iref.target);
+                let to_nullable = column_is_explicitly_nullable(&doc, &resolver, &iref.target);
                 let from_cols = vec![col.name.clone()];
                 let rel = build_relation(
                     from_ent,
@@ -622,8 +558,8 @@ fn lower_to_er(
             r.right.schema.as_deref(),
             &r.right.table,
         )?;
-        let from_nullable = column_is_explicitly_nullable(doc, &resolver, &r.left);
-        let to_nullable = column_is_explicitly_nullable(doc, &resolver, &r.right);
+        let from_nullable = column_is_explicitly_nullable(&doc, &resolver, &r.left);
+        let to_nullable = column_is_explicitly_nullable(&doc, &resolver, &r.right);
         let rel = build_relation(
             from_ent,
             to_ent,
@@ -638,39 +574,4 @@ fn lower_to_er(
     }
 
     Ok(er)
-}
-
-pub(crate) fn render(
-    chart: &DbmlChart,
-    doc: &DbmlDocument,
-    theme: &Theme,
-) -> Result<(Canvas, f32, f32)> {
-    let bg_override = chart
-        .has_custom_background()
-        .then_some(chart.base.background_color);
-    let palette = DiagramPalette::from_theme(theme, bg_override);
-    let font_family = chart.resolved_font_family(theme);
-
-    let mut effective_base = chart.base.clone();
-    if let Some(bg) = bg_override
-        && !bg.is_transparent()
-        && palette.is_light != theme.is_light
-    {
-        if effective_base.title.font.color == theme.title.font.color {
-            effective_base.title.font.color = palette.fg;
-        }
-        if effective_base.sub_title.font.color == theme.sub_title.font.color {
-            effective_base.sub_title.font.color = palette.fg;
-        }
-    }
-
-    let er = lower_to_er(doc, theme, &palette)?;
-    let ctx = DiagramRenderContext {
-        base: &effective_base,
-        theme,
-        palette: &palette,
-        font_family: &font_family,
-        allow_links: chart.allow_links,
-    };
-    diag_er::render(&ctx, &er)
 }

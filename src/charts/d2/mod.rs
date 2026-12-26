@@ -20,14 +20,12 @@
 //! unsupported `vars` / `${...}` substitutions, and multi-board `scenarios` /
 //! `layers` / `steps`.
 
+mod lower;
 mod parser;
-mod render;
 
 use super::base::{ChartBase, DiagramState};
-use super::canvas::Canvas;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
-use super::error::{Error, Result};
 
 /// A D2 declarative diagram rendered into pure SVG (and optionally raster
 /// images).
@@ -56,42 +54,14 @@ impl_diagram_chart!(
     DiagramLanguage::D2,
     "d2",
     d2_to_svg,
-    d2_to_svg_with_theme
+    d2_to_svg_with_theme,
+    validate = /// Validates a D2 diagram source string without rendering SVG.
+    ///
+    /// Rejects empty diagrams, `@import` / `...@file` imports (`unsafe_import`),
+    /// unsupported `vars` / `${...}` substitutions or multi-board `scenarios` /
+    /// `layers` / `steps` (`unsupported_syntax`), and malformed syntax with
+    /// line-numbered [`Error::Diagram`](crate::Error::Diagram) diagnostics.
+    d2_validate,
+    lower = lower::lower_d2,
+    render = super::diagram::flowchart::render_declarative,
 );
-
-impl D2Chart {
-    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
-        if self.source.trim().is_empty() {
-            return Err(Error::Diagram {
-                language: "d2",
-                line: None,
-                code: "syntax_error",
-                message: "D2 source is empty".to_string(),
-                suggestion: Some("provide D2 declarations such as `a -> b: label`".to_string()),
-            });
-        }
-        let graph = parser::parse_d2(&self.source)?;
-        let theme = self.active_theme();
-        render::render(self, &graph, &theme)
-    }
-}
-
-/// Validates a D2 diagram source string without rendering SVG.
-///
-/// Rejects empty diagrams, `@import` / `...@file` imports (`unsafe_import`),
-/// unsupported `vars` / `${...}` substitutions or multi-board `scenarios` /
-/// `layers` / `steps` (`unsupported_syntax`), and malformed syntax with
-/// line-numbered [`Error::Diagram`] diagnostics.
-#[cfg_attr(docsrs, doc(cfg(feature = "d2")))]
-pub fn d2_validate(source: &str) -> Result<()> {
-    if source.trim().is_empty() {
-        return Err(Error::Diagram {
-            language: "d2",
-            line: None,
-            code: "syntax_error",
-            message: "D2 source is empty".to_string(),
-            suggestion: Some("provide D2 declarations such as `a -> b: label`".to_string()),
-        });
-    }
-    parser::parse_d2(source).map(|_| ())
-}

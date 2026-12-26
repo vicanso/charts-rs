@@ -760,3 +760,122 @@ fn negative_out_of_subset_and_security_fixtures_return_structured_errors() {
         }
     }
 }
+
+#[test]
+fn d2_validate_and_render_limits_exact_parity() {
+    use charts_rs::{
+        DiagramLanguage, DiagramRenderOptions, RenderLimits, render_diagram_with_limits,
+        validate_diagram_with_limits,
+    };
+
+    // Container `vpc` (1) + nodes `a`, `b`, `c` (3) = 4 nodes; 2 edges.
+    let src = "vpc: {\n  a -> b -> c\n}\n";
+
+    let mut exact_nodes = RenderLimits::default();
+    exact_nodes.max_nodes = 4;
+    assert!(validate_diagram_with_limits(DiagramLanguage::D2, src, &exact_nodes).valid);
+    assert!(
+        render_diagram_with_limits(
+            DiagramLanguage::D2,
+            src,
+            &DiagramRenderOptions::default(),
+            &exact_nodes
+        )
+        .is_ok()
+    );
+
+    let mut over_nodes = RenderLimits::default();
+    over_nodes.max_nodes = 3;
+    let node_val = validate_diagram_with_limits(DiagramLanguage::D2, src, &over_nodes);
+    assert!(!node_val.valid);
+    assert!(
+        node_val
+            .issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_nodes")),
+        "{:?}",
+        node_val.issues
+    );
+    let node_err = render_diagram_with_limits(
+        DiagramLanguage::D2,
+        src,
+        &DiagramRenderOptions::default(),
+        &over_nodes,
+    )
+    .unwrap_err();
+    assert_eq!(node_err.code(), "limit_exceeded");
+
+    let mut exact_edges = RenderLimits::default();
+    exact_edges.max_edges = 2;
+    assert!(validate_diagram_with_limits(DiagramLanguage::D2, src, &exact_edges).valid);
+    assert!(
+        render_diagram_with_limits(
+            DiagramLanguage::D2,
+            src,
+            &DiagramRenderOptions::default(),
+            &exact_edges
+        )
+        .is_ok()
+    );
+
+    let mut over_edges = RenderLimits::default();
+    over_edges.max_edges = 1;
+    let edge_val = validate_diagram_with_limits(DiagramLanguage::D2, src, &over_edges);
+    assert!(!edge_val.valid);
+    assert!(
+        edge_val
+            .issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_edges")),
+        "{:?}",
+        edge_val.issues
+    );
+    let edge_err = render_diagram_with_limits(
+        DiagramLanguage::D2,
+        src,
+        &DiagramRenderOptions::default(),
+        &over_edges,
+    )
+    .unwrap_err();
+    assert_eq!(edge_err.code(), "limit_exceeded");
+}
+
+#[test]
+fn d2_mixed_compound_container_shapes_sql_table_class_and_member_edge() {
+    let src = r#"
+vpc: Production VPC {
+  gw: API Gateway { shape: hexagon }
+  cache: Redis { shape: cylinder }
+  users: {
+    shape: sql_table
+    id: int { constraint: primary_key }
+    email: varchar { constraint: unique }
+  }
+  UserRepo: {
+    shape: class
+    +find: "User"
+  }
+  gw -> UserRepo: routes
+  UserRepo -> users.id: queries
+  UserRepo -> cache: caches
+}
+"#;
+    assert!(d2_validate(src).is_ok());
+    let svg = d2_to_svg(src).unwrap();
+    assert_valid_svg(&svg);
+    for expected in [
+        "Production VPC",
+        "API Gateway",
+        "Redis",
+        "users",
+        "PK",
+        "UNQ",
+        "+ find: User",
+        "queries",
+    ] {
+        assert!(
+            svg.contains(expected),
+            "missing `{expected}` in mixed compound SVG:\n{svg}"
+        );
+    }
+}

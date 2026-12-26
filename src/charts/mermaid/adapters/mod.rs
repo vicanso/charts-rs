@@ -102,7 +102,7 @@ pub(crate) fn apply_base_options(
         } else {
             dst.font_family.as_str()
         };
-        let min_header_w = super::compute_header_min_width(
+        let min_header_w = super::super::diagram::chrome::compute_header_min_width(
             font_family,
             &dst.title,
             eff_title,
@@ -120,37 +120,43 @@ pub(crate) fn apply_base_options(
         dst.texts = src.base.texts.clone();
     }
 
-    if !src.effective_theme_variables.is_empty() {
-        if !src.has_custom_background()
-            && let Some(bg) = src.theme_var_color("background")
-        {
-            dst.background_color = bg;
+    if !src.has_custom_background()
+        && !src.effective_theme_variables.is_empty()
+        && let Some(bg) = src.theme_var_color("background")
+    {
+        dst.background_color = bg;
+    }
+
+    let polarity_flipped =
+        !dst.background_color.is_transparent() && dst.background_color.is_light() != dst.is_light;
+    if polarity_flipped {
+        let bg = dst.background_color;
+        let bg_is_light = bg.is_light();
+        let polar_theme = get_theme(if bg_is_light { THEME_LIGHT } else { THEME_DARK });
+        dst.is_light = bg_is_light;
+        if src.base.title.font.color.is_transparent() {
+            dst.title.font.color = polar_theme.title.font.color;
         }
-        if !dst.background_color.is_transparent() {
-            let bg = dst.background_color;
-            let bg_is_light = bg.is_light();
-            if bg_is_light != dst.is_light {
-                let polar_theme = get_theme(if bg_is_light { THEME_LIGHT } else { THEME_DARK });
-                dst.is_light = bg_is_light;
-                if src.base.title.font.color.is_transparent() {
-                    dst.title.font.color = polar_theme.title.font.color;
-                }
-                if src.base.sub_title.font.color.is_transparent() {
-                    dst.sub_title.font.color = polar_theme.sub_title.font.color;
-                }
-                dst.legend.font.color = polar_theme.legend.font.color;
-                dst.x_axis.font.color = polar_theme.x_axis.font.color;
-                for ax in y_axis_configs.iter_mut() {
-                    ax.font.color = polar_theme.y_axis.font.color;
-                }
-                dst.series.label.font.color = polar_theme.series.label.font.color;
-                dst.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
-                dst.grid.stroke_color = polar_theme.grid.stroke_color;
-            }
+        if src.base.sub_title.font.color.is_transparent() {
+            dst.sub_title.font.color = polar_theme.sub_title.font.color;
         }
-        let explicit_text = src
-            .theme_var_color("textColor")
-            .or_else(|| src.theme_var_color("signalTextColor"));
+        dst.legend.font.color = polar_theme.legend.font.color;
+        dst.x_axis.font.color = polar_theme.x_axis.font.color;
+        for ax in y_axis_configs.iter_mut() {
+            ax.font.color = polar_theme.y_axis.font.color;
+        }
+        dst.series.label.font.color = polar_theme.series.label.font.color;
+        dst.x_axis.stroke_color = polar_theme.x_axis.stroke_color;
+        dst.grid.stroke_color = polar_theme.grid.stroke_color;
+    }
+
+    if !src.effective_theme_variables.is_empty() || polarity_flipped {
+        let explicit_text = (!src.effective_theme_variables.is_empty())
+            .then(|| {
+                src.theme_var_color("textColor")
+                    .or_else(|| src.theme_var_color("signalTextColor"))
+            })
+            .flatten();
         if let Some(tc) = explicit_text {
             if src.base.title.font.color.is_transparent() {
                 dst.title.font.color = tc;
@@ -179,35 +185,37 @@ pub(crate) fn apply_base_options(
                 ax.font.color = ensure_readable_text(bg, ax.font.color);
             }
         }
-        if let Some(title_c) = src.theme_var_color("titleColor")
-            && src.base.title.font.color.is_transparent()
-        {
-            dst.title.font.color = title_c;
-        }
-        if let Some(lc) = src
-            .theme_var_color("lineColor")
-            .or_else(|| src.theme_var_color("signalColor"))
-        {
-            dst.x_axis.stroke_color = lc;
-            dst.grid.stroke_color = lc.with_alpha(96);
-        }
-
-        let mut custom_colors: Vec<_> = (0..12)
-            .filter_map(|i| src.theme_var_color(&format!("cScale{i}")))
-            .collect();
-        if custom_colors.is_empty() {
-            custom_colors = ["primaryColor", "secondaryColor", "tertiaryColor"]
-                .into_iter()
-                .filter_map(|k| src.theme_var_color(k))
-                .collect();
-        }
-        if !custom_colors.is_empty() {
-            for c in &dst.series.colors {
-                if !custom_colors.contains(c) {
-                    custom_colors.push(*c);
-                }
+        if !src.effective_theme_variables.is_empty() {
+            if let Some(title_c) = src.theme_var_color("titleColor")
+                && src.base.title.font.color.is_transparent()
+            {
+                dst.title.font.color = title_c;
             }
-            dst.series.colors = custom_colors;
+            if let Some(lc) = src
+                .theme_var_color("lineColor")
+                .or_else(|| src.theme_var_color("signalColor"))
+            {
+                dst.x_axis.stroke_color = lc;
+                dst.grid.stroke_color = lc.with_alpha(96);
+            }
+
+            let mut custom_colors: Vec<_> = (0..12)
+                .filter_map(|i| src.theme_var_color(&format!("cScale{i}")))
+                .collect();
+            if custom_colors.is_empty() {
+                custom_colors = ["primaryColor", "secondaryColor", "tertiaryColor"]
+                    .into_iter()
+                    .filter_map(|k| src.theme_var_color(k))
+                    .collect();
+            }
+            if !custom_colors.is_empty() {
+                for c in &dst.series.colors {
+                    if !custom_colors.contains(c) {
+                        custom_colors.push(*c);
+                    }
+                }
+                dst.series.colors = custom_colors;
+            }
         }
     }
 }

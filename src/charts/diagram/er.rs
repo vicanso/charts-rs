@@ -16,11 +16,16 @@ use std::collections::HashMap;
 
 use super::super::canvas::Canvas;
 use super::super::color::Color;
+#[cfg(feature = "dbml")]
+use super::super::color::contrast_ratio;
 use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::font::measure_text_width_family;
-use super::super::util::{Box as MarginBox, Point};
-use super::draw::{EdgeMarker, build_routed_path, draw_edge_label, draw_edge_marker};
+use super::super::util::Point;
+use super::chrome::ItemInteraction;
+use super::draw::{
+    EdgeMarker, build_routed_path, draw_card_header_band, draw_edge_label, draw_edge_marker,
+};
 use super::layout::{
     EdgeRouting, LayeredEdgeInput, LayeredGraph, LayeredNodeInput, LayoutDirection, sugiyama,
 };
@@ -29,7 +34,7 @@ use super::style::{
     resolve_style, split_inline_classes, unquote_text,
 };
 use super::text::{FormattedText, draw_multiline_text, format_and_measure};
-use super::{DiagramRenderContext, plain_formatted_text};
+use super::{DiagramRenderContext, FrameSpec, plain_formatted_text};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ErAttr {
@@ -39,12 +44,27 @@ pub(crate) struct ErAttr {
     pub(crate) comment: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum ErCardTint {
+    #[default]
+    None,
+    #[cfg(feature = "dbml")]
+    HeaderColor(Color),
+    #[cfg(feature = "dbml")]
+    EnumCard,
+    #[cfg(feature = "dbml")]
+    StickyNote,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ErEntity {
     pub(crate) id: String,
     pub(crate) display_name: Option<String>,
     pub(crate) attrs: Vec<ErAttr>,
     pub(crate) classes: Vec<String>,
+    #[cfg(feature = "dbml")]
+    pub(crate) group_tints: Vec<usize>,
+    pub(crate) card_tint: ErCardTint,
     pub(crate) inline_style: StyleProps,
 }
 
@@ -66,6 +86,8 @@ pub(crate) struct ParsedErDiagram {
     pub(crate) entity_map: HashMap<String, usize>,
     pub(crate) relations: Vec<ErRelation>,
     pub(crate) class_defs: HashMap<String, StyleProps>,
+    #[cfg(feature = "dbml")]
+    pub(crate) group_tints: Vec<Option<Color>>,
 }
 
 impl ParsedErDiagram {
@@ -77,6 +99,8 @@ impl ParsedErDiagram {
             entity_map: HashMap::new(),
             relations: Vec::new(),
             class_defs: HashMap::new(),
+            #[cfg(feature = "dbml")]
+            group_tints: Vec::new(),
         }
     }
 
@@ -93,6 +117,9 @@ impl ParsedErDiagram {
                 display_name: None,
                 attrs: Vec::new(),
                 classes: Vec::new(),
+                #[cfg(feature = "dbml")]
+                group_tints: Vec::new(),
+                card_tint: ErCardTint::None,
                 inline_style: StyleProps::default(),
             });
             new_idx
@@ -130,8 +157,8 @@ pub(crate) fn render(
         });
     }
 
-    let palette = ctx.palette;
-    let font_family = ctx.font_family;
+    let palette = &ctx.palette;
+    let font_family = ctx.font_family();
     let title_font_size = 13.5_f32;
     let attr_font_size = 11.5_f32;
     let key_font_size = 10.0_f32;
@@ -293,22 +320,8 @@ pub(crate) fn render(
         }
     }
 
-    let title_text = ctx.resolve_title(er.title.as_deref());
-    let top_header_h = ctx.compute_header_height(title_text.as_deref());
-    let (content_w, center_shift) = ctx.compute_canvas_width(title_text.as_deref(), layout_w);
-    let content_h =
-        (layout_h + top_header_h + ctx.base.margin.top + ctx.base.margin.bottom).max(1.0);
-
-    let (mut canvas, out_w, out_h) = ctx.create_scaled_canvas(content_w, content_h);
-    ctx.paint_background(&mut canvas, content_w, content_h);
-    ctx.draw_header(&mut canvas, title_text.as_deref(), content_w);
-
-    let mut cc = canvas.child(MarginBox {
-        left: ctx.base.margin.left + center_shift,
-        top: ctx.base.margin.top + top_header_h,
-        right: ctx.base.margin.right,
-        bottom: ctx.base.margin.bottom,
-    });
+    let framed = ctx.frame(FrameSpec::engine(layout_w, layout_h, er.title.as_deref()));
+    let mut cc = framed.child(ctx.base(), 0.0, 0.0);
 
     // 1. Relationship lines and Crow's Foot markers (pass 1: paths & markers; pass 2: labels).
     let mut deferred_labels = Vec::new();
@@ -368,59 +381,152 @@ pub(crate) fn render(
             .filter(|s| !s.is_empty());
 
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
-        let rel_group = ctx.open_group(&mut cc, Some(step), edge_tip.as_deref());
-        cc.raw_path(RawPath {
-            d,
-            fill: None,
-            stroke: Some(palette.edge_stroke),
-            stroke_width: EDGE_STROKE_WIDTH,
-            stroke_dash_array: r.dashed.then(|| "5,4".to_string()),
-            stroke_linecap: Some("round"),
-            stroke_linejoin: Some("round"),
-            ..Default::default()
-        });
-        draw_edge_marker(
+        ctx.chrome.with_item(
             &mut cc,
-            r.left_marker,
-            pts[0],
-            (-start_dir.0, -start_dir.1),
-            palette.edge_stroke,
-            palette.opaque_bg,
-            EDGE_STROKE_WIDTH,
+            ItemInteraction {
+                step: Some(step),
+                fallback_tooltip: edge_tip.as_deref(),
+                ..Default::default()
+            },
+            |cc, _| {
+                cc.raw_path(RawPath {
+                    d,
+                    fill: None,
+                    stroke: Some(palette.edge_stroke),
+                    stroke_width: EDGE_STROKE_WIDTH,
+                    stroke_dash_array: r.dashed.then(|| "5,4".to_string()),
+                    stroke_linecap: Some("round"),
+                    stroke_linejoin: Some("round"),
+                    ..Default::default()
+                });
+                draw_edge_marker(
+                    cc,
+                    r.left_marker,
+                    pts[0],
+                    (-start_dir.0, -start_dir.1),
+                    palette.edge_stroke,
+                    palette.opaque_bg,
+                    EDGE_STROKE_WIDTH,
+                );
+                draw_edge_marker(
+                    cc,
+                    r.right_marker,
+                    *pts.last().unwrap(),
+                    end_dir,
+                    palette.edge_stroke,
+                    palette.opaque_bg,
+                    EDGE_STROKE_WIDTH,
+                );
+            },
         );
-        draw_edge_marker(
-            &mut cc,
-            r.right_marker,
-            *pts.last().unwrap(),
-            end_dir,
-            palette.edge_stroke,
-            palette.opaque_bg,
-            EDGE_STROKE_WIDTH,
-        );
-        ctx.close_group(&mut cc, rel_group);
         if let Some(ft) = edge_ft {
             deferred_labels.push((mid, ft, step, edge_tip));
         }
     }
     for (mid, ft, step, edge_tip) in deferred_labels {
-        let lbl_group = ctx.open_group(&mut cc, Some(step), edge_tip.as_deref());
-        draw_edge_label(
+        ctx.chrome.with_item(
             &mut cc,
-            mid,
-            &ft,
-            palette,
-            palette.text_color,
-            font_family,
-            edge_font_size,
+            ItemInteraction {
+                step: Some(step),
+                fallback_tooltip: edge_tip.as_deref(),
+                ..Default::default()
+            },
+            |cc, _| {
+                draw_edge_label(
+                    cc,
+                    mid,
+                    &ft,
+                    palette,
+                    palette.text_color,
+                    font_family,
+                    edge_font_size,
+                );
+            },
         );
-        ctx.close_group(&mut cc, lbl_group);
     }
 
     // 2. Entity cards and multi-column aligned attribute tables.
+    #[cfg(feature = "dbml")]
+    let accent_series: Vec<Color> = ctx
+        .theme()
+        .series
+        .colors
+        .iter()
+        .copied()
+        .filter(|c| !c.is_transparent() && !c.is_zero())
+        .collect();
     for (u, ent) in er.entities.iter().enumerate() {
         let m = &measured[u];
         let pos = layout.nodes[u];
-        let eff_style = resolve_style(&ent.classes, &ent.inline_style, &er.class_defs);
+        let mut eff_style = resolve_style(&ent.classes, &StyleProps::default(), &er.class_defs);
+        #[cfg(feature = "dbml")]
+        for &g_idx in &ent.group_tints {
+            let explicit = er.group_tints.get(g_idx).copied().flatten();
+            let group_color = explicit.or_else(|| {
+                (!accent_series.is_empty()).then(|| accent_series[g_idx % accent_series.len()])
+            });
+            if let Some(c) = group_color {
+                let stroke = mix_color(
+                    palette.node_stroke,
+                    c,
+                    if explicit.is_some() { 0.85 } else { 0.50 },
+                );
+                let fill = mix_color(
+                    palette.opaque_bg,
+                    c,
+                    if palette.is_light { 0.06 } else { 0.11 },
+                );
+                eff_style.merge_from(&StyleProps {
+                    fill: Some(fill),
+                    stroke: Some(stroke),
+                    ..Default::default()
+                });
+            }
+        }
+        match ent.card_tint {
+            ErCardTint::None => {}
+            #[cfg(feature = "dbml")]
+            ErCardTint::HeaderColor(hc) => {
+                let stroke = if contrast_ratio(hc.with_alpha(255), palette.opaque_bg) >= 1.4 {
+                    hc
+                } else {
+                    mix_color(hc, palette.node_stroke, 0.45)
+                };
+                let fill = mix_color(
+                    palette.opaque_bg,
+                    hc,
+                    if palette.is_light { 0.11 } else { 0.18 },
+                );
+                eff_style.merge_from(&StyleProps {
+                    fill: Some(fill),
+                    stroke: Some(stroke),
+                    ..Default::default()
+                });
+            }
+            #[cfg(feature = "dbml")]
+            ErCardTint::EnumCard => {
+                eff_style.merge_from(&StyleProps {
+                    fill: Some(mix_color(
+                        palette.opaque_bg,
+                        palette.header_fill,
+                        if palette.is_light { 0.35 } else { 0.30 },
+                    )),
+                    stroke: Some(mix_color(palette.node_stroke, palette.muted_text, 0.35)),
+                    stroke_dasharray: Some("4,2".to_string()),
+                    ..Default::default()
+                });
+            }
+            #[cfg(feature = "dbml")]
+            ErCardTint::StickyNote => {
+                eff_style.merge_from(&StyleProps {
+                    fill: Some(palette.note_fill),
+                    stroke: Some(palette.note_stroke),
+                    color: Some(palette.note_text_color),
+                    ..Default::default()
+                });
+            }
+        }
+        eff_style.merge_from(&ent.inline_style);
         let base_fill = eff_style.fill.unwrap_or(palette.opaque_bg);
         let stroke = eff_style.stroke.unwrap_or(palette.node_stroke);
         let stroke_w = eff_style.stroke_width.unwrap_or(NODE_STROKE_WIDTH);
@@ -435,230 +541,217 @@ pub(crate) fn render(
         } else {
             title_plain.as_str()
         };
-        let ent_group = ctx.open_group(&mut cc, Some(step), Some(ent_tip));
-
-        if ent.attrs.is_empty() {
-            let card_fill = eff_style.fill.unwrap_or(palette.node_fill);
-            let card_text_color = eff_style.color.unwrap_or(if eff_style.fill.is_some() {
-                palette.text_color
-            } else {
-                palette.node_text_color
-            });
-            cc.rect(Rect {
-                left: x,
-                top: y,
-                width: m.w,
-                height: m.h,
-                rx: Some(5.0),
-                ry: Some(5.0),
-                fill: Some(card_fill.into()),
-                color: Some(stroke),
-                stroke_width: Some(stroke_w),
-                stroke_dash_array: eff_style.stroke_dasharray,
-                ..Default::default()
-            });
-            draw_multiline_text(
-                &mut cc,
-                pos.cx,
-                pos.cy,
-                &m.title_ft,
-                font_family,
-                title_font_size,
-                card_text_color,
-                "middle",
-                true,
-            );
-            ctx.close_group(&mut cc, ent_group);
-            continue;
-        }
-
-        let header_fill = eff_style
-            .fill
-            .map_or(palette.header_fill, |f| mix_color(f, stroke, 0.16));
-        let header_text_color =
-            if eff_style.color.is_none() && palette.node_text_color != palette.text_color {
-                ensure_readable_text(header_fill, text_color)
-            } else {
-                text_color
-            };
-        let zebra_fill = mix_color(
-            base_fill,
-            stroke,
-            if palette.is_light { 0.05 } else { 0.09 },
-        );
-        let sep_color = mix_color(stroke, base_fill, 0.55);
-        let muted_color = eff_style
-            .color
-            .map_or(palette.muted_text, |c| mix_color(c, base_fill, 0.32));
-        let badge_fill = mix_color(
-            base_fill,
-            palette.accent,
-            if palette.is_light { 0.16 } else { 0.28 },
-        );
-
-        // Card base background.
-        cc.rect(Rect {
-            left: x,
-            top: y,
-            width: m.w,
-            height: m.h,
-            rx: Some(5.0),
-            ry: Some(5.0),
-            fill: Some(base_fill.into()),
-            color: None,
-            ..Default::default()
-        });
-
-        // Header fill band with square bottom edges.
-        cc.rect(Rect {
-            left: x,
-            top: y,
-            width: m.w,
-            height: header_h,
-            rx: Some(5.0),
-            ry: Some(5.0),
-            fill: Some(header_fill.into()),
-            color: None,
-            ..Default::default()
-        });
-        cc.rect(Rect {
-            left: x,
-            top: y + header_h - 5.0,
-            width: m.w,
-            height: 5.0,
-            fill: Some(header_fill.into()),
-            color: None,
-            ..Default::default()
-        });
-        draw_multiline_text(
+        ctx.chrome.with_item(
             &mut cc,
-            pos.cx,
-            y + header_h * 0.5,
-            &m.title_ft,
-            font_family,
-            title_font_size,
-            header_text_color,
-            "middle",
-            true,
-        );
+            ItemInteraction {
+                step: Some(step),
+                fallback_tooltip: Some(ent_tip),
+                ..Default::default()
+            },
+            |cc, _| {
+                if ent.attrs.is_empty() {
+                    let card_fill = eff_style.fill.unwrap_or(palette.node_fill);
+                    let card_text_color = eff_style.color.unwrap_or(if eff_style.fill.is_some() {
+                        palette.text_color
+                    } else {
+                        palette.node_text_color
+                    });
+                    cc.rect(Rect {
+                        left: x,
+                        top: y,
+                        width: m.w,
+                        height: m.h,
+                        rx: Some(5.0),
+                        ry: Some(5.0),
+                        fill: Some(card_fill.into()),
+                        color: Some(stroke),
+                        stroke_width: Some(stroke_w),
+                        stroke_dash_array: eff_style.stroke_dasharray,
+                        ..Default::default()
+                    });
+                    draw_multiline_text(
+                        cc,
+                        pos.cx,
+                        pos.cy,
+                        &m.title_ft,
+                        font_family,
+                        title_font_size,
+                        card_text_color,
+                        "middle",
+                        true,
+                    );
+                    return;
+                }
 
-        let x_type = x + pad_x;
-        let x_name = x_type + m.type_col_w + col_gap;
-        let x_key = x_name + m.name_col_w + col_gap;
-        let x_comment = x_key
-            + if m.key_col_w > 0.0 {
-                m.key_col_w + col_gap
-            } else {
-                0.0
-            };
+                let header_fill = eff_style
+                    .fill
+                    .map_or(palette.header_fill, |f| mix_color(f, stroke, 0.16));
+                let header_text_color =
+                    if eff_style.color.is_none() && palette.node_text_color != palette.text_color {
+                        ensure_readable_text(header_fill, text_color)
+                    } else {
+                        text_color
+                    };
+                let zebra_fill = mix_color(
+                    base_fill,
+                    stroke,
+                    if palette.is_light { 0.05 } else { 0.09 },
+                );
+                let sep_color = mix_color(stroke, base_fill, 0.55);
+                let muted_color = eff_style
+                    .color
+                    .map_or(palette.muted_text, |c| mix_color(c, base_fill, 0.32));
+                let badge_fill = mix_color(
+                    base_fill,
+                    palette.accent,
+                    if palette.is_light { 0.16 } else { 0.28 },
+                );
 
-        for (i, attr) in ent.attrs.iter().enumerate() {
-            let row_y = y + header_h + i as f32 * row_h;
-            let cy = row_y + row_h * 0.5;
-            if i % 2 == 1 {
+                // Card base background.
                 cc.rect(Rect {
                     left: x,
-                    top: row_y,
+                    top: y,
                     width: m.w,
-                    height: row_h,
-                    fill: Some(zebra_fill.into()),
+                    height: m.h,
+                    rx: Some(5.0),
+                    ry: Some(5.0),
+                    fill: Some(base_fill.into()),
                     color: None,
                     ..Default::default()
                 });
-            }
-            cc.line(Line {
-                color: Some(if i == 0 { stroke } else { sep_color }),
-                stroke_width: if i == 0 { 1.1 } else { 0.7 },
-                left: x,
-                top: row_y,
-                right: x + m.w,
-                bottom: row_y,
-                ..Default::default()
-            });
 
-            let t_ft = format_and_measure(&attr.attr_type, font_family, attr_font_size);
-            draw_multiline_text(
-                &mut cc,
-                x_type,
-                cy,
-                &t_ft,
-                font_family,
-                attr_font_size,
-                muted_color,
-                "start",
-                false,
-            );
-            let n_ft = format_and_measure(&attr.name, font_family, attr_font_size);
-            draw_multiline_text(
-                &mut cc,
-                x_name,
-                cy,
-                &n_ft,
-                font_family,
-                attr_font_size,
-                text_color,
-                "start",
-                false,
-            );
-            if let Some(ref k) = attr.keys {
-                let k_ft = format_and_measure(k, font_family, key_font_size);
-                let bw = k_ft.width + 10.0;
-                let bh = 16.0;
-                cc.rect(Rect {
-                    left: x_key,
-                    top: cy - bh * 0.5,
-                    width: bw,
-                    height: bh,
-                    rx: Some(3.0),
-                    ry: Some(3.0),
-                    fill: Some(badge_fill.into()),
-                    color: None,
-                    ..Default::default()
-                });
+                // Header fill band with square bottom edges.
+                draw_card_header_band(cc, x, y, m.w, header_h, 5.0, header_fill, true);
                 draw_multiline_text(
-                    &mut cc,
-                    x_key + bw * 0.5,
-                    cy,
-                    &k_ft,
+                    cc,
+                    pos.cx,
+                    y + header_h * 0.5,
+                    &m.title_ft,
                     font_family,
-                    key_font_size,
-                    text_color,
+                    title_font_size,
+                    header_text_color,
                     "middle",
                     true,
                 );
-            }
-            if let Some(ref comment) = attr.comment {
-                let c_ft = format_and_measure(comment, font_family, attr_font_size);
-                draw_multiline_text(
-                    &mut cc,
-                    x_comment,
-                    cy,
-                    &c_ft,
-                    font_family,
-                    attr_font_size,
-                    muted_color,
-                    "start",
-                    false,
-                );
-            }
-        }
 
-        // Crisp outer card border drawn last (transparent fill avoids black SVG default).
-        cc.rect(Rect {
-            left: x,
-            top: y,
-            width: m.w,
-            height: m.h,
-            rx: Some(5.0),
-            ry: Some(5.0),
-            fill: Some(Color::transparent().into()),
-            color: Some(stroke),
-            stroke_width: Some(stroke_w),
-            stroke_dash_array: eff_style.stroke_dasharray,
-            ..Default::default()
-        });
-        ctx.close_group(&mut cc, ent_group);
+                let x_type = x + pad_x;
+                let x_name = x_type + m.type_col_w + col_gap;
+                let x_key = x_name + m.name_col_w + col_gap;
+                let x_comment = x_key
+                    + if m.key_col_w > 0.0 {
+                        m.key_col_w + col_gap
+                    } else {
+                        0.0
+                    };
+
+                for (i, attr) in ent.attrs.iter().enumerate() {
+                    let row_y = y + header_h + i as f32 * row_h;
+                    let cy = row_y + row_h * 0.5;
+                    if i % 2 == 1 {
+                        cc.rect(Rect {
+                            left: x,
+                            top: row_y,
+                            width: m.w,
+                            height: row_h,
+                            fill: Some(zebra_fill.into()),
+                            color: None,
+                            ..Default::default()
+                        });
+                    }
+                    cc.line(Line {
+                        color: Some(if i == 0 { stroke } else { sep_color }),
+                        stroke_width: if i == 0 { 1.1 } else { 0.7 },
+                        left: x,
+                        top: row_y,
+                        right: x + m.w,
+                        bottom: row_y,
+                        ..Default::default()
+                    });
+
+                    let t_ft = format_and_measure(&attr.attr_type, font_family, attr_font_size);
+                    draw_multiline_text(
+                        cc,
+                        x_type,
+                        cy,
+                        &t_ft,
+                        font_family,
+                        attr_font_size,
+                        muted_color,
+                        "start",
+                        false,
+                    );
+                    let n_ft = format_and_measure(&attr.name, font_family, attr_font_size);
+                    draw_multiline_text(
+                        cc,
+                        x_name,
+                        cy,
+                        &n_ft,
+                        font_family,
+                        attr_font_size,
+                        text_color,
+                        "start",
+                        false,
+                    );
+                    if let Some(ref k) = attr.keys {
+                        let k_ft = format_and_measure(k, font_family, key_font_size);
+                        let bw = k_ft.width + 10.0;
+                        let bh = 16.0;
+                        cc.rect(Rect {
+                            left: x_key,
+                            top: cy - bh * 0.5,
+                            width: bw,
+                            height: bh,
+                            rx: Some(3.0),
+                            ry: Some(3.0),
+                            fill: Some(badge_fill.into()),
+                            color: None,
+                            ..Default::default()
+                        });
+                        draw_multiline_text(
+                            cc,
+                            x_key + bw * 0.5,
+                            cy,
+                            &k_ft,
+                            font_family,
+                            key_font_size,
+                            text_color,
+                            "middle",
+                            true,
+                        );
+                    }
+                    if let Some(ref comment) = attr.comment {
+                        let c_ft = format_and_measure(comment, font_family, attr_font_size);
+                        draw_multiline_text(
+                            cc,
+                            x_comment,
+                            cy,
+                            &c_ft,
+                            font_family,
+                            attr_font_size,
+                            muted_color,
+                            "start",
+                            false,
+                        );
+                    }
+                }
+
+                // Crisp outer card border drawn last (transparent fill avoids black SVG default).
+                cc.rect(Rect {
+                    left: x,
+                    top: y,
+                    width: m.w,
+                    height: m.h,
+                    rx: Some(5.0),
+                    ry: Some(5.0),
+                    fill: Some(Color::transparent().into()),
+                    color: Some(stroke),
+                    stroke_width: Some(stroke_w),
+                    stroke_dash_array: eff_style.stroke_dasharray,
+                    ..Default::default()
+                });
+            },
+        );
     }
 
-    Ok((ctx.finish_canvas(canvas), out_w, out_h))
+    Ok((framed.canvas, framed.out_w, framed.out_h))
 }

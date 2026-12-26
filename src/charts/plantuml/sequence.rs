@@ -1295,9 +1295,7 @@ pub(crate) fn render(
     if seq.title.is_none() {
         seq.title = prep.title.clone();
     }
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name, &prep.skinparam);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name, &prep.skinparam, None);
     let options = SequenceOptions {
         font_size: prep.skinparam.default_font_size,
         mirror_actors: !prep.hide_footbox,

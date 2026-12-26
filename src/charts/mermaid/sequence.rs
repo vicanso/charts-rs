@@ -599,9 +599,7 @@ pub(crate) fn render(
         seq.title = fm_title.map(str::to_string);
     }
 
-    let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
-    let font_family = chart.resolved_font_family(&theme);
-    let ctx = chart.diagram_context(&theme, &palette, &font_family);
+    let ctx = chart.prepare_context(theme_name);
     let options = SequenceOptions {
         font_size: init_cfg.font_size,
         mirror_actors: init_cfg.sequence_mirror_actors.unwrap_or(true),

@@ -64,7 +64,10 @@ mod dbml;
 pub(crate) mod diag;
 #[cfg(any(
     feature = "mermaid",
+    feature = "dot",
     feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
     feature = "plantuml",
     feature = "c4",
     feature = "d2"

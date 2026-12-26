@@ -1520,100 +1520,118 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
         })
         .collect();
 
-    let routed_edges = if graph.routing == EdgeRouting::Polyline {
-        // Group parallel edges between the same unordered node pair so they curve apart.
-        let mut pair_groups: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-        for (idx, e) in graph.edges.iter().enumerate() {
-            if e.from != e.to && e.from < n && e.to < n {
-                let key = (e.from.min(e.to), e.from.max(e.to));
-                pair_groups.entry(key).or_default().push(idx);
-            }
-        }
-
-        let mut dag_by_orig: HashMap<usize, usize> = HashMap::new();
-        for (slot, d) in dag_edges.iter().enumerate() {
-            dag_by_orig.insert(d.orig_idx, slot);
-        }
-
-        let mut routed_edges = Vec::with_capacity(graph.edges.len());
-        for (idx, e) in graph.edges.iter().enumerate() {
-            if e.from == e.to && e.from < n {
-                let center = nodes[e.from];
-                let node = &graph.nodes[e.from];
-                let loop_dx = node.width * 0.5 + 36.0;
-                let loop_dy = (node.height * 0.4).max(18.0);
-                let waypoints = vec![
-                    Point::from((center.cx + node.width * 0.3, center.cy - node.height * 0.5)),
-                    Point::from((center.cx + loop_dx, center.cy - loop_dy)),
-                    Point::from((center.cx + loop_dx, center.cy + loop_dy)),
-                    Point::from((center.cx + node.width * 0.3, center.cy + node.height * 0.5)),
-                ];
-                routed_edges.push(RoutedEdge {
-                    waypoints,
-                    self_loop: true,
-                });
-                continue;
-            }
-
-            let Some(&slot) = dag_by_orig.get(&idx) else {
-                routed_edges.push(RoutedEdge {
-                    waypoints: vec![],
-                    self_loop: false,
-                });
-                continue;
-            };
-
-            let mut pts: Vec<Point> = edge_chains[slot]
-                .iter()
-                .map(|&item_id| Point::from(screen_pos[item_id]))
-                .collect();
-            if dag_edges[slot].reversed {
-                pts.reverse();
-            }
-
-            // Bow parallel edges or back-edges apart using a canonical normal
-            // derived from `(min(u, v), max(u, v))` so opposite-direction edges
-            // (e.g. `A -> B` and `B -> A`) bow to opposite sides rather than
-            // cancelling signs and overlapping.
-            let key = (e.from.min(e.to), e.from.max(e.to));
-            let group = &pair_groups[&key];
-            if group.len() > 1
-                && let Some(pos_in_group) = group.iter().position(|&ei| ei == idx)
-            {
-                let offset_idx = pos_in_group as f32 - (group.len() as f32 - 1.0) * 0.5;
-                if offset_idx.abs() > 1e-3 && pts.len() >= 2 {
-                    let first = pts[0];
-                    let last = *pts.last().unwrap();
-                    let canon_start = nodes[key.0];
-                    let canon_end = nodes[key.1];
-                    let dx = canon_end.cx - canon_start.cx;
-                    let dy = canon_end.cy - canon_start.cy;
-                    let len = dx.hypot(dy).max(1.0);
-                    let (nx, ny) = (-dy / len, dx / len);
-                    let bow = offset_idx * 26.0;
-                    if pts.len() == 2 {
-                        let mid = Point::from((
-                            (first.x + last.x) * 0.5 + nx * bow,
-                            (first.y + last.y) * 0.5 + ny * bow,
-                        ));
-                        pts.insert(1, mid);
-                    } else {
-                        let n_pts = pts.len();
-                        for p in &mut pts[1..n_pts - 1] {
-                            p.x += nx * bow;
-                            p.y += ny * bow;
-                        }
-                    }
+    let routed_edges = {
+        #[cfg(any(feature = "mermaid", feature = "dot"))]
+        if graph.routing == EdgeRouting::Polyline {
+            // Group parallel edges between the same unordered node pair so they curve apart.
+            let mut pair_groups: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+            for (idx, e) in graph.edges.iter().enumerate() {
+                if e.from != e.to && e.from < n && e.to < n {
+                    let key = (e.from.min(e.to), e.from.max(e.to));
+                    pair_groups.entry(key).or_default().push(idx);
                 }
             }
 
-            routed_edges.push(RoutedEdge {
-                waypoints: pts,
-                self_loop: false,
-            });
+            let mut dag_by_orig: HashMap<usize, usize> = HashMap::new();
+            for (slot, d) in dag_edges.iter().enumerate() {
+                dag_by_orig.insert(d.orig_idx, slot);
+            }
+
+            let mut routed_edges = Vec::with_capacity(graph.edges.len());
+            for (idx, e) in graph.edges.iter().enumerate() {
+                if e.from == e.to && e.from < n {
+                    let center = nodes[e.from];
+                    let node = &graph.nodes[e.from];
+                    let loop_dx = node.width * 0.5 + 36.0;
+                    let loop_dy = (node.height * 0.4).max(18.0);
+                    let waypoints = vec![
+                        Point::from((center.cx + node.width * 0.3, center.cy - node.height * 0.5)),
+                        Point::from((center.cx + loop_dx, center.cy - loop_dy)),
+                        Point::from((center.cx + loop_dx, center.cy + loop_dy)),
+                        Point::from((center.cx + node.width * 0.3, center.cy + node.height * 0.5)),
+                    ];
+                    routed_edges.push(RoutedEdge {
+                        waypoints,
+                        self_loop: true,
+                    });
+                    continue;
+                }
+
+                let Some(&slot) = dag_by_orig.get(&idx) else {
+                    routed_edges.push(RoutedEdge {
+                        waypoints: vec![],
+                        self_loop: false,
+                    });
+                    continue;
+                };
+
+                let mut pts: Vec<Point> = edge_chains[slot]
+                    .iter()
+                    .map(|&item_id| Point::from(screen_pos[item_id]))
+                    .collect();
+                if dag_edges[slot].reversed {
+                    pts.reverse();
+                }
+
+                // Bow parallel edges or back-edges apart using a canonical normal
+                // derived from `(min(u, v), max(u, v))` so opposite-direction edges
+                // (e.g. `A -> B` and `B -> A`) bow to opposite sides rather than
+                // cancelling signs and overlapping.
+                let key = (e.from.min(e.to), e.from.max(e.to));
+                let group = &pair_groups[&key];
+                if group.len() > 1
+                    && let Some(pos_in_group) = group.iter().position(|&ei| ei == idx)
+                {
+                    let offset_idx = pos_in_group as f32 - (group.len() as f32 - 1.0) * 0.5;
+                    if offset_idx.abs() > 1e-3 && pts.len() >= 2 {
+                        let first = pts[0];
+                        let last = *pts.last().unwrap();
+                        let canon_start = nodes[key.0];
+                        let canon_end = nodes[key.1];
+                        let dx = canon_end.cx - canon_start.cx;
+                        let dy = canon_end.cy - canon_start.cy;
+                        let len = dx.hypot(dy).max(1.0);
+                        let (nx, ny) = (-dy / len, dx / len);
+                        let bow = offset_idx * 26.0;
+                        if pts.len() == 2 {
+                            let mid = Point::from((
+                                (first.x + last.x) * 0.5 + nx * bow,
+                                (first.y + last.y) * 0.5 + ny * bow,
+                            ));
+                            pts.insert(1, mid);
+                        } else {
+                            let n_pts = pts.len();
+                            for p in &mut pts[1..n_pts - 1] {
+                                p.x += nx * bow;
+                                p.y += ny * bow;
+                            }
+                        }
+                    }
+                }
+
+                routed_edges.push(RoutedEdge {
+                    waypoints: pts,
+                    self_loop: false,
+                });
+            }
+            routed_edges
+        } else {
+            route_with_ports(&PortRouteInput {
+                graph,
+                dag_edges: &dag_edges,
+                edge_chains: &edge_chains,
+                ranks: &ranks,
+                items: &items,
+                item_rank: &item_rank,
+                real_to_item: &real_to_item,
+                screen_pos: &screen_pos,
+                rank_y: &rank_y,
+                rank_heights: &rank_heights,
+                sg_boxes: &sg_boxes,
+                shift: (shift_x, shift_y),
+            })
         }
-        routed_edges
-    } else {
+        #[cfg(not(any(feature = "mermaid", feature = "dot")))]
         route_with_ports(&PortRouteInput {
             graph,
             dag_edges: &dag_edges,
@@ -3392,6 +3410,7 @@ mod tests {
         );
     }
 
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     #[test]
     fn label_size_widens_corridors_and_rank_gaps() {
         let node = LayeredNodeInput {
@@ -3462,6 +3481,7 @@ mod tests {
         assert!(lw.height > lp.height, "expected taller labeled rank gap");
     }
 
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     #[test]
     fn type2_crossing_and_large_dag_remain_finite_and_fast() {
         let node = LayeredNodeInput {
@@ -3510,6 +3530,7 @@ mod tests {
         assert!(l.nodes.iter().all(|n| n.cx.is_finite() && n.cy.is_finite()));
     }
 
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     #[test]
     fn separates_sibling_root_subgraphs_and_keeps_members_inside() {
         let mk_node = |w: f32, sg: Option<usize>| LayeredNodeInput {

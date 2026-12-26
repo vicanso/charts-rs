@@ -15,90 +15,217 @@
 
 use super::super::canvas::Canvas;
 use super::super::color::Color;
-use super::super::component::{Circle, Line, Polygon, RawPath, Rect};
-use super::super::util::{Point, format_float, write_float};
+#[cfg(feature = "d2")]
+use super::super::color::mix_color;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+use super::super::component::Polygon;
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
+use super::super::component::RawPath;
+use super::super::component::Rect;
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dbml",
+    feature = "plantuml",
+    feature = "d2"
+))]
+use super::super::component::{Circle, Line};
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
+use super::super::util::format_float;
+use super::super::util::{Point, write_float};
 use super::layout::EdgeRouting;
 use super::style::DiagramPalette;
-use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
+use super::text::format_and_measure;
+use super::text::{FormattedText, draw_multiline_text};
 
-/// Flowchart / state / block node shapes.
+/// Flowchart / state / block / declarative diagram node shapes.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NodeShape {
     #[default]
     Rect,
+    #[cfg(feature = "d2")]
+    Square,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "c4"))]
     Rounded,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Stadium,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Subroutine,
     Cylinder,
     Circle,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     DoubleCircle,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     Diamond,
     Hexagon,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     Parallelogram,
+    #[cfg(feature = "mermaid")]
     ParallelogramAlt,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Trapezoid,
+    #[cfg(feature = "mermaid")]
     TrapezoidAlt,
+    #[cfg(feature = "mermaid")]
     Asymmetric,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     Doc,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Docs,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Delay,
+    #[cfg(feature = "mermaid")]
     Triangle,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Flag,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     SmallCircle,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     FramedCircle,
+    #[cfg(any(feature = "mermaid", feature = "d2"))]
     TextOnly,
+    #[cfg(feature = "d2")]
+    Page,
+    #[cfg(feature = "d2")]
+    Step,
+    #[cfg(feature = "d2")]
+    Package,
+    #[cfg(feature = "d2")]
+    Queue,
+    #[cfg(feature = "d2")]
+    Callout,
+    #[cfg(feature = "d2")]
+    StoredData,
+    #[cfg(feature = "d2")]
+    Person,
+    #[cfg(feature = "d2")]
+    Oval,
+    #[cfg(feature = "d2")]
+    Cloud,
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 impl NodeShape {
     /// Whether edges may attach anywhere along the sides facing the layout flow
-    /// (otherwise they converge on the side's center point). In horizontal
-    /// layouts, a cylinder's left/right walls are flat vertical segments.
+    /// (otherwise they converge on the side's center point).
     pub(crate) fn spreads_ports_in(self, is_horizontal: bool) -> bool {
         match self {
-            NodeShape::Rect | NodeShape::Rounded | NodeShape::Subroutine | NodeShape::TextOnly => {
-                true
-            }
+            NodeShape::Rect => true,
+            #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "c4"))]
+            NodeShape::Rounded => true,
+            #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+            NodeShape::Subroutine => true,
+            #[cfg(any(feature = "mermaid", feature = "d2"))]
+            NodeShape::TextOnly => true,
+            #[cfg(feature = "d2")]
+            NodeShape::Square | NodeShape::Page | NodeShape::Package => true,
             NodeShape::Cylinder => is_horizontal,
+            #[cfg(feature = "d2")]
+            NodeShape::Queue => !is_horizontal,
             _ => false,
         }
     }
 }
 
 /// Edge line stroke kind.
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EdgeStroke {
     Solid,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Dotted,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Thick,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     Invisible,
 }
 
 /// Edge endpoint marker kind.
+#[cfg_attr(
+    all(
+        feature = "dbml",
+        not(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        ))
+    ),
+    allow(clippy::enum_variant_names)
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EdgeMarker {
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    ))]
     None,
+    #[cfg(any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    ))]
     Arrow,
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     OpenArrow,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     Circle,
+    #[cfg(any(feature = "mermaid", feature = "d2"))]
     Cross,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     HollowTriangle,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     FilledDiamond,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     HollowDiamond,
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     Lollipop,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
     ErOnlyOne,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
     ErZeroOrOne,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
     ErOneOrMore,
+    #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
     ErZeroOrMore,
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 fn polygon_vertices(shape: NodeShape, cx: f32, cy: f32, w: f32, h: f32) -> Option<Vec<Point>> {
     let hw = w * 0.5;
     let hh = h * 0.5;
+    #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
     let skew = (h * 0.35).min(w * 0.22);
     let hex_indent = (h * 0.42).min(w * 0.25);
+    #[cfg(any(feature = "mermaid", feature = "plantuml"))]
     let flag = (h * 0.38).min(w * 0.20);
 
     let pts = match shape {
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         NodeShape::Diamond => vec![(cx, cy - hh), (cx + hw, cy), (cx, cy + hh), (cx - hw, cy)],
         NodeShape::Hexagon => vec![
             (cx - hw, cy),
@@ -108,30 +235,47 @@ fn polygon_vertices(shape: NodeShape, cx: f32, cy: f32, w: f32, h: f32) -> Optio
             (cx + hw - hex_indent, cy + hh),
             (cx - hw + hex_indent, cy + hh),
         ],
+        #[cfg(feature = "d2")]
+        NodeShape::Step => {
+            let tip = (h * 0.36).min(w * 0.22);
+            vec![
+                (cx - hw, cy - hh),
+                (cx + hw - tip, cy - hh),
+                (cx + hw, cy),
+                (cx + hw - tip, cy + hh),
+                (cx - hw, cy + hh),
+                (cx - hw + tip, cy),
+            ]
+        }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         NodeShape::Parallelogram => vec![
             (cx - hw + skew, cy - hh),
             (cx + hw, cy - hh),
             (cx + hw - skew, cy + hh),
             (cx - hw, cy + hh),
         ],
+        #[cfg(feature = "mermaid")]
         NodeShape::ParallelogramAlt => vec![
             (cx - hw, cy - hh),
             (cx + hw - skew, cy - hh),
             (cx + hw, cy + hh),
             (cx - hw + skew, cy + hh),
         ],
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
         NodeShape::Trapezoid => vec![
             (cx - hw + skew, cy - hh),
             (cx + hw - skew, cy - hh),
             (cx + hw, cy + hh),
             (cx - hw, cy + hh),
         ],
+        #[cfg(feature = "mermaid")]
         NodeShape::TrapezoidAlt => vec![
             (cx - hw, cy - hh),
             (cx + hw, cy - hh),
             (cx + hw - skew, cy + hh),
             (cx - hw + skew, cy + hh),
         ],
+        #[cfg(feature = "mermaid")]
         NodeShape::Asymmetric => vec![
             (cx - hw, cy - hh),
             (cx + hw, cy - hh),
@@ -139,7 +283,9 @@ fn polygon_vertices(shape: NodeShape, cx: f32, cy: f32, w: f32, h: f32) -> Optio
             (cx - hw, cy + hh),
             (cx - hw + flag, cy),
         ],
+        #[cfg(feature = "mermaid")]
         NodeShape::Triangle => vec![(cx, cy - hh), (cx + hw, cy + hh), (cx - hw, cy + hh)],
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
         NodeShape::Flag => vec![
             (cx - hw, cy - hh),
             (cx + hw - flag, cy - hh),
@@ -155,6 +301,12 @@ fn polygon_vertices(shape: NodeShape, cx: f32, cy: f32, w: f32, h: f32) -> Optio
 }
 
 /// Computes the exact intersection on a rectangle centered at `(cx, cy)`.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) fn clip_point_to_rect(cx: f32, cy: f32, w: f32, h: f32, toward: Point) -> Point {
     let dx = toward.x - cx;
     let dy = toward.y - cy;
@@ -178,6 +330,12 @@ pub(crate) fn clip_point_to_rect(cx: f32, cy: f32, w: f32, h: f32, toward: Point
 }
 
 /// Computes the boundary intersection along the ray from a node's center toward `toward`.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) fn clip_point_to_shape(
     shape: NodeShape,
     cx: f32,
@@ -194,13 +352,28 @@ pub(crate) fn clip_point_to_shape(
     }
 
     match shape {
-        NodeShape::Circle
-        | NodeShape::DoubleCircle
-        | NodeShape::SmallCircle
-        | NodeShape::FramedCircle => {
+        NodeShape::Circle => {
             let r = (w.max(h) * 0.5).max(1.0);
             let scale = (r / dist).min(1.0);
             Point::from((cx + dx * scale, cy + dy * scale))
+        }
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+        NodeShape::DoubleCircle | NodeShape::SmallCircle | NodeShape::FramedCircle => {
+            let r = (w.max(h) * 0.5).max(1.0);
+            let scale = (r / dist).min(1.0);
+            Point::from((cx + dx * scale, cy + dy * scale))
+        }
+        #[cfg(feature = "d2")]
+        NodeShape::Oval => {
+            let rx = (w * 0.5).max(1.0);
+            let ry = (h * 0.5).max(1.0);
+            let denom = ((dx / rx).powi(2) + (dy / ry).powi(2)).sqrt();
+            if denom < 1e-6 {
+                Point::from((cx, cy))
+            } else {
+                let t = (1.0 / denom).min(1.0);
+                Point::from((cx + dx * t, cy + dy * t))
+            }
         }
         _ if polygon_vertices(shape, cx, cy, w, h).is_some() => {
             let verts = polygon_vertices(shape, cx, cy, w, h).unwrap();
@@ -234,6 +407,7 @@ pub(crate) fn clip_point_to_shape(
 }
 
 /// Draws a diagram node in pure SVG.
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_node(
     c: &mut Canvas,
@@ -473,6 +647,7 @@ pub(crate) fn draw_node(
                 });
             }
         }
+        #[cfg(any(feature = "mermaid", feature = "d2"))]
         NodeShape::TextOnly => {}
         _ => {
             if let Some(points) = polygon_vertices(shape, cx, cy, w, h) {
@@ -508,6 +683,7 @@ pub(crate) fn draw_node(
     }
 
     let text_y = match shape {
+        #[cfg(feature = "mermaid")]
         NodeShape::Triangle => cy + h * 0.16,
         NodeShape::Cylinder => cy + (h * 0.14).clamp(5.0, 10.0) * 0.3,
         _ => cy,
@@ -533,7 +709,9 @@ pub(crate) fn build_routed_path(
 ) -> (String, Point, (f32, f32), (f32, f32)) {
     match routing {
         EdgeRouting::Orthogonal => build_orthogonal_edge_path(pts, ORTHO_CORNER_RADIUS),
+        #[cfg(any(feature = "mermaid", feature = "dot"))]
         EdgeRouting::Spline => build_smooth_edge_path(pts),
+        #[cfg(any(feature = "mermaid", feature = "dot"))]
         EdgeRouting::Polyline => build_linear_edge_path(pts),
     }
 }
@@ -616,6 +794,12 @@ pub(crate) fn build_orthogonal_edge_path(
 }
 
 /// Geometry an edge endpoint attaches to.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum EdgeEnd {
     /// A node of the given shape centered at `(cx, cy)`.
@@ -632,6 +816,12 @@ pub(crate) enum EdgeEnd {
 
 /// Parametric entry `t` of segment `a -> b` into the rectangle, if `a` lies
 /// outside and the segment reaches the rectangle.
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 fn segment_rect_entry(a: Point, b: Point, x: f32, y: f32, w: f32, h: f32) -> Option<f32> {
     let inside = |p: Point| p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
     if inside(a) {
@@ -663,6 +853,12 @@ fn segment_rect_entry(a: Point, b: Point, x: f32, y: f32, w: f32, h: f32) -> Opt
 }
 
 /// Truncates `pts` where the polyline first enters the box (target side).
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 fn truncate_at_box_entry(pts: &mut Vec<Point>, x: f32, y: f32, w: f32, h: f32) -> bool {
     for i in 0..pts.len().saturating_sub(1) {
         let (a, b) = (pts[i], pts[i + 1]);
@@ -681,6 +877,12 @@ fn truncate_at_box_entry(pts: &mut Vec<Point>, x: f32, y: f32, w: f32, h: f32) -
 /// routes keep their side ports and only clip non-flat shapes along the port
 /// axis. Container box endpoints always truncate where the routed path enters
 /// the box border (falling back to center-ward clipping if already inside).
+#[cfg(any(
+    feature = "mermaid",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
 pub(crate) fn attach_edge_ends(
     pts: &mut Vec<Point>,
     routing: EdgeRouting,
@@ -691,7 +893,13 @@ pub(crate) fn attach_edge_ends(
     if pts.len() < 2 {
         return;
     }
+    #[cfg(any(feature = "mermaid", feature = "dot"))]
     let legacy = routing == EdgeRouting::Polyline;
+    #[cfg(not(any(feature = "mermaid", feature = "dot")))]
+    let legacy = {
+        let _ = routing;
+        false
+    };
     let clip_box = |b: EdgeEnd, toward: Point| -> Point {
         match b {
             EdgeEnd::Shape {
@@ -735,6 +943,7 @@ pub(crate) fn attach_edge_ends(
     }
 }
 
+#[cfg(any(feature = "mermaid", feature = "dot"))]
 pub(crate) fn build_linear_edge_path(pts: &[Point]) -> (String, Point, (f32, f32), (f32, f32)) {
     if pts.len() < 2 {
         return (String::new(), Point::default(), (1.0, 0.0), (1.0, 0.0));
@@ -765,6 +974,7 @@ pub(crate) fn build_linear_edge_path(pts: &[Point]) -> (String, Point, (f32, f32
 
 /// Converts waypoints into a smooth cubic Bézier SVG path (`d`), returning
 /// `(path_d, midpoint, start_out_tangent, end_in_tangent)`.
+#[cfg(any(feature = "mermaid", feature = "dot"))]
 pub(crate) fn build_smooth_edge_path(pts: &[Point]) -> (String, Point, (f32, f32), (f32, f32)) {
     if pts.len() < 2 {
         return (String::new(), Point::default(), (1.0, 0.0), (1.0, 0.0));
@@ -867,6 +1077,7 @@ pub(crate) fn build_smooth_edge_path(pts: &[Point]) -> (String, Point, (f32, f32
     (d, mid, start_dir, end_dir)
 }
 
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn path_from_points(pts: &[Point], closed: bool) -> String {
     let mut d = String::new();
     for (i, p) in pts.iter().enumerate() {
@@ -899,6 +1110,13 @@ pub(crate) fn draw_edge_marker(
     if len < 1e-4 {
         return;
     }
+    #[cfg(not(any(
+        feature = "mermaid",
+        feature = "dbml",
+        feature = "plantuml",
+        feature = "d2"
+    )))]
+    let _ = bg_fill;
     let (ux, uy) = (dir.0 / len, dir.1 / len);
     let (px, py) = (-uy, ux);
     let pt_at = |back: f32, side: f32| -> Point {
@@ -906,7 +1124,19 @@ pub(crate) fn draw_edge_marker(
     };
 
     match marker {
+        #[cfg(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        ))]
         EdgeMarker::None => {}
+        #[cfg(any(
+            feature = "mermaid",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        ))]
         EdgeMarker::Arrow => {
             let arrow_len = (6.5 + stroke_width).min(11.0);
             let half_w = (3.2 + stroke_width * 0.4).min(5.5);
@@ -919,6 +1149,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "plantuml"))]
         EdgeMarker::OpenArrow => {
             let pts = [pt_at(10.0, 5.5), tip, pt_at(10.0, -5.5)];
             c.raw_path(RawPath {
@@ -931,6 +1162,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         EdgeMarker::Circle => {
             let r = 4.0;
             let center = pt_at(r, 0.0);
@@ -944,6 +1176,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         EdgeMarker::Lollipop => {
             let r = 5.5;
             let center = pt_at(6.0, 0.0);
@@ -957,6 +1190,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "d2"))]
         EdgeMarker::Cross => {
             let size = 7.5;
             let center = pt_at(size + 1.0, 0.0);
@@ -976,6 +1210,7 @@ pub(crate) fn draw_edge_marker(
                 });
             }
         }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         EdgeMarker::HollowTriangle => {
             let pts = [tip, pt_at(13.0, 6.5), pt_at(13.0, -6.5)];
             c.raw_path(RawPath {
@@ -987,6 +1222,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
         EdgeMarker::FilledDiamond | EdgeMarker::HollowDiamond => {
             let pts = [tip, pt_at(7.5, 5.5), pt_at(15.0, 0.0), pt_at(7.5, -5.5)];
             let fill = if marker == EdgeMarker::FilledDiamond {
@@ -1007,6 +1243,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
         EdgeMarker::ErOnlyOne => {
             for dist in [6.0_f32, 11.0] {
                 let a = pt_at(dist, -6.5);
@@ -1022,6 +1259,7 @@ pub(crate) fn draw_edge_marker(
                 });
             }
         }
+        #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
         EdgeMarker::ErZeroOrOne => {
             let a = pt_at(6.0, -6.5);
             let b = pt_at(6.0, 6.5);
@@ -1045,6 +1283,7 @@ pub(crate) fn draw_edge_marker(
                 ..Default::default()
             });
         }
+        #[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
         EdgeMarker::ErOneOrMore | EdgeMarker::ErZeroOrMore => {
             let origin = pt_at(12.0, 0.0);
             for side in [7.5_f32, -7.5] {
@@ -1131,6 +1370,7 @@ pub(crate) fn draw_edge_label(
 }
 
 /// Draws a folded-corner note box centered at `(cx, cy)`.
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_note_box(
     c: &mut Canvas,
@@ -1193,6 +1433,7 @@ pub(crate) fn draw_note_box(
 }
 
 /// Draws a compact cardinality / multiplicity label near an edge endpoint.
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_cardinality_label(
     c: &mut Canvas,
@@ -1241,10 +1482,721 @@ pub(crate) fn draw_cardinality_label(
     );
 }
 
-#[cfg(test)]
+#[cfg(any(feature = "mermaid", feature = "dbml", feature = "d2"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_card_header_band(
+    c: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    header_h: f32,
+    rx: f32,
+    fill: Color,
+    mask_bottom: bool,
+) {
+    c.rect(Rect {
+        left: x,
+        top: y,
+        width: w,
+        height: header_h,
+        rx: (rx > 0.0).then_some(rx),
+        ry: (rx > 0.0).then_some(rx),
+        fill: Some(fill.into()),
+        color: None,
+        ..Default::default()
+    });
+    if mask_bottom && rx > 1.0 {
+        let strip_h = rx.min(header_h * 0.5);
+        c.rect(Rect {
+            left: x,
+            top: y + header_h - strip_h,
+            width: w,
+            height: strip_h,
+            fill: Some(fill.into()),
+            color: None,
+            ..Default::default()
+        });
+    }
+}
+
+#[cfg(feature = "d2")]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ShapeDecorations {
+    pub(crate) border_radius: Option<f32>,
+    pub(crate) default_border_radius: Option<f32>,
+    pub(crate) opacity: Option<f32>,
+    pub(crate) shadow: bool,
+    pub(crate) multiple: bool,
+    pub(crate) three_d: bool,
+    pub(crate) double_border: bool,
+}
+
+#[cfg(feature = "d2")]
+pub(crate) fn apply_opacity(c: Color, opacity: Option<f32>) -> Color {
+    match opacity {
+        Some(op) => {
+            let a = (c.a as f32 * op.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8;
+            c.with_alpha(a)
+        }
+        None => c,
+    }
+}
+
+#[cfg(feature = "d2")]
+fn ellipse_path(cx: f32, cy: f32, rx: f32, ry: f32) -> String {
+    let x_l = format_float(cx - rx);
+    let x_r = format_float(cx + rx);
+    let cy_s = format_float(cy);
+    let rx_s = format_float(rx);
+    let ry_s = format_float(ry);
+    format!("M{x_l} {cy_s} A {rx_s} {ry_s} 0 1 0 {x_r} {cy_s} A {rx_s} {ry_s} 0 1 0 {x_l} {cy_s} Z")
+}
+
+#[cfg(feature = "d2")]
+fn cloud_path(x: f32, y: f32, w: f32, h: f32) -> String {
+    let px = |u: f32| format_float(x + u * w);
+    let py = |v: f32| format_float(y + v * h);
+    format!(
+        "M{} {} \
+         C{} {}, {} {}, {} {} \
+         C{} {}, {} {}, {} {} \
+         C{} {}, {} {}, {} {} \
+         C{} {}, {} {}, {} {} \
+         C{} {}, {} {}, {} {} \
+         C{} {}, {} {}, {} {} Z",
+        px(0.22),
+        py(0.84),
+        px(0.03),
+        py(0.84),
+        px(0.02),
+        py(0.54),
+        px(0.16),
+        py(0.46),
+        px(0.14),
+        py(0.20),
+        px(0.36),
+        py(0.10),
+        px(0.49),
+        py(0.22),
+        px(0.58),
+        py(0.07),
+        px(0.82),
+        py(0.13),
+        px(0.83),
+        py(0.35),
+        px(0.98),
+        py(0.40),
+        px(0.99),
+        py(0.70),
+        px(0.84),
+        py(0.80),
+        px(0.80),
+        py(0.90),
+        px(0.62),
+        py(0.91),
+        px(0.51),
+        py(0.85),
+        px(0.40),
+        py(0.92),
+        px(0.27),
+        py(0.90),
+        px(0.22),
+        py(0.84),
+    )
+}
+
+#[cfg(feature = "d2")]
+fn callout_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> String {
+    let tail_h = 10.0_f32.min(h * 0.25);
+    let body_h = h - tail_h;
+    let r = r.min(w * 0.25).min(body_h * 0.35);
+    let x2 = x + w;
+    let y2 = y + body_h;
+    let tx1 = x + (w * 0.22).min(24.0);
+    let tx2 = tx1 + 12.0_f32.min(w * 0.2);
+    let tip_x = tx1 - 4.0;
+    let tip_y = y + h;
+    format!(
+        "M{} {} L{} {} Q{} {} {} {} L{} {} Q{} {} {} {} L{} {} L{} {} L{} {} L{} {} Q{} {} {} {} L{} {} Q{} {} {} {} Z",
+        format_float(x + r),
+        format_float(y),
+        format_float(x2 - r),
+        format_float(y),
+        format_float(x2),
+        format_float(y),
+        format_float(x2),
+        format_float(y + r),
+        format_float(x2),
+        format_float(y2 - r),
+        format_float(x2),
+        format_float(y2),
+        format_float(x2 - r),
+        format_float(y2),
+        format_float(tx2),
+        format_float(y2),
+        format_float(tip_x),
+        format_float(tip_y),
+        format_float(tx1),
+        format_float(y2),
+        format_float(x + r),
+        format_float(y2),
+        format_float(x),
+        format_float(y2),
+        format_float(x),
+        format_float(y2 - r),
+        format_float(x),
+        format_float(y + r),
+        format_float(x),
+        format_float(y),
+        format_float(x + r),
+        format_float(y),
+    )
+}
+
+#[cfg(feature = "d2")]
+#[allow(clippy::too_many_arguments)]
+fn draw_single_decorated_geometry(
+    c: &mut Canvas,
+    shape: NodeShape,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+    dash: Option<String>,
+    border_radius: Option<f32>,
+    default_border_radius: Option<f32>,
+    tooltip: Option<String>,
+) -> bool {
+    let x = cx - w * 0.5;
+    let y = cy - h * 0.5;
+    let mut attached_tooltip = false;
+
+    match shape {
+        NodeShape::TextOnly => {}
+        NodeShape::Rect | NodeShape::Square => {
+            let rx = border_radius.or(default_border_radius).unwrap_or(4.0);
+            c.rect(Rect {
+                left: x,
+                top: y,
+                width: w,
+                height: h,
+                rx: (rx > 0.0).then_some(rx),
+                ry: (rx > 0.0).then_some(rx),
+                fill: fill.map(Into::into),
+                color: stroke,
+                stroke_width: Some(stroke_width),
+                stroke_dash_array: dash,
+                title: tooltip.clone(),
+                ..Default::default()
+            });
+            attached_tooltip = true;
+        }
+        NodeShape::Circle => {
+            let r = w.max(h) * 0.5;
+            c.circle(Circle {
+                cx,
+                cy,
+                r,
+                fill,
+                stroke_color: stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                title: tooltip.clone(),
+                ..Default::default()
+            });
+            attached_tooltip = true;
+        }
+        NodeShape::Oval => {
+            c.raw_path(RawPath {
+                d: ellipse_path(cx, cy, w * 0.5, h * 0.5),
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                ..Default::default()
+            });
+        }
+        NodeShape::Page => {
+            let fold = 12.0_f32.min(w * 0.25).min(h * 0.35);
+            let pts = [
+                Point::from((x, y)),
+                Point::from((x + w - fold, y)),
+                Point::from((x + w, y + fold)),
+                Point::from((x + w, y + h)),
+                Point::from((x, y + h)),
+            ];
+            c.raw_path(RawPath {
+                d: path_from_points(&pts, true),
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash.clone(),
+                stroke_linejoin: Some("round"),
+                ..Default::default()
+            });
+            if let Some(sc) = stroke {
+                for (lx1, ly1, lx2, ly2) in [
+                    (x + w - fold, y, x + w - fold, y + fold),
+                    (x + w - fold, y + fold, x + w, y + fold),
+                ] {
+                    c.line(Line {
+                        color: Some(sc),
+                        stroke_width,
+                        left: lx1,
+                        top: ly1,
+                        right: lx2,
+                        bottom: ly2,
+                        stroke_dash_array: dash.clone(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        NodeShape::Package => {
+            let tab_h = 11.0_f32.min(h * 0.28);
+            let tab_w = (w * 0.38).clamp(24.0, 56.0).min(w * 0.7);
+            let rx = border_radius.unwrap_or(3.0);
+            c.rect(Rect {
+                left: x,
+                top: y,
+                width: tab_w,
+                height: tab_h + 2.0,
+                rx: Some(2.0),
+                ry: Some(2.0),
+                fill: fill.map(Into::into),
+                color: stroke,
+                stroke_width: Some(stroke_width),
+                stroke_dash_array: dash.clone(),
+                ..Default::default()
+            });
+            c.rect(Rect {
+                left: x,
+                top: y + tab_h,
+                width: w,
+                height: h - tab_h,
+                rx: (rx > 0.0).then_some(rx),
+                ry: (rx > 0.0).then_some(rx),
+                fill: fill.map(Into::into),
+                color: stroke,
+                stroke_width: Some(stroke_width),
+                stroke_dash_array: dash,
+                title: tooltip.clone(),
+                ..Default::default()
+            });
+            attached_tooltip = true;
+        }
+        NodeShape::Queue => {
+            let rx = (w * 0.12).clamp(6.0, 11.0);
+            let ry = h * 0.5;
+            let left_x = x + rx;
+            let right_x = x + w - rx;
+            let body_d = format!(
+                "M{} {} L{} {} A {} {} 0 0 1 {} {} L{} {} A {} {} 0 0 1 {} {} Z",
+                format_float(left_x),
+                format_float(y),
+                format_float(right_x),
+                format_float(y),
+                format_float(rx),
+                format_float(ry),
+                format_float(right_x),
+                format_float(y + h),
+                format_float(left_x),
+                format_float(y + h),
+                format_float(rx),
+                format_float(ry),
+                format_float(left_x),
+                format_float(y),
+            );
+            c.raw_path(RawPath {
+                d: body_d,
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash.clone(),
+                ..Default::default()
+            });
+            if let Some(sc) = stroke {
+                let crease_d = format!(
+                    "M{} {} A {} {} 0 0 0 {} {}",
+                    format_float(right_x),
+                    format_float(y),
+                    format_float(rx),
+                    format_float(ry),
+                    format_float(right_x),
+                    format_float(y + h),
+                );
+                c.raw_path(RawPath {
+                    d: crease_d,
+                    fill: None,
+                    stroke: Some(sc),
+                    stroke_width,
+                    stroke_dash_array: dash,
+                    ..Default::default()
+                });
+            }
+        }
+        NodeShape::StoredData => {
+            let rx = (w * 0.14).clamp(7.0, 13.0);
+            let ry = h * 0.5;
+            let left_x = x + rx;
+            let right_x = x + w;
+            let d = format!(
+                "M{} {} L{} {} A {} {} 0 0 0 {} {} L{} {} A {} {} 0 0 1 {} {} Z",
+                format_float(left_x),
+                format_float(y),
+                format_float(right_x),
+                format_float(y),
+                format_float(rx),
+                format_float(ry),
+                format_float(right_x),
+                format_float(y + h),
+                format_float(left_x),
+                format_float(y + h),
+                format_float(rx),
+                format_float(ry),
+                format_float(left_x),
+                format_float(y),
+            );
+            c.raw_path(RawPath {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                ..Default::default()
+            });
+        }
+        NodeShape::Step => {
+            if let Some(pts) = polygon_vertices(NodeShape::Step, cx, cy, w, h) {
+                c.raw_path(RawPath {
+                    d: path_from_points(&pts, true),
+                    fill,
+                    stroke,
+                    stroke_width,
+                    stroke_dash_array: dash,
+                    stroke_linejoin: Some("round"),
+                    ..Default::default()
+                });
+            }
+        }
+        NodeShape::Callout => {
+            let r = border_radius.unwrap_or(6.0);
+            c.raw_path(RawPath {
+                d: callout_path(x, y, w, h, r),
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                stroke_linejoin: Some("round"),
+                ..Default::default()
+            });
+        }
+        NodeShape::Cloud => {
+            c.raw_path(RawPath {
+                d: cloud_path(x, y, w, h),
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                stroke_linejoin: Some("round"),
+                ..Default::default()
+            });
+        }
+        NodeShape::Person => {
+            let head_r = 9.5_f32;
+            let head_cy = y + head_r + 3.0;
+            let body_top = head_cy + head_r + 4.0;
+            let body_h = (y + h - body_top).max(24.0);
+            let rx = border_radius.unwrap_or(10.0).min(body_h * 0.45);
+            c.circle(Circle {
+                cx,
+                cy: head_cy,
+                r: head_r,
+                fill,
+                stroke_color: stroke,
+                stroke_width,
+                stroke_dash_array: dash.clone(),
+                ..Default::default()
+            });
+            c.rect(Rect {
+                left: x,
+                top: body_top,
+                width: w,
+                height: body_h,
+                rx: Some(rx),
+                ry: Some(rx),
+                fill: fill.map(Into::into),
+                color: stroke,
+                stroke_width: Some(stroke_width),
+                stroke_dash_array: dash,
+                title: tooltip.clone(),
+                ..Default::default()
+            });
+            attached_tooltip = true;
+        }
+        NodeShape::Diamond | NodeShape::Hexagon | NodeShape::Parallelogram => {
+            if let Some(pts) = polygon_vertices(shape, cx, cy, w, h) {
+                c.raw_path(RawPath {
+                    d: path_from_points(&pts, true),
+                    fill,
+                    stroke,
+                    stroke_width,
+                    stroke_dash_array: dash,
+                    stroke_linejoin: Some("round"),
+                    ..Default::default()
+                });
+            }
+        }
+        NodeShape::Doc => {
+            let wave = (h * 0.16).clamp(5.0, 9.0);
+            let bot = y + h - wave;
+            let d = format!(
+                "M{} {} L{} {} L{} {} C{} {}, {} {}, {} {} Z",
+                format_float(x),
+                format_float(y),
+                format_float(x + w),
+                format_float(y),
+                format_float(x + w),
+                format_float(bot),
+                format_float(x + w * 0.65),
+                format_float(bot - wave * 1.4),
+                format_float(x + w * 0.35),
+                format_float(y + h + wave * 0.6),
+                format_float(x),
+                format_float(bot),
+            );
+            c.raw_path(RawPath {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash,
+                stroke_linejoin: Some("round"),
+                ..Default::default()
+            });
+        }
+        NodeShape::Cylinder => {
+            let ry = (h * 0.14).clamp(5.0, 10.0);
+            let rx = w * 0.5;
+            let top_y = y + ry;
+            let bot_y = y + h - ry;
+            let (xs, rx_s, ry_s, xw_s, top_s, bot_s) = (
+                format_float(x),
+                format_float(rx),
+                format_float(ry),
+                format_float(x + w),
+                format_float(top_y),
+                format_float(bot_y),
+            );
+            let body_d = format!(
+                "M{xs} {top_s} A {rx_s} {ry_s} 0 0 1 {xw_s} {top_s} L {xw_s} {bot_s} A {rx_s} {ry_s} 0 0 1 {xs} {bot_s} Z"
+            );
+            c.raw_path(RawPath {
+                d: body_d,
+                fill,
+                stroke,
+                stroke_width,
+                stroke_dash_array: dash.clone(),
+                ..Default::default()
+            });
+            if let Some(sc) = stroke {
+                let lid_d = format!("M {xs} {top_s} A {rx_s} {ry_s} 0 0 0 {xw_s} {top_s}");
+                c.raw_path(RawPath {
+                    d: lid_d,
+                    fill: None,
+                    stroke: Some(sc),
+                    stroke_width,
+                    stroke_dash_array: dash,
+                    ..Default::default()
+                });
+            }
+        }
+        #[cfg(any(feature = "mermaid", feature = "plantuml", feature = "c4"))]
+        _ => {}
+    }
+
+    attached_tooltip
+}
+
+/// Draws a shape with optional shadow, stacked multiple cards, 3D bevel, and
+/// double-border inset, emitting an inline `<title>` when requested.
+#[cfg(feature = "d2")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_decorated_shape(
+    c: &mut Canvas,
+    shape: NodeShape,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    fill: Color,
+    stroke: Color,
+    stroke_width: f32,
+    stroke_dasharray: Option<String>,
+    dec: &ShapeDecorations,
+    inline_title: Option<&str>,
+) {
+    let opacity = dec.opacity;
+    let eff_fill = apply_opacity(fill, opacity);
+    let eff_stroke = apply_opacity(stroke, opacity);
+    let is_text = shape == NodeShape::TextOnly;
+
+    if dec.shadow && !is_text {
+        let shadow_col = apply_opacity(
+            Color {
+                r: 15,
+                g: 23,
+                b: 42,
+                a: 44,
+            },
+            opacity,
+        );
+        draw_single_decorated_geometry(
+            c,
+            shape,
+            cx + 4.5,
+            cy + 4.5,
+            w,
+            h,
+            Some(shadow_col),
+            None,
+            0.0,
+            None,
+            dec.border_radius,
+            dec.default_border_radius,
+            None,
+        );
+    }
+
+    if dec.multiple && !is_text {
+        for offset in [6.0_f32, 3.0] {
+            draw_single_decorated_geometry(
+                c,
+                shape,
+                cx + offset,
+                cy - offset,
+                w,
+                h,
+                Some(eff_fill),
+                Some(eff_stroke),
+                stroke_width,
+                stroke_dasharray.clone(),
+                dec.border_radius,
+                dec.default_border_radius,
+                None,
+            );
+        }
+    }
+
+    if dec.three_d && !is_text {
+        let depth_fill = apply_opacity(mix_color(fill, Color::black(), 0.24), opacity);
+        if matches!(
+            shape,
+            NodeShape::Rect | NodeShape::Square | NodeShape::Page | NodeShape::Package
+        ) {
+            let x = cx - w * 0.5;
+            let y = cy - h * 0.5;
+            let d = 6.0;
+            let bevel = vec![
+                Point::from((x + w, y + 2.0)),
+                Point::from((x + w + d, y + d)),
+                Point::from((x + w + d, y + h + d)),
+                Point::from((x + d, y + h + d)),
+                Point::from((x + 2.0, y + h)),
+                Point::from((x + w, y + h)),
+            ];
+            c.raw_path(RawPath {
+                d: path_from_points(&bevel, true),
+                fill: Some(depth_fill),
+                stroke: Some(eff_stroke),
+                stroke_width,
+                stroke_linejoin: Some("round"),
+                ..Default::default()
+            });
+        } else {
+            draw_single_decorated_geometry(
+                c,
+                shape,
+                cx + 5.0,
+                cy + 5.0,
+                w,
+                h,
+                Some(depth_fill),
+                Some(eff_stroke),
+                stroke_width,
+                stroke_dasharray.clone(),
+                dec.border_radius,
+                dec.default_border_radius,
+                None,
+            );
+        }
+    }
+
+    let attached = draw_single_decorated_geometry(
+        c,
+        shape,
+        cx,
+        cy,
+        w,
+        h,
+        Some(eff_fill),
+        Some(eff_stroke),
+        stroke_width,
+        stroke_dasharray.clone(),
+        dec.border_radius,
+        dec.default_border_radius,
+        inline_title.map(str::to_string),
+    );
+
+    if dec.double_border && !is_text && w > 14.0 && h > 14.0 {
+        draw_single_decorated_geometry(
+            c,
+            shape,
+            cx,
+            cy,
+            w - 8.0,
+            h - 8.0,
+            None,
+            Some(eff_stroke),
+            stroke_width.min(1.0),
+            stroke_dasharray,
+            dec.border_radius.map(|r| (r - 2.0).max(0.0)),
+            dec.default_border_radius.map(|r| (r - 2.0).max(0.0)),
+            None,
+        );
+    }
+
+    if !attached && let Some(tip) = inline_title {
+        c.rect(Rect {
+            left: cx - w * 0.5,
+            top: cy - h * 0.5,
+            width: w,
+            height: h,
+            fill: None,
+            color: None,
+            stroke_width: Some(0.0),
+            title: Some(tip.to_string()),
+            ..Default::default()
+        });
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "mermaid",
+        feature = "plantuml",
+        feature = "c4",
+        feature = "d2"
+    )
+))]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "mermaid")]
     #[test]
     fn polyline_box_target_truncates_at_entry_instead_of_corner() {
         // Center of box (0,0,200,100) is (100,50). A center-ward clip toward

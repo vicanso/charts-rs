@@ -12,14 +12,12 @@
 
 //! Pure-Rust DBML (Database Markup Language) parser and ER SVG renderer.
 
+mod lower;
 mod parser;
-mod render;
 
-use super::base::{ChartBase, DiagramState, check_theme_name};
-use super::canvas::Canvas;
+use super::base::{ChartBase, DiagramState};
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
-use super::error::{Error, Result};
 
 /// A DBML (Database Markup Language) entity-relationship diagram rendered into
 /// pure SVG via the shared ER diagram engine.
@@ -52,36 +50,12 @@ impl_diagram_chart!(
     DiagramLanguage::Dbml,
     "dbml",
     dbml_to_svg,
-    dbml_to_svg_with_theme
+    dbml_to_svg_with_theme,
+    validate = /// Validates a DBML diagram without needing the full SVG string.
+    ///
+    /// Rejects empty diagrams, unsupported DBML constructs, or malformed syntax
+    /// with line-numbered [`Error::Diagram`](crate::Error::Diagram) diagnostics (`language: "dbml"`).
+    dbml_validate,
+    lower = lower::lower_dbml,
+    render = super::diagram::er::render,
 );
-
-impl DbmlChart {
-    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
-        if self.source.trim().is_empty() {
-            return Err(Error::Diagram {
-                language: "dbml",
-                line: None,
-                code: "syntax_error",
-                message: "DBML source is empty".to_string(),
-                suggestion: Some("define tables with `Table users { id int [pk] }`".to_string()),
-            });
-        }
-        let doc = parser::parse_dbml(&self.source)?;
-        if self.state.custom_theme.is_none()
-            && let Some(ref theme_name) = self.state.theme_name
-        {
-            check_theme_name(theme_name)?;
-        }
-        let theme = self.active_theme();
-        render::render(self, &doc, &theme)
-    }
-}
-
-/// Validates a DBML diagram without needing the full SVG string.
-///
-/// Rejects empty diagrams, unsupported DBML constructs, or malformed syntax
-/// with line-numbered [`Error::Diagram`] diagnostics (`language: "dbml"`).
-#[cfg_attr(docsrs, doc(cfg(feature = "dbml")))]
-pub fn dbml_validate(source: &str) -> Result<()> {
-    parser::parse_dbml(source).map(|_| ())
-}
