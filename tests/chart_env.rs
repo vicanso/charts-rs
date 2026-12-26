@@ -10,23 +10,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#[cfg(feature = "dot")]
-use charts_rs::Color;
-#[cfg(all(feature = "sources", any(feature = "mermaid", feature = "dot")))]
+#[cfg(any(feature = "dot", all(feature = "sources", feature = "mermaid")))]
 use charts_rs::DiagramRenderOptions;
-#[cfg(feature = "dot")]
-use charts_rs::DotChart;
 #[cfg(all(feature = "sources", any(feature = "mermaid", feature = "dot")))]
-use charts_rs::SourceFormat;
+use charts_rs::convert_and_render_source;
 use charts_rs::{
     BarChart, CalendarChart, Chart, ChartEnv, ChildChart, ChordChart, ChordLink, ChordNode,
     DEFAULT_FONT_DATA, Error, FlowLine, GraphChart, GraphLink, GraphNode, LinesChart, MapChart,
-    MapRegion, MarkdownOptions, MultiChart, RenderLimits, Series, SunburstData, THEME_DARK,
-    TableChart, TreeChart, TreemapChart, add_theme, get_theme, list_geo_json,
-    list_registered_themes, list_themes, register_geo_json, render_chart_from_json_with_limits,
+    MapRegion, MarkdownOptions, MultiChart, RenderLimits, RepairOptions, Series, SunburstData,
+    THEME_DARK, TableChart, TreeChart, TreemapChart, add_theme, get_theme, list_geo_json,
+    list_registered_themes, list_themes, register_geo_json, render_chart_from_json,
+    render_chart_from_json_with_limits, render_chart_from_value,
     render_chart_from_value_with_limits, render_chart_with_limits, render_fingerprint,
+    render_markdown, repair_chart_json, repair_chart_json_with_options, validate_chart_json,
     validate_chart_json_with_limits,
 };
+#[cfg(feature = "dot")]
+use charts_rs::{
+    Color, DiagramLanguage, DotChart, render_diagram, repair_diagram, validate_diagram,
+};
+#[cfg(feature = "sources")]
+use charts_rs::{SourceFormat, convert_source};
 
 fn limits_with(f: impl FnOnce(&mut RenderLimits)) -> RenderLimits {
     let mut l = RenderLimits::default();
@@ -1152,4 +1156,416 @@ fn chart_env_svg_to_png_aligns_max_pixels_with_max_canvas_side() {
             .unwrap()
             .starts_with(b"\x89PNG")
     );
+}
+
+#[test]
+fn chart_env_scope_honors_limits_across_all_free_entrypoints() {
+    let tight_env = ChartEnv::new().with_limits(limits_with(|l| {
+        l.max_canvas_side = 500.0;
+        l.max_diagram_source = 24;
+        l.max_nodes = 3;
+    }));
+
+    let wide_bar = serde_json::json!({
+        "width": 800,
+        "x_axis_data": ["A", "B"],
+        "series_list": [{"name": "S", "data": [1, 2]}]
+    });
+    assert!(validate_chart_json("bar", &wide_bar).unwrap().is_empty());
+    let scoped_val = tight_env.scope(|| validate_chart_json("bar", &wide_bar).unwrap());
+    assert!(
+        scoped_val
+            .iter()
+            .any(|i| i.feature == Some("limit.max_canvas_side")),
+        "{scoped_val:?}"
+    );
+
+    let scoped_rep = tight_env.scope(|| repair_chart_json("bar", &wide_bar).unwrap());
+    assert!(
+        scoped_rep
+            .remaining
+            .iter()
+            .any(|i| i.feature == Some("limit.max_canvas_side")),
+        "{scoped_rep:?}"
+    );
+    let scoped_rep_opts = tight_env
+        .scope(|| repair_chart_json_with_options("bar", &wide_bar, &RepairOptions::default(), None))
+        .unwrap();
+    assert_eq!(scoped_rep_opts.remaining, scoped_rep.remaining);
+
+    assert!(render_chart_from_value("bar", &wide_bar).is_ok());
+    assert!(
+        tight_env
+            .scope(|| render_chart_from_value("bar", &wide_bar))
+            .is_err()
+    );
+    assert!(
+        tight_env
+            .scope(|| render_chart_from_json("bar", &wide_bar.to_string()))
+            .is_err()
+    );
+
+    #[cfg(feature = "dot")]
+    {
+        let dot_src = "digraph { Alpha -> Beta; Beta -> Gamma; }";
+        assert!(validate_diagram(DiagramLanguage::Dot, dot_src).valid);
+        let val = tight_env.scope(|| validate_diagram(DiagramLanguage::Dot, dot_src));
+        assert!(!val.valid);
+        assert_eq!(val.issues[0].feature, Some("limit.max_source_bytes"));
+
+        let rep = tight_env.scope(|| repair_diagram(DiagramLanguage::Dot, dot_src));
+        assert!(!rep.remaining.is_empty());
+        assert_eq!(rep.remaining[0].feature, Some("limit.max_source_bytes"));
+
+        assert!(
+            tight_env
+                .scope(|| render_diagram(
+                    DiagramLanguage::Dot,
+                    dot_src,
+                    &DiagramRenderOptions::default()
+                ))
+                .is_err()
+        );
+
+        // Looser limits inside `env.scope` allow > 64 KiB sources and > 8192 px canvas sides.
+        let mut big_dot = String::from("digraph {\n  A -> B;\n");
+        let comment = format!("// {}\n", "x".repeat(120));
+        while big_dot.len() <= 68 * 1024 {
+            big_dot.push_str(&comment);
+        }
+        big_dot.push_str("}\n");
+
+        let loose_env = ChartEnv::new().with_limits(limits_with(|l| {
+            l.max_diagram_source = 128 * 1024;
+            l.max_canvas_side = 16_384.0;
+        }));
+        assert!(
+            render_diagram(
+                DiagramLanguage::Dot,
+                &big_dot,
+                &DiagramRenderOptions::default()
+            )
+            .is_err()
+        );
+        let mut wide_opts = DiagramRenderOptions::default();
+        wide_opts.width = Some(12_000.0);
+        assert!(render_diagram(DiagramLanguage::Dot, "digraph { A -> B; }", &wide_opts).is_err());
+
+        assert!(loose_env.scope(|| validate_diagram(DiagramLanguage::Dot, &big_dot).valid));
+        assert!(
+            loose_env
+                .scope(|| repair_diagram(DiagramLanguage::Dot, &big_dot))
+                .remaining
+                .is_empty()
+        );
+        assert!(
+            loose_env
+                .scope(|| render_diagram(
+                    DiagramLanguage::Dot,
+                    &big_dot,
+                    &DiagramRenderOptions::default()
+                ))
+                .unwrap()
+                .contains("<svg")
+        );
+        assert!(
+            loose_env
+                .scope(|| render_diagram(DiagramLanguage::Dot, "digraph { A -> B; }", &wide_opts))
+                .unwrap()
+                .contains("<svg")
+        );
+    }
+
+    #[cfg(feature = "sources")]
+    {
+        let four_node_go_mod = "root child1\nroot child2\nroot child3\n";
+        assert!(convert_source(SourceFormat::GoModGraph, four_node_go_mod).is_ok());
+        assert!(
+            tight_env
+                .scope(|| convert_source(SourceFormat::GoModGraph, four_node_go_mod))
+                .is_err()
+        );
+        #[cfg(feature = "dot")]
+        assert!(
+            tight_env
+                .scope(|| convert_and_render_source(
+                    SourceFormat::GoModGraph,
+                    four_node_go_mod,
+                    &DiagramRenderOptions::default()
+                ))
+                .is_err()
+        );
+    }
+
+    // `env.scope(|| render_markdown(...))` uses the exact same document-level
+    // cross-block ledger semantics as `env.render_markdown(...)`.
+    let md = "\
+```chart
+{\"type\": \"graph\", \"nodes\": [{\"name\": \"A\"}, {\"name\": \"B\"}], \"links\": [{\"source\": \"A\", \"target\": \"B\"}]}
+```
+
+```chart
+{\"type\": \"graph\", \"nodes\": [{\"name\": \"C\"}, {\"name\": \"D\"}], \"links\": [{\"source\": \"C\", \"target\": \"D\"}]}
+```
+";
+    let direct = tight_env.render_markdown(md, &MarkdownOptions::default());
+    let scoped = tight_env.scope(|| render_markdown(md, &MarkdownOptions::default()));
+    assert_eq!(direct.blocks, 2);
+    assert_eq!(direct.markdown.matches("<svg").count(), 1);
+    assert_eq!(direct.issues.len(), 1);
+    assert_eq!(scoped, direct);
+}
+
+#[test]
+fn render_markdown_rolls_back_failed_blocks_without_poisoning_subsequent_blocks() {
+    // 1. Mid-diagram `max_nodes` failure in block 1 must not leak partial node count into block 2.
+    #[cfg(feature = "dot")]
+    {
+        let md_nodes = "\
+```dot
+digraph { A -> B; B -> C; C -> D; D -> E; E -> F; }
+```
+
+```chart
+{\"type\": \"graph\", \"nodes\": [{\"name\": \"X\"}, {\"name\": \"Y\"}, {\"name\": \"Z\"}], \"links\": [{\"source\": \"X\", \"target\": \"Y\"}]}
+```
+";
+        let env = ChartEnv::new().with_limits(limits_with(|l| l.max_nodes = 4));
+        let out = env.render_markdown(md_nodes, &MarkdownOptions::default());
+        assert_eq!(out.blocks, 2);
+        assert_eq!(out.issues.len(), 1, "{:?}", out.issues);
+        assert!(
+            out.issues[0].message.contains("max_nodes"),
+            "{:?}",
+            out.issues
+        );
+        assert_eq!(
+            out.markdown.matches("<svg").count(),
+            1,
+            "block 2 should render cleanly after block 1 rolled back: {}",
+            out.markdown
+        );
+    }
+
+    // 2. Constructive `max_layout_work` failure in block 1 must not poison `work` or `tripped_feature` for block 2.
+    let md_work = "\
+```chart
+{\"type\": \"box_plot\", \"violin_series\": [{\"name\": \"v\", \"data\": [[10.0, 10.1, 10.2, 10.3, 100.0]]}]}
+```
+
+```chart
+{\"type\": \"chord\", \"nodes\": [{\"name\": \"A\"}, {\"name\": \"B\"}], \"links\": [{\"source\": \"A\", \"target\": \"B\", \"value\": 10}]}
+```
+";
+    let env = ChartEnv::new().with_limits(limits_with(|l| l.max_layout_work = 50));
+    let out = env.render_markdown(md_work, &MarkdownOptions::default());
+    assert_eq!(out.blocks, 2);
+    assert_eq!(out.issues.len(), 1, "{:?}", out.issues);
+    assert!(
+        out.issues[0].message.contains("max_layout_work"),
+        "{:?}",
+        out.issues
+    );
+    assert_eq!(
+        out.markdown.matches("<svg").count(),
+        1,
+        "block 2 should render cleanly after block 1 rolled back: {}",
+        out.markdown
+    );
+}
+
+fn find_exact_multi_work(doc: &serde_json::Value) -> u64 {
+    let mut lo = 1_u64;
+    let mut hi = 2_000_000_u64;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let issues = validate_chart_json_with_limits(
+            "multi",
+            doc,
+            &limits_with(|l| l.max_layout_work = mid),
+        )
+        .unwrap();
+        if issues
+            .iter()
+            .any(|i| i.feature == Some("limit.max_layout_work"))
+        {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+#[test]
+fn multi_chart_align_plots_and_grid_charge_work_once_in_parity_with_validation() {
+    let align_doc = serde_json::json!({
+        "align_plots": true,
+        "child_charts": [
+            {
+                "type": "box_plot",
+                "violin_series": [{"name": "v", "data": [[10.0, 10.1, 10.2, 10.3, 100.0]]}]
+            },
+            {
+                "type": "scatter",
+                "contour": {},
+                "series_list": [{
+                    "name": "s",
+                    "data": [4.6, 5.2, 5.1, 4.7, 5.4, 5.0, 4.8, 5.5, 5.2, 4.4, 4.9, 5.3, 5.5, 4.8, 4.7, 5.1, 5.0, 4.6, 5.3, 5.4]
+                }]
+            }
+        ]
+    });
+    assert!(
+        validate_chart_json("multi", &align_doc).unwrap().is_empty(),
+        "align_doc must be valid: {:?}",
+        validate_chart_json("multi", &align_doc)
+    );
+    let exact_align = find_exact_multi_work(&align_doc);
+    assert!(exact_align > 100, "unexpected small work: {exact_align}");
+    assert!(
+        validate_chart_json_with_limits(
+            "multi",
+            &align_doc,
+            &limits_with(|l| l.max_layout_work = exact_align)
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        render_chart_from_value_with_limits(
+            "multi",
+            &align_doc,
+            &limits_with(|l| l.max_layout_work = exact_align)
+        )
+        .unwrap()
+        .contains("<svg")
+    );
+    assert!(matches!(
+        render_chart_from_value_with_limits(
+            "multi",
+            &align_doc,
+            &limits_with(|l| l.max_layout_work = exact_align - 1)
+        ),
+        Err(Error::LimitExceeded {
+            limit: "max_layout_work",
+            ..
+        })
+    ));
+
+    #[cfg(feature = "svgbob")]
+    {
+        // Grid mode (`columns: 2`) with a wider sibling forces `measure_natural_size`,
+        // `measure_height` at the wider column width, and `layout_placed` (3x without rollback).
+        let bob_grid_doc = serde_json::json!({
+            "columns": 2,
+            "child_charts": [
+                {
+                    "type": "svgbob",
+                    "source": "+---+   +---+\n| A |-->| B |\n+---+   +---+"
+                },
+                {
+                    "type": "bar",
+                    "width": 600,
+                    "x_axis_data": ["Q1", "Q2"],
+                    "series_list": [{"name": "S", "data": [10, 20]}]
+                }
+            ]
+        });
+        let exact_bob = find_exact_multi_work(&bob_grid_doc);
+        assert!(exact_bob > 1, "expected constructive work for svgbob grid");
+        assert!(
+            validate_chart_json_with_limits(
+                "multi",
+                &bob_grid_doc,
+                &limits_with(|l| l.max_layout_work = exact_bob)
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            render_chart_from_value_with_limits(
+                "multi",
+                &bob_grid_doc,
+                &limits_with(|l| l.max_layout_work = exact_bob)
+            )
+            .unwrap()
+            .contains("<svg")
+        );
+        assert!(
+            render_chart_from_value_with_limits(
+                "multi",
+                &bob_grid_doc,
+                &limits_with(|l| l.max_layout_work = exact_bob - 1)
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(feature = "mermaid")]
+    {
+        let mermaid_grid_doc = serde_json::json!({
+            "columns": 2,
+            "child_charts": [
+                {
+                    "type": "mermaid",
+                    "source": "flowchart LR\n  A-->B\n  B-->C"
+                },
+                {
+                    "type": "bar",
+                    "width": 600,
+                    "x_axis_data": ["Q1", "Q2"],
+                    "series_list": [{"name": "S", "data": [10, 20]}]
+                }
+            ]
+        });
+        assert!(
+            render_chart_from_value_with_limits(
+                "multi",
+                &mermaid_grid_doc,
+                &limits_with(|l| l.max_layout_work = 5)
+            )
+            .unwrap()
+            .contains("<svg")
+        );
+    }
+}
+
+#[cfg(feature = "dot")]
+#[test]
+fn validate_chart_json_with_limits_multi_attributes_diagram_and_core_child_indices() {
+    let graph_3 = serde_json::json!({
+        "type": "graph",
+        "nodes": [{"name": "A"}, {"name": "B"}, {"name": "C"}],
+        "links": [{"source": "A", "target": "B"}]
+    });
+    let dot_3 = serde_json::json!({
+        "type": "dot",
+        "source": "digraph { X -> Y; Y -> Z; }"
+    });
+    let limits = limits_with(|l| l.max_nodes = 5);
+
+    // [graph(3), dot(3)] under `max_nodes = 5` must blame `child_charts[1]` (`dot`).
+    let graph_then_dot = serde_json::json!({"child_charts": [graph_3, dot_3]});
+    let issues_gd = validate_chart_json_with_limits("multi", &graph_then_dot, &limits).unwrap();
+    assert_eq!(issues_gd.len(), 1, "{issues_gd:?}");
+    assert_eq!(issues_gd[0].code, "limit_exceeded");
+    assert_eq!(issues_gd[0].feature, Some("limit.max_nodes"));
+    assert_eq!(issues_gd[0].path, "child_charts[1].source");
+
+    // [dot(3), graph(3)] under `max_nodes = 5` must blame `child_charts[1]` (`graph`).
+    let dot_then_graph = serde_json::json!({"child_charts": [dot_3, graph_3]});
+    let issues_dg = validate_chart_json_with_limits("multi", &dot_then_graph, &limits).unwrap();
+    assert_eq!(issues_dg.len(), 1, "{issues_dg:?}");
+    assert_eq!(issues_dg[0].code, "limit_exceeded");
+    assert_eq!(issues_dg[0].feature, Some("limit.max_nodes"));
+    assert_eq!(issues_dg[0].path, "child_charts[1].nodes");
+
+    // [dot(3), dot(3)] under `max_nodes = 5` must blame `child_charts[1]` (`dot`).
+    let dot_then_dot = serde_json::json!({"child_charts": [dot_3, dot_3]});
+    let issues_dd = validate_chart_json_with_limits("multi", &dot_then_dot, &limits).unwrap();
+    assert_eq!(issues_dd.len(), 1, "{issues_dd:?}");
+    assert_eq!(issues_dd[0].code, "limit_exceeded");
+    assert_eq!(issues_dd[0].feature, Some("limit.max_nodes"));
+    assert_eq!(issues_dd[0].path, "child_charts[1].source");
 }

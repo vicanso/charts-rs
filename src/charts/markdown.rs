@@ -130,6 +130,12 @@ struct OpenFence<'a> {
 /// original fenced source preceded by HTML diagnostic comments and record
 /// [`MarkdownIssue`] entries with 1-based document line numbers.
 pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOutput {
+    let _doc_guard = if options.limits.is_none() && !super::limits::is_active() {
+        super::env::active_default_limits()
+            .map(|lim| super::limits::LimitsGuard::enter_independent(&lim))
+    } else {
+        None
+    };
     let lines: Vec<&str> = markdown.split_inclusive('\n').collect();
     let mut output = MarkdownOutput {
         markdown: String::with_capacity(markdown.len()),
@@ -185,7 +191,10 @@ pub fn render_markdown(markdown: &str, options: &MarkdownOptions) -> MarkdownOut
         output.blocks += 1;
 
         let source = collect_source(&lines[idx + 1..close_idx], open.indent_chars);
-        match render_block(open.kind, &source, open_line_no, options) {
+        let block_res = super::limits::with_transactional_result(|| {
+            render_block(open.kind, &source, open_line_no, options)
+        });
+        match block_res {
             Ok((chart_type, canonical_opts, svg)) => match &options.mode {
                 MarkdownMode::Inline => {
                     for svg_line in svg.lines() {

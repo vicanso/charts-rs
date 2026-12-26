@@ -413,45 +413,75 @@ pub(crate) fn validate_chart_json_with_limits_and_mode(
         );
     }
     if issues.len() < MAX_VALIDATION_ISSUES && !limit_items.is_empty() {
-        let mut diags = Vec::new();
         let mut usage = crate::charts::limits::current_usage();
-        for (child_idx, child) in &limit_items {
-            if issues.len() + diags.len() >= MAX_VALIDATION_ISSUES {
-                break;
-            }
-            let reported_nesting = issues.iter().any(|i| {
-                i.feature == Some("limit.max_nesting_depth")
-                    && match child_idx {
-                        Some(idx) => i.path.starts_with(&format!("child_charts[{idx}].")),
-                        None => !i.path.starts_with("child_charts["),
-                    }
-            });
-            let remaining = MAX_VALIDATION_ISSUES - issues.len();
-            let mut acc = crate::charts::limits::LimitAccountant::Validation {
-                limits,
-                usage,
-                issues: &mut diags,
-                max_issues: remaining,
-                child_index: *child_idx,
-                reported_nesting,
-            };
-            let _ = child.account_limits(&mut acc);
-            if let crate::charts::limits::LimitAccountant::Validation { usage: updated, .. } = acc {
-                usage = updated;
-            }
-        }
-        for diag in diags {
+        for (child_idx, item) in &limit_items {
             if issues.len() >= MAX_VALIDATION_ISSUES {
                 break;
             }
-            if diag.feature == Some(crate::charts::error_codes::FeatureTag::LimitMaxCanvasSide)
-                && issues
-                    .iter()
-                    .any(|i| i.path == diag.path && i.feature == Some("limit.max_canvas_side"))
-            {
-                continue;
+            match item {
+                crate::charts::entry::LimitItem::Core(child) => {
+                    let mut diags = Vec::new();
+                    let reported_nesting = issues.iter().any(|i| {
+                        i.feature == Some("limit.max_nesting_depth")
+                            && match child_idx {
+                                Some(idx) => i.path.starts_with(&format!("child_charts[{idx}].")),
+                                None => !i.path.starts_with("child_charts["),
+                            }
+                    });
+                    let remaining = MAX_VALIDATION_ISSUES - issues.len();
+                    let mut acc = crate::charts::limits::LimitAccountant::Validation {
+                        limits,
+                        usage,
+                        issues: &mut diags,
+                        max_issues: remaining,
+                        child_index: *child_idx,
+                        reported_nesting,
+                    };
+                    let _ = child.account_limits(&mut acc);
+                    if let crate::charts::limits::LimitAccountant::Validation {
+                        usage: updated,
+                        ..
+                    } = acc
+                    {
+                        usage = updated;
+                    }
+                    for diag in diags {
+                        if issues.len() >= MAX_VALIDATION_ISSUES {
+                            break;
+                        }
+                        if diag.feature
+                            == Some(crate::charts::error_codes::FeatureTag::LimitMaxCanvasSide)
+                            && issues.iter().any(|i| {
+                                i.path == diag.path && i.feature == Some("limit.max_canvas_side")
+                            })
+                        {
+                            continue;
+                        }
+                        issues.push(diag.into_validation_issue());
+                    }
+                }
+                crate::charts::entry::LimitItem::Diagram { lang, source, path } => {
+                    let (diag_issues, updated) =
+                        crate::charts::limits::with_seeded_ledger(limits, usage, || {
+                            let mut out = Vec::new();
+                            lang.validate_for_schema(
+                                source,
+                                path.clone(),
+                                Some(limits),
+                                diagram_mode,
+                                &mut out,
+                            );
+                            out
+                        });
+                    usage = updated;
+                    for issue in diag_issues {
+                        if issues.len() >= MAX_VALIDATION_ISSUES {
+                            break;
+                        }
+                        issues.push(issue);
+                    }
+                }
             }
-            issues.push(diag.into_validation_issue());
         }
     }
     issues.truncate(MAX_VALIDATION_ISSUES);

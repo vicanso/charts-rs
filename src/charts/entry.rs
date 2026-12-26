@@ -799,16 +799,16 @@ impl ChildChart {
         std::borrow::Cow::Borrowed(self)
     }
 
-    pub(crate) fn measure_plot_edges(&self, margin_left: f32) -> Option<(f32, f32)> {
+    pub(crate) fn measure_plot_edges(&self, margin_left: f32) -> Result<Option<(f32, f32)>> {
         macro_rules! cartesian_edges {
             ($c:expr) => {{
                 let x = $c.x.max(margin_left);
-                let canvas = super::limits::with_measurement_pass(|| $c.canvas()).ok()?;
-                canvas.plot_edges().map(|(left, right)| {
+                let canvas = super::limits::with_measurement_pass(|| $c.canvas())?;
+                Ok(canvas.plot_edges().map(|(left, right)| {
                     let left = left.max($c.grid.left.unwrap_or_default());
                     let right = right.max($c.grid.right.unwrap_or_default());
                     (x + left, x + $c.width - right)
-                })
+                }))
             }};
         }
         match self {
@@ -819,7 +819,7 @@ impl ChildChart {
             ChildChart::Scatter(c, None) => cartesian_edges!(c),
             ChildChart::BoxPlot(c, None) => cartesian_edges!(c),
             ChildChart::Waterfall(c, None) => cartesian_edges!(c),
-            _ => None,
+            _ => Ok(None),
         }
     }
 
@@ -1319,7 +1319,16 @@ impl ChildChart {
     }
 }
 
-pub(crate) type LimitChild = (Option<usize>, ChildChart);
+pub(crate) enum LimitItem {
+    Core(std::boxed::Box<ChildChart>),
+    Diagram {
+        lang: DiagramLanguage,
+        source: String,
+        path: String,
+    },
+}
+
+pub(crate) type LimitChild = (Option<usize>, LimitItem);
 pub(crate) type CollectOutcome = (Vec<ValidationIssue>, Vec<LimitChild>);
 
 pub(crate) fn collect_multi_children<'doc>(
@@ -1463,7 +1472,20 @@ pub(crate) fn collect_multi_children<'doc>(
                 ctx.path.push(codec::PathPart::Key("source"));
                 let src_path = ctx.current_path();
                 ctx.path.pop();
-                lang.validate_for_schema(src, src_path, limits, diagram_mode, out);
+                if let Some(lc) = limit_children.as_deref_mut()
+                    && limits.is_some()
+                {
+                    lc.push((
+                        Some(index),
+                        LimitItem::Diagram {
+                            lang,
+                            source: src.to_string(),
+                            path: src_path,
+                        },
+                    ));
+                } else {
+                    lang.validate_for_schema(src, src_path, limits, diagram_mode, out);
+                }
             }
             ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(out.len());
         }
@@ -1471,7 +1493,7 @@ pub(crate) fn collect_multi_children<'doc>(
         if let Some(lc) = limit_children.as_deref_mut()
             && let Ok(Some(ch)) = decoded
         {
-            lc.push((Some(index), ch));
+            lc.push((Some(index), LimitItem::Core(std::boxed::Box::new(ch))));
         }
 
         if let Some(mc) = multi.as_deref_mut()
@@ -1621,10 +1643,40 @@ impl ChartEntry {
             && issues.len() < codec::MAX_VALIDATION_ISSUES
             && let Some(src) = options.get("source").and_then(|v| v.as_str())
         {
-            lang.validate_for_schema(src, "source".to_string(), limits, diagram_mode, &mut issues);
+            if let Some(lim) = limits {
+                let (diag_issues, _) =
+                    super::limits::with_seeded_ledger(lim, super::limits::current_usage(), || {
+                        let mut out = Vec::new();
+                        lang.validate_for_schema(
+                            src,
+                            "source".to_string(),
+                            Some(lim),
+                            diagram_mode,
+                            &mut out,
+                        );
+                        out
+                    });
+                for issue in diag_issues {
+                    if issues.len() >= codec::MAX_VALIDATION_ISSUES {
+                        break;
+                    }
+                    issues.push(issue);
+                }
+            } else {
+                lang.validate_for_schema(
+                    src,
+                    "source".to_string(),
+                    None,
+                    diagram_mode,
+                    &mut issues,
+                );
+            }
         }
         issues.truncate(codec::MAX_VALIDATION_ISSUES);
-        let limit_children = decoded.into_iter().map(|c| (None, c)).collect();
+        let limit_children = decoded
+            .into_iter()
+            .map(|c| (None, LimitItem::Core(std::boxed::Box::new(c))))
+            .collect();
         Ok((issues, limit_children))
     }
     pub(crate) fn from_value_checked(

@@ -245,6 +245,11 @@ pub fn list_diagram_languages() -> Vec<DiagramLanguageInfo> {
 /// `code: "language_mismatch"` and an actionable `suggestion`. Disabled Cargo
 /// features report `code: "feature_disabled"`.
 pub fn validate_diagram(language: DiagramLanguage, source: &str) -> DiagramValidation {
+    if !super::limits::is_active()
+        && let Some(lim) = super::env::active_default_limits()
+    {
+        return validate_diagram_with_limits(language, source, &lim);
+    }
     let mut issues = Vec::new();
     if let Err(err) = preflight_check(language, source) {
         issues.push(issue_from_diagram_error(err));
@@ -434,6 +439,11 @@ pub(crate) fn repair_diagram_text(
 /// Default render entrypoints such as [`render_diagram`] never apply repairs
 /// implicitly; callers opt in here and inspect `applied_fixes`.
 pub fn repair_diagram(language: DiagramLanguage, source: &str) -> DiagramRepairOutcome {
+    if !super::limits::is_active()
+        && let Some(lim) = super::env::active_default_limits()
+    {
+        return repair_diagram_with_limits(language, source, &lim);
+    }
     let mut fixes = Vec::new();
     let repaired = repair_diagram_text(
         language,
@@ -536,6 +546,11 @@ pub fn render_diagram(
     source: &str,
     options: &DiagramRenderOptions,
 ) -> Result<String> {
+    if !super::limits::is_active()
+        && let Some(lim) = super::env::active_default_limits()
+    {
+        return render_diagram_with_limits(language, source, options, &lim);
+    }
     render_diagram_inner(language, source, options, None, true)
 }
 

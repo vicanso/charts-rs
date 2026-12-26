@@ -544,7 +544,7 @@ impl MultiChart {
             let frame = if self.align_plots {
                 let mut frame: Option<(f32, f32)> = None;
                 for item in self.charts.iter() {
-                    if let Some((left, right)) = item.measure_plot_edges(margin_left) {
+                    if let Some((left, right)) = item.measure_plot_edges(margin_left)? {
                         frame =
                             Some(frame.map_or((left, right), |(l, r)| (l.max(left), r.min(right))));
                     }

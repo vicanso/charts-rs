@@ -57,6 +57,11 @@ pub fn validate_chart_json(
     chart_type: &str,
     options: &serde_json::Value,
 ) -> Result<Vec<ValidationIssue>> {
+    if !crate::charts::limits::is_active()
+        && let Some(lim) = crate::charts::env::active_default_limits()
+    {
+        return super::limits::validate_chart_json_with_limits(chart_type, options, &lim);
+    }
     validate_chart_json_with_mode(chart_type, options, None, DiagramCheckMode::Full)
 }
 

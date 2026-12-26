@@ -138,8 +138,14 @@ pub fn repair_chart_json_with_options(
     repair_options: &RepairOptions,
     limits: Option<&RenderLimits>,
 ) -> Result<RepairOutcome> {
+    let scoped_limits = if limits.is_none() && !crate::charts::limits::is_active() {
+        crate::charts::env::active_default_limits()
+    } else {
+        None
+    };
+    let effective_limits = limits.or(scoped_limits.as_deref());
     let meta = chart_schema_meta(chart_type)?;
-    let _guard = limits.map(crate::charts::limits::LimitsGuard::enter_independent);
+    let _guard = effective_limits.map(crate::charts::limits::LimitsGuard::enter_independent);
     let registry = ActiveRegistryLookup;
     let (repaired, fixes) = repair_chart(
         chart_type,
@@ -149,7 +155,7 @@ pub fn repair_chart_json_with_options(
         &registry,
         |ct| Ok(chart_schema_meta(ct)?.metas),
     );
-    let remaining = match limits {
+    let remaining = match effective_limits {
         Some(lim) => validate_chart_json_with_limits(chart_type, &repaired, lim)?,
         None => validate_chart_json(chart_type, &repaired)?,
     };

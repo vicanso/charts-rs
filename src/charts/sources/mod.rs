@@ -229,6 +229,11 @@ pub fn list_source_formats() -> Vec<SourceFormatInfo> {
 /// diagram language source text (never directly into SVG).
 #[cfg_attr(docsrs, doc(cfg(feature = "sources")))]
 pub fn convert_source(format: SourceFormat, input: &str) -> Result<ConvertedDiagram> {
+    if !crate::charts::limits::is_active()
+        && let Some(lim) = crate::charts::env::active_default_limits()
+    {
+        return convert_source_with_limits(format, input, &lim);
+    }
     let source = match format {
         SourceFormat::SqlDdl => sql_ddl::transpile(input)?,
         SourceFormat::MarkdownOutline => markdown_outline::transpile(input)?,
@@ -326,6 +331,11 @@ pub fn convert_and_render_source(
     input: &str,
     options: &crate::DiagramRenderOptions,
 ) -> Result<(ConvertedDiagram, String)> {
+    if !crate::charts::limits::is_active()
+        && let Some(lim) = crate::charts::env::active_default_limits()
+    {
+        return convert_and_render_source_with_limits(format, input, options, &lim);
+    }
     let converted = convert_source(format, input)?;
     let svg = crate::render_diagram(converted.language, &converted.source, options)?;
     Ok((converted, svg))

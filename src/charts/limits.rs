@@ -138,6 +138,8 @@ struct MeasurementRollback {
     frame_idx: usize,
     saved_nodes: usize,
     saved_edges: usize,
+    saved_work: u64,
+    saved_tripped_feature: Option<FeatureTag>,
 }
 
 impl Drop for MeasurementRollback {
@@ -147,30 +149,124 @@ impl Drop for MeasurementRollback {
             if let Some(active) = stack.get_mut(self.frame_idx) {
                 active.nodes = self.saved_nodes;
                 active.edges = self.saved_edges;
+                active.work = self.saved_work;
+                active.tripped_feature = self.saved_tripped_feature;
             }
         });
     }
 }
 
-/// Runs `f` as a measurement pre-pass: structural limits still apply against
-/// current budgets, `work` remains permanently charged, and `nodes`/`edges`
-/// counters roll back on completion (or panic) so the subsequent pass does not
-/// double-count the same elements.
+/// Runs `f` as a measurement pre-pass: structural and work limits still apply
+/// against current budgets, and `(nodes, edges, work, tripped_feature)` roll
+/// back on completion (or panic) so the subsequent pass does not double-count
+/// the same elements or constructive layout work.
 pub(crate) fn with_measurement_pass<T>(f: impl FnOnce() -> T) -> T {
     let saved = LEDGER_STACK.with(|cell| {
         let stack = cell.borrow();
-        stack
-            .last()
-            .map(|active| (stack.len() - 1, active.nodes, active.edges))
+        stack.last().map(|active| MeasurementRollback {
+            frame_idx: stack.len() - 1,
+            saved_nodes: active.nodes,
+            saved_edges: active.edges,
+            saved_work: active.work,
+            saved_tripped_feature: active.tripped_feature,
+        })
     });
-    let _rollback = saved.map(
-        |(frame_idx, saved_nodes, saved_edges)| MeasurementRollback {
-            frame_idx,
-            saved_nodes,
-            saved_edges,
-        },
-    );
+    let _rollback = saved;
     f()
+}
+
+struct TransactionalRollback {
+    frame_idx: usize,
+    saved_nodes: usize,
+    saved_edges: usize,
+    saved_work: u64,
+    saved_tripped_feature: Option<FeatureTag>,
+    committed: bool,
+}
+
+impl Drop for TransactionalRollback {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.get_mut(self.frame_idx) {
+                active.nodes = self.saved_nodes;
+                active.edges = self.saved_edges;
+                active.work = self.saved_work;
+                active.tripped_feature = self.saved_tripped_feature;
+            }
+        });
+    }
+}
+
+/// Runs `f` transactionally against the active top ledger frame, restoring
+/// `(nodes, edges, work, tripped_feature)` if `f` returns `Err` or unwinds.
+pub(crate) fn with_transactional_result<T, E>(
+    f: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    let mut rollback = LEDGER_STACK.with(|cell| {
+        let stack = cell.borrow();
+        stack.last().map(|active| TransactionalRollback {
+            frame_idx: stack.len() - 1,
+            saved_nodes: active.nodes,
+            saved_edges: active.edges,
+            saved_work: active.work,
+            saved_tripped_feature: active.tripped_feature,
+            committed: false,
+        })
+    });
+    let res = f();
+    if res.is_ok()
+        && let Some(ref mut rb) = rollback
+    {
+        rb.committed = true;
+    }
+    res
+}
+
+/// Runs `f` in an independent ledger frame initialized with `limits` and
+/// seeded with `(nodes, edges, work) = usage`, returning `(result, updated_usage)`
+/// without mutating any outer ledger frames.
+pub(crate) fn with_seeded_ledger<T>(
+    limits: &RenderLimits,
+    usage: (usize, usize, u64),
+    f: impl FnOnce() -> T,
+) -> (T, (usize, usize, u64)) {
+    struct DropGuard(usize);
+
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            LEDGER_STACK.with(|cell| {
+                let mut stack = cell.borrow_mut();
+                if self.0 + 1 == stack.len() {
+                    stack.pop();
+                } else if self.0 < stack.len() {
+                    stack.remove(self.0);
+                }
+            });
+        }
+    }
+
+    let frame_idx = LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let mut frame = LedgerFrame::new(limits, false);
+        frame.nodes = usage.0;
+        frame.edges = usage.1;
+        frame.work = usage.2;
+        stack.push(frame);
+        stack.len() - 1
+    });
+    let _guard = DropGuard(frame_idx);
+    let res = f();
+    let updated = LEDGER_STACK.with(|cell| {
+        let stack = cell.borrow();
+        stack
+            .get(frame_idx)
+            .map_or(usage, |f| (f.nodes, f.edges, f.work))
+    });
+    (res, updated)
 }
 
 struct SkipStructuralGuard {

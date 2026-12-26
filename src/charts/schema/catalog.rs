@@ -66,6 +66,11 @@ pub fn chart_example(chart_type: &str) -> Result<Option<serde_json::Value>> {
 /// Returns [`Error::Params`] listing all valid chart types when `chart_type` is
 /// unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
+    if !crate::charts::limits::is_active()
+        && let Some(lim) = crate::charts::env::active_default_limits()
+    {
+        return super::render_chart_from_json_with_limits(chart_type, json, &lim);
+    }
     lookup_chart_entry(chart_type)?;
     let value: serde_json::Value = serde_json::from_str(json)?;
     render_chart_from_value(chart_type, &value)
@@ -77,6 +82,11 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
 /// [`render_chart_from_json`]. Returns [`Error::Params`] listing all valid
 /// chart types when `chart_type` is unknown.
 pub fn render_chart_from_value(chart_type: &str, options: &serde_json::Value) -> Result<String> {
+    if !crate::charts::limits::is_active()
+        && let Some(lim) = crate::charts::env::active_default_limits()
+    {
+        return super::render_chart_from_value_with_limits(chart_type, options, &lim);
+    }
     ChartEntry::from_value(chart_type, options)?.svg()
 }
 
