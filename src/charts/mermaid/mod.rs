@@ -241,7 +241,8 @@ impl MermaidChart {
                 && let Some(bg) = style::lookup_theme_color(&merged_vars, "background")
                 && !bg.is_transparent()
             {
-                effective_theme = if bg.is_light() {
+                let bg_theme = self.base_theme(&effective_theme);
+                effective_theme = if super::diagram::chrome::bg_is_light_over(&bg_theme, bg) {
                     THEME_LIGHT.to_string()
                 } else {
                     THEME_DARK.to_string()
@@ -266,7 +267,10 @@ impl MermaidChart {
         let eff_theme_snapshot = self.base_theme(&effective_theme);
         let bg_flips_orig = self.has_custom_background()
             && !self.base.background_color.is_transparent()
-            && self.base.background_color.is_light() != orig_theme.is_light;
+            && super::diagram::chrome::bg_is_light_over(
+                &eff_theme_snapshot,
+                self.base.background_color,
+            ) != orig_theme.is_light;
         if !merged_vars.is_empty() || bg_flips_orig || eff_theme_snapshot != orig_theme {
             if effective_chart.base.title.font.color == orig_theme.title.font.color {
                 effective_chart.base.title.font.color = super::color::Color::default();
@@ -504,8 +508,10 @@ impl MermaidChart {
         let bg_override = self
             .has_custom_background()
             .then_some(self.base.background_color);
-        let bg_flips_base = bg_override
-            .is_some_and(|bg| !bg.is_transparent() && bg.is_light() != base_theme.is_light);
+        let bg_flips_base = bg_override.is_some_and(|bg| {
+            !bg.is_transparent()
+                && super::diagram::chrome::bg_is_light_over(&base_theme, bg) != base_theme.is_light
+        });
         if self.effective_theme_variables.is_empty() && !bg_flips_base {
             return (
                 base_theme.clone(),
@@ -530,13 +536,13 @@ impl MermaidChart {
         {
             resolved.background_color = bg;
             if explicit_dark_mode.is_none() && !bg.is_transparent() {
-                resolved.is_light = bg.is_light();
+                resolved.is_light = super::diagram::chrome::bg_is_light_over(&base_theme, bg);
             }
         } else if let Some(bg) = bg_override
             && explicit_dark_mode.is_none()
             && !bg.is_transparent()
         {
-            resolved.is_light = bg.is_light();
+            resolved.is_light = super::diagram::chrome::bg_is_light_over(&base_theme, bg);
         }
         if resolved.is_light != base_theme.is_light {
             flip_theme_text_polarity(&mut resolved);

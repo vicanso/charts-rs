@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use super::super::base::{ChartBase, overlay_texts};
 use super::super::canvas::Canvas;
-use super::super::color::{Color, ensure_readable_text};
+use super::super::color::{Color, composite_over, ensure_readable_text};
 use super::super::common::{Align, TextConfig, TitleConfig};
 use super::super::component::Text;
 use super::super::font::{measure_text_width_family, text_ellipsis};
@@ -88,7 +88,7 @@ impl PolarityDefaults {
             b: 198,
             a: 255,
         },
-        ensure_contrast_fg: false,
+        ensure_contrast_fg: true,
     };
 
     #[cfg(any(feature = "dot", feature = "svgbob"))]
@@ -150,6 +150,65 @@ impl PolarityDefaults {
     };
 }
 
+/// Default fallback dark backdrop used when compositing translucent
+/// or transparent backgrounds over a dark theme without a solid background.
+pub(crate) const DEFAULT_DARK_BACKDROP: Color = Color {
+    r: 24,
+    g: 24,
+    b: 27,
+    a: 255,
+};
+
+fn theme_opaque_backdrop(theme: &Theme, dark_fallback_bg: Color) -> Color {
+    let fallback = if theme.is_light {
+        Color::white()
+    } else {
+        dark_fallback_bg
+    };
+    if theme.background_color.is_transparent() {
+        fallback
+    } else {
+        composite_over(fallback, theme.background_color)
+    }
+}
+
+/// Resolves `(opaque_bg, is_light)` for `bg` over `theme`, compositing
+/// semi-transparent backgrounds (`0 < bg.a < 255`) over `theme`'s backdrop.
+pub(crate) fn resolve_bg_polarity(
+    theme: &Theme,
+    bg: Color,
+    is_override: bool,
+    dark_fallback_bg: Color,
+) -> (Color, bool) {
+    if bg.is_transparent() {
+        let fallback = if theme.is_light {
+            Color::white()
+        } else {
+            dark_fallback_bg
+        };
+        (fallback, theme.is_light)
+    } else if bg.a < 255 {
+        let backdrop = if is_override {
+            theme_opaque_backdrop(theme, dark_fallback_bg)
+        } else if theme.is_light {
+            Color::white()
+        } else {
+            dark_fallback_bg
+        };
+        let opaque = composite_over(backdrop, bg);
+        (opaque, opaque.is_light())
+    } else {
+        let opaque = bg.with_alpha(255);
+        (opaque, opaque.is_light())
+    }
+}
+
+/// Returns whether `bg` resolves to light polarity when composited over `theme`.
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
+pub(crate) fn bg_is_light_over(theme: &Theme, bg: Color) -> bool {
+    resolve_bg_polarity(theme, bg, true, DEFAULT_DARK_BACKDROP).1
+}
+
 /// Resolved background/foreground polarity for a diagram render pass.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ThemePolarity {
@@ -168,29 +227,17 @@ impl ThemePolarity {
         force_dark_bg: Option<Color>,
         defaults: PolarityDefaults,
     ) -> Self {
+        let has_override = bg_override.is_some();
         let mut bg = bg_override.unwrap_or(theme.background_color);
-        let mut is_light = if bg.is_transparent() {
-            theme.is_light
-        } else {
-            bg.is_light()
-        };
+        let (mut opaque_bg, mut is_light) =
+            resolve_bg_polarity(theme, bg, has_override, defaults.dark_fallback_bg);
         if let Some(dark_bg) = force_dark_bg
             && bg_override.is_none()
             && is_light
         {
             bg = dark_bg;
-            is_light = false;
+            (opaque_bg, is_light) = resolve_bg_polarity(theme, bg, true, defaults.dark_fallback_bg);
         }
-
-        let opaque_bg = if bg.is_transparent() {
-            if is_light {
-                Color::white()
-            } else {
-                defaults.dark_fallback_bg
-            }
-        } else {
-            bg.with_alpha(255)
-        };
 
         let polarity_flipped = is_light != theme.is_light;
         let raw_accent = theme
@@ -217,7 +264,7 @@ impl ThemePolarity {
             defaults.dark_fg
         };
 
-        let fg = if defaults.ensure_contrast_fg {
+        let fg = if defaults.ensure_contrast_fg || has_override || force_dark_bg.is_some() {
             ensure_readable_text(opaque_bg, preferred_fg)
         } else {
             preferred_fg
@@ -576,6 +623,45 @@ pub(crate) struct DiagramChrome<'a> {
     pub(crate) allow_links: bool,
 }
 
+fn resolve_header_color(
+    base_color: Color,
+    orig_color: Color,
+    theme_color: Color,
+    polarity: ThemePolarity,
+    orig_flipped: bool,
+    enforce_contrast: bool,
+) -> Option<Color> {
+    let untouched = base_color.is_zero() || base_color == orig_color;
+    if !untouched {
+        return None;
+    }
+    let candidate = if polarity.polarity_flipped {
+        polarity.fg
+    } else if orig_flipped || theme_color != orig_color || base_color.is_zero() {
+        theme_color
+    } else {
+        base_color
+    };
+    let resolved = if enforce_contrast && !candidate.is_zero() && !candidate.is_transparent() {
+        ensure_readable_text(polarity.opaque_bg, candidate)
+    } else {
+        candidate
+    };
+    let natural = if base_color.is_zero() {
+        theme_color
+    } else {
+        base_color
+    };
+    if resolved == natural {
+        return None;
+    }
+    if resolved == theme_color && !theme_color.is_zero() {
+        Some(Color::default())
+    } else {
+        Some(resolved)
+    }
+}
+
 impl<'a> DiagramChrome<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve(
@@ -605,52 +691,39 @@ impl<'a> DiagramChrome<'a> {
             .as_deref()
             .is_some_and(|s| !s.is_empty())
             && base.sub_title.text.is_empty();
-        let theme_flipped = polarity.polarity_flipped;
         let orig_flipped = polarity.is_light != orig_theme.is_light;
+        let enforce_contrast = defaults.ensure_contrast_fg
+            || overrides.background_color.is_some()
+            || overrides.force_dark_background.is_some()
+            || theme.background_color != orig_theme.background_color;
 
-        let untouched_title =
-            base.title.font.color.is_zero() || base.title.font.color == orig_theme.title.font.color;
-        let untouched_sub = base.sub_title.font.color.is_zero()
-            || base.sub_title.font.color == orig_theme.sub_title.font.color;
+        let title_override = resolve_header_color(
+            base.title.font.color,
+            orig_theme.title.font.color,
+            theme.title.font.color,
+            polarity,
+            orig_flipped,
+            enforce_contrast,
+        );
+        let sub_override = resolve_header_color(
+            base.sub_title.font.color,
+            orig_theme.sub_title.font.color,
+            theme.sub_title.font.color,
+            polarity,
+            orig_flipped,
+            enforce_contrast,
+        );
 
-        let flip_title = untouched_title && (theme_flipped || orig_flipped);
-        let flip_sub = untouched_sub && (theme_flipped || orig_flipped);
-        let retheme_title =
-            untouched_title && !flip_title && theme.title.font.color != orig_theme.title.font.color;
-        let retheme_sub = untouched_sub
-            && !flip_sub
-            && theme.sub_title.font.color != orig_theme.sub_title.font.color;
-
-        let eff_base = if needs_sub || flip_title || flip_sub || retheme_title || retheme_sub {
+        let eff_base = if needs_sub || title_override.is_some() || sub_override.is_some() {
             let mut owned = base.clone();
             if needs_sub && let Some(sub) = overrides.sub_title {
                 owned.sub_title.text = sub;
             }
-            if flip_title {
-                owned.title.font.color = if theme_flipped {
-                    ensure_readable_text(polarity.opaque_bg, polarity.fg)
-                } else if !base.title.font.color.is_zero()
-                    && base.title.font.color == orig_theme.title.font.color
-                {
-                    Color::default()
-                } else {
-                    base.title.font.color
-                };
-            } else if retheme_title {
-                owned.title.font.color = Color::default();
+            if let Some(c) = title_override {
+                owned.title.font.color = c;
             }
-            if flip_sub {
-                owned.sub_title.font.color = if theme_flipped {
-                    ensure_readable_text(polarity.opaque_bg, polarity.fg)
-                } else if !base.sub_title.font.color.is_zero()
-                    && base.sub_title.font.color == orig_theme.sub_title.font.color
-                {
-                    Color::default()
-                } else {
-                    base.sub_title.font.color
-                };
-            } else if retheme_sub {
-                owned.sub_title.font.color = Color::default();
+            if let Some(c) = sub_override {
+                owned.sub_title.font.color = c;
             }
             Cow::Owned(owned)
         } else {

@@ -173,6 +173,18 @@ pub(crate) fn mix_color(a: Color, b: Color, t: f32) -> Color {
     }
 }
 
+/// Alpha-composites `fg` over `bg` using source-over blending.
+#[allow(dead_code)]
+pub(crate) fn composite_over(bg: Color, fg: Color) -> Color {
+    if fg.is_transparent() {
+        return bg;
+    }
+    if fg.a == 255 || bg.is_transparent() {
+        return fg.with_alpha(255);
+    }
+    mix_color(bg.with_alpha(255), fg.with_alpha(255), fg.a as f32 / 255.0)
+}
+
 #[allow(dead_code)]
 fn srgb_channel(c: u8) -> f32 {
     let s = c as f32 / 255.0;

@@ -28,7 +28,7 @@ use super::base::{ChartBase, check_theme_name};
 use super::canvas::Canvas;
 use super::color::{Color, ensure_readable_text};
 use super::common::SketchConfig;
-use super::diagram::chrome::flip_theme_text_polarity;
+use super::diagram::chrome::{bg_is_light_over, flip_theme_text_polarity};
 use super::diagram::{
     DiagramChrome, DiagramOverrides, DiagramRenderContext, PolarityDefaults, style,
 };
@@ -114,11 +114,10 @@ impl PlantUmlChart {
         };
 
         let mut resolved = (*base_theme).clone();
-        if let Some(bg) = bg_override {
-            resolved.background_color = bg;
-            if !bg.is_transparent() {
-                resolved.is_light = bg.is_light();
-            }
+        if let Some(bg) = bg_override
+            && !bg.is_transparent()
+        {
+            resolved.is_light = bg_is_light_over(&base_theme, bg);
         }
         if resolved.is_light != base_theme.is_light {
             flip_theme_text_polarity(&mut resolved);
@@ -188,9 +187,10 @@ impl PlantUmlChart {
             .has_custom_background()
             .then_some(effective_chart.base.background_color)
             .or(prep.skinparam.background_color);
+        let eff_theme = self.base_theme(&theme_name);
         if let Some(bg) = eff_bg
             && !bg.is_transparent()
-            && bg.is_light() != orig_theme.is_light
+            && bg_is_light_over(&eff_theme, bg) != orig_theme.is_light
         {
             if effective_chart.base.title.font.color == orig_theme.title.font.color {
                 effective_chart.base.title.font.color = Color::default();

@@ -25,6 +25,7 @@ pub(crate) mod xychart;
 use super::super::base::ChartBase;
 use super::super::color::ensure_readable_text;
 use super::super::common::YAxisConfig;
+use super::super::diagram::chrome::{DEFAULT_DARK_BACKDROP, resolve_bg_polarity};
 use super::super::theme::{THEME_DARK, THEME_LIGHT, get_theme};
 use super::MermaidChart;
 
@@ -122,24 +123,28 @@ pub(crate) fn apply_base_options(
         dst.texts = src.base.texts.clone();
     }
 
-    if !src.has_custom_background()
+    let has_theme_var_bg = !src.has_custom_background()
         && !src.effective_theme_variables.is_empty()
-        && let Some(bg) = src.theme_var_color("background")
-    {
+        && src.theme_var_color("background").is_some();
+    if has_theme_var_bg && let Some(bg) = src.theme_var_color("background") {
         dst.background_color = bg;
     }
 
-    let polarity_flipped =
-        !dst.background_color.is_transparent() && dst.background_color.is_light() != dst.is_light;
+    let bg_overridden = src.has_custom_background() || has_theme_var_bg;
+    let (opaque_bg, bg_is_light) = resolve_bg_polarity(
+        &dst_theme,
+        dst.background_color,
+        bg_overridden,
+        DEFAULT_DARK_BACKDROP,
+    );
+    let polarity_flipped = !dst.background_color.is_transparent() && bg_is_light != dst.is_light;
     if polarity_flipped {
-        let bg = dst.background_color;
-        let bg_is_light = bg.is_light();
         let polar_theme = get_theme(if bg_is_light { THEME_LIGHT } else { THEME_DARK });
         dst.is_light = bg_is_light;
-        if src.base.title.font.color.is_transparent() {
+        if title_untouched {
             dst.title.font.color = polar_theme.title.font.color;
         }
-        if src.base.sub_title.font.color.is_transparent() {
+        if sub_untouched {
             dst.sub_title.font.color = polar_theme.sub_title.font.color;
         }
         dst.legend.font.color = polar_theme.legend.font.color;
@@ -152,7 +157,7 @@ pub(crate) fn apply_base_options(
         dst.grid.stroke_color = polar_theme.grid.stroke_color;
     }
 
-    if !src.effective_theme_variables.is_empty() || polarity_flipped {
+    if !src.effective_theme_variables.is_empty() || polarity_flipped || bg_overridden {
         let explicit_text = (!src.effective_theme_variables.is_empty())
             .then(|| {
                 src.theme_var_color("textColor")
@@ -160,10 +165,10 @@ pub(crate) fn apply_base_options(
             })
             .flatten();
         if let Some(tc) = explicit_text {
-            if src.base.title.font.color.is_transparent() {
+            if title_untouched {
                 dst.title.font.color = tc;
             }
-            if src.base.sub_title.font.color.is_transparent() {
+            if sub_untouched {
                 dst.sub_title.font.color = tc;
             }
             dst.legend.font.color = tc;
@@ -173,23 +178,24 @@ pub(crate) fn apply_base_options(
                 ax.font.color = tc;
             }
         } else if !dst.background_color.is_transparent() {
-            let bg = dst.background_color;
-            if src.base.title.font.color.is_transparent() {
-                dst.title.font.color = ensure_readable_text(bg, dst.title.font.color);
+            if title_untouched {
+                dst.title.font.color = ensure_readable_text(opaque_bg, dst.title.font.color);
             }
-            if src.base.sub_title.font.color.is_transparent() {
-                dst.sub_title.font.color = ensure_readable_text(bg, dst.sub_title.font.color);
+            if sub_untouched {
+                dst.sub_title.font.color =
+                    ensure_readable_text(opaque_bg, dst.sub_title.font.color);
             }
-            dst.legend.font.color = ensure_readable_text(bg, dst.legend.font.color);
-            dst.x_axis.font.color = ensure_readable_text(bg, dst.x_axis.font.color);
-            dst.series.label.font.color = ensure_readable_text(bg, dst.series.label.font.color);
+            dst.legend.font.color = ensure_readable_text(opaque_bg, dst.legend.font.color);
+            dst.x_axis.font.color = ensure_readable_text(opaque_bg, dst.x_axis.font.color);
+            dst.series.label.font.color =
+                ensure_readable_text(opaque_bg, dst.series.label.font.color);
             for ax in y_axis_configs.iter_mut() {
-                ax.font.color = ensure_readable_text(bg, ax.font.color);
+                ax.font.color = ensure_readable_text(opaque_bg, ax.font.color);
             }
         }
         if !src.effective_theme_variables.is_empty() {
             if let Some(title_c) = src.theme_var_color("titleColor")
-                && src.base.title.font.color.is_transparent()
+                && title_untouched
             {
                 dst.title.font.color = title_c;
             }

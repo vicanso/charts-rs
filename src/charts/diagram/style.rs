@@ -409,12 +409,19 @@ impl DiagramPalette {
                 self.is_light = true;
             }
         }
+        let mut bg_changed = false;
         if !keep_explicit_bg && let Some(bg) = lookup_theme_color(vars, "background") {
             self.bg = bg;
             if !bg.is_transparent() {
-                self.opaque_bg = bg.with_alpha(255);
-                self.is_light = self.opaque_bg.is_light();
-                self.edge_label_bg = self.opaque_bg;
+                let opaque = if bg.a < 255 {
+                    super::super::color::composite_over(self.opaque_bg, bg)
+                } else {
+                    bg.with_alpha(255)
+                };
+                self.opaque_bg = opaque;
+                self.is_light = opaque.is_light();
+                self.edge_label_bg = opaque;
+                bg_changed = true;
             }
         }
 
@@ -426,32 +433,39 @@ impl DiagramPalette {
             self.node_text_color = tc;
             self.note_text_color = tc;
             self.muted_text = mix_color(self.opaque_bg, tc, 0.65);
-        } else if self.is_light != old_is_light {
-            let fg: Color = if self.is_light {
-                (32, 37, 46).into()
+        } else if self.is_light != old_is_light || bg_changed {
+            let base_fg: Color = if self.is_light != old_is_light {
+                if self.is_light {
+                    (32, 37, 46).into()
+                } else {
+                    (235, 240, 248).into()
+                }
             } else {
-                (235, 240, 248).into()
+                self.fg
             };
-            self.fg = fg;
-            self.text_color = fg;
-            self.node_text_color = fg;
-            self.note_text_color = fg;
-            self.muted_text = if self.is_light {
-                mix_color(self.opaque_bg, fg, 0.60)
-            } else {
-                mix_color(self.opaque_bg, fg, 0.62)
-            };
-            self.edge_stroke = mix_color(self.opaque_bg, fg, 0.55);
-            self.subgraph_stroke = if self.is_light {
-                mix_color(self.opaque_bg, fg, 0.18)
-            } else {
-                mix_color(self.opaque_bg, fg, 0.22)
-            };
-            self.edge_label_stroke = if self.is_light {
-                mix_color(self.opaque_bg, fg, 0.12)
-            } else {
-                mix_color(self.opaque_bg, fg, 0.18)
-            };
+            let fg = ensure_readable_text(self.opaque_bg, base_fg);
+            if self.is_light != old_is_light || fg != self.fg {
+                self.fg = fg;
+                self.text_color = fg;
+                self.node_text_color = fg;
+                self.note_text_color = fg;
+                self.muted_text = if self.is_light {
+                    mix_color(self.opaque_bg, fg, 0.60)
+                } else {
+                    mix_color(self.opaque_bg, fg, 0.62)
+                };
+                self.edge_stroke = mix_color(self.opaque_bg, fg, 0.55);
+                self.subgraph_stroke = if self.is_light {
+                    mix_color(self.opaque_bg, fg, 0.18)
+                } else {
+                    mix_color(self.opaque_bg, fg, 0.22)
+                };
+                self.edge_label_stroke = if self.is_light {
+                    mix_color(self.opaque_bg, fg, 0.12)
+                } else {
+                    mix_color(self.opaque_bg, fg, 0.18)
+                };
+            }
         }
 
         let primary = lookup_theme_color(vars, "primaryColor")

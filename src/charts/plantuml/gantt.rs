@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text};
 use super::super::component::LegendCategory;
+use super::super::diagram::chrome::{DEFAULT_DARK_BACKDROP, resolve_bg_polarity};
 use super::super::error::Result;
 use super::super::gantt_chart::{GanttChart, GanttTask};
 use super::super::limits::{charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram};
@@ -962,7 +963,13 @@ pub(crate) fn render(
     }
 
     if !gantt.background_color.is_transparent() {
-        let bg = gantt.background_color;
+        let bg = resolve_bg_polarity(
+            &eff_theme,
+            gantt.background_color,
+            chart.has_custom_background() || prep.skinparam.background_color.is_some(),
+            DEFAULT_DARK_BACKDROP,
+        )
+        .0;
         if custom_title_color.is_none() {
             gantt.title.font.color = ensure_readable_text(bg, eff_theme.title.font.color);
         }

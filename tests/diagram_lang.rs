@@ -1609,6 +1609,129 @@ fn repair_diagram_and_with_limits_respect_feature_gates_and_limits() {
     }
 }
 
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+fn parse_rgb(raw: &str) -> Color {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix("rgb(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let parts: Vec<u8> = inner
+            .split(',')
+            .filter_map(|p| p.trim().parse::<u8>().ok())
+            .collect();
+        if parts.len() >= 3 {
+            return Color::from((parts[0], parts[1], parts[2]));
+        }
+    }
+    Color::from(trimmed)
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+fn channel_lum(c: u8) -> f32 {
+    let s = c as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+fn wcag_contrast(a: Color, b: Color) -> f32 {
+    let la = 0.2126 * channel_lum(a.r) + 0.7152 * channel_lum(a.g) + 0.0722 * channel_lum(a.b);
+    let lb = 0.2126 * channel_lum(b.r) + 0.7152 * channel_lum(b.g) + 0.0722 * channel_lum(b.b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+fn find_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let pat = format!("{key}=\"");
+    let mut search_from = 0;
+    while let Some(rel) = tag[search_from..].find(&pat) {
+        let abs = search_from + rel;
+        if abs == 0 || tag.as_bytes()[abs - 1].is_ascii_whitespace() {
+            let start = abs + pat.len();
+            let end = start + tag[start..].find('"')?;
+            return Some(&tag[start..end]);
+        }
+        search_from = abs + pat.len();
+    }
+    None
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+fn extract_text_fill(svg: &str, needle: &str) -> Color {
+    let pos = svg
+        .find(&format!(">{needle}</text>"))
+        .or_else(|| svg.find(&format!(">{needle}</tspan>")))
+        .unwrap_or_else(|| panic!("missing `{needle}` in SVG: {svg}"));
+    let tag_start = svg[..pos]
+        .rfind("<text")
+        .unwrap_or_else(|| panic!("missing `<text` before `{needle}`"));
+    let text_tag = &svg[tag_start..pos];
+    if let Some(raw) = find_attr(text_tag, "fill") {
+        return parse_rgb(raw);
+    }
+    let mut scan = &svg[..tag_start];
+    while let Some(g_pos) = scan.rfind("<g") {
+        if let Some(g_end) = scan[g_pos..].find('>') {
+            let g_tag = &scan[g_pos..g_pos + g_end];
+            if let Some(raw) = find_attr(g_tag, "fill") {
+                return parse_rgb(raw);
+            }
+        }
+        scan = &scan[..g_pos];
+    }
+    panic!("missing fill attribute for `{needle}` in SVG: {text_tag}");
+}
+
 #[cfg(all(
     feature = "mermaid",
     feature = "dot",
@@ -1623,79 +1746,6 @@ fn repair_diagram_and_with_limits_respect_feature_gates_and_limits() {
 fn all_eight_diagram_languages_flip_header_contrast_on_background_polarity_change() {
     use charts_rs::render_chart_from_value;
     use serde_json::json;
-
-    fn parse_rgb(raw: &str) -> Color {
-        let trimmed = raw.trim();
-        if let Some(inner) = trimmed
-            .strip_prefix("rgb(")
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            let parts: Vec<u8> = inner
-                .split(',')
-                .filter_map(|p| p.trim().parse::<u8>().ok())
-                .collect();
-            if parts.len() >= 3 {
-                return Color::from((parts[0], parts[1], parts[2]));
-            }
-        }
-        Color::from(trimmed)
-    }
-
-    fn channel_lum(c: u8) -> f32 {
-        let s = c as f32 / 255.0;
-        if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    }
-
-    fn wcag_contrast(a: Color, b: Color) -> f32 {
-        let la = 0.2126 * channel_lum(a.r) + 0.7152 * channel_lum(a.g) + 0.0722 * channel_lum(a.b);
-        let lb = 0.2126 * channel_lum(b.r) + 0.7152 * channel_lum(b.g) + 0.0722 * channel_lum(b.b);
-        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-        (hi + 0.05) / (lo + 0.05)
-    }
-
-    fn find_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
-        let pat = format!("{key}=\"");
-        let mut search_from = 0;
-        while let Some(rel) = tag[search_from..].find(&pat) {
-            let abs = search_from + rel;
-            if abs == 0 || tag.as_bytes()[abs - 1].is_ascii_whitespace() {
-                let start = abs + pat.len();
-                let end = start + tag[start..].find('"')?;
-                return Some(&tag[start..end]);
-            }
-            search_from = abs + pat.len();
-        }
-        None
-    }
-
-    fn extract_text_fill(svg: &str, needle: &str) -> Color {
-        let marker = format!(">{needle}</text>");
-        let pos = svg
-            .find(&marker)
-            .unwrap_or_else(|| panic!("missing `{marker}` in SVG: {svg}"));
-        let tag_start = svg[..pos]
-            .rfind("<text")
-            .unwrap_or_else(|| panic!("missing `<text` before `{needle}`"));
-        let text_tag = &svg[tag_start..pos];
-        if let Some(raw) = find_attr(text_tag, "fill") {
-            return parse_rgb(raw);
-        }
-        let mut scan = &svg[..tag_start];
-        while let Some(g_pos) = scan.rfind("<g") {
-            if let Some(g_end) = scan[g_pos..].find('>') {
-                let g_tag = &scan[g_pos..g_pos + g_end];
-                if let Some(raw) = find_attr(g_tag, "fill") {
-                    return parse_rgb(raw);
-                }
-            }
-            scan = &scan[..g_pos];
-        }
-        panic!("missing fill attribute for `{needle}` in SVG: {text_tag}");
-    }
 
     let cases = [
         ("mermaid", "flowchart LR\n  A --> B"),
@@ -1844,4 +1894,275 @@ fn mermaid_default_init_directive_honors_dark_and_pinning_light_overrides() {
             && (lower_light.contains("#fff") || lower_light.contains("#ffffff")),
         "explicit \"light\" pinning must override %%{{init}}%% dark theme:\n{pinned_light}"
     );
+}
+
+#[cfg(feature = "d2")]
+fn find_css_class_fill(css: &str, classes: &str) -> Option<Color> {
+    for cls in classes.split_whitespace() {
+        let sel = format!(".{cls}{{");
+        if let Some(c_pos) = css.find(&sel) {
+            let body = &css[c_pos + sel.len()..];
+            let end = body.find('}').unwrap_or(body.len());
+            for decl in body[..end].split(';') {
+                if let Some(val) = decl.trim().strip_prefix("fill:") {
+                    return Some(parse_rgb(val.trim()));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(feature = "d2")]
+fn extract_adaptive_text_fills(svg: &str, needle: &str) -> (Color, Color) {
+    let media_pos = svg
+        .find("@media (prefers-color-scheme: dark)")
+        .unwrap_or_else(|| panic!("missing dark media query in SVG:\n{svg}"));
+    let style_start = svg[..media_pos].rfind("<style").unwrap_or(0);
+    let style_end = svg[media_pos..]
+        .find("</style>")
+        .map(|o| media_pos + o)
+        .unwrap_or(svg.len());
+    let light_css = &svg[style_start..media_pos];
+    let dark_css = &svg[media_pos..style_end];
+
+    let pos = svg
+        .find(&format!(">{needle}</text>"))
+        .or_else(|| svg.find(&format!(">{needle}</tspan>")))
+        .unwrap_or_else(|| panic!("missing `{needle}` in SVG:\n{svg}"));
+    let tag_start = svg[..pos]
+        .rfind("<text")
+        .unwrap_or_else(|| panic!("missing `<text` before `{needle}`"));
+    let text_tag = &svg[tag_start..pos];
+
+    let light_fill = find_attr(text_tag, "fill")
+        .map(parse_rgb)
+        .or_else(|| {
+            find_attr(text_tag, "class").and_then(|cls| find_css_class_fill(light_css, cls))
+        })
+        .unwrap_or_else(|| extract_text_fill(svg, needle));
+    let dark_fill = find_attr(text_tag, "class")
+        .and_then(|cls| find_css_class_fill(dark_css, cls))
+        .unwrap_or(light_fill);
+    (light_fill, dark_fill)
+}
+
+#[cfg(feature = "d2")]
+#[test]
+fn d2_translucent_background_composites_before_polarity_for_light_and_dark_theme() {
+    use charts_rs::render_chart_from_value;
+    use serde_json::json;
+
+    let tint_svg = render_chart_from_value(
+        "d2",
+        &json!({
+            "background_color": "#00000010",
+            "title_text": "Tint Title",
+            "source": "alpha -> beta: link"
+        }),
+    )
+    .unwrap();
+    let lower = tint_svg.to_ascii_lowercase();
+    assert!(
+        !lower.contains("#ebf0f8"),
+        "light-theme 6% black tint must not flip foreground to near-white:\n{tint_svg}"
+    );
+    let eff_light_bg = Color::from((239, 239, 239));
+    for label in ["Tint Title", "alpha", "link"] {
+        let fg = extract_text_fill(&tint_svg, label);
+        assert!(
+            !fg.is_light(),
+            "expected dark ink for `{label}` on #00000010, got {fg:?}"
+        );
+        let ratio = wcag_contrast(fg, eff_light_bg);
+        assert!(
+            ratio >= 4.5,
+            "`{label}` contrast {ratio:.2} < 4.5 on #EFEFEF (fg={fg:?})"
+        );
+    }
+
+    let adaptive_svg = render_chart_from_value(
+        "d2",
+        &json!({
+            "background_color": "rgba(255, 255, 255, 0.05)",
+            "dark_theme": "dark",
+            "title_text": "Adaptive Translucent",
+            "source": "alpha -> beta: link"
+        }),
+    )
+    .unwrap();
+    let eff_dark_bg = Color::from((28, 24, 53));
+    for label in ["Adaptive Translucent", "alpha", "link"] {
+        let (light_fg, dark_fg) = extract_adaptive_text_fills(&adaptive_svg, label);
+        assert!(
+            !light_fg.is_light(),
+            "expected dark ink in light pass for `{label}`, got {light_fg:?}"
+        );
+        assert!(
+            dark_fg.is_light(),
+            "expected light ink in dark-mode @media for `{label}`, got {dark_fg:?} in:\n{adaptive_svg}"
+        );
+        let ratio = wcag_contrast(dark_fg, eff_dark_bg);
+        assert!(
+            ratio >= 4.5,
+            "dark-mode `{label}` contrast {ratio:.2} < 4.5 against #1C1835 (fg={dark_fg:?})"
+        );
+    }
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_translucent_background_keeps_dark_readable_ink_across_engines_and_adapters() {
+    use charts_rs::render_chart_from_value;
+    use serde_json::json;
+
+    let eff_light_bg = Color::from((239, 239, 239));
+
+    let flow_svg = render_chart_from_value(
+        "mermaid",
+        &json!({
+            "background_color": "#00000010",
+            "title_text": "Mermaid Tint",
+            "source": "flowchart LR\n  A[Alpha] -->|go| B[Beta]"
+        }),
+    )
+    .unwrap();
+    assert!(
+        !flow_svg.to_ascii_lowercase().contains("#ebf0f8"),
+        "Mermaid #00000010 must not flip foreground to #ebf0f8:\n{flow_svg}"
+    );
+    for label in ["Mermaid Tint", "Alpha", "go"] {
+        let fg = extract_text_fill(&flow_svg, label);
+        assert!(
+            !fg.is_light(),
+            "expected dark ink for `{label}`, got {fg:?}"
+        );
+        let ratio = wcag_contrast(fg, eff_light_bg);
+        assert!(ratio >= 4.5, "`{label}` contrast {ratio:.2} < 4.5");
+    }
+
+    let init_svg = render_chart_from_value(
+        "mermaid",
+        &json!({
+            "title_text": "Init Tint",
+            "source": "%%{init: {'themeVariables': {'background': '#00000010'}}}%%\nflowchart LR\n  A[Alpha] --> B[Beta]"
+        }),
+    )
+    .unwrap();
+    for label in ["Init Tint", "Alpha"] {
+        let fg = extract_text_fill(&init_svg, label);
+        assert!(
+            !fg.is_light(),
+            "expected dark ink for `{label}` under themeVariables background, got {fg:?}"
+        );
+    }
+
+    let pie_svg = render_chart_from_value(
+        "mermaid",
+        &json!({
+            "background_color": "#00000010",
+            "source": "pie title Tint Pie\n  \"A\" : 60\n  \"B\" : 40"
+        }),
+    )
+    .unwrap();
+    let pie_fg = extract_text_fill(&pie_svg, "Tint Pie");
+    assert!(
+        !pie_fg.is_light() && wcag_contrast(pie_fg, eff_light_bg) >= 4.5,
+        "expected readable dark title on Mermaid pie #00000010, got {pie_fg:?}"
+    );
+}
+
+#[cfg(feature = "d2")]
+#[test]
+fn d2_midtone_background_enforces_wcag_contrast_and_preserves_explicit_override() {
+    use charts_rs::render_chart_from_value;
+    use serde_json::json;
+
+    let mid = Color::from("#828282");
+    let svg = render_chart_from_value(
+        "d2",
+        &json!({
+            "background_color": "#828282",
+            "title_text": "Midtone Title",
+            "sub_title_text": "Midtone Sub",
+            "source": "plain: Plain Label\nplain.shape: text\na -> b: Edge Label"
+        }),
+    )
+    .unwrap();
+    for label in ["Midtone Title", "Midtone Sub", "Plain Label", "Edge Label"] {
+        let fg = extract_text_fill(&svg, label);
+        let ratio = wcag_contrast(fg, mid);
+        assert!(
+            ratio >= 3.5,
+            "`{label}` contrast {ratio:.2} < 3.5 against #828282 (fg={fg:?})"
+        );
+    }
+
+    let explicit_svg = render_chart_from_value(
+        "d2",
+        &json!({
+            "background_color": "#828282",
+            "title_text": "Explicit Title",
+            "sub_title_text": "Auto Sub",
+            "title_font_color": "#ff00aa",
+            "source": "a -> b: Edge Label"
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        extract_text_fill(&explicit_svg, "Explicit Title"),
+        Color::from("#ff00aa")
+    );
+    for label in ["Auto Sub", "Edge Label"] {
+        let fg = extract_text_fill(&explicit_svg, label);
+        let ratio = wcag_contrast(fg, mid);
+        assert!(
+            ratio >= 3.5,
+            "`{label}` contrast {ratio:.2} < 3.5 against #828282 (fg={fg:?})"
+        );
+    }
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn plantuml_translucent_and_midtone_backgrounds_preserve_readable_contrast() {
+    use charts_rs::render_chart_from_value;
+    use serde_json::json;
+
+    let tint_svg = render_chart_from_value(
+        "plantuml",
+        &json!({
+            "background_color": "#00000010",
+            "title_text": "Puml Tint",
+            "source": "@startuml\nAlice -> Bob : ping\n@enduml"
+        }),
+    )
+    .unwrap();
+    let eff_light_bg = Color::from((239, 239, 239));
+    for label in ["Puml Tint", "ping"] {
+        let fg = extract_text_fill(&tint_svg, label);
+        assert!(
+            !fg.is_light() && wcag_contrast(fg, eff_light_bg) >= 4.5,
+            "expected readable dark ink for `{label}`, got {fg:?}"
+        );
+    }
+
+    let mid = Color::from("#828282");
+    let mid_svg = render_chart_from_value(
+        "plantuml",
+        &json!({
+            "background_color": "#828282",
+            "title_text": "Puml Midtone",
+            "source": "@startuml\nAlice -> Bob : ping\n@enduml"
+        }),
+    )
+    .unwrap();
+    for label in ["Puml Midtone", "ping"] {
+        let fg = extract_text_fill(&mid_svg, label);
+        let ratio = wcag_contrast(fg, mid);
+        assert!(
+            ratio >= 3.5,
+            "`{label}` contrast {ratio:.2} < 3.5 against #828282 (fg={fg:?})"
+        );
+    }
 }
