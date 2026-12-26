@@ -12,11 +12,11 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::font::{text_ellipsis, text_wrap_fit};
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -56,16 +56,67 @@ impl From<(&str, Vec<&str>)> for TimelinePeriod {
     }
 }
 
-fn timeline_period_from_value(v: &serde_json::Value) -> Option<TimelinePeriod> {
-    if !v.is_object() {
-        return None;
+codec::define_object_spec! {
+    static TIMELINE_PERIOD_SPEC: ObjectSpec<TimelinePeriod> {
+        doc_section: "periods",
+        fields: [
+            "label" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Timeline)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.label = s; } },
+            "events" => ValueShape::StringArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Timeline)
+                => |t, v, _| { if let Some(es) = scalars::parse_string_slice(v) { t.events = es; } },
+            "section" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Timeline)
+                => |t, v, _| { t.section = scalars::parse_string(v); },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
     }
-    Some(TimelinePeriod {
-        label: get_string_from_value(v, "label").unwrap_or_default(),
-        events: get_string_slice_from_value(v, "events").unwrap_or_default(),
-        section: get_string_from_value(v, "section"),
-        color: get_color_from_value(v, "color"),
-    })
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<TimelineChart> {
+        doc_section: "",
+        finish: |t, obj, _| {
+            if obj.get("height").and_then(scalars::parse_f32).is_none() {
+                t.height = t.natural_height();
+            }
+        },
+        fields: [
+            "periods" => ValueShape::ArrayOf(&TIMELINE_PERIOD_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Timeline)
+                => |t, v, ctx| {
+                    if let Some(periods) = codec::evaluate_array_of(&TIMELINE_PERIOD_SPEC, TimelinePeriod::default, v, ctx) {
+                        t.periods = periods;
+                    }
+                },
+            "period_gap" => ValueShape::Number, default = DefaultMeta::Int(12), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.period_gap = n; } },
+            "event_gap" => ValueShape::Number, default = DefaultMeta::Int(8), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.event_gap = n; } },
+            "period_height" => ValueShape::Number, default = DefaultMeta::Int(36), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.period_height = n; } },
+            "period_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.period_font_size = n; } },
+            "event_font_size" => ValueShape::Number, default = DefaultMeta::Int(12), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.event_font_size = n; } },
+            "event_max_lines" => ValueShape::Count, default = DefaultMeta::Int(3), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.event_max_lines = n; } },
+            "line_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { t.line_color = scalars::parse_color(v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for TimelineChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, base: &codec::BaseDecodeTarget) {
+        self.default_border_color = base
+            .theme_arc
+            .as_ref()
+            .map(|t| t.table_border_color)
+            .unwrap_or_default();
+    }
 }
 
 pub(crate) fn wrap_text(
@@ -354,49 +405,9 @@ impl TimelineChart {
     }
     pub(crate) fn from_value_checked(
         data: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<TimelineChart> {
-        let mut c = TimelineChart::default();
-        c.base.fill_option_value(
-            data,
-            &mut c.y_axis_configs,
-            super::schema::TIMELINE_FIELDS,
-            prevalidated,
-        )?;
-        let theme = super::theme::resolve_option_theme(data)?;
-        c.default_border_color = theme.table_border_color;
-
-        if let Some(periods) = data.get("periods").and_then(|v| v.as_array()) {
-            c.periods = periods
-                .iter()
-                .filter_map(timeline_period_from_value)
-                .collect();
-        }
-        if let Some(gap) = get_f32_from_value(data, "period_gap") {
-            c.period_gap = gap;
-        }
-        if let Some(gap) = get_f32_from_value(data, "event_gap") {
-            c.event_gap = gap;
-        }
-        if let Some(h) = get_f32_from_value(data, "period_height") {
-            c.period_height = h;
-        }
-        if let Some(size) = get_f32_from_value(data, "period_font_size") {
-            c.period_font_size = size;
-        }
-        if let Some(size) = get_f32_from_value(data, "event_font_size") {
-            c.event_font_size = size;
-        }
-        if let Some(lines) = get_usize_from_value(data, "event_max_lines") {
-            c.event_max_lines = lines;
-        }
-        if let Some(color) = get_color_from_value(data, "line_color") {
-            c.line_color = Some(color);
-        }
-        if get_f32_from_value(data, "height").is_none() {
-            c.height = c.natural_height();
-        }
-        Ok(c)
+        codec::decode_core(data, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Renders the chart to an SVG string.

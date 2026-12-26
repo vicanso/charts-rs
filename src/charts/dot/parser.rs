@@ -1318,7 +1318,15 @@ pub(crate) fn parse_dot(source: &str) -> Result<DotGraph> {
 
     let header = parser
         .peek()
-        .ok_or_else(|| dot_err(1, "expected `graph` or `digraph` header"))?
+        .ok_or_else(|| {
+            super::super::diag::Diag::dot(
+                super::super::error_codes::ErrorCode::SyntaxError,
+                Some(1),
+                "expected `graph` or `digraph` header",
+            )
+            .with_suggestion("begin DOT input with `digraph G { ... }` or `graph G { ... }`")
+            .into_tagged_error()
+        })?
         .clone();
     match header.kind {
         TokenKind::Digraph => {

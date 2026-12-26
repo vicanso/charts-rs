@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use super::x_axis::{ContinuousX, format_number, format_time_full};
@@ -172,6 +172,85 @@ struct Placed<'a> {
     color: Color,
 }
 
+#[derive(Default)]
+struct GanttTaskDecode {
+    name: String,
+    start: Option<f64>,
+    end: Option<f64>,
+    row: Option<String>,
+    category: Option<String>,
+    progress: Option<f32>,
+    color: Option<Color>,
+}
+
+codec::define_object_spec! {
+    static GANTT_TASK_SPEC: ObjectSpec<GanttTaskDecode> {
+        doc_section: "tasks",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "start" => ValueShape::XValue, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.start = scalars::parse_x_value(v).map(|(x, _)| x); },
+            "end" => ValueShape::XValue, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.end = scalars::parse_x_value(v).map(|(x, _)| x); },
+            "row" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.row = scalars::parse_string(v); },
+            "category" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.category = scalars::parse_string(v); },
+            "progress" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.progress = scalars::parse_f32(v); },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<GanttChart> {
+        doc_section: "",
+        fields: [
+            "tasks" => ValueShape::ArrayOf(&GANTT_TASK_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Gantt)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&GANTT_TASK_SPEC, GanttTaskDecode::default, v, ctx) {
+                        t.tasks = items
+                            .into_iter()
+                            .filter_map(|item| {
+                                let start = item.start?;
+                                Some(GanttTask {
+                                    name: item.name,
+                                    start,
+                                    end: item.end.unwrap_or(start),
+                                    row: item.row,
+                                    category: item.category,
+                                    progress: item.progress,
+                                    color: item.color,
+                                })
+                            })
+                            .collect();
+                    }
+                },
+            "bar_height" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.bar_height = scalars::parse_f32(v); },
+            "radius" => ValueShape::Number, default = DefaultMeta::Int(3), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.radius = n; } },
+            "label_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.label_show = b; } },
+            "now" => ValueShape::XValue, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Gantt)
+                => |t, v, _| { t.now = scalars::parse_x_value(v).map(|(x, _)| x); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for GanttChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.fill_default();
+    }
+}
+
 impl GanttChart {
     fn fill_default(&mut self) {
         self.radius = DEFAULT_RADIUS;
@@ -213,52 +292,9 @@ impl GanttChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<GanttChart> {
-        let mut c = GanttChart {
-            ..Default::default()
-        };
-        c.fill_default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::GANTT_FIELDS,
-            prevalidated,
-        )?;
-        let moment = |item: &serde_json::Value, key: &str| -> Option<f64> {
-            item.get(key).and_then(get_x_value).map(|(v, _)| v)
-        };
-        if let Some(arr) = value.get("tasks").and_then(|v| v.as_array()) {
-            c.tasks = arr
-                .iter()
-                .filter_map(|item| {
-                    let start = moment(item, "start")?;
-                    Some(GanttTask {
-                        name: get_string_from_value(item, "name").unwrap_or_default(),
-                        start,
-                        // A task without an end is a milestone.
-                        end: moment(item, "end").unwrap_or(start),
-                        row: get_string_from_value(item, "row"),
-                        category: get_string_from_value(item, "category"),
-                        progress: get_f32_from_value(item, "progress"),
-                        color: get_color_from_value(item, "color"),
-                    })
-                })
-                .collect();
-        }
-        if let Some(v) = get_f32_from_value(value, "bar_height") {
-            c.bar_height = Some(v);
-        }
-        if let Some(v) = get_f32_from_value(value, "radius") {
-            c.radius = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "label_show") {
-            c.label_show = v;
-        }
-        if let Some(v) = moment(value, "now") {
-            c.now = Some(v);
-        }
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// The axis reads as time unless it is said to be one of plain numbers.

@@ -265,10 +265,11 @@ pub fn convert_source_with_limits(
     );
     if is_json_format {
         if input.len() > limits.max_json_bytes {
-            return Err(common::diagram_err(
+            return Err(common::diagram_err_tagged(
                 format,
                 None,
-                "limit_exceeded",
+                crate::charts::error_codes::ErrorCode::LimitExceeded,
+                crate::charts::error_codes::FeatureTag::LimitMaxJsonBytes,
                 format!(
                     "{} input ({} bytes) exceeds max_json_bytes ({})",
                     format.as_str(),
@@ -282,10 +283,11 @@ pub fn convert_source_with_limits(
             ));
         }
     } else if input.len() > limits.max_diagram_source {
-        return Err(common::diagram_err(
+        return Err(common::diagram_err_tagged(
             format,
             None,
-            "limit_exceeded",
+            crate::charts::error_codes::ErrorCode::LimitExceeded,
+            crate::charts::error_codes::FeatureTag::LimitMaxSourceBytes,
             format!(
                 "{} source ({} bytes) exceeds max_diagram_source ({})",
                 format.as_str(),

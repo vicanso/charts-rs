@@ -12,9 +12,9 @@
 
 use super::base::{ChartBase, XAxisMode};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 
 /// A line chart. Supports smooth curves, area fill, stacking and mark
@@ -67,6 +67,36 @@ impl std::ops::DerefMut for LineChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<LineChart> {
+        doc_section: "",
+        fields: [
+            "end_label" => ValueShape::Enum(&["none", "end", "start", "both"]), default = DefaultMeta::Str("none"), essential = EssentialMask::bit(ChartId::Line)
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        t.end_label = match s.to_ascii_lowercase().as_str() {
+                            "end" => EndLabelPosition::End,
+                            "start" => EndLabelPosition::Start,
+                            "both" => EndLabelPosition::Both,
+                            _ => EndLabelPosition::None,
+                        };
+                    }
+                },
+            "end_label_formatter" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Line)
+                => |t, v, _| { t.end_label_formatter = scalars::parse_string(v); },
+            "end_label_avoid_overlap" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.end_label_avoid_overlap = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for LineChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl LineChart {
     /// Creates a line chart from json.
     pub fn from_json(data: &str) -> canvas::Result<LineChart> {
@@ -79,30 +109,9 @@ impl LineChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<LineChart> {
-        let mut l = LineChart::default();
-        l.base.fill_option_value(
-            value,
-            &mut l.y_axis_configs,
-            super::schema::LINE_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(pos) = get_string_from_value(value, "end_label") {
-            l.end_label = match pos.to_ascii_lowercase().as_str() {
-                "end" => EndLabelPosition::End,
-                "start" => EndLabelPosition::Start,
-                "both" => EndLabelPosition::Both,
-                _ => EndLabelPosition::None,
-            };
-        }
-        if let Some(fmt) = get_string_from_value(value, "end_label_formatter") {
-            l.end_label_formatter = Some(fmt);
-        }
-        if let Some(avoid) = get_bool_from_value(value, "end_label_avoid_overlap") {
-            l.end_label_avoid_overlap = avoid;
-        }
-        Ok(l)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     /// Creates a line chart with custom theme.
     pub fn new_with_theme(

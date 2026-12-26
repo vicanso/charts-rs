@@ -12,10 +12,12 @@
 
 use super::base::{ChartBase, XAxisMode, axis_value_params, get_y_axis_config};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use super::x_axis::{decimals_of, format_number, nice_step};
@@ -96,6 +98,29 @@ impl std::ops::DerefMut for HistogramChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<HistogramChart> {
+        doc_section: "",
+        fields: [
+            "bin_count" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Histogram)
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.bin_count = n; } },
+            "bin_width" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Histogram)
+                => |t, v, _| { t.bin_width = scalars::parse_f32(v); },
+            "percent" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.percent = b; } },
+            "bar_gap" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { t.bar_gap = scalars::parse_f32(v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for HistogramChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl HistogramChart {
     /// Creates a histogram with the default theme. Each series carries one
     /// sample in its `data`.
@@ -124,30 +149,27 @@ impl HistogramChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<HistogramChart> {
-        let mut c = HistogramChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::HISTOGRAM_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(v) = get_usize_from_value(value, "bin_count") {
-            c.bin_count = v;
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    fn computed_bins(&self) -> Bins {
+        let (mut min, mut max, mut largest) = (f64::INFINITY, f64::NEG_INFINITY, 0);
+        for s in &self.series_list {
+            let mut n = 0usize;
+            for v in s.iter_values().filter(|v| *v != NIL_VALUE).map(f64::from) {
+                n += 1;
+                min = min.min(v);
+                max = max.max(v);
+            }
+            largest = largest.max(n);
         }
-        if let Some(v) = get_f32_from_value(value, "bin_width") {
-            c.bin_width = Some(v);
-        }
-        if let Some(v) = get_bool_from_value(value, "percent") {
-            c.percent = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "bar_gap") {
-            c.bar_gap = Some(v);
-        }
-        Ok(c)
+        self.bins(min, max, largest)
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        acc.charge_nodes("bin_count", self.computed_bins().count)
     }
 
     /// The bins for samples spanning `min..=max`, the largest of them `n`
@@ -243,7 +265,8 @@ impl HistogramChart {
             }
         }
         let bins = self.bins(min, max, largest);
-        super::limits::charge_nodes(bins.count)?;
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
 
         // The height of every bar: a count, or the share of the sample.
         let heights: Vec<Vec<f32>> = samples

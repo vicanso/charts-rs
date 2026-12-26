@@ -12,13 +12,15 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ── Public data model ──────────────────────────────────────────────────────────
 
@@ -123,6 +125,73 @@ impl std::ops::DerefMut for GraphChart {
 /// the SVG — is fully deterministic.
 const FORCE_ITERATIONS: usize = 300;
 
+codec::define_object_spec! {
+    static GRAPH_NODE_SPEC: ObjectSpec<GraphNode> {
+        doc_section: "nodes",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+            "category" => ValueShape::Index, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.category = scalars::parse_usize(v); },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    static GRAPH_LINK_SPEC: ObjectSpec<GraphLink> {
+        doc_section: "links",
+        fields: [
+            "source" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.source = s; } },
+            "target" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.target = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<GraphChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "nodes" => ValueShape::ArrayOf(&GRAPH_NODE_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Graph)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&GRAPH_NODE_SPEC, GraphNode::default, v, ctx) {
+                        t.nodes = items.into_iter().filter(|n| !n.name.is_empty()).collect();
+                    }
+                },
+            "links" => ValueShape::ArrayOf(&GRAPH_LINK_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Graph)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&GRAPH_LINK_SPEC, GraphLink::default, v, ctx) {
+                        t.links = items
+                            .into_iter()
+                            .filter(|l| !l.source.is_empty() && !l.target.is_empty())
+                            .collect();
+                    }
+                },
+            "symbol_size" => ValueShape::Number, default = DefaultMeta::Int(10), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.symbol_size = n; } },
+            "layout" => ValueShape::Enum(&["force", "circular"]), default = DefaultMeta::Str("force"), essential = EssentialMask::bit(ChartId::Graph)
+                => |t, v, _| { t.layout = scalars::parse_enum_string(&["force", "circular"], v); },
+            "categories" => ValueShape::StringArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Graph)
+                => |t, v, _| { if let Some(cats) = scalars::parse_string_slice(v) { t.categories = cats; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for GraphChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl GraphChart {
     fn fill_default(&mut self) {
         if !self.symbol_size.is_finite() || self.symbol_size <= 0.0 {
@@ -158,62 +227,36 @@ impl GraphChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<GraphChart> {
-        let mut c = GraphChart {
-            ..Default::default()
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let mut names: HashSet<&str> = HashSet::new();
+        for node in &self.nodes {
+            if !node.name.is_empty() {
+                names.insert(node.name.as_str());
+            }
+        }
+        let mut edges = 0usize;
+        for link in &self.links {
+            if !link.source.is_empty() && !link.target.is_empty() {
+                names.insert(link.source.as_str());
+                names.insert(link.target.as_str());
+                if link.source != link.target {
+                    edges += 1;
+                }
+            }
+        }
+        let node_field = if !self.nodes.is_empty() {
+            "nodes"
+        } else {
+            "links"
         };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::GRAPH_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
-            c.nodes = arr
-                .iter()
-                .filter_map(|item| {
-                    let name = get_string_from_value(item, "name").unwrap_or_default();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(GraphNode {
-                        name,
-                        value: get_f32_from_value(item, "value").unwrap_or_default(),
-                        color: get_color_from_value(item, "color"),
-                        category: get_usize_from_value(item, "category"),
-                    })
-                })
-                .collect();
-        }
-        if let Some(arr) = value.get("links").and_then(|v| v.as_array()) {
-            c.links = arr
-                .iter()
-                .filter_map(|item| {
-                    let source = get_string_from_value(item, "source").unwrap_or_default();
-                    let target = get_string_from_value(item, "target").unwrap_or_default();
-                    if source.is_empty() || target.is_empty() {
-                        return None;
-                    }
-                    Some(GraphLink {
-                        source,
-                        target,
-                        value: get_f32_from_value(item, "value").unwrap_or_default(),
-                    })
-                })
-                .collect();
-        }
-        if let Some(v) = get_f32_from_value(value, "symbol_size") {
-            c.symbol_size = v;
-        }
-        if let Some(s) = get_string_from_value(value, "layout") {
-            c.layout = Some(s);
-        }
-        if let Some(categories) = get_string_slice_from_value(value, "categories") {
-            c.categories = categories;
-        }
-        c.fill_default();
-        Ok(c)
+        acc.charge_nodes(node_field, names.len())?;
+        acc.charge_edges("links", edges)?;
+        Ok(())
     }
 
     /// Renders the chart to an SVG string.
@@ -237,6 +280,8 @@ impl GraphChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
 
         let mut axis_top = self.render_header(&mut c);
@@ -320,8 +365,6 @@ impl GraphChart {
                 });
             }
         }
-        super::limits::charge_nodes(names.len())?;
-        super::limits::charge_edges(edges.len())?;
         // Edge widths: the base stroke, scaled up to 4x by the link value
         // when values are provided.
         let max_edge_value = edge_values.iter().copied().fold(0.0_f32, f32::max);

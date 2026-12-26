@@ -15,10 +15,10 @@ use super::base::{
     y_axis_split_number,
 };
 use super::canvas;
+use super::codec::{self, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -71,6 +71,35 @@ impl std::ops::DerefMut for HorizontalBarChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<HorizontalBarChart> {
+        doc_section: "",
+        fields: [
+            "series_label_position" => ValueShape::Enum(scalars::POSITION_VALUES), default = DefaultMeta::Str("right"), essential = EssentialMask::NONE
+                => |t, v, _| { t.series_label_position = scalars::parse_position(v); },
+            "bar_style" => ValueShape::Enum(&["bar", "lollipop", "dumbbell"]), default = DefaultMeta::Str("bar"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        if s.eq_ignore_ascii_case("lollipop") {
+                            t.bar_style = BarStyle::Lollipop;
+                        } else if s.eq_ignore_ascii_case("dumbbell") {
+                            t.bar_style = BarStyle::Dumbbell;
+                        } else {
+                            t.bar_style = BarStyle::Bar;
+                        }
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for HorizontalBarChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl HorizontalBarChart {
     /// Creates a horizontal bar from json.
     pub fn from_json(data: &str) -> canvas::Result<HorizontalBarChart> {
@@ -83,29 +112,9 @@ impl HorizontalBarChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<HorizontalBarChart> {
-        let mut h = HorizontalBarChart {
-            ..Default::default()
-        };
-        h.base.fill_option_value(
-            value,
-            &mut h.y_axis_configs,
-            super::schema::HORIZONTAL_BAR_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(series_label_position) = get_position_from_value(value, "series_label_position")
-        {
-            h.series_label_position = Some(series_label_position);
-        }
-        if let Some(style) = get_string_from_value(value, "bar_style") {
-            if style.eq_ignore_ascii_case("lollipop") {
-                h.bar_style = BarStyle::Lollipop;
-            } else if style.eq_ignore_ascii_case("dumbbell") {
-                h.bar_style = BarStyle::Dumbbell;
-            }
-        }
-        Ok(h)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) fn new_with_resolved_theme(

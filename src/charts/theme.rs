@@ -1212,145 +1212,17 @@ pub fn list_theme_name() -> Vec<String> {
 /// concrete [`Theme`] without touching the global theme registry.
 pub fn resolve_theme_value(value: &serde_json::Value) -> super::error::Result<Theme> {
     match value {
-        serde_json::Value::Null => Ok((*get_theme(&get_default_theme_name())).clone()),
-        serde_json::Value::String(name) => {
-            super::base::check_theme_name(name)?;
-            let resolved_name = if name.is_empty() {
-                get_default_theme_name()
-            } else {
-                name.clone()
-            };
-            Ok((*get_theme(&resolved_name)).clone())
-        }
-        serde_json::Value::Object(_) => {
-            super::schema::validate(value, &[super::schema::THEME_OBJECT_FIELDS])?;
-            let base_name = super::params::get_string_from_value(value, "extends")
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(get_default_theme_name);
-            super::base::check_theme_name(&base_name)?;
-            let mut theme = (*get_theme(&base_name)).clone();
-
-            let explicit_is_light = super::params::get_bool_from_value(value, "is_light");
-            if let Some(v) = explicit_is_light {
-                theme.is_light = v;
-            }
-            if let Some(font_family) = super::params::get_string_from_value(value, "font_family") {
-                theme.font_family = font_family;
-            }
-            if let Some(margin) = super::params::get_margin_from_value(value, "margin") {
-                theme.margin = margin;
-            }
-            if let Some(width) = super::params::get_f32_from_value(value, "width") {
-                theme.width = width;
-            }
-            if let Some(height) = super::params::get_f32_from_value(value, "height") {
-                theme.height = height;
-            }
-            if let Some(bg) = super::params::get_color_from_value(value, "background_color") {
-                theme.background_color = bg;
-                if explicit_is_light.is_none() && !bg.is_transparent() {
-                    theme.is_light = bg.is_light();
-                }
-            }
-
-            super::base::apply_title_json(value, "title", &mut theme.title);
-            super::base::apply_title_json(value, "sub_title", &mut theme.sub_title);
-            super::base::apply_legend_json(value, &mut theme.legend);
-            let _ = super::base::apply_x_axis_theme_json(value, &mut theme.x_axis);
-            apply_y_axis_theme_json(value, &mut theme.y_axis);
-            super::base::apply_grid_json(value, &mut theme.grid);
-            super::base::apply_series_json(value, &mut theme.series);
-
-            if let Some(texts) = super::params::get_texts_from_value(value, "texts") {
-                theme.texts = texts;
-            }
-            if let Some(c) = super::params::get_color_from_value(value, "table_header_color") {
-                theme.table_header_color = c;
-            }
-            if let Some(cs) = super::params::get_color_slice_from_value(value, "table_body_colors")
-            {
-                theme.table_body_colors = cs;
-            }
-            if let Some(c) = super::params::get_color_from_value(value, "table_border_color") {
-                theme.table_border_color = c;
-            }
-
-            Ok(theme)
+        serde_json::Value::Null | serde_json::Value::String(_) | serde_json::Value::Object(_) => {
+            let registry = super::codec::GlobalRegistryLookup;
+            let mut ctx = super::codec::EvalCtx::new(super::codec::DecodeMode::FailFast, &registry);
+            let resolved = super::codec::shared::resolve_theme_value_with_lookup(value, &mut ctx);
+            ctx.take_first_error()?;
+            Ok((*resolved.expect("resolved theme on Ok").0).clone())
         }
         _ => Err(super::error::Error::Params {
             message: "field `theme` must be a theme name string or inline theme object".to_string(),
         }),
     }
-}
-
-fn apply_dark_theme_object_colors(value: &serde_json::Value, theme: &mut Theme) {
-    let explicit_is_light = super::params::get_bool_from_value(value, "is_light");
-    if let Some(v) = explicit_is_light {
-        theme.is_light = v;
-    }
-    if let Some(bg) = super::params::get_color_from_value(value, "background_color") {
-        theme.background_color = bg;
-        if explicit_is_light.is_none() && !bg.is_transparent() {
-            theme.is_light = bg.is_light();
-        }
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "title_font_color") {
-        theme.title.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "sub_title_font_color") {
-        theme.sub_title.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "legend_font_color") {
-        theme.legend.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "x_axis_stroke_color") {
-        theme.x_axis.stroke_color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "x_axis_font_color") {
-        theme.x_axis.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "y_axis_stroke_color") {
-        theme.y_axis.stroke_color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "y_axis_font_color") {
-        theme.y_axis.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "grid_stroke_color") {
-        theme.grid.stroke_color = c;
-    }
-    if let Some(cs) = super::params::get_color_slice_from_value(value, "series_colors") {
-        theme.series.colors = cs;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "series_label_font_color") {
-        theme.series.label.font.color = c;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "table_header_color") {
-        theme.table_header_color = c;
-    }
-    if let Some(cs) = super::params::get_color_slice_from_value(value, "table_body_colors") {
-        theme.table_body_colors = cs;
-    }
-    if let Some(c) = super::params::get_color_from_value(value, "table_border_color") {
-        theme.table_border_color = c;
-    }
-}
-
-fn copy_theme_colors(src: &Theme, dst: &mut Theme) {
-    dst.is_light = src.is_light;
-    dst.background_color = src.background_color;
-    dst.title.font.color = src.title.font.color;
-    dst.sub_title.font.color = src.sub_title.font.color;
-    dst.legend.font.color = src.legend.font.color;
-    dst.x_axis.stroke_color = src.x_axis.stroke_color;
-    dst.x_axis.font.color = src.x_axis.font.color;
-    dst.y_axis.stroke_color = src.y_axis.stroke_color;
-    dst.y_axis.font.color = src.y_axis.font.color;
-    dst.grid.stroke_color = src.grid.stroke_color;
-    dst.series.colors = src.series.colors.clone();
-    dst.series.label.font.color = src.series.label.font.color;
-    dst.table_header_color = src.table_header_color;
-    dst.table_body_colors = src.table_body_colors.clone();
-    dst.table_border_color = src.table_border_color;
 }
 
 /// Resolves a `"dark_theme"` JSON value (theme name string or inline
@@ -1368,14 +1240,34 @@ pub fn resolve_dark_theme_value(value: &serde_json::Value) -> super::error::Resu
             };
             Ok((*get_theme(resolved_name)).clone())
         }
-        serde_json::Value::Object(_) => {
-            super::schema::validate(value, &[super::schema::DARK_THEME_OBJECT_FIELDS])?;
-            let base_name = super::params::get_string_from_value(value, "extends")
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| THEME_DARK.to_string());
-            super::base::check_theme_name(&base_name)?;
+        serde_json::Value::Object(obj) => {
+            let base_name = match obj.get("extends") {
+                None | Some(serde_json::Value::Null) => THEME_DARK.to_string(),
+                Some(serde_json::Value::String(s)) => {
+                    super::base::check_theme_name(s)?;
+                    if s.is_empty() {
+                        THEME_DARK.to_string()
+                    } else {
+                        s.clone()
+                    }
+                }
+                Some(_) => {
+                    return Err(super::error::Error::Params {
+                        message: "field `extends` must be a string".to_string(),
+                    });
+                }
+            };
             let mut theme = (*get_theme(&base_name)).clone();
-            apply_dark_theme_object_colors(value, &mut theme);
+            let registry = super::codec::GlobalRegistryLookup;
+            let mut ctx = super::codec::EvalCtx::new(super::codec::DecodeMode::FailFast, &registry);
+            super::codec::evaluate_object(
+                &super::codec::shared::DARK_THEME_OBJECT_SPEC,
+                &mut theme,
+                value,
+                &mut ctx,
+                0,
+            );
+            ctx.take_first_error()?;
             Ok(theme)
         }
         _ => Err(super::error::Error::Params {
@@ -1383,136 +1275,6 @@ pub fn resolve_dark_theme_value(value: &serde_json::Value) -> super::error::Resu
                 "field `dark_theme` must be a theme name string or inline color override object"
                     .to_string(),
         }),
-    }
-}
-
-/// Resolves the optional `"dark_theme"` key relative to `options`'s light
-/// theme, checking theme geometry compatibility up front.
-pub(crate) fn resolve_option_dark_theme(
-    options: &serde_json::Value,
-    light_theme: &Theme,
-) -> super::error::Result<Option<Arc<Theme>>> {
-    let light_base = match options.get("theme") {
-        Some(obj @ serde_json::Value::Object(_)) => {
-            let base_name = super::params::get_string_from_value(obj, "extends")
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(get_default_theme_name);
-            Some(get_theme(&base_name))
-        }
-        _ => None,
-    };
-
-    match options.get("dark_theme") {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(name)) if name.is_empty() => Ok(None),
-        Some(serde_json::Value::String(name)) => {
-            super::base::check_theme_name(name)?;
-            let dark = get_theme(name);
-            let compare_light = light_base.as_deref().unwrap_or(light_theme);
-            super::adaptive::check_themes_geometry_compatible(compare_light, &dark)?;
-            if light_base.is_some() {
-                let mut merged = light_theme.clone();
-                copy_theme_colors(&dark, &mut merged);
-                Ok(Some(Arc::new(merged)))
-            } else {
-                Ok(Some(dark))
-            }
-        }
-        Some(val @ serde_json::Value::Object(_)) => {
-            super::schema::validate(val, &[super::schema::DARK_THEME_OBJECT_FIELDS])?;
-            let base_name = super::params::get_string_from_value(val, "extends")
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| THEME_DARK.to_string());
-            super::base::check_theme_name(&base_name)?;
-            let dark_base = get_theme(&base_name);
-            let compare_light = light_base.as_deref().unwrap_or(light_theme);
-            super::adaptive::check_themes_geometry_compatible(compare_light, &dark_base)?;
-            let mut merged = light_theme.clone();
-            copy_theme_colors(&dark_base, &mut merged);
-            apply_dark_theme_object_colors(val, &mut merged);
-            Ok(Some(Arc::new(merged)))
-        }
-        Some(_) => Err(super::error::Error::Params {
-            message:
-                "field `dark_theme` must be a theme name string or inline color override object"
-                    .to_string(),
-        }),
-    }
-}
-
-fn apply_y_axis_theme_json(value: &serde_json::Value, target: &mut YAxisConfig) {
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_font_size") {
-        target.font.size = v;
-    }
-    if let Some(v) = super::params::get_color_from_value(value, "y_axis_font_color") {
-        target.font.color = v;
-    }
-    if let Some(v) = super::params::get_string_from_value(value, "y_axis_font_weight") {
-        target.font.weight = Some(v);
-    }
-    if let Some(v) = super::params::get_color_from_value(value, "y_axis_stroke_color") {
-        target.stroke_color = v;
-    }
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_stroke_width") {
-        target.stroke_width = Some(v);
-    }
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_width") {
-        target.width = Some(v);
-    }
-    if let Some(v) = super::params::get_usize_from_value(value, "y_axis_split_number") {
-        target.split_number = v;
-    }
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_name_gap") {
-        target.name_gap = v;
-    }
-    if let Some(v) = super::params::get_align_from_value(value, "y_axis_name_align") {
-        target.name_align = Some(v);
-    }
-    if let Some(v) = super::params::get_margin_from_value(value, "y_axis_margin") {
-        target.margin = Some(v);
-    }
-    if let Some(v) = super::params::get_string_from_value(value, "y_axis_formatter") {
-        target.formatter = Some(v);
-    }
-    if let Some(v) = super::params::get_usize_from_value(value, "y_axis_precision") {
-        target.precision = Some(v);
-    }
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_min") {
-        target.min = Some(v);
-    }
-    if let Some(v) = super::params::get_f32_from_value(value, "y_axis_max") {
-        target.max = Some(v);
-    }
-    if let Some(v) = super::params::get_axis_scale_from_value(value, "y_axis_scale") {
-        target.scale = v;
-    }
-    if let Some(v) = super::params::get_string_from_value(value, "y_axis_title") {
-        target.title = Some(v);
-    }
-    if let Some(v) = super::params::get_bool_from_value(value, "y_axis_inverse") {
-        target.inverse = v;
-    }
-}
-
-/// Resolves the `"theme"` key of a chart JSON options object without mutating
-/// the global registry. Reuses the registry's `Arc<Theme>` when `"theme"` is a
-/// string or omitted.
-pub(crate) fn resolve_option_theme(
-    options: &serde_json::Value,
-) -> super::error::Result<Arc<Theme>> {
-    match options.get("theme") {
-        None | Some(serde_json::Value::Null) => Ok(get_theme(&get_default_theme_name())),
-        Some(serde_json::Value::String(name)) => {
-            super::base::check_theme_name(name)?;
-            let default_name = get_default_theme_name();
-            let resolved_name = if name.is_empty() {
-                default_name.as_str()
-            } else {
-                name.as_str()
-            };
-            Ok(get_theme(resolved_name))
-        }
-        Some(other) => Ok(Arc::new(resolve_theme_value(other)?)),
     }
 }
 

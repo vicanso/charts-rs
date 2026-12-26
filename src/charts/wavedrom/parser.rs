@@ -214,6 +214,20 @@ fn err(
     }
 }
 
+fn tagged_err(
+    line: Option<usize>,
+    code: super::super::error_codes::ErrorCode,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: impl Into<String>,
+) -> Error {
+    let sug: String = suggestion.into();
+    super::super::diag::Diag::diagram("wavedrom", code, line, message)
+        .with_feature(feature)
+        .with_suggestion(sug)
+        .into_tagged_error()
+}
+
 fn as_object<'a>(val: &'a SpannedValue, ctx: &str) -> Result<&'a [ObjectEntry]> {
     match &val.kind {
         ValueKind::Object(entries) => Ok(entries),
@@ -365,9 +379,10 @@ pub(crate) fn parse_wavedrom(source: &str) -> Result<WaveDromSpec> {
     };
 
     if let Some(assign_entry) = entries.iter().find(|e| e.key == "assign") {
-        return Err(err(
+        return Err(tagged_err(
             Some(assign_entry.key_line),
-            "unsupported_syntax",
+            super::super::error_codes::ErrorCode::UnsupportedSyntax,
+            super::super::error_codes::FeatureTag::WaveDromAssign,
             "WaveDrom `assign` combinational logic schematics are outside the supported subset",
             "Use `signal` for digital timing waveforms or `reg` for register bitfields.",
         ));
@@ -554,9 +569,10 @@ fn parse_signal_item(
         ValueKind::Object(entries) => {
             *lane_count += 1;
             if *lane_count > MAX_SIGNAL_LANES {
-                return Err(err(
+                return Err(tagged_err(
                     Some(val.line),
-                    "limit_exceeded",
+                    super::super::error_codes::ErrorCode::LimitExceeded,
+                    super::super::error_codes::FeatureTag::LimitMaxNodes,
                     format!("signal diagram exceeds maximum lane count ({MAX_SIGNAL_LANES})"),
                     "Split large diagrams into multiple smaller WaveDrom blocks.",
                 ));
@@ -657,9 +673,10 @@ fn parse_signal_item(
             }
             let eff_cycles = ((wave.len() as f32) * period * hscale).ceil() as usize;
             if eff_cycles > MAX_WAVE_CYCLES {
-                return Err(err(
+                return Err(tagged_err(
                     Some(val.line),
-                    "limit_exceeded",
+                    super::super::error_codes::ErrorCode::LimitExceeded,
+                    super::super::error_codes::FeatureTag::LimitMaxNodes,
                     format!("signal waveform exceeds maximum cycle span ({MAX_WAVE_CYCLES})"),
                     "Shorten `wave` or reduce `period` / `hscale`.",
                 ));
@@ -669,9 +686,10 @@ fn parse_signal_item(
                 let budget = lim.max_nodes.saturating_mul(16);
                 let grid_cells = (*lane_count).saturating_mul(*max_eff_cycles);
                 if grid_cells > budget {
-                    return Err(err(
+                    return Err(tagged_err(
                         Some(val.line),
-                        "limit_exceeded",
+                        super::super::error_codes::ErrorCode::LimitExceeded,
+                        super::super::error_codes::FeatureTag::LimitMaxNodes,
                         format!(
                             "WaveDrom signal grid ({} lanes x {} cycles) exceeds max_nodes cell budget ({budget})",
                             *lane_count, *max_eff_cycles
@@ -798,9 +816,10 @@ fn parse_signal_config(val: &SpannedValue) -> Result<SignalConfig> {
                         "lowkey" => WaveSkin::Lowkey,
                         "dark" => WaveSkin::Dark,
                         _ => {
-                            return Err(err(
+                            return Err(tagged_err(
                                 Some(entry.value.line),
-                                "unsupported_skin",
+                                super::super::error_codes::ErrorCode::UnsupportedSkin,
+                                super::super::error_codes::FeatureTag::WaveDromUnsupportedSkin,
                                 format!("unsupported WaveDrom skin `{s}`"),
                                 "Supported WaveDrom skins: default, narrow, lowkey, dark.",
                             ));
@@ -823,9 +842,10 @@ fn parse_header_footer(val: &SpannedValue, section: &str) -> Result<HeaderFooter
             "text" => {
                 if !matches!(entry.value.kind, ValueKind::Null) {
                     if matches!(entry.value.kind, ValueKind::Array(_)) {
-                        return Err(err(
+                        return Err(tagged_err(
                             Some(entry.value.line),
-                            "unsupported_syntax",
+                            super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                            super::super::error_codes::FeatureTag::WaveDromUnsupportedSyntax,
                             format!(
                                 "JsonML array markup in `{section}.text` is outside the supported subset"
                             ),
@@ -1054,17 +1074,19 @@ fn parse_bitfield_diagram(entries: &[ObjectEntry]) -> Result<BitfieldDiagram> {
         let parsed = parse_bitfield_entry(item)?;
         limits::charge_nodes_diagram("wavedrom", Some(item.line), 1, "WaveDrom bitfield")?;
         total_field_bits = total_field_bits.checked_add(parsed.bits).ok_or_else(|| {
-            err(
+            tagged_err(
                 Some(item.line),
-                "limit_exceeded",
+                super::super::error_codes::ErrorCode::LimitExceeded,
+                super::super::error_codes::FeatureTag::LimitMaxNodes,
                 "bitfield total bit width overflows",
                 "Reduce register field bit widths.",
             )
         })?;
         if total_field_bits > MAX_BITFIELD_BITS {
-            return Err(err(
+            return Err(tagged_err(
                 Some(item.line),
-                "limit_exceeded",
+                super::super::error_codes::ErrorCode::LimitExceeded,
+                super::super::error_codes::FeatureTag::LimitMaxNodes,
                 format!("bitfield total width exceeds maximum ({MAX_BITFIELD_BITS} bits)"),
                 "Keep bitfield registers within 4096 bits.",
             ));
@@ -1245,9 +1267,10 @@ fn parse_bitfield_config(val: &SpannedValue, total_field_bits: usize) -> Result<
                 if !matches!(entry.value.kind, ValueKind::Null) {
                     let b = as_positive_usize(&entry.value, "`config.bits`")?;
                     if b > MAX_BITFIELD_BITS {
-                        return Err(err(
+                        return Err(tagged_err(
                             Some(entry.value.line),
-                            "limit_exceeded",
+                            super::super::error_codes::ErrorCode::LimitExceeded,
+                            super::super::error_codes::FeatureTag::LimitMaxNodes,
                             format!("`config.bits` ({b}) exceeds maximum ({MAX_BITFIELD_BITS})"),
                             "Use at most 4096 total register bits.",
                         ));

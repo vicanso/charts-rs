@@ -13,11 +13,11 @@
 use super::Canvas;
 use super::base::{ChartBase, reserved_margin};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::font::text_wrap_fit;
-use super::params::*;
 use super::theme::{Theme, get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -251,234 +251,212 @@ impl std::ops::DerefMut for TableChart {
     }
 }
 
-impl TableChart {
-    fn fill_option_value(
-        &mut self,
-        data: &serde_json::Value,
-        prevalidated: bool,
-    ) -> canvas::Result<()> {
-        if !prevalidated {
-            super::schema::validate(data, &[super::schema::TABLE_FIELDS])?;
-        }
-        let theme = super::theme::resolve_option_theme(data)?;
-        if let Some(compact) = get_bool_from_value(data, "compact") {
-            self.compact = compact;
-        }
-        if let Some(text_as_paths) = get_bool_from_value(data, "text_as_paths") {
-            self.text_as_paths = text_as_paths;
-        }
-        let dark_theme = super::theme::resolve_option_dark_theme(data, &theme)?;
-        self.fill_theme(theme);
-        self.dark_theme = dark_theme;
+const TABLE_CELL_VARIANTS: &[ValueShape] = &[
+    ValueShape::String,
+    ValueShape::Number,
+    ValueShape::Bool,
+    ValueShape::Null,
+    ValueShape::NumberArray,
+];
+const TABLE_CELL_SHAPE: ValueShape = ValueShape::AnyOf(TABLE_CELL_VARIANTS);
+const TABLE_ROW_SHAPE: ValueShape = ValueShape::Items(&TABLE_CELL_SHAPE);
+const CELL_INDEXES_ELEMS: &[ValueShape] = &[ValueShape::Index, ValueShape::Index];
+const CELL_INDEXES_SHAPE: ValueShape = ValueShape::Tuple(CELL_INDEXES_ELEMS);
 
-        if let Some(width) = get_f32_from_value(data, "width") {
-            self.width = width;
-        }
-        if let Some(height) = get_f32_from_value(data, "height") {
-            self.height = height;
-        }
-        if let Some(x) = get_f32_from_value(data, "x") {
-            self.x = x;
-        }
-        if let Some(y) = get_f32_from_value(data, "y") {
-            self.y = y;
-        }
-        if let Some(font_family) = get_string_from_value(data, "font_family") {
-            self.font_family = font_family;
-        }
-        if let Some(background_color) = get_color_from_value(data, "background_color") {
-            self.background_color = background_color;
-        }
-        if let Some(title_text) = get_string_from_value(data, "title_text") {
-            self.title.text = title_text;
-        }
-        if let Some(title_font_size) = get_f32_from_value(data, "title_font_size") {
-            self.title.font.size = title_font_size;
-        }
-        if let Some(title_font_color) = get_color_from_value(data, "title_font_color") {
-            self.title.font.color = title_font_color;
-        }
-        if let Some(title_font_weight) = get_string_from_value(data, "title_font_weight") {
-            self.title.font.weight = Some(title_font_weight);
-        }
-        if let Some(title_margin) = get_margin_from_value(data, "title_margin") {
-            self.title.margin = Some(title_margin);
-        }
-        if let Some(title_align) = get_align_from_value(data, "title_align") {
-            self.title.align = title_align;
-        }
-        if let Some(title_height) = get_f32_from_value(data, "title_height") {
-            self.title.height = title_height;
-        }
+codec::define_object_spec! {
+    static CELL_STYLE_SPEC: ObjectSpec<TableCellStyle> {
+        doc_section: "cell_styles",
+        fields: [
+            "indexes" => CELL_INDEXES_SHAPE, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(idxs) = scalars::parse_usize_slice(v) { t.indexes = idxs; } },
+            "font_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.font_color = scalars::parse_color(v); },
+            "font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.font_weight = scalars::parse_string(v); },
+            "background_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.background_color = scalars::parse_color(v); },
+        ]
+    }
+}
 
-        if let Some(sub_title_text) = get_string_from_value(data, "sub_title_text") {
-            self.sub_title.text = sub_title_text;
-        }
-        if let Some(sub_title_font_size) = get_f32_from_value(data, "sub_title_font_size") {
-            self.sub_title.font.size = sub_title_font_size;
-        }
-        if let Some(sub_title_font_color) = get_color_from_value(data, "sub_title_font_color") {
-            self.sub_title.font.color = sub_title_font_color;
-        }
-        if let Some(sub_title_font_weight) = get_string_from_value(data, "sub_title_font_weight") {
-            self.sub_title.font.weight = Some(sub_title_font_weight);
-        }
-        if let Some(sub_title_margin) = get_margin_from_value(data, "sub_title_margin") {
-            self.sub_title.margin = Some(sub_title_margin);
-        }
-        if let Some(sub_title_align) = get_align_from_value(data, "sub_title_align") {
-            self.sub_title.align = sub_title_align;
-        }
-        if let Some(sub_title_height) = get_f32_from_value(data, "sub_title_height") {
-            self.sub_title.height = sub_title_height;
-        }
-        if let Some(cell_styles_val) = data.get("cell_styles")
-            && let Some(arr) = cell_styles_val.as_array()
-        {
-            let mut cell_styles = vec![];
-            for item in arr.iter() {
-                let mut style = TableCellStyle {
-                    ..Default::default()
-                };
-                if let Some(font_color) = get_color_from_value(item, "font_color") {
-                    style.font_color = Some(font_color);
-                }
-                if let Some(background_color) = get_color_from_value(item, "background_color") {
-                    style.background_color = Some(background_color);
-                }
-                if let Some(font_weight) = get_string_from_value(item, "font_weight") {
-                    style.font_weight = Some(font_weight);
-                }
-                if let Some(indexes) = get_usize_slice_from_value(item, "indexes") {
-                    style.indexes = indexes;
-                }
-                cell_styles.push(style);
-            }
-            self.cell_styles = cell_styles;
-        }
-
-        if let Some(data_val) = data.get("data")
-            && let Some(arr) = data_val.as_array()
-        {
-            let mut data_list = vec![];
-            let mut sparklines = vec![];
-            for (row, items) in arr.iter().enumerate() {
-                let mut list = vec![];
-                if let Some(sub_arr) = items.as_array() {
-                    for (column, item) in sub_arr.iter().enumerate() {
-                        // A cell keeps its place whatever it holds: a number
-                        // is written as it is, `null` is an empty cell, and
-                        // an array of numbers is a sparkline.
-                        let text = match item {
-                            serde_json::Value::String(text) => text.clone(),
-                            serde_json::Value::Number(number) => number.to_string(),
-                            serde_json::Value::Bool(value) => value.to_string(),
-                            serde_json::Value::Array(values) => {
-                                sparklines.push(TableSparkline {
-                                    indexes: vec![row, column],
-                                    values: values
-                                        .iter()
-                                        .map(|value| {
-                                            value.as_f64().map_or(NIL_VALUE, |value| value as f32)
-                                        })
-                                        .collect(),
-                                });
-                                String::new()
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<TableChart> {
+        doc_section: "",
+        fields: [
+            "theme" => ValueShape::Theme, default = DefaultMeta::Str("light"), essential = EssentialMask::bit(ChartId::Table)
+                => |_, _, _| {},
+            "dark_theme" => ValueShape::DarkTheme, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |_, _, _| {},
+            "width" => ValueShape::Size, default = DefaultMeta::Int(600), essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.width = n; } },
+            "height" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.height = n; } },
+            "x" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.x = n; } },
+            "y" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.y = n; } },
+            "font_family" => ValueShape::String, default = DefaultMeta::Str("Roboto"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.font_family = s; } },
+            "background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.background_color = c; } },
+            "title_text" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.title.text = s; } },
+            "title_font_size" => ValueShape::Number, default = DefaultMeta::Int(18), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.title.font.size = n; } },
+            "title_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.title.font.color = c; } },
+            "title_font_weight" => ValueShape::String, default = DefaultMeta::Str("bold"), essential = EssentialMask::NONE
+                => |t, v, _| { t.title.font.weight = scalars::parse_string(v); },
+            "title_margin" => ValueShape::Margin, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.title.margin = scalars::parse_margin(v); },
+            "title_align" => ValueShape::Enum(scalars::ALIGN_VALUES), default = DefaultMeta::Str("center"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(a) = scalars::parse_align(v) { t.title.align = a; } },
+            "title_height" => ValueShape::Number, default = DefaultMeta::Int(45), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.title.height = n; } },
+            "sub_title_text" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.sub_title.text = s; } },
+            "sub_title_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.sub_title.font.size = n; } },
+            "sub_title_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.sub_title.font.color = c; } },
+            "sub_title_font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.sub_title.font.weight = scalars::parse_string(v); },
+            "sub_title_margin" => ValueShape::Margin, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.sub_title.margin = scalars::parse_margin(v); },
+            "sub_title_align" => ValueShape::Enum(scalars::ALIGN_VALUES), default = DefaultMeta::Str("center"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(a) = scalars::parse_align(v) { t.sub_title.align = a; } },
+            "sub_title_height" => ValueShape::Number, default = DefaultMeta::Int(20), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.sub_title.height = n; } },
+            "data" => ValueShape::Items(&TABLE_ROW_SHAPE), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        let mut data_list = Vec::with_capacity(arr.len());
+                        let mut sparklines = Vec::new();
+                        for (row, items) in arr.iter().enumerate() {
+                            let mut list = Vec::new();
+                            if let Some(sub_arr) = items.as_array() {
+                                for (column, item) in sub_arr.iter().enumerate() {
+                                    let text = match item {
+                                        serde_json::Value::String(text) => text.clone(),
+                                        serde_json::Value::Number(number) => number.to_string(),
+                                        serde_json::Value::Bool(value) => value.to_string(),
+                                        serde_json::Value::Array(values) => {
+                                            sparklines.push(TableSparkline {
+                                                indexes: vec![row, column],
+                                                values: values
+                                                    .iter()
+                                                    .map(|val| val.as_f64().map_or(NIL_VALUE, |x| x as f32))
+                                                    .collect(),
+                                            });
+                                            String::new()
+                                        }
+                                        _ => String::new(),
+                                    };
+                                    list.push(text);
+                                }
                             }
-                            _ => String::new(),
-                        };
-                        list.push(text);
+                            data_list.push(list);
+                        }
+                        t.data = data_list;
+                        t.sparklines = sparklines;
                     }
-                }
-                data_list.push(list);
-            }
-            self.data = data_list;
-            self.sparklines = sparklines;
-        }
-        if let Some(value) = get_string_from_value(data, "sparkline_type") {
-            self.sparkline_type = if value.eq_ignore_ascii_case("bar") {
-                SparklineType::Bar
-            } else {
-                SparklineType::Line
-            };
-        }
-        if let Some(color) = get_color_from_value(data, "sparkline_color") {
-            self.sparkline_color = Some(color);
-        }
-        if let Some(spans) = get_f32_slice_from_value(data, "spans") {
-            self.spans = spans;
-        }
-        if let Some(text_aligns) = get_align_slice_from_value(data, "text_aligns") {
-            self.text_aligns = text_aligns;
-        }
-        if let Some(header_row_padding) = get_margin_from_value(data, "header_row_padding") {
-            self.header.row_padding = header_row_padding;
-        }
-        if let Some(header_row_height) = get_f32_from_value(data, "header_row_height") {
-            self.header.row_height = header_row_height;
-        }
-        if let Some(header_font_size) = get_f32_from_value(data, "header_font_size") {
-            self.header.font.size = header_font_size;
-        }
-        if let Some(header_font_weight) = get_string_from_value(data, "header_font_weight") {
-            self.header.font.weight = Some(header_font_weight);
-        }
-        if let Some(header_font_color) = get_color_from_value(data, "header_font_color") {
-            self.header.font.color = header_font_color;
-        }
-        if let Some(header_background_color) = get_color_from_value(data, "header_background_color")
-        {
-            self.header.background_color = header_background_color;
-        }
-        if let Some(body_row_padding) = get_margin_from_value(data, "body_row_padding") {
-            self.body.row_padding = body_row_padding;
-        }
-        if let Some(body_row_height) = get_f32_from_value(data, "body_row_height") {
-            self.body.row_height = body_row_height;
-        }
-        if let Some(body_font_size) = get_f32_from_value(data, "body_font_size") {
-            self.body.font.size = body_font_size;
-        }
-        if let Some(body_font_color) = get_color_from_value(data, "body_font_color") {
-            self.body.font.color = body_font_color;
-        }
-        if let Some(body_font_weight) = get_string_from_value(data, "body_font_weight") {
-            self.body.font.weight = Some(body_font_weight);
-        }
-        if let Some(body_background_colors) =
-            get_color_slice_from_value(data, "body_background_colors")
-        {
-            self.body.background_colors = body_background_colors;
-        }
-        if let Some(border_color) = get_color_from_value(data, "border_color") {
-            self.border_color = border_color;
-        }
-        if let Some(border_width) = get_f32_from_value(data, "border_width") {
-            self.border_width = Some(border_width);
-        }
-        if let Some(texts) = get_texts_from_value(data, "texts") {
-            self.texts = texts;
-        }
-        if let Some(outlined) = get_bool_from_value(data, "outlined") {
-            self.outlined = outlined;
-        }
-        if let Some(sketch) = get_sketch_from_value(data, "sketch") {
-            self.sketch = sketch;
-            self.explicit_sketch = true;
-        }
-        if let Some(anim) = get_animation_from_value(data, "animation") {
-            self.animation = anim;
-            self.explicit_animation = true;
-        }
-        Ok(())
+                },
+            "spans" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(s) = scalars::parse_f32_slice(v) { t.spans = s; } },
+            "text_aligns" => ValueShape::StringArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
+                => |t, v, _| { if let Some(a) = scalars::parse_align_slice(v) { t.text_aligns = a; } },
+            "sparkline_type" => ValueShape::Enum(&["line", "bar"]), default = DefaultMeta::Str("line"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        t.sparkline_type = if s.eq_ignore_ascii_case("bar") {
+                            SparklineType::Bar
+                        } else {
+                            SparklineType::Line
+                        };
+                    }
+                },
+            "sparkline_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.sparkline_color = scalars::parse_color(v); },
+            "border_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.border_color = c; } },
+            "border_width" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { t.border_width = scalars::parse_f32(v); },
+            "header_row_padding" => ValueShape::Margin, default = DefaultMeta::Json("{\"left\": 10, \"top\": 8, \"right\": 10, \"bottom\": 8}"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.header.row_padding = m; } },
+            "header_row_height" => ValueShape::Number, default = DefaultMeta::Int(30), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.header.row_height = n; } },
+            "header_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.header.font.size = n; } },
+            "header_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.header.font.color = c; } },
+            "header_font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.header.font.weight = scalars::parse_string(v); },
+            "header_background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.header.background_color = c; } },
+            "body_row_padding" => ValueShape::Margin, default = DefaultMeta::Json("{\"left\": 10, \"top\": 5, \"right\": 10, \"bottom\": 5}"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.body.row_padding = m; } },
+            "body_row_height" => ValueShape::Number, default = DefaultMeta::Int(30), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.body.row_height = n; } },
+            "body_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.body.font.size = n; } },
+            "body_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.body.font.color = c; } },
+            "body_font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.body.font.weight = scalars::parse_string(v); },
+            "body_background_colors" => ValueShape::ColorArray, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.body.background_colors = cs; } },
+            "outlined" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.outlined = b; } },
+            "cell_styles" => ValueShape::ArrayOf(&CELL_STYLE_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&CELL_STYLE_SPEC, TableCellStyle::default, v, ctx) {
+                        t.cell_styles = items;
+                    }
+                },
+            "texts" => ValueShape::ArrayOf(&codec::shared::TEXT_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| { if let Some(texts) = codec::shared::decode_texts(v, ctx) { t.texts = texts; } },
+            "compact" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.compact = b; } },
+            "text_as_paths" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.text_as_paths = b; } },
+            "animation" => ValueShape::AnyOf(codec::shared::ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    if let Some(anim) = codec::shared::decode_animation(v, ctx) {
+                        t.animation = anim;
+                        t.explicit_animation = true;
+                    }
+                },
+            "sketch" => ValueShape::AnyOf(codec::shared::SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    if let Some(sk) = codec::shared::decode_sketch(v, ctx) {
+                        t.sketch = sk;
+                        t.explicit_sketch = true;
+                    }
+                },
+        ]
+    }
+}
+
+impl TableChart {
+    pub(crate) fn init_theme_for_codec(&mut self, t: Arc<Theme>) {
+        self.header.row_padding = (10.0, 8.0).into();
+        self.header.row_height = 30.0;
+        self.body.row_padding = (10.0, 5.0).into();
+        self.body.row_height = 30.0;
+        self.fill_theme(t);
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<TableChart> {
-        let mut t = TableChart::new_with_theme(vec![], "");
-        t.fill_option_value(value, prevalidated)?;
-        Ok(t)
+        codec::decode_standalone_chart(
+            &SPEC,
+            Self::init_theme_for_codec,
+            |t, dark| t.dark_theme = dark,
+            value,
+            &[],
+            &[&codec::shared::ENVELOPE_META],
+        )
     }
     #[allow(dead_code)]
     pub(crate) fn from_value(value: &serde_json::Value) -> canvas::Result<TableChart> {

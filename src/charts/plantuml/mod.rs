@@ -195,6 +195,7 @@ impl PlantUmlChart {
 
 #[cfg(feature = "c4")]
 fn retag_c4_err_as_plantuml(err: Error) -> Error {
+    super::diag::retag_origin_for_plantuml();
     match err {
         Error::Diagram {
             line,
@@ -367,6 +368,7 @@ pub fn plantuml_validate_with_warnings(source: &str) -> DiagramValidation {
             }],
         };
     }
+    super::diag::clear_origin_diag();
     match preprocess(source) {
         Err(err) => DiagramValidation {
             valid: false,
@@ -384,31 +386,5 @@ pub fn plantuml_validate_with_warnings(source: &str) -> DiagramValidation {
 }
 
 fn issue_from_err(err: Error) -> DiagramIssue {
-    match err {
-        Error::Diagram {
-            language,
-            line,
-            code,
-            message,
-            suggestion,
-        } => {
-            let feature = super::error_codes::classify_diagram_feature(language, code, &message);
-            DiagramIssue {
-                severity: DiagramSeverity::Error,
-                code,
-                line,
-                message,
-                suggestion,
-                feature,
-            }
-        }
-        other => DiagramIssue {
-            severity: DiagramSeverity::Error,
-            code: other.code(),
-            line: None,
-            message: other.to_string(),
-            suggestion: None,
-            feature: None,
-        },
-    }
+    super::diag::take_or_from_error(Some("plantuml"), err).into_diagram_issue()
 }

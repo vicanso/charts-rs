@@ -12,10 +12,10 @@
 
 use super::base::{ChartBase, LabelBoxes, axis_value_params, get_y_axis_config};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -159,6 +159,43 @@ impl std::ops::DerefMut for PolarBarChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<PolarBarChart> {
+        doc_section: "",
+        fields: [
+            "category_axis" => ValueShape::Enum(&["angle", "radius"]), default = DefaultMeta::Str("angle"), essential = EssentialMask::bit(ChartId::PolarBar)
+                => |t, v, _| {
+                    if let Some(axis) = v.as_str() {
+                        t.category_axis = if axis.eq_ignore_ascii_case("radius") {
+                            PolarAxis::Radius
+                        } else {
+                            PolarAxis::Angle
+                        };
+                    }
+                },
+            "radius" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.radius = scalars::parse_f32(v); },
+            "inner_radius" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.inner_radius = scalars::parse_f32(v); },
+            "start_angle" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.start_angle = n; } },
+            "end_angle" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.end_angle = scalars::parse_f32(v); },
+            "round_cap" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.round_cap = b; } },
+            "category_gap" => ValueShape::Number, default = DefaultMeta::Float(0.2), essential = EssentialMask::NONE
+                => |t, v, _| { t.category_gap = scalars::parse_f32(v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for PolarBarChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl PolarBarChart {
     /// Creates a polar bar chart with the default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> PolarBarChart {
@@ -191,43 +228,9 @@ impl PolarBarChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<PolarBarChart> {
-        let mut c = PolarBarChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::POLAR_BAR_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(axis) = get_string_from_value(value, "category_axis") {
-            c.category_axis = if axis.eq_ignore_ascii_case("radius") {
-                PolarAxis::Radius
-            } else {
-                PolarAxis::Angle
-            };
-        }
-        if let Some(v) = get_f32_from_value(value, "radius") {
-            c.radius = Some(v);
-        }
-        if let Some(v) = get_f32_from_value(value, "inner_radius") {
-            c.inner_radius = Some(v);
-        }
-        if let Some(v) = get_f32_from_value(value, "start_angle") {
-            c.start_angle = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "end_angle") {
-            c.end_angle = Some(v);
-        }
-        if let Some(v) = get_bool_from_value(value, "round_cap") {
-            c.round_cap = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "category_gap") {
-            c.category_gap = Some(v);
-        }
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// The bars of the chart and the number of slots a category is split

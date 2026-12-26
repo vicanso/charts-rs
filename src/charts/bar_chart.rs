@@ -12,9 +12,9 @@
 
 use super::base::{ChartBase, XAxisMode};
 use super::canvas;
+use super::codec::{self, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 
 /// A vertical bar chart. Series can be individually switched to lines
@@ -50,6 +50,37 @@ impl std::ops::DerefMut for BarChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<BarChart> {
+        doc_section: "",
+        fields: [
+            "radius" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.radius = scalars::parse_f32(v); },
+            "series_label_position" => ValueShape::Enum(&["top", "inside"]), default = DefaultMeta::Str("top"), essential = EssentialMask::NONE
+                => |t, v, _| { t.series_label_position = scalars::parse_position(v); },
+            "bar_style" => ValueShape::Enum(&["bar", "lollipop", "dumbbell"]), default = DefaultMeta::Str("bar"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        if s.eq_ignore_ascii_case("lollipop") {
+                            t.bar_style = BarStyle::Lollipop;
+                        } else if s.eq_ignore_ascii_case("dumbbell") {
+                            t.bar_style = BarStyle::Dumbbell;
+                        } else {
+                            t.bar_style = BarStyle::Bar;
+                        }
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for BarChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl BarChart {
     /// Creates a bar chart from json.
     pub fn from_json(data: &str) -> canvas::Result<BarChart> {
@@ -62,31 +93,9 @@ impl BarChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<BarChart> {
-        let mut b = BarChart {
-            ..Default::default()
-        };
-        b.base.fill_option_value(
-            value,
-            &mut b.y_axis_configs,
-            super::schema::BAR_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(radius) = get_f32_from_value(value, "radius") {
-            b.radius = Some(radius);
-        }
-        if let Some(position) = get_position_from_value(value, "series_label_position") {
-            b.series_label_position = Some(position);
-        }
-        if let Some(style) = get_string_from_value(value, "bar_style") {
-            if style.eq_ignore_ascii_case("lollipop") {
-                b.bar_style = BarStyle::Lollipop;
-            } else if style.eq_ignore_ascii_case("dumbbell") {
-                b.bar_style = BarStyle::Dumbbell;
-            }
-        }
-        Ok(b)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) fn new_with_resolved_theme(

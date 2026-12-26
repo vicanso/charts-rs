@@ -37,9 +37,8 @@ mod options;
 pub(crate) use line::LineAnimState;
 #[allow(unused_imports)]
 pub(crate) use options::{
-    DiagramState, apply_grid_json, apply_legend_json, apply_series_json, apply_title_json,
-    apply_x_axis_theme_json, compute_diagram_header_height, create_scaled_diagram_canvas,
-    draw_diagram_header, is_safe_link_url,
+    DiagramState, compute_diagram_header_height, create_scaled_diagram_canvas, draw_diagram_header,
+    is_safe_link_url,
 };
 
 /// The options shared by every chart type: canvas size and position, the data

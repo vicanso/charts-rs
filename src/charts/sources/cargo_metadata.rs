@@ -112,10 +112,11 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             "Cargo package",
         )?;
     } else if packages_arr.len() > MAX_CARGO_PACKAGES {
-        return Err(diagram_err(
+        return Err(super::common::diagram_err_tagged(
             SourceFormat::CargoMetadata,
             Some(1),
-            "limit_exceeded",
+            crate::charts::error_codes::ErrorCode::LimitExceeded,
+            crate::charts::error_codes::FeatureTag::LimitMaxNodes,
             format!(
                 "Cargo metadata contains {} packages (exceeds limit of {MAX_CARGO_PACKAGES})",
                 packages_arr.len()

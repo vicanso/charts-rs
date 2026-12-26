@@ -12,12 +12,14 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
+use super::diag::DiagResult;
 use super::font::text_ellipsis;
-use super::params::*;
-use super::sunburst_chart::{SunburstData, parse_node};
+use super::limits::LimitAccountant;
+use super::sunburst_chart::{SunburstData, account_tree_limits, make_sunburst_node};
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -276,6 +278,36 @@ impl std::ops::DerefMut for TreeChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<TreeChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "series_data" => ValueShape::ArrayOf(&codec::shared::TREE_NODE_META), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Tree)
+                => |t, v, ctx| {
+                    if let Some(nodes) = codec::evaluate_tree_nodes(v, ctx, make_sunburst_node) {
+                        t.series_data = nodes;
+                    }
+                },
+            "orient" => ValueShape::Enum(&["LR", "RL", "TB", "BT"]), default = DefaultMeta::Str("LR"), essential = EssentialMask::bit(ChartId::Tree)
+                => |t, v, _| { t.orient = scalars::parse_enum_string(&["LR", "RL", "TB", "BT"], v); },
+            "symbol_size" => ValueShape::Number, default = DefaultMeta::Int(6), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.symbol_size = n; } },
+            "layout" => ValueShape::Enum(&["orthogonal", "radial"]), default = DefaultMeta::Str("orthogonal"), essential = EssentialMask::bit(ChartId::Tree)
+                => |t, v, _| { t.layout = scalars::parse_enum_string(&["orthogonal", "radial"], v); },
+            "edge_shape" => ValueShape::Enum(&["curve", "polyline"]), default = DefaultMeta::Str("curve"), essential = EssentialMask::NONE
+                => |t, v, _| { t.edge_shape = scalars::parse_enum_string(&["curve", "polyline"], v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for TreeChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl TreeChart {
     fn fill_default(&mut self) {
         if self.symbol_size <= 0.0 {
@@ -310,40 +342,13 @@ impl TreeChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<TreeChart> {
-        let mut c = TreeChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::TREE_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            let mut series_data = Vec::with_capacity(arr.len());
-            for item in arr {
-                if let Some(node) = parse_node(item)? {
-                    series_data.push(node);
-                }
-            }
-            c.series_data = series_data;
-        }
-        if let Some(s) = get_string_from_value(value, "orient") {
-            c.orient = Some(s);
-        }
-        if let Some(v) = get_f32_from_value(value, "symbol_size") {
-            c.symbol_size = v;
-        }
-        if let Some(s) = get_string_from_value(value, "layout") {
-            c.layout = Some(s);
-        }
-        if let Some(s) = get_string_from_value(value, "edge_shape") {
-            c.edge_shape = Some(s);
-        }
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        account_tree_limits(&self.series_data, acc)
     }
 
     /// Renders the chart to an SVG string.
@@ -367,7 +372,8 @@ impl TreeChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
-        super::sunburst_chart::validate_tree_limits(&self.series_data)?;
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);

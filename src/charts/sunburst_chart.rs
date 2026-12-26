@@ -15,11 +15,14 @@ use std::collections::BTreeMap;
 use super::Canvas;
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
+use super::diag::{Diag, DiagResult};
+use super::error_codes::ErrorCode;
 use super::font::text_ellipsis;
-use super::params::*;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -84,54 +87,42 @@ pub(crate) fn lighten(c: Color, factor: f32) -> Color {
     }
 }
 
-pub(crate) fn validate_tree_limits(roots: &[SunburstData]) -> canvas::Result<()> {
-    let Some(limits) = super::limits::active_limits() else {
-        return Ok(());
-    };
+pub(crate) fn account_tree_limits(
+    roots: &[SunburstData],
+    acc: &mut LimitAccountant<'_>,
+) -> DiagResult<()> {
     let mut stack: Vec<(&SunburstData, usize)> = roots.iter().rev().map(|n| (n, 0)).collect();
     let mut count = 0usize;
     while let Some((node, depth)) = stack.pop() {
-        super::limits::check_nesting(depth)?;
+        acc.check_nesting("series_data", depth)?;
         count = count.saturating_add(1);
-        if count > limits.max_nodes {
-            return super::limits::charge_nodes(count);
+        if acc.exceeded_nodes(count) {
+            return acc.charge_nodes("series_data", count);
         }
         for child in node.children.iter().rev() {
             stack.push((child, depth + 1));
         }
     }
-    super::limits::charge_nodes(count)
+    acc.charge_nodes("series_data", count)
 }
 
-pub(crate) fn parse_node_with_depth(
-    value: &serde_json::Value,
-    depth: usize,
-) -> canvas::Result<Option<SunburstData>> {
-    super::limits::check_nesting(depth)?;
-    let name = get_string_from_value(value, "name").unwrap_or_default();
-    let val = get_f32_from_value(value, "value").unwrap_or_default();
-    let color = get_color_from_value(value, "color");
-    let mut children = vec![];
-    if let Some(arr) = value.get("children").and_then(|v| v.as_array()) {
-        for item in arr.iter() {
-            if let Some(node) = parse_node_with_depth(item, depth + 1)? {
-                children.push(node);
-            }
-        }
-    }
+pub(crate) fn make_sunburst_node(
+    name: String,
+    value: Option<f32>,
+    color: Option<Color>,
+    children: Vec<SunburstData>,
+) -> Option<SunburstData> {
+    let val = value.unwrap_or_default();
     if name.is_empty() && children.is_empty() && val == 0.0 {
-        return Ok(None);
+        None
+    } else {
+        Some(SunburstData {
+            name,
+            value: val,
+            children,
+            color,
+        })
     }
-    Ok(Some(SunburstData {
-        name,
-        value: val,
-        children,
-        color,
-    }))
-}
-
-pub(crate) fn parse_node(value: &serde_json::Value) -> canvas::Result<Option<SunburstData>> {
-    parse_node_with_depth(value, 0)
 }
 
 /// Geometry and totals shared by every ring while drawing the hierarchy.
@@ -191,11 +182,6 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-enum FoldedParseError {
-    Syntax { line: usize, message: String },
-    Limit(canvas::Error),
-}
-
 fn build_hierarchy_from_trie(map: BTreeMap<String, FoldedTrieNode>) -> Vec<HierarchyNode> {
     let mut out = Vec::with_capacity(map.len());
     for (name, node) in map {
@@ -216,9 +202,7 @@ fn build_hierarchy_from_trie(map: BTreeMap<String, FoldedTrieNode>) -> Vec<Hiera
 
 fn parse_folded_stacks_inner(
     input: &str,
-    enforce_limits: bool,
-) -> Result<(Vec<HierarchyNode>, FoldedStackStats), FoldedParseError> {
-    let limits = enforce_limits.then(super::limits::active_limits).flatten();
+) -> Result<(Vec<HierarchyNode>, FoldedStackStats), (usize, String)> {
     let mut roots: BTreeMap<String, FoldedTrieNode> = BTreeMap::new();
     let mut line_count = 0usize;
     let mut node_count = 0usize;
@@ -231,30 +215,21 @@ fn parse_folded_stacks_inner(
             continue;
         }
         line_count = line_count.saturating_add(1);
-        if let Some(ref lim) = limits
-            && super::limits::current_usage().0.saturating_add(line_count) > lim.max_nodes
-            && let Err(e) = super::limits::charge_nodes(line_count)
-        {
-            return Err(FoldedParseError::Limit(e));
-        }
 
         let Some((stack_part, count_str)) = trimmed.rsplit_once(char::is_whitespace) else {
-            return Err(FoldedParseError::Syntax {
-                line: line_no,
-                message: "expected `<frame1;frame2> <positive_count>`".to_string(),
-            });
+            return Err((
+                line_no,
+                "expected `<frame1;frame2> <positive_count>`".to_string(),
+            ));
         };
-        let count: f64 = count_str.parse().map_err(|_| FoldedParseError::Syntax {
-            line: line_no,
-            message: format!("invalid folded stack count `{count_str}`"),
-        })?;
+        let count: f64 = count_str
+            .parse()
+            .map_err(|_| (line_no, format!("invalid folded stack count `{count_str}`")))?;
         if !count.is_finite() || count <= 0.0 {
-            return Err(FoldedParseError::Syntax {
-                line: line_no,
-                message: format!(
-                    "folded stack count must be a positive finite number, got `{count_str}`"
-                ),
-            });
+            return Err((
+                line_no,
+                format!("folded stack count must be a positive finite number, got `{count_str}`"),
+            ));
         }
         let frames: Vec<&str> = stack_part
             .trim()
@@ -263,27 +238,18 @@ fn parse_folded_stacks_inner(
             .filter(|s| !s.is_empty())
             .collect();
         if frames.is_empty() {
-            return Err(FoldedParseError::Syntax {
-                line: line_no,
-                message: "folded stack frame path cannot be empty".to_string(),
-            });
+            return Err((
+                line_no,
+                "folded stack frame path cannot be empty".to_string(),
+            ));
         }
         let depth = frames.len().saturating_sub(1);
         max_depth = max_depth.max(depth);
-        if enforce_limits && let Err(e) = super::limits::check_nesting(depth) {
-            return Err(FoldedParseError::Limit(e));
-        }
 
         let mut map = &mut roots;
         for (fi, frame) in frames.iter().enumerate() {
             if !map.contains_key(*frame) {
                 node_count = node_count.saturating_add(1);
-                if let Some(ref lim) = limits
-                    && super::limits::current_usage().0.saturating_add(node_count) > lim.max_nodes
-                    && let Err(e) = super::limits::charge_nodes(node_count)
-                {
-                    return Err(FoldedParseError::Limit(e));
-                }
                 map.insert((*frame).to_string(), FoldedTrieNode::default());
             }
             let entry = map.get_mut(*frame).expect("inserted frame must exist");
@@ -302,14 +268,10 @@ fn parse_folded_stacks_inner(
     Ok((build_hierarchy_from_trie(roots), stats))
 }
 
-/// Parses and validates folded stack syntax (enforcing active `RenderLimits`
-/// bounds without charging node budget yet).
+/// Parses and validates folded stack syntax.
 fn parse_folded_stacks(input: &str) -> canvas::Result<(Vec<HierarchyNode>, FoldedStackStats)> {
-    parse_folded_stacks_inner(input, true).map_err(|err| match err {
-        FoldedParseError::Limit(e) => e,
-        FoldedParseError::Syntax { line, message } => canvas::Error::Params {
-            message: format!("invalid folded stack on line {line}: {message}"),
-        },
+    parse_folded_stacks_inner(input).map_err(|(line, message)| canvas::Error::Params {
+        message: format!("invalid folded stack on line {line}: {message}"),
     })
 }
 
@@ -317,12 +279,9 @@ fn parse_folded_stacks(input: &str) -> canvas::Result<(Vec<HierarchyNode>, Folde
 pub(crate) fn validate_folded_syntax(
     input: &str,
 ) -> Result<FoldedStackStats, (Option<usize>, String)> {
-    parse_folded_stacks_inner(input, false)
+    parse_folded_stacks_inner(input)
         .map(|(_, stats)| stats)
-        .map_err(|err| match err {
-            FoldedParseError::Syntax { line, message } => (Some(line), message),
-            FoldedParseError::Limit(e) => (None, e.to_string()),
-        })
+        .map_err(|(line, message)| (Some(line), message))
 }
 
 /// Collects structural `(line_count, unique_node_count, max_depth)` for `RenderLimits`
@@ -451,6 +410,95 @@ impl std::ops::DerefMut for SunburstChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<SunburstChart> {
+        doc_section: "",
+        finish: |t, obj, ctx| {
+            let has_folded = obj.get("folded").is_some_and(|v| !v.is_null());
+            let has_series_data = obj.get("series_data").is_some_and(|v| !v.is_null());
+            if has_folded && has_series_data {
+                let prefix = ctx.current_path();
+                let path = if prefix.is_empty() {
+                    "folded".to_string()
+                } else {
+                    format!("{prefix}.folded")
+                };
+                ctx.push_diag(
+                    Diag::params(
+                        ErrorCode::Params,
+                        path,
+                        "sunburst chart cannot specify both `series_data` and `folded`",
+                    )
+                    .with_expected("either `series_data` or `folded`, not both")
+                    .with_suggestion("provide either `series_data` or `folded`, not both"),
+                );
+                return;
+            }
+            if let Some(ref folded) = t.folded
+                && let Err((line, message)) = validate_folded_syntax(folded)
+            {
+                let prefix = ctx.current_path();
+                let path = if prefix.is_empty() {
+                    "folded".to_string()
+                } else {
+                    format!("{prefix}.folded")
+                };
+                let diag = Diag::params(ErrorCode::Params, path, message)
+                    .with_expected("lines formatted as `frame1;frame2 count`")
+                    .with_line(line);
+                ctx.push_diag(diag);
+            }
+        },
+        fields: [
+            "series_data" => ValueShape::ArrayOf(&codec::shared::TREE_NODE_META), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Sunburst)
+                => |t, v, ctx| {
+                    if let Some(nodes) = codec::evaluate_tree_nodes(v, ctx, make_sunburst_node) {
+                        t.series_data = nodes;
+                    }
+                },
+            "folded" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Sunburst)
+                => |t, v, _| { t.folded = scalars::parse_string(v); },
+            "layout" => ValueShape::Enum(&["sunburst", "icicle"]), default = DefaultMeta::Str("sunburst"), essential = EssentialMask::bit(ChartId::Sunburst)
+                => |t, v, _| {
+                    if let Some(layout) = v.as_str() {
+                        if layout.eq_ignore_ascii_case("icicle") {
+                            t.layout = SunburstLayout::Icicle;
+                        } else if layout.eq_ignore_ascii_case("sunburst") {
+                            t.layout = SunburstLayout::Sunburst;
+                        }
+                    }
+                },
+            "icicle_orient" => ValueShape::Enum(&["top_down", "bottom_up"]), default = DefaultMeta::Str("top_down"), essential = EssentialMask::bit(ChartId::Sunburst)
+                => |t, v, _| {
+                    if let Some(orient) = v.as_str() {
+                        if orient.eq_ignore_ascii_case("bottom_up") {
+                            t.icicle_orient = IcicleOrient::BottomUp;
+                        } else if orient.eq_ignore_ascii_case("top_down") {
+                            t.icicle_orient = IcicleOrient::TopDown;
+                        }
+                    }
+                },
+            "min_frame_width" => ValueShape::NumberRange(0.0, 10_000.0), default = DefaultMeta::Float(0.5), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min_frame_width = n; } },
+            "radius" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.radius = n; } },
+            "inner_radius" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Sunburst)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.inner_radius = n; } },
+            "start_angle" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.start_angle = n; } },
+            "level_thickness" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(a) = scalars::parse_f32_slice(v) { t.level_thickness = a; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for SunburstChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl SunburstChart {
     /// Creates a sunburst chart with the given theme.
     pub fn new_with_theme(series_data: Vec<SunburstData>, theme: &str) -> SunburstChart {
@@ -478,71 +526,20 @@ impl SunburstChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<SunburstChart> {
-        let mut c = SunburstChart::default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::SUNBURST_FIELDS,
-            prevalidated,
-        )?;
-        let has_folded = value.get("folded").is_some_and(|v| !v.is_null());
-        let has_series_data = value.get("series_data").is_some_and(|v| !v.is_null());
-        if has_folded && has_series_data {
-            return Err(canvas::Error::Params {
-                message: "sunburst chart cannot specify both `series_data` and `folded`"
-                    .to_string(),
-            });
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        if let Some(ref raw) = self.folded {
+            let stats = folded_structural_stats(raw);
+            acc.check_nesting("folded", stats.max_depth)?;
+            acc.charge_nodes("folded", stats.line_count.max(stats.node_count))?;
+            Ok(())
+        } else {
+            account_tree_limits(&self.series_data, acc)
         }
-        if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            let mut series_data = Vec::with_capacity(arr.len());
-            for item in arr {
-                if let Some(node) = parse_node(item)? {
-                    series_data.push(node);
-                }
-            }
-            c.series_data = series_data;
-        }
-        if let Some(folded) = get_string_from_value(value, "folded") {
-            let _ = parse_folded_stacks(&folded)?;
-            c.folded = Some(folded);
-        }
-        if let Some(v) = get_f32_from_value(value, "radius") {
-            c.radius = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "inner_radius") {
-            c.inner_radius = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "start_angle") {
-            c.start_angle = v;
-        }
-        if let Some(v) = get_f32_slice_from_value(value, "level_thickness") {
-            c.level_thickness = v;
-        }
-        if let Some(layout) = get_string_from_value(value, "layout") {
-            if layout.eq_ignore_ascii_case("icicle") {
-                c.layout = SunburstLayout::Icicle;
-            } else if layout.eq_ignore_ascii_case("sunburst") {
-                c.layout = SunburstLayout::Sunburst;
-            }
-        }
-        if let Some(orient) = get_string_from_value(value, "icicle_orient") {
-            if orient.eq_ignore_ascii_case("bottom_up") {
-                c.icicle_orient = IcicleOrient::BottomUp;
-            } else if orient.eq_ignore_ascii_case("top_down") {
-                c.icicle_orient = IcicleOrient::TopDown;
-            }
-        }
-        if let Some(min_w) = get_f32_from_value(value, "min_frame_width") {
-            if !min_w.is_finite() || min_w < 0.0 {
-                return Err(canvas::Error::Params {
-                    message: format!("min_frame_width must be >= 0.0, got {min_w}"),
-                });
-            }
-            c.min_frame_width = min_w;
-        }
-        Ok(c)
     }
 
     fn node_color(
@@ -1140,6 +1137,8 @@ impl SunburstChart {
                     .to_string(),
             });
         }
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
 
         let push_polar_css =
             |css: &mut String, origin_x: f32, origin_y: f32, anim: &AnimationConfig| {
@@ -1160,7 +1159,6 @@ impl SunburstChart {
         let show_css_tip = self.tooltip.show && !self.tooltip.title_only;
 
         if self.layout == SunburstLayout::Sunburst && self.folded.is_none() {
-            validate_tree_limits(&self.series_data)?;
             let mut c = self.new_canvas();
 
             let axis_top = self.render_header(&mut c);
@@ -1249,11 +1247,9 @@ impl SunburstChart {
         }
 
         let nodes = if let Some(ref raw) = self.folded {
-            let (folded_roots, stats) = parse_folded_stacks(raw)?;
-            super::limits::charge_nodes(stats.line_count.max(stats.node_count))?;
+            let (folded_roots, _) = parse_folded_stacks(raw)?;
             folded_roots
         } else {
-            validate_tree_limits(&self.series_data)?;
             HierarchyNode::from_sunburst_data(&self.series_data)
         };
 

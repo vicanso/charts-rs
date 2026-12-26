@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -79,6 +79,45 @@ impl std::ops::DerefMut for PieChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<PieChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_legend_default(),
+        fields: [
+            "radius" => ValueShape::Number, default = DefaultMeta::Int(150), essential = EssentialMask::bit(ChartId::Pie)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.radius = n; } },
+            "inner_radius" => ValueShape::Number, default = DefaultMeta::Int(40), essential = EssentialMask::bit(ChartId::Pie)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.inner_radius = n; } },
+            "rose_type" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::bit(ChartId::Pie)
+                => |t, v, _| { t.rose_type = scalars::parse_bool(v); },
+            "border_radius" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.border_radius = scalars::parse_f32(v); },
+            "start_angle" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.start_angle = n; } },
+            "end_angle" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.end_angle = scalars::parse_f32(v); },
+            "series_label_position" => ValueShape::Enum(&["inside", "outside"]), default = DefaultMeta::Str("outside"), essential = EssentialMask::bit(ChartId::Pie)
+                => |t, v, _| { t.series_label_position = scalars::parse_enum_string(&["inside", "outside"], v); },
+            "min_show_label_angle" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min_show_label_angle = n; } },
+            "ring_gap" => ValueShape::Number, default = DefaultMeta::Int(6), essential = EssentialMask::NONE
+                => |t, v, _| { t.ring_gap = scalars::parse_f32(v); },
+            "avoid_label_overlap" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.avoid_label_overlap = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for PieChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.fill_default();
+    }
+}
+
 impl PieChart {
     fn fill_default(&mut self) {
         self.radius = 150.0;
@@ -103,47 +142,9 @@ impl PieChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<PieChart> {
-        let mut p = PieChart {
-            ..Default::default()
-        };
-        p.fill_default();
-        p.base.fill_option_value(
-            value,
-            &mut p.y_axis_configs,
-            super::schema::PIE_FIELDS,
-            prevalidated,
-        )?;
-        p.fill_legend_default();
-        if let Some(radius) = get_f32_from_value(value, "radius") {
-            p.radius = radius;
-        }
-        if let Some(inner_radius) = get_f32_from_value(value, "inner_radius") {
-            p.inner_radius = inner_radius;
-        }
-        if let Some(rose_type) = get_bool_from_value(value, "rose_type") {
-            p.rose_type = Some(rose_type);
-        }
-        if let Some(border_radius) = get_f32_from_value(value, "border_radius") {
-            p.border_radius = Some(border_radius);
-        }
-        if let Some(start_angle) = get_f32_from_value(value, "start_angle") {
-            p.start_angle = start_angle;
-        }
-        if let Some(end_angle) = get_f32_from_value(value, "end_angle") {
-            p.end_angle = Some(end_angle);
-        }
-        if let Some(position) = get_string_from_value(value, "series_label_position") {
-            p.series_label_position = Some(position.to_lowercase());
-        }
-        if let Some(angle) = get_f32_from_value(value, "min_show_label_angle") {
-            p.min_show_label_angle = angle;
-        }
-        if let Some(ring_gap) = get_f32_from_value(value, "ring_gap") {
-            p.ring_gap = Some(ring_gap);
-        }
-        Ok(p)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) fn new_with_resolved_theme(

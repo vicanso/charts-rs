@@ -12,6 +12,7 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ObjectSpec};
 use super::color::*;
 use super::common::*;
 use super::component::*;
@@ -50,6 +51,20 @@ impl std::ops::DerefMut for ParallelChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<ParallelChart> {
+        doc_section: "",
+        fields: []
+    }
+}
+
+impl codec::CoreChartCodec for ParallelChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl ParallelChart {
     /// Creates a parallel-coordinates chart with the default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> ParallelChart {
@@ -82,15 +97,9 @@ impl ParallelChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<ParallelChart> {
-        let mut c = ParallelChart {
-            ..Default::default()
-        };
-        // `series_list` and `x_axis.data` are parsed by the derived fill_option.
-        c.base
-            .fill_option_value(value, &mut c.y_axis_configs, &[], prevalidated)?;
-        Ok(c)
+        super::codec::decode_core(value, &[&super::codec::shared::ENVELOPE_META])
     }
 
     /// Renders the chart to an SVG string.

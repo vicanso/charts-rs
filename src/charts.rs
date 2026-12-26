@@ -52,6 +52,7 @@ mod calendar_chart;
 mod candlestick_chart;
 mod canvas;
 mod chord_chart;
+pub(crate) mod codec;
 mod color;
 mod common;
 mod compact;
@@ -60,6 +61,7 @@ mod component;
 mod d2;
 #[cfg(feature = "dbml")]
 mod dbml;
+pub(crate) mod diag;
 #[cfg(any(
     feature = "mermaid",
     feature = "dbml",
@@ -97,7 +99,6 @@ mod markdown;
 mod mermaid;
 mod multi_chart;
 mod parallel_chart;
-mod params;
 mod path;
 #[cfg(feature = "pdf")]
 mod pdf;

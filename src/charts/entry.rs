@@ -33,11 +33,15 @@ use super::SvgbobChart;
 #[cfg(feature = "wavedrom")]
 use super::WaveDromChart;
 use super::canvas::Canvas;
+use super::codec::{self, ChartId, ObjectMeta, scalars};
 use super::common::{AnimationConfig, SketchConfig};
+use super::diag::{Diag, DiagResult};
+use super::diagram_frontend::DiagramCheckMode;
 use super::diagram_lang::DiagramLanguage;
 use super::error::{Error, Result};
-use super::params::{get_f32_from_value, get_usize_from_value};
-use super::schema::*;
+use super::error_codes::{ErrorCode, FeatureTag};
+use super::limits::LimitAccountant;
+use super::schema::{RenderLimits, ValidationIssue};
 use super::theme::Theme;
 use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChildChart, ChordChart,
@@ -73,8 +77,8 @@ enum EntryMetaText {
 /// Static descriptor for a single public chart type name.
 pub(crate) struct ChartEntrySpec {
     pub(crate) name: &'static str,
+    pub(crate) chart_id: ChartId,
     text: EntryMetaText,
-    pub(crate) tables: &'static [&'static [Field]],
     pub(crate) required: &'static [&'static str],
 }
 
@@ -90,6 +94,68 @@ impl ChartEntrySpec {
         match self.text {
             EntryMetaText::Core { description, .. } => description,
             EntryMetaText::Diagram(lang) => lang.spec().schema_description,
+        }
+    }
+
+    pub(crate) fn metas(&self) -> &'static [&'static ObjectMeta] {
+        self.chart_id.metas()
+    }
+}
+
+impl ChartId {
+    pub(crate) fn metas(self) -> &'static [&'static ObjectMeta] {
+        macro_rules! core_metas {
+            ($mod_ident:ident) => {
+                const {
+                    &[
+                        &codec::shared::BASE_SPEC.meta,
+                        &super::$mod_ident::SPEC.meta,
+                    ]
+                }
+            };
+        }
+        match self {
+            Self::Bar => core_metas!(bar_chart),
+            Self::BoxPlot => core_metas!(box_plot_chart),
+            Self::Bullet => core_metas!(bullet_chart),
+            Self::C4
+            | Self::D2
+            | Self::Dbml
+            | Self::Dot
+            | Self::PlantUml
+            | Self::Svgbob
+            | Self::WaveDrom => const { &[&super::diagram_frontend::DIAGRAM_OBJECT_SPEC.meta] },
+            Self::Calendar => core_metas!(calendar_chart),
+            Self::Candlestick => core_metas!(candlestick_chart),
+            Self::Chord => core_metas!(chord_chart),
+            Self::Funnel => core_metas!(funnel_chart),
+            Self::Gantt => core_metas!(gantt_chart),
+            Self::Gauge => core_metas!(gauge_chart),
+            Self::Graph => core_metas!(graph_chart),
+            Self::Heatmap => core_metas!(heatmap_chart),
+            Self::Histogram => core_metas!(histogram_chart),
+            Self::HorizontalBar => core_metas!(horizontal_bar_chart),
+            Self::Line => core_metas!(line_chart),
+            Self::Lines => core_metas!(lines_chart),
+            Self::Map => core_metas!(map_chart),
+            Self::Mermaid => const { &[&super::diagram_frontend::MERMAID_OBJECT_SPEC.meta] },
+            Self::Multi => const { &[&super::multi_chart::SPEC.meta] },
+            Self::Parallel => core_metas!(parallel_chart),
+            Self::Pie => core_metas!(pie_chart),
+            Self::PolarBar => core_metas!(polar_bar_chart),
+            Self::Radar => core_metas!(radar_chart),
+            Self::Sankey => core_metas!(sankey_chart),
+            Self::Scatter => core_metas!(scatter_chart),
+            Self::Stat => core_metas!(stat_chart),
+            Self::Sunburst => core_metas!(sunburst_chart),
+            Self::Table => const { &[&super::table_chart::SPEC.meta] },
+            Self::ThemeRiver => core_metas!(theme_river_chart),
+            Self::Timeline => core_metas!(timeline_chart),
+            Self::Tree => core_metas!(tree_chart),
+            Self::Treemap => core_metas!(treemap_chart),
+            Self::Venn => core_metas!(venn_chart),
+            Self::Waterfall => core_metas!(waterfall_chart),
+            Self::WordCloud => core_metas!(word_cloud_chart),
         }
     }
 }
@@ -111,7 +177,7 @@ macro_rules! chart_catalog_specs {
         children: [ $($ch:tt)* ]
         entries: [ $($e:tt)* ]
         $(#[$meta:meta])*
-        core($name:literal, $title:literal, $desc:literal, $tables:expr, $req:expr),
+        core($name:literal, $id:expr, $title:literal, $desc:literal, $req:expr),
         $($rest:tt)*
     ) => {
         chart_catalog_specs! {
@@ -123,8 +189,8 @@ macro_rules! chart_catalog_specs {
                 $(#[$meta])*
                 ChartEntrySpec {
                     name: $name,
+                    chart_id: $id,
                     text: EntryMetaText::Core { title: $title, description: $desc },
-                    tables: $tables,
                     required: $req,
                 },
             ]
@@ -137,7 +203,7 @@ macro_rules! chart_catalog_specs {
         children: [ $($ch:tt)* ]
         entries: [ $($e:tt)* ]
         $(#[$meta:meta])*
-        diagram($name:literal, $lang:expr, $tables:expr),
+        diagram($name:literal, $id:expr, $lang:expr),
         $($rest:tt)*
     ) => {
         chart_catalog_specs! {
@@ -149,8 +215,8 @@ macro_rules! chart_catalog_specs {
                 $(#[$meta])*
                 ChartEntrySpec {
                     name: $name,
+                    chart_id: $id,
                     text: EntryMetaText::Diagram($lang),
-                    tables: $tables,
                     required: &["source"],
                 },
             ]
@@ -163,7 +229,7 @@ macro_rules! chart_catalog_specs {
         children: [ $($ch:tt)* ]
         entries: [ $($e:tt)* ]
         $(#[$meta:meta])*
-        multi($name:literal, $title:literal, $desc:literal, $tables:expr, $req:expr),
+        multi($name:literal, $id:expr, $title:literal, $desc:literal, $req:expr),
         $($rest:tt)*
     ) => {
         chart_catalog_specs! {
@@ -175,8 +241,8 @@ macro_rules! chart_catalog_specs {
                 $(#[$meta])*
                 ChartEntrySpec {
                     name: $name,
+                    chart_id: $id,
                     text: EntryMetaText::Core { title: $title, description: $desc },
-                    tables: $tables,
                     required: $req,
                 },
             ]
@@ -197,249 +263,249 @@ macro_rules! chart_catalog_specs {
 chart_catalog_specs! {
     core(
         "bar",
+        ChartId::Bar,
         "Bar chart options",
         "Vertical bar chart (supports grouped, stacked, percent-stacked, bar+line mixin, and error bars).",
-        &[BASE_FIELDS, BAR_FIELDS],
         &[]
     ),
     core(
         "box_plot",
+        ChartId::BoxPlot,
         "Box plot chart options",
         "Box-and-whisker or violin plot showing distribution quartiles and kernel density contours via `box_series` or `violin_series`.",
-        &[BASE_FIELDS, BOX_PLOT_FIELDS],
         &[]
     ),
     core(
         "bullet",
+        ChartId::Bullet,
         "Bullet chart options",
         "Compact KPI bullet chart comparing actual values against targets and qualitative ranges via `bullets`.",
-        &[BASE_FIELDS, BULLET_FIELDS],
         &[]
     ),
     #[cfg(feature = "c4")]
-    diagram("c4", DiagramLanguage::C4, &[C4_FIELDS]),
+    diagram("c4", ChartId::C4, DiagramLanguage::C4),
     core(
         "calendar",
+        ChartId::Calendar,
         "Calendar heatmap chart options",
         "GitHub-style daily calendar heatmap over a date range (`start_date`, `end_date`, `data`).",
-        &[BASE_FIELDS, CALENDAR_FIELDS],
         &[]
     ),
     core(
         "candlestick",
+        ChartId::Candlestick,
         "Candlestick chart options",
         "Financial OHLC candlestick or bar chart (`series_list` with 4-value `[open, close, low, high]` chunks).",
-        &[BASE_FIELDS, CANDLESTICK_FIELDS],
         &[]
     ),
     core(
         "chord",
+        ChartId::Chord,
         "Chord diagram options",
         "Circular chord diagram showing flows between `nodes` via weighted `links`.",
-        &[BASE_FIELDS, CHORD_FIELDS],
         &[]
     ),
     #[cfg(feature = "d2")]
-    diagram("d2", DiagramLanguage::D2, &[D2_FIELDS]),
+    diagram("d2", ChartId::D2, DiagramLanguage::D2),
     #[cfg(feature = "dbml")]
-    diagram("dbml", DiagramLanguage::Dbml, &[DBML_FIELDS]),
+    diagram("dbml", ChartId::Dbml, DiagramLanguage::Dbml),
     #[cfg(feature = "dot")]
-    diagram("dot", DiagramLanguage::Dot, &[DOT_FIELDS]),
+    diagram("dot", ChartId::Dot, DiagramLanguage::Dot),
     core(
         "funnel",
+        ChartId::Funnel,
         "Funnel chart options",
         "Conversion funnel chart displaying staged values from `series_list`.",
-        &[BASE_FIELDS, FUNNEL_FIELDS],
         &[]
     ),
     core(
         "gantt",
+        ChartId::Gantt,
         "Gantt chart options",
         "Project schedule timeline rendering `tasks` with start/end dates, rows, progress, and an optional `now` marker.",
-        &[BASE_FIELDS, GANTT_FIELDS],
         &[]
     ),
     core(
         "gauge",
+        ChartId::Gauge,
         "Gauge chart options",
         "Dial/arc gauge chart with configurable min/max, thresholds, pointer, and optional multi-ring mode.",
-        &[BASE_FIELDS, GAUGE_FIELDS],
         &[]
     ),
     core(
         "graph",
+        ChartId::Graph,
         "Graph chart options",
         "Network graph with force-directed or circular layout defined by `nodes` and `links`.",
-        &[BASE_FIELDS, GRAPH_FIELDS],
         &[]
     ),
     core(
         "heatmap",
+        ChartId::Heatmap,
         "Heatmap chart options",
         "2D matrix heatmap or punch-card chart configured via `x_axis_data`, `y_axis_data`, and `series`.",
-        &[BASE_FIELDS, HEATMAP_FIELDS],
         &[]
     ),
     core(
         "histogram",
+        ChartId::Histogram,
         "Histogram chart options",
         "Frequency distribution histogram with configurable `bin_count`, `bin_width`, and `percent` mode.",
-        &[BASE_FIELDS, HISTOGRAM_FIELDS],
         &[]
     ),
     core(
         "horizontal_bar",
+        ChartId::HorizontalBar,
         "Horizontal bar chart options",
         "Horizontal bar chart with category labels on the y-axis and values on the x-axis.",
-        &[BASE_FIELDS, HORIZONTAL_BAR_FIELDS],
         &[]
     ),
     core(
         "line",
+        ChartId::Line,
         "Line chart options",
         "Line and area chart supporting smooth curves, step lines, slope-chart endpoint labels, confidence bands, time/value x-axes, and mark lines/points/areas.",
-        &[BASE_FIELDS, LINE_FIELDS],
         &[]
     ),
     core(
         "lines",
+        ChartId::Lines,
         "Lines flow chart options",
         "Origin-destination curved flow lines, optionally overlaid on a `geo_json` map.",
-        &[BASE_FIELDS, LINES_FIELDS],
         &[]
     ),
     core(
         "map",
+        ChartId::Map,
         "Choropleth map chart options",
         "Geographic choropleth map rendered from a `geo_json` document and region `data`, with optional geo-scatter or bubble `points`.",
-        &[BASE_FIELDS, MAP_FIELDS],
         &[]
     ),
     #[cfg(feature = "mermaid")]
-    diagram("mermaid", DiagramLanguage::Mermaid, &[MERMAID_FIELDS]),
+    diagram("mermaid", ChartId::Mermaid, DiagramLanguage::Mermaid),
     multi(
         "multi",
+        ChartId::Multi,
         "Multi-chart composition options",
         "Composes multiple `child_charts` vertically or at explicit `(x, y)` coordinates into a single SVG.",
-        &[MULTI_FIELDS],
         &[]
     ),
     core(
         "parallel",
+        ChartId::Parallel,
         "Parallel coordinates chart options",
         "Multi-dimensional parallel coordinates chart plotting `series_list` across `x_axis_data` dimensions.",
-        &[BASE_FIELDS],
         &[]
     ),
     core(
         "pie",
+        ChartId::Pie,
         "Pie / donut chart options",
         "Pie, donut, half-pie, nested-ring, or Nightingale rose chart.",
-        &[BASE_FIELDS, PIE_FIELDS],
         &[]
     ),
     #[cfg(feature = "plantuml")]
-    diagram("plantuml", DiagramLanguage::PlantUml, &[PLANTUML_FIELDS]),
+    diagram("plantuml", ChartId::PlantUml, DiagramLanguage::PlantUml),
     core(
         "polar_bar",
+        ChartId::PolarBar,
         "Polar bar chart options",
         "Radial or angular bar chart plotted in polar coordinates.",
-        &[BASE_FIELDS, POLAR_BAR_FIELDS],
         &[]
     ),
     core(
         "radar",
+        ChartId::Radar,
         "Radar chart options",
         "Spider/radar chart plotting `series_list` across polygon or circular `indicators`.",
-        &[BASE_FIELDS, RADAR_FIELDS],
         &[]
     ),
     core(
         "sankey",
+        ChartId::Sankey,
         "Sankey diagram options",
         "Directed flow diagram showing weighted `links` between `nodes`.",
-        &[BASE_FIELDS, SANKEY_FIELDS],
         &[]
     ),
     core(
         "scatter",
+        ChartId::Scatter,
         "Scatter / bubble chart options",
         "Scatter and bubble plot supporting regression lines, marginal histograms, and density contours.",
-        &[BASE_FIELDS, SCATTER_FIELDS],
         &[]
     ),
     core(
         "stat",
+        ChartId::Stat,
         "Stat (KPI card) chart options",
         "Grid of KPI cards showing primary values, period-over-period deltas, and optional sparklines.",
-        &[BASE_FIELDS, STAT_FIELDS],
         &[]
     ),
     core(
         "sunburst",
+        ChartId::Sunburst,
         "Sunburst chart options",
         "Hierarchical radial sunburst chart rendered from recursive `series_data` nodes.",
-        &[BASE_FIELDS, SUNBURST_FIELDS],
         &[]
     ),
     #[cfg(feature = "svgbob")]
-    diagram("svgbob", DiagramLanguage::Svgbob, &[SVGBOB_FIELDS]),
+    diagram("svgbob", ChartId::Svgbob, DiagramLanguage::Svgbob),
     core(
         "table",
+        ChartId::Table,
         "Table chart options",
         "Styled SVG data table with optional column spans, cell styles, and inline sparklines.",
-        &[TABLE_FIELDS],
         &[]
     ),
     core(
         "theme_river",
+        ChartId::ThemeRiver,
         "Theme river chart options",
         "Stacked streamgraph / theme river chart showing evolution of categories over time.",
-        &[BASE_FIELDS, THEME_RIVER_FIELDS],
         &[]
     ),
     core(
         "timeline",
+        ChartId::Timeline,
         "Timeline chart options",
         "Horizontal milestone and roadmap timeline with optional section bands and stacked event cards per period.",
-        &[BASE_FIELDS, TIMELINE_FIELDS],
         &[]
     ),
     core(
         "tree",
+        ChartId::Tree,
         "Tree chart options",
         "Hierarchical orthogonal or radial tree diagram rendered from recursive `series_data`.",
-        &[BASE_FIELDS, TREE_FIELDS],
         &[]
     ),
     core(
         "treemap",
+        ChartId::Treemap,
         "Treemap chart options",
         "Nested rectangular treemap rendered from `series_data` or flat `series_list`.",
-        &[BASE_FIELDS, TREEMAP_FIELDS],
         &[]
     ),
     core(
         "venn",
+        ChartId::Venn,
         "Venn diagram options",
         "Area-proportional or classic equal-radius 1–3 set Venn diagram via `data`.",
-        &[BASE_FIELDS, VENN_FIELDS],
         &[]
     ),
     core(
         "waterfall",
+        ChartId::Waterfall,
         "Waterfall chart options",
         "Cumulative bridge / waterfall chart showing positive, negative, and total steps via `data`.",
-        &[BASE_FIELDS, WATERFALL_FIELDS],
         &[]
     ),
     #[cfg(feature = "wavedrom")]
-    diagram("wavedrom", DiagramLanguage::WaveDrom, &[WAVEDROM_FIELDS]),
+    diagram("wavedrom", ChartId::WaveDrom, DiagramLanguage::WaveDrom),
     core(
         "word_cloud",
+        ChartId::WordCloud,
         "Word cloud chart options",
         "Deterministic spiral word cloud sizing words from `words` by weight.",
-        &[BASE_FIELDS, WORD_CLOUD_FIELDS],
         &[]
     ),
 }
@@ -496,7 +562,7 @@ pub(crate) struct FrameMut<'a> {
     pub(crate) retain_transparent: &'a mut bool,
 }
 
-/// Top-level `MultiChart` JSON options inherited by child charts when absent.
+#[allow(dead_code)]
 pub(crate) struct InheritedMultiOpts<'a> {
     pub(crate) theme: Option<&'a serde_json::Value>,
     pub(crate) sketch: Option<&'a serde_json::Value>,
@@ -1024,6 +1090,23 @@ impl ChildChart {
         })
     }
 
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        match self {
+            Self::BoxPlot(c, _) => c.account_limits(acc),
+            Self::Chord(c, _) => c.account_limits(acc),
+            Self::Graph(c, _) => c.account_limits(acc),
+            Self::Histogram(c, _) => c.account_limits(acc),
+            Self::Sankey(c, _) => c.account_limits(acc),
+            Self::Scatter(c, _) => c.account_limits(acc),
+            Self::Sunburst(c, _) => c.account_limits(acc),
+            Self::Tree(c, _) => c.account_limits(acc),
+            Self::Treemap(c, _) => c.account_limits(acc),
+            Self::Venn(c, _) => c.account_limits(acc),
+            Self::WordCloud(c, _) => c.account_limits(acc),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn decode_leaf_checked(
         chart_type: &str,
         value: &serde_json::Value,
@@ -1203,16 +1286,149 @@ impl ChildChart {
         }
     }
 
-    pub(crate) fn from_multi_child_value(
-        index: usize,
-        item: &serde_json::Value,
-        inherited: &InheritedMultiOpts<'_>,
-        prevalidated: bool,
-    ) -> Result<(Self, usize, usize)> {
+    pub(crate) fn collect_leaf<'doc>(
+        chart_type: &str,
+        value: &'doc serde_json::Value,
+        ctx: &mut codec::EvalCtx<'doc, '_>,
+        required: &[&'static str],
+        extra_metas: &[&'static ObjectMeta],
+        position: Option<(f32, f32)>,
+        need_chart: bool,
+    ) -> Result<Option<Self>> {
+        macro_rules! collect_core {
+            ($ty:ty, $variant:ident) => {{
+                let (opt, _) = codec::collect_core::<$ty>(value, ctx, extra_metas);
+                Ok(if need_chart {
+                    opt.map(|c| ChildChart::$variant(c, position))
+                } else {
+                    None
+                })
+            }};
+        }
+        match chart_type {
+            "bar" => collect_core!(BarChart, Bar),
+            "box_plot" => collect_core!(BoxPlotChart, BoxPlot),
+            "bullet" => collect_core!(BulletChart, Bullet),
+            "calendar" => collect_core!(CalendarChart, Calendar),
+            "candlestick" => collect_core!(CandlestickChart, Candlestick),
+            "chord" => collect_core!(ChordChart, Chord),
+            "funnel" => collect_core!(FunnelChart, Funnel),
+            "gantt" => collect_core!(GanttChart, Gantt),
+            "gauge" => collect_core!(GaugeChart, Gauge),
+            "graph" => collect_core!(GraphChart, Graph),
+            "heatmap" => collect_core!(HeatmapChart, Heatmap),
+            "histogram" => collect_core!(HistogramChart, Histogram),
+            "horizontal_bar" => collect_core!(HorizontalBarChart, HorizontalBar),
+            "line" => collect_core!(LineChart, Line),
+            "lines" => collect_core!(LinesChart, Lines),
+            "map" => collect_core!(MapChart, Map),
+            "parallel" => collect_core!(ParallelChart, Parallel),
+            "pie" => collect_core!(PieChart, Pie),
+            "polar_bar" => collect_core!(PolarBarChart, PolarBar),
+            "radar" => collect_core!(RadarChart, Radar),
+            "sankey" => collect_core!(SankeyChart, Sankey),
+            "scatter" => collect_core!(ScatterChart, Scatter),
+            "stat" => collect_core!(StatChart, Stat),
+            "sunburst" => collect_core!(SunburstChart, Sunburst),
+            "theme_river" => collect_core!(ThemeRiverChart, ThemeRiver),
+            "timeline" => collect_core!(TimelineChart, Timeline),
+            "tree" => collect_core!(TreeChart, Tree),
+            "treemap" => collect_core!(TreemapChart, Treemap),
+            "venn" => collect_core!(VennChart, Venn),
+            "waterfall" => collect_core!(WaterfallChart, Waterfall),
+            "word_cloud" => collect_core!(WordCloudChart, WordCloud),
+            "table" => {
+                let mut t = TableChart::new_with_theme(vec![], "");
+                let _ = codec::evaluate_object_only(
+                    &mut t,
+                    &super::table_chart::SPEC,
+                    TableChart::init_theme_for_codec,
+                    |c, dark| c.dark_theme = dark,
+                    value,
+                    ctx,
+                    required,
+                    extra_metas,
+                );
+                Ok((need_chart && value.is_object()).then_some(ChildChart::Table(t, position)))
+            }
+            _ => {
+                if let Some(lang) = DiagramLanguage::from_chart_type(chart_type)
+                    && lang.spec().is_enabled
+                {
+                    let _ = super::diagram_frontend::evaluate_diagram_options(
+                        lang,
+                        value,
+                        ctx,
+                        required,
+                        extra_metas,
+                    );
+                    Ok(None)
+                } else {
+                    Err(unknown_chart_type(chart_type))
+                }
+            }
+        }
+    }
+}
+
+pub(crate) type LimitChild = (Option<usize>, ChildChart);
+pub(crate) type CollectOutcome = (Vec<ValidationIssue>, Vec<LimitChild>);
+
+pub(crate) fn collect_multi_children<'doc>(
+    mut multi: Option<&mut MultiChart>,
+    obj: &'doc serde_json::Map<String, serde_json::Value>,
+    ctx: &mut codec::EvalCtx<'doc, '_>,
+    limits: Option<&RenderLimits>,
+    diagram_mode: DiagramCheckMode,
+    mut diagram_issues: Option<&mut Vec<ValidationIssue>>,
+    mut limit_children: Option<&mut Vec<LimitChild>>,
+) {
+    let Some(values) = obj.get("child_charts").and_then(|v| v.as_array()) else {
+        return;
+    };
+    let inherited = InheritedMultiOpts {
+        theme: obj.get("theme"),
+        sketch: obj.get("sketch").filter(|v| !v.is_null()),
+        animation: obj.get("animation").filter(|v| !v.is_null()),
+        text_as_paths: obj.get("text_as_paths").filter(|v| !v.is_null()),
+    };
+
+    let flush_diags = |ctx: &mut codec::EvalCtx<'_, '_>,
+                       out_opt: Option<&mut Vec<ValidationIssue>>| {
+        if let Some(out) = out_opt {
+            for diag in ctx.diags.drain(..) {
+                if out.len() < codec::MAX_VALIDATION_ISSUES {
+                    out.push(diag.into_validation_issue());
+                }
+            }
+            ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(out.len());
+        }
+    };
+
+    for (index, item) in values.iter().enumerate() {
+        let total_issues = ctx.diags.len() + diagram_issues.as_ref().map_or(0, |v| v.len());
+        if total_issues >= codec::MAX_VALIDATION_ISSUES || ctx.is_full() {
+            break;
+        }
+        ctx.path.push(codec::PathPart::Key("child_charts"));
+        ctx.path.push(codec::PathPart::Index(index));
         let Some(orig_obj) = item.as_object() else {
-            return Err(Error::Params {
-                message: format!("field `child_charts[{index}]` must be an object"),
-            });
+            let path = ctx.current_path();
+            ctx.push_diag(
+                Diag::params(
+                    ErrorCode::InvalidType,
+                    path.clone(),
+                    format!("{path} must be a JSON object"),
+                )
+                .with_expected("a JSON object"),
+            );
+            ctx.path.pop();
+            ctx.path.pop();
+            if ctx.mode == codec::DecodeMode::FailFast {
+                return;
+            }
+            flush_diags(ctx, diagram_issues.as_deref_mut());
+            continue;
         };
 
         let child_type = match orig_obj.get("type") {
@@ -1220,91 +1436,170 @@ impl ChildChart {
             Some(serde_json::Value::String(s)) if s.is_empty() => "bar",
             Some(serde_json::Value::String(s)) => {
                 if s == "multi" || !CHILD_CHART_TYPES.contains(&s.as_str()) {
-                    return Err(Error::Params {
-                        message: format!(
-                            "unsupported child chart type `{s}` at `child_charts[{index}].type`; valid types: {}",
-                            CHILD_CHART_TYPES.join(", ")
-                        ),
-                    });
+                    ctx.path.push(codec::PathPart::Key("type"));
+                    let type_path = ctx.current_path();
+                    ctx.path.pop();
+                    let valid = CHILD_CHART_TYPES.join(", ");
+                    let feature = if DiagramLanguage::from_chart_type(s.as_str()).is_some() {
+                        FeatureTag::ChartFeatureDisabled
+                    } else {
+                        FeatureTag::ChartUnknownType
+                    };
+                    ctx.push_diag(
+                        Diag::params(
+                            ErrorCode::InvalidEnum,
+                            type_path.clone(),
+                            format!(
+                                "unknown chart type `{s}` in `{type_path}`; must be one of {valid}"
+                            ),
+                        )
+                        .with_expected(valid)
+                        .with_feature(feature),
+                    );
+                    ctx.path.pop();
+                    ctx.path.pop();
+                    if ctx.mode == codec::DecodeMode::FailFast {
+                        return;
+                    }
+                    flush_diags(ctx, diagram_issues.as_deref_mut());
+                    continue;
                 }
                 s.as_str()
             }
             Some(_) => {
-                return Err(Error::Params {
-                    message: format!("field `child_charts[{index}].type` must be a string"),
-                });
+                ctx.path.push(codec::PathPart::Key("type"));
+                ctx.push_expect(ErrorCode::InvalidType, || "a string".to_string());
+                ctx.path.pop();
+                ctx.path.pop();
+                ctx.path.pop();
+                if ctx.mode == codec::DecodeMode::FailFast {
+                    return;
+                }
+                flush_diags(ctx, diagram_issues.as_deref_mut());
+                continue;
             }
         };
 
-        let child_spec = lookup_chart_entry(child_type)?;
-        if !prevalidated {
-            super::schema::validate_multi_child(item, child_spec.tables, index)?;
-            for &req in child_spec.required {
-                if orig_obj.get(req).is_none_or(serde_json::Value::is_null) {
-                    return Err(Error::Params {
-                        message: format!("missing required field `child_charts[{index}].{req}`"),
-                    });
+        let Ok(child_spec) = lookup_chart_entry(child_type) else {
+            ctx.path.pop();
+            ctx.path.pop();
+            continue;
+        };
+
+        let before = ctx.diags.len();
+        let collect_for_limits = limit_children.is_some();
+        let decoded = ChildChart::collect_leaf(
+            child_type,
+            item,
+            ctx,
+            child_spec.required,
+            &[
+                &codec::shared::CHILD_CHART_EXTRA_META,
+                &codec::shared::ENVELOPE_META,
+            ],
+            None,
+            collect_for_limits,
+        );
+        if ctx.mode == codec::DecodeMode::FailFast && ctx.diags.len() > before {
+            ctx.path.pop();
+            ctx.path.pop();
+            return;
+        }
+
+        flush_diags(ctx, diagram_issues.as_deref_mut());
+        if let Some(out) = diagram_issues.as_deref_mut() {
+            if out.len() < codec::MAX_VALIDATION_ISSUES
+                && let Some(lang) = DiagramLanguage::from_chart_type(child_type)
+                && let Some(src) = orig_obj.get("source").and_then(|v| v.as_str())
+            {
+                ctx.path.push(codec::PathPart::Key("source"));
+                let src_path = ctx.current_path();
+                ctx.path.pop();
+                lang.validate_for_schema(src, src_path, limits, diagram_mode, out);
+            }
+            ctx.limit = codec::MAX_VALIDATION_ISSUES.saturating_sub(out.len());
+        }
+
+        if let Some(lc) = limit_children.as_deref_mut()
+            && let Ok(Some(ch)) = decoded
+        {
+            lc.push((Some(index), ch));
+        }
+
+        if let Some(mc) = multi.as_deref_mut()
+            && ctx.mode == codec::DecodeMode::FailFast
+        {
+            let mut x = 0.0;
+            let mut y = 0.0;
+            let mut exists_position = false;
+            if let Some(v) = item.get("x").and_then(scalars::parse_f32) {
+                x = v;
+                exists_position = true;
+            }
+            if let Some(v) = item.get("y").and_then(scalars::parse_f32) {
+                y = v;
+                exists_position = true;
+            }
+            let position = exists_position.then_some((x, y));
+            let col_span = item
+                .get("col_span")
+                .and_then(scalars::parse_usize)
+                .unwrap_or(1);
+            let row_span = item
+                .get("row_span")
+                .and_then(scalars::parse_usize)
+                .unwrap_or(1);
+
+            let mut child_map = orig_obj.clone();
+            for field in codec::shared::CHILD_CHART_EXTRA_META.fields {
+                child_map.remove(field.name);
+            }
+            if let Some(theme) = inherited.theme
+                && !child_map.contains_key("theme")
+            {
+                child_map.insert("theme".to_string(), theme.clone());
+            }
+            if let Some(sk) = inherited.sketch
+                && !child_map.contains_key("sketch")
+            {
+                child_map.insert("sketch".to_string(), sk.clone());
+            }
+            if let Some(anim) = inherited.animation
+                && !child_map.contains_key("animation")
+            {
+                child_map.insert("animation".to_string(), anim.clone());
+            }
+            if let Some(tap) = inherited.text_as_paths
+                && !child_map.contains_key("text_as_paths")
+            {
+                child_map.insert("text_as_paths".to_string(), tap.clone());
+            }
+            let child_val = serde_json::Value::Object(child_map);
+            match ChildChart::decode_leaf_checked(child_type, &child_val, true, position) {
+                Ok(child) => mc.add_with_span(child, col_span, row_span),
+                Err(err) => {
+                    let message = match err {
+                        Error::Params { message }
+                            if !message.contains(&format!("child_charts[{index}]")) =>
+                        {
+                            format!("child_charts[{index}]: {message}")
+                        }
+                        other => other.to_string(),
+                    };
+                    ctx.push_diag(Diag::params(
+                        ErrorCode::Params,
+                        format!("child_charts[{index}]"),
+                        message,
+                    ));
+                    ctx.path.pop();
+                    ctx.path.pop();
+                    return;
                 }
             }
         }
 
-        let mut x = 0.0;
-        let mut y = 0.0;
-        let mut exists_position = false;
-        if let Some(v) = get_f32_from_value(item, "x") {
-            x = v;
-            exists_position = true;
-        }
-        if let Some(v) = get_f32_from_value(item, "y") {
-            y = v;
-            exists_position = true;
-        }
-        let position = exists_position.then_some((x, y));
-
-        let col_span = get_usize_from_value(item, "col_span").unwrap_or(1);
-        let row_span = get_usize_from_value(item, "row_span").unwrap_or(1);
-
-        let mut child_map = orig_obj.clone();
-        // Placement keys belong to MultiChart, not to the child chart.
-        for field in CHILD_CHART_FIELDS {
-            child_map.remove(field.name);
-        }
-        if let Some(theme) = inherited.theme
-            && !child_map.contains_key("theme")
-        {
-            child_map.insert("theme".to_string(), theme.clone());
-        }
-        if let Some(sk) = inherited.sketch
-            && !child_map.contains_key("sketch")
-        {
-            child_map.insert("sketch".to_string(), sk.clone());
-        }
-        if let Some(anim) = inherited.animation
-            && !child_map.contains_key("animation")
-        {
-            child_map.insert("animation".to_string(), anim.clone());
-        }
-        if let Some(tap) = inherited.text_as_paths
-            && !child_map.contains_key("text_as_paths")
-        {
-            child_map.insert("text_as_paths".to_string(), tap.clone());
-        }
-
-        let child_val = serde_json::Value::Object(child_map);
-        let child =
-            Self::decode_leaf_checked(child_type, &child_val, true, position).map_err(|err| {
-                match err {
-                    Error::Params { message }
-                        if !message.contains(&format!("child_charts[{index}]")) =>
-                    {
-                        Error::Params {
-                            message: format!("child_charts[{index}]: {message}"),
-                        }
-                    }
-                    other => other,
-                }
-            })?;
-        Ok((child, col_span, row_span))
+        ctx.path.pop();
+        ctx.path.pop();
     }
 }
 
@@ -1315,6 +1610,75 @@ pub(crate) enum ChartEntry {
 }
 
 impl ChartEntry {
+    pub(crate) fn decode_collect(
+        chart_type: &str,
+        options: &serde_json::Value,
+        limits: Option<&RenderLimits>,
+        diagram_mode: DiagramCheckMode,
+    ) -> Result<CollectOutcome> {
+        let entry = lookup_chart_entry(chart_type)?;
+        let registry = codec::GlobalRegistryLookup;
+        let mut ctx = codec::EvalCtx::new(codec::DecodeMode::Collect, &registry);
+        if chart_type == "multi" {
+            let mut mc = MultiChart::new();
+            codec::evaluate_object_only(
+                &mut mc,
+                &super::multi_chart::SPEC,
+                MultiChart::init_theme_for_codec,
+                |t, dark| t.dark_theme = dark,
+                options,
+                &mut ctx,
+                entry.required,
+                &[&codec::shared::ENVELOPE_META],
+            );
+            let mut issues: Vec<ValidationIssue> = ctx
+                .diags
+                .drain(..)
+                .map(Diag::into_validation_issue)
+                .collect();
+            let mut limit_children = Vec::new();
+            if issues.len() < codec::MAX_VALIDATION_ISSUES
+                && let Some(obj) = options.as_object()
+            {
+                ctx.limit = codec::MAX_VALIDATION_ISSUES - issues.len();
+                collect_multi_children(
+                    None,
+                    obj,
+                    &mut ctx,
+                    limits,
+                    diagram_mode,
+                    Some(&mut issues),
+                    Some(&mut limit_children),
+                );
+            }
+            issues.truncate(codec::MAX_VALIDATION_ISSUES);
+            return Ok((issues, limit_children));
+        }
+
+        let decoded = ChildChart::collect_leaf(
+            chart_type,
+            options,
+            &mut ctx,
+            entry.required,
+            &[&codec::shared::ENVELOPE_META],
+            None,
+            true,
+        )?;
+        let mut issues: Vec<ValidationIssue> = ctx
+            .diags
+            .into_iter()
+            .map(Diag::into_validation_issue)
+            .collect();
+        if let Some(lang) = DiagramLanguage::from_chart_type(chart_type)
+            && issues.len() < codec::MAX_VALIDATION_ISSUES
+            && let Some(src) = options.get("source").and_then(|v| v.as_str())
+        {
+            lang.validate_for_schema(src, "source".to_string(), limits, diagram_mode, &mut issues);
+        }
+        issues.truncate(codec::MAX_VALIDATION_ISSUES);
+        let limit_children = decoded.into_iter().map(|c| (None, c)).collect();
+        Ok((issues, limit_children))
+    }
     pub(crate) fn from_value_checked(
         chart_type: &str,
         options: &serde_json::Value,

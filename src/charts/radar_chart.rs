@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -52,22 +52,55 @@ pub enum RadarShape {
     Circle,
 }
 
-fn get_radar_indicator_list_from_value(value: &serde_json::Value) -> Option<Vec<RadarIndicator>> {
-    if let Some(data) = value.get("indicators")
-        && let Some(arr) = data.as_array()
-    {
-        let mut indicators = vec![];
-        for item in arr.iter() {
-            let name = get_string_from_value(item, "name").unwrap_or_default();
-            let max = get_f32_from_value(item, "max").unwrap_or_default();
-            let min = get_f32_from_value(item, "min").unwrap_or_default();
-            if !name.is_empty() {
-                indicators.push(RadarIndicator { name, max, min });
-            }
-        }
-        return Some(indicators);
+codec::define_object_spec! {
+    static INDICATOR_SPEC: ObjectSpec<RadarIndicator> {
+        doc_section: "indicators",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "min" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min = n; } },
+            "max" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max = n; } },
+        ]
     }
-    None
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<RadarChart> {
+        doc_section: "",
+        finish: |t, obj, ctx| {
+            if obj.get("series_fill").is_none() {
+                t.series.fill = true;
+            }
+            if obj.get("series_symbol").is_none() && ctx.light_theme().series.symbol.is_none() {
+                t.series.symbol = None;
+            }
+        },
+        fields: [
+            "indicators" => ValueShape::ArrayOf(&INDICATOR_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Radar)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&INDICATOR_SPEC, RadarIndicator::default, v, ctx) {
+                        t.indicators = items.into_iter().filter(|i| !i.name.is_empty()).collect();
+                    }
+                },
+            "split_number" => ValueShape::Count, default = DefaultMeta::Int(5), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.split_number = n; } },
+            "shape" => ValueShape::Enum(&["polygon", "circle"]), default = DefaultMeta::Str("polygon"), essential = EssentialMask::bit(ChartId::Radar)
+                => |t, v, _| {
+                    if v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("circle")) {
+                        t.shape = RadarShape::Circle;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for RadarChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
 }
 
 /// A radar chart plotting each series against a ring of indicators.
@@ -124,41 +157,9 @@ impl RadarChart {
     }
     pub(crate) fn from_value_checked(
         data: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<RadarChart> {
-        let mut r = RadarChart {
-            ..Default::default()
-        };
-        r.base.fill_option_value(
-            data,
-            &mut r.y_axis_configs,
-            super::schema::RADAR_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(indicators) = get_radar_indicator_list_from_value(data) {
-            r.indicators = indicators;
-        }
-        if let Some(split_number) = get_usize_from_value(data, "split_number") {
-            r.split_number = split_number;
-        }
-        if get_string_from_value(data, "shape")
-            .is_some_and(|shape| shape.eq_ignore_ascii_case("circle"))
-        {
-            r.shape = RadarShape::Circle;
-        }
-        if data.get("series_fill").is_none() {
-            r.series.fill = true;
-        }
-        // `fill_theme` installs the line-chart marker when a theme names
-        // none. A radar chart keeps its own circle of radius 2 unless the
-        // theme or this document sets `series_symbol`.
-        if data.get("series_symbol").is_none() {
-            let theme = super::theme::resolve_option_theme(data)?;
-            if theme.series.symbol.is_none() {
-                r.series.symbol = None;
-            }
-        }
-        Ok(r)
+        codec::decode_core(data, &[&codec::shared::ENVELOPE_META])
     }
     #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
     pub(crate) fn new_with_resolved_theme(

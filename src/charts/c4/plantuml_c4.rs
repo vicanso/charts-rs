@@ -17,7 +17,9 @@
 use super::super::diagram::c4::{C4DiagramKind, ParsedC4Diagram};
 use super::super::error::Result;
 use super::super::layout::LayoutDirection;
-use super::macro_common::{C4MacroBuilder, c4_err, paren_balance, split_macro_call, unquote_arg};
+use super::macro_common::{
+    C4MacroBuilder, c4_err, c4_tagged_err, paren_balance, split_macro_call, unquote_arg,
+};
 
 fn strip_plantuml_comments(raw: &str, in_block_comment: &mut bool) -> String {
     let chars: Vec<char> = raw.chars().collect();
@@ -117,9 +119,10 @@ pub(crate) fn parse_plantuml_c4(source: &str) -> Result<ParsedC4Diagram> {
             break;
         }
         if lower.starts_with("@start") {
-            return Err(c4_err(
+            return Err(c4_tagged_err(
                 Some(line_no),
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                 format!("unsupported PlantUML envelope `{t}` in C4 parser"),
                 Some("wrap C4 PlantUML diagrams in `@startuml` ... `@enduml`".to_string()),
             ));
@@ -200,9 +203,10 @@ pub(crate) fn parse_plantuml_c4(source: &str) -> Result<ParsedC4Diagram> {
                         builder.set_kind(kind);
                         continue;
                     }
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line_no),
-                        "unsafe_include",
+                        super::super::error_codes::ErrorCode::UnsafeInclude,
+                        super::super::error_codes::FeatureTag::C4UnsafeInclude,
                         format!("non-stdlib `!include` target `{rest}` is forbidden"),
                         Some(
                             "use built-in C4 stdlib includes such as `!include <C4/C4_Container>` (local files and URLs are never read)"
@@ -216,9 +220,10 @@ pub(crate) fn parse_plantuml_c4(source: &str) -> Result<ParsedC4Diagram> {
                 "!define" | "!definelong" | "!procedure" | "!function" | "!unquoted" | "!if"
                 | "!ifdef" | "!ifndef" | "!else" | "!elseif" | "!endif" | "!foreach" | "!while"
                 | "!endwhile" => {
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line_no),
-                        "unsupported_preprocessor",
+                        super::super::error_codes::ErrorCode::UnsupportedPreprocessor,
+                        super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                         format!("unsupported PlantUML preprocessor directive `{dir}`"),
                         Some(
                             "expand custom macros directly into standard C4 calls (`Person`, `System`, `Container`, `Rel`)"
@@ -227,9 +232,10 @@ pub(crate) fn parse_plantuml_c4(source: &str) -> Result<ParsedC4Diagram> {
                     ));
                 }
                 _ => {
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line_no),
-                        "unsupported_preprocessor",
+                        super::super::error_codes::ErrorCode::UnsupportedPreprocessor,
+                        super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                         format!("unsupported PlantUML directive `{dir}`"),
                         Some(
                             "only built-in `!include <C4/C4_*>` stdlib directives are supported"

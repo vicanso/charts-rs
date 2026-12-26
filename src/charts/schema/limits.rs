@@ -11,8 +11,9 @@
 // limitations under the License.
 
 use super::catalog::{chart_schema_meta, render_chart_from_value};
-use super::tables::MAX_VALIDATION_ISSUES;
-use super::validate::{ValidationIssue, params, validate_chart_json_inner};
+use super::validate::{ValidationIssue, params, validate_chart_json_collect};
+use crate::charts::codec::MAX_VALIDATION_ISSUES;
+use crate::charts::diagram_frontend::DiagramCheckMode;
 use crate::charts::diagram_lang::DiagramLanguage;
 use crate::charts::error::{Error, Result};
 
@@ -205,547 +206,12 @@ fn check_source_limit(
     }
 }
 
-struct StructuralUsage {
-    nodes: usize,
-    edges: usize,
-    work: u64,
-}
-
-fn check_child_structural_limits(
-    chart_type: &str,
-    obj: &serde_json::Map<String, serde_json::Value>,
-    child_index: Option<usize>,
-    limits: &RenderLimits,
-    usage: &mut StructuralUsage,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
-) {
-    use std::collections::HashSet;
-
-    match chart_type {
-        "graph" => {
-            let mut names: HashSet<&str> = HashSet::new();
-            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
-                for node in nodes {
-                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
-                        && !name.is_empty()
-                    {
-                        names.insert(name);
-                    }
-                }
-            }
-            let mut edges = 0usize;
-            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
-                for link in links {
-                    if let (Some(src), Some(dst)) = (
-                        link.get("source").and_then(|v| v.as_str()),
-                        link.get("target").and_then(|v| v.as_str()),
-                    ) && !src.is_empty()
-                        && !dst.is_empty()
-                    {
-                        names.insert(src);
-                        names.insert(dst);
-                        if src != dst {
-                            edges += 1;
-                        }
-                    }
-                }
-            }
-            usage.nodes = usage.nodes.saturating_add(names.len());
-            usage.edges = usage.edges.saturating_add(edges);
-            if usage.nodes > limits.max_nodes && issues.len() < limit {
-                let field = if obj.contains_key("nodes") {
-                    "nodes"
-                } else {
-                    "links"
-                };
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, field),
-                    message: format!(
-                        "node count ({}) exceeds max_nodes ({})",
-                        usage.nodes, limits.max_nodes
-                    ),
-                    expected: Some(format!("<= {}", limits.max_nodes)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_nodes"),
-                });
-            }
-            if usage.edges > limits.max_edges && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "links"),
-                    message: format!(
-                        "edge count ({}) exceeds max_edges ({})",
-                        usage.edges, limits.max_edges
-                    ),
-                    expected: Some(format!("<= {}", limits.max_edges)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_edges"),
-                });
-            }
-        }
-        "sankey" => {
-            let mut names: HashSet<&str> = HashSet::new();
-            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
-                for node in nodes {
-                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
-                        && !name.is_empty()
-                    {
-                        names.insert(name);
-                    }
-                }
-            }
-            let mut edges = 0usize;
-            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
-                for link in links {
-                    if let (Some(src), Some(dst), Some(val)) = (
-                        link.get("source").and_then(|v| v.as_str()),
-                        link.get("target").and_then(|v| v.as_str()),
-                        link.get("value").and_then(|v| v.as_f64()),
-                    ) && !src.is_empty()
-                        && !dst.is_empty()
-                        && src != dst
-                        && val.is_finite()
-                        && val > 0.0
-                    {
-                        names.insert(src);
-                        names.insert(dst);
-                        edges += 1;
-                    }
-                }
-            }
-            usage.nodes = usage.nodes.saturating_add(names.len());
-            usage.edges = usage.edges.saturating_add(edges);
-            if usage.nodes > limits.max_nodes && issues.len() < limit {
-                let field = if obj.contains_key("nodes") {
-                    "nodes"
-                } else {
-                    "links"
-                };
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, field),
-                    message: format!(
-                        "node count ({}) exceeds max_nodes ({})",
-                        usage.nodes, limits.max_nodes
-                    ),
-                    expected: Some(format!("<= {}", limits.max_nodes)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_nodes"),
-                });
-            }
-            if usage.edges > limits.max_edges && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "links"),
-                    message: format!(
-                        "edge count ({}) exceeds max_edges ({})",
-                        usage.edges, limits.max_edges
-                    ),
-                    expected: Some(format!("<= {}", limits.max_edges)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_edges"),
-                });
-            }
-        }
-        "chord" => {
-            let mut names: HashSet<&str> = HashSet::new();
-            if let Some(nodes) = obj.get("nodes").and_then(|v| v.as_array()) {
-                for node in nodes {
-                    if let Some(name) = node.get("name").and_then(|v| v.as_str())
-                        && !name.is_empty()
-                    {
-                        names.insert(name);
-                    }
-                }
-            }
-            let mut edges = 0usize;
-            if let Some(links) = obj.get("links").and_then(|v| v.as_array()) {
-                for link in links {
-                    if let (Some(src), Some(dst), Some(val)) = (
-                        link.get("source").and_then(|v| v.as_str()),
-                        link.get("target").and_then(|v| v.as_str()),
-                        link.get("value").and_then(|v| v.as_f64()),
-                    ) && !src.is_empty()
-                        && !dst.is_empty()
-                        && val.is_finite()
-                        && val > 0.0
-                    {
-                        names.insert(src);
-                        names.insert(dst);
-                        edges += 1;
-                    }
-                }
-            }
-            let v = names.len();
-            usage.nodes = usage.nodes.saturating_add(v);
-            usage.edges = usage.edges.saturating_add(edges);
-            let work = (v as u64)
-                .saturating_mul(edges as u64)
-                .saturating_add((v as u64).saturating_mul(v as u64))
-                .saturating_add(edges as u64);
-            usage.work = usage.work.saturating_add(work);
-            if usage.nodes > limits.max_nodes && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "nodes"),
-                    message: format!(
-                        "node count ({}) exceeds max_nodes ({})",
-                        usage.nodes, limits.max_nodes
-                    ),
-                    expected: Some(format!("<= {}", limits.max_nodes)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_nodes"),
-                });
-            }
-            if usage.edges > limits.max_edges && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "links"),
-                    message: format!(
-                        "edge count ({}) exceeds max_edges ({})",
-                        usage.edges, limits.max_edges
-                    ),
-                    expected: Some(format!("<= {}", limits.max_edges)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_edges"),
-                });
-            }
-            if usage.work > limits.max_layout_work && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "links"),
-                    message: format!(
-                        "chord layout work ({}) exceeds max_layout_work ({})",
-                        usage.work, limits.max_layout_work
-                    ),
-                    expected: Some(format!("<= {}", limits.max_layout_work)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_layout_work"),
-                });
-            }
-        }
-        "tree" | "treemap" | "sunburst" => {
-            if let Some(roots) = obj.get("series_data").and_then(|v| v.as_array()) {
-                let mut stack: Vec<(&serde_json::Value, usize)> =
-                    roots.iter().rev().map(|r| (r, 0)).collect();
-                let mut node_count = 0usize;
-                let mut reported_nesting = issues
-                    .iter()
-                    .any(|i| i.feature == Some("limit.max_nesting_depth"));
-                while let Some((node, depth)) = stack.pop() {
-                    if depth > limits.max_nesting_depth {
-                        if !reported_nesting && issues.len() < limit {
-                            issues.push(ValidationIssue {
-                                code: "limit_exceeded",
-                                path: format_child_field(child_index, "series_data"),
-                                message: format!(
-                                    "nesting depth ({depth}) exceeds max_nesting_depth ({})",
-                                    limits.max_nesting_depth
-                                ),
-                                expected: Some(format!("<= {}", limits.max_nesting_depth)),
-                                suggestion: None,
-                                line: None,
-                                feature: Some("limit.max_nesting_depth"),
-                            });
-                            reported_nesting = true;
-                        }
-                        continue;
-                    }
-                    node_count = node_count.saturating_add(1);
-                    if usage.nodes.saturating_add(node_count) > limits.max_nodes {
-                        break;
-                    }
-                    if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
-                        for child in children.iter().rev() {
-                            stack.push((child, depth + 1));
-                        }
-                    }
-                }
-                usage.nodes = usage.nodes.saturating_add(node_count);
-                if usage.nodes > limits.max_nodes && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "series_data"),
-                        message: format!(
-                            "node count ({}) exceeds max_nodes ({})",
-                            usage.nodes, limits.max_nodes
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nodes)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nodes"),
-                    });
-                }
-            } else if chart_type == "sunburst"
-                && let Some(folded) = obj.get("folded").and_then(|v| v.as_str())
-            {
-                let stats = crate::charts::sunburst_chart::folded_structural_stats(folded);
-                if stats.max_depth > limits.max_nesting_depth && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "folded"),
-                        message: format!(
-                            "nesting depth ({}) exceeds max_nesting_depth ({})",
-                            stats.max_depth, limits.max_nesting_depth
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nesting_depth)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nesting_depth"),
-                    });
-                }
-                usage.nodes = usage
-                    .nodes
-                    .saturating_add(stats.line_count.max(stats.node_count));
-                if usage.nodes > limits.max_nodes && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "folded"),
-                        message: format!(
-                            "node count ({}) exceeds max_nodes ({})",
-                            usage.nodes, limits.max_nodes
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nodes)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nodes"),
-                    });
-                }
-            } else if chart_type == "treemap"
-                && let Some(series) = obj.get("series_list").and_then(|v| v.as_array())
-            {
-                usage.nodes = usage.nodes.saturating_add(series.len());
-                if usage.nodes > limits.max_nodes && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "series_list"),
-                        message: format!(
-                            "node count ({}) exceeds max_nodes ({})",
-                            usage.nodes, limits.max_nodes
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nodes)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nodes"),
-                    });
-                }
-            }
-        }
-        "word_cloud" => {
-            let count = obj
-                .get("words")
-                .and_then(|v| v.as_array())
-                .map(|words| {
-                    words
-                        .iter()
-                        .filter(|w| {
-                            w.get("name")
-                                .and_then(|n| n.as_str())
-                                .is_some_and(|s| !s.trim().is_empty())
-                                && w.get("value")
-                                    .and_then(|v| v.as_f64())
-                                    .is_some_and(|v| v.is_finite() && v > 0.0)
-                        })
-                        .count()
-                })
-                .unwrap_or(0);
-            usage.nodes = usage.nodes.saturating_add(count);
-            if usage.nodes > limits.max_nodes && issues.len() < limit {
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, "words"),
-                    message: format!(
-                        "node count ({}) exceeds max_nodes ({})",
-                        usage.nodes, limits.max_nodes
-                    ),
-                    expected: Some(format!("<= {}", limits.max_nodes)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_nodes"),
-                });
-            }
-        }
-        "histogram" => {
-            if let Some(bins) = obj.get("bin_count").and_then(|v| v.as_u64()) {
-                let capped = (bins as usize).min(1000);
-                usage.nodes = usage.nodes.saturating_add(capped);
-                if usage.nodes > limits.max_nodes && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "bin_count"),
-                        message: format!(
-                            "node count ({}) exceeds max_nodes ({})",
-                            usage.nodes, limits.max_nodes
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nodes)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nodes"),
-                    });
-                }
-            }
-        }
-        "scatter" => {
-            if let Some(contour) = obj.get("contour").and_then(|v| v.as_object()) {
-                let raw_levels =
-                    contour.get("levels").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                let raw_grid = contour
-                    .get("grid_size")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as usize;
-                let levels = if raw_levels == 0 {
-                    4
-                } else {
-                    raw_levels.min(8)
-                };
-                let cells = if raw_grid == 0 {
-                    64
-                } else {
-                    raw_grid.clamp(16, 128)
-                };
-                let stride = if obj.get("bubble").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    3usize
-                } else {
-                    2usize
-                };
-                if let Some(series_list) = obj.get("series_list").and_then(|v| v.as_array()) {
-                    let mut scatter_work = 0u64;
-                    let grid_pts = ((cells + 1) * (cells + 1)) as u64;
-                    let trace_work = (levels * cells * cells) as u64;
-                    for s in series_list {
-                        if let Some(data) = s.get("data").and_then(|v| v.as_array()) {
-                            let mut samples = 0u64;
-                            for chunk in data.chunks_exact(stride) {
-                                if chunk[0].as_f64().is_some_and(f64::is_finite)
-                                    && chunk[1].as_f64().is_some_and(f64::is_finite)
-                                {
-                                    samples += 1;
-                                }
-                            }
-                            if samples >= 8 {
-                                scatter_work = scatter_work
-                                    .saturating_add(samples.saturating_mul(grid_pts))
-                                    .saturating_add(trace_work);
-                            }
-                        }
-                    }
-                    usage.work = usage.work.saturating_add(scatter_work);
-                    if usage.work > limits.max_layout_work && issues.len() < limit {
-                        issues.push(ValidationIssue {
-                            code: "limit_exceeded",
-                            path: format_child_field(child_index, "contour"),
-                            message: format!(
-                                "scatter 2D KDE work ({}) exceeds max_layout_work ({})",
-                                usage.work, limits.max_layout_work
-                            ),
-                            expected: Some(format!("<= {}", limits.max_layout_work)),
-                            suggestion: None,
-                            line: None,
-                            feature: Some("limit.max_layout_work"),
-                        });
-                    }
-                }
-            }
-        }
-        "box_plot" => {
-            let uses_kde = obj
-                .get("box_style")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| {
-                    s.eq_ignore_ascii_case("violin") || s.eq_ignore_ascii_case("ridgeline")
-                });
-            let mut kde_work = 0u64;
-            if let Some(vseries) = obj.get("violin_series").and_then(|v| v.as_array()) {
-                for vs in vseries {
-                    if let Some(rows) = vs.get("data").and_then(|v| v.as_array()) {
-                        for row in rows {
-                            if let Some(vals) = row.as_array() {
-                                let count = vals
-                                    .iter()
-                                    .filter(|x| x.as_f64().is_some_and(f64::is_finite))
-                                    .count() as u64;
-                                if count >= 2 {
-                                    kde_work = kde_work.saturating_add(count.saturating_mul(65));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if uses_kde && let Some(bseries) = obj.get("box_series").and_then(|v| v.as_array()) {
-                for bs in bseries {
-                    if let Some(rows) = bs.get("data").and_then(|v| v.as_array()) {
-                        kde_work =
-                            kde_work.saturating_add((rows.len() as u64).saturating_mul(9 * 65));
-                    }
-                }
-            }
-            usage.work = usage.work.saturating_add(kde_work);
-            if usage.work > limits.max_layout_work && issues.len() < limit {
-                let field = if obj
-                    .get("violin_series")
-                    .and_then(|v| v.as_array())
-                    .is_some_and(|a| !a.is_empty())
-                {
-                    "violin_series"
-                } else {
-                    "box_series"
-                };
-                issues.push(ValidationIssue {
-                    code: "limit_exceeded",
-                    path: format_child_field(child_index, field),
-                    message: format!(
-                        "violin 1D KDE work ({}) exceeds max_layout_work ({})",
-                        usage.work, limits.max_layout_work
-                    ),
-                    expected: Some(format!("<= {}", limits.max_layout_work)),
-                    suggestion: None,
-                    line: None,
-                    feature: Some("limit.max_layout_work"),
-                });
-            }
-        }
-        "venn" => {
-            if let Some(data_val) = obj.get("data") {
-                let (entries, sets, _) = crate::charts::venn_chart::inspect_venn_json(data_val);
-                let count = entries.max(sets);
-                usage.nodes = usage.nodes.saturating_add(count);
-                if usage.nodes > limits.max_nodes && issues.len() < limit {
-                    issues.push(ValidationIssue {
-                        code: "limit_exceeded",
-                        path: format_child_field(child_index, "data"),
-                        message: format!(
-                            "node count ({}) exceeds max_nodes ({})",
-                            usage.nodes, limits.max_nodes
-                        ),
-                        expected: Some(format!("<= {}", limits.max_nodes)),
-                        suggestion: None,
-                        line: None,
-                        feature: Some("limit.max_nodes"),
-                    });
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 pub(crate) fn check_limits(
     chart_type: &str,
     value: &serde_json::Value,
     limits: &RenderLimits,
     issues: &mut Vec<ValidationIssue>,
     limit: usize,
-    validate_structural: bool,
 ) {
     if let Some(obj) = value.as_object() {
         check_canvas_sides(obj, None, limits, issues, limit);
@@ -812,40 +278,6 @@ pub(crate) fn check_limits(
             });
         }
     }
-
-    if validate_structural
-        && issues.len() < limit
-        && let Some(obj) = value.as_object()
-    {
-        let (nodes, edges, work) = crate::charts::limits::current_usage();
-        let mut usage = StructuralUsage { nodes, edges, work };
-        if chart_type == "multi" {
-            if let Some(children) = obj.get("child_charts").and_then(|v| v.as_array()) {
-                for (i, child) in children.iter().enumerate() {
-                    if issues.len() >= limit {
-                        break;
-                    }
-                    if let Some(child_obj) = child.as_object() {
-                        let child_type = match child_obj.get("type").and_then(|v| v.as_str()) {
-                            None | Some("") => "bar",
-                            Some(s) => s,
-                        };
-                        check_child_structural_limits(
-                            child_type,
-                            child_obj,
-                            Some(i),
-                            limits,
-                            &mut usage,
-                            issues,
-                            limit,
-                        );
-                    }
-                }
-            }
-        } else {
-            check_child_structural_limits(chart_type, obj, None, limits, &mut usage, issues, limit);
-        }
-    }
 }
 
 struct CountingWriter(usize);
@@ -879,8 +311,18 @@ pub fn validate_chart_json_with_limits(
     options: &serde_json::Value,
     limits: &RenderLimits,
 ) -> Result<Vec<ValidationIssue>> {
+    validate_chart_json_with_limits_and_mode(chart_type, options, limits, DiagramCheckMode::Full)
+}
+
+pub(crate) fn validate_chart_json_with_limits_and_mode(
+    chart_type: &str,
+    options: &serde_json::Value,
+    limits: &RenderLimits,
+    diagram_mode: DiagramCheckMode,
+) -> Result<Vec<ValidationIssue>> {
     let _guard = crate::charts::limits::LimitsGuard::enter(limits);
-    let mut issues = validate_chart_json_inner(chart_type, options, Some(limits))?;
+    let (mut issues, limit_items) =
+        validate_chart_json_collect(chart_type, options, Some(limits), diagram_mode)?;
     if issues.len() < MAX_VALIDATION_ISSUES {
         check_limits(
             chart_type,
@@ -888,10 +330,44 @@ pub fn validate_chart_json_with_limits(
             limits,
             &mut issues,
             MAX_VALIDATION_ISSUES,
-            true,
         );
-        issues.truncate(MAX_VALIDATION_ISSUES);
     }
+    if issues.len() < MAX_VALIDATION_ISSUES && !limit_items.is_empty() {
+        let mut diags = Vec::new();
+        let mut usage = crate::charts::limits::current_usage();
+        for (child_idx, child) in &limit_items {
+            if issues.len() + diags.len() >= MAX_VALIDATION_ISSUES {
+                break;
+            }
+            let reported_nesting = issues.iter().any(|i| {
+                i.feature == Some("limit.max_nesting_depth")
+                    && match child_idx {
+                        Some(idx) => i.path.starts_with(&format!("child_charts[{idx}].")),
+                        None => !i.path.starts_with("child_charts["),
+                    }
+            });
+            let remaining = MAX_VALIDATION_ISSUES - issues.len();
+            let mut acc = crate::charts::limits::LimitAccountant::Validation {
+                limits,
+                usage,
+                issues: &mut diags,
+                max_issues: remaining,
+                child_index: *child_idx,
+                reported_nesting,
+            };
+            let _ = child.account_limits(&mut acc);
+            if let crate::charts::limits::LimitAccountant::Validation { usage: updated, .. } = acc {
+                usage = updated;
+            }
+        }
+        for diag in diags {
+            if issues.len() >= MAX_VALIDATION_ISSUES {
+                break;
+            }
+            issues.push(diag.into_validation_issue());
+        }
+    }
+    issues.truncate(MAX_VALIDATION_ISSUES);
     Ok(issues)
 }
 
@@ -912,7 +388,7 @@ pub fn render_chart_from_json_with_limits(
     }
     let value: serde_json::Value = serde_json::from_str(json)?;
     let mut limit_issues = Vec::new();
-    check_limits(chart_type, &value, limits, &mut limit_issues, 1, false);
+    check_limits(chart_type, &value, limits, &mut limit_issues, 1);
     if let Some(issue) = limit_issues.into_iter().next() {
         if issue.feature == Some("limit.max_nesting_depth") {
             return Err(Error::LimitExceeded {
@@ -937,7 +413,7 @@ pub fn render_chart_from_value_with_limits(
 ) -> Result<String> {
     chart_schema_meta(chart_type)?;
     let mut limit_issues = Vec::new();
-    check_limits(chart_type, options, limits, &mut limit_issues, 1, false);
+    check_limits(chart_type, options, limits, &mut limit_issues, 1);
     if let Some(issue) = limit_issues.into_iter().next() {
         if issue.feature == Some("limit.max_nesting_depth") {
             return Err(Error::LimitExceeded {

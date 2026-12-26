@@ -231,10 +231,11 @@ fn collect_v1_tree(
         if let Some(limits) = crate::charts::limits::active_limits()
             && nodes.len() >= limits.max_nodes
         {
-            return Err(diagram_err(
+            return Err(super::common::diagram_err_tagged(
                 SourceFormat::PackageLock,
                 Some(1),
-                "limit_exceeded",
+                crate::charts::error_codes::ErrorCode::LimitExceeded,
+                crate::charts::error_codes::FeatureTag::LimitMaxNodes,
                 format!(
                     "npm package count ({}) exceeds max_nodes ({})",
                     nodes.len() + 1,
@@ -449,10 +450,11 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
     }
 
     if !crate::charts::limits::is_active() && graph.nodes.len() > MAX_NPM_NODES {
-        return Err(diagram_err(
+        return Err(super::common::diagram_err_tagged(
             SourceFormat::PackageLock,
             Some(1),
-            "limit_exceeded",
+            crate::charts::error_codes::ErrorCode::LimitExceeded,
+            crate::charts::error_codes::FeatureTag::LimitMaxNodes,
             format!(
                 "`package-lock.json` contains {} packages (exceeds limit of {MAX_NPM_NODES})",
                 graph.nodes.len()

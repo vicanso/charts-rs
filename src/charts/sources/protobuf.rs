@@ -470,10 +470,11 @@ impl<'a> Parser<'a> {
                         self.parse_message_body(&target, 1)?;
                     }
                     other => {
-                        return Err(diagram_err(
+                        return Err(super::common::diagram_err_tagged(
                             SourceFormat::Protobuf,
                             Some(tok.line),
-                            "unsupported_syntax",
+                            crate::charts::error_codes::ErrorCode::UnsupportedSyntax,
+                            crate::charts::error_codes::FeatureTag::ProtobufUnsupportedSyntax,
                             format!("unexpected top-level Protobuf token `{other}`"),
                             "Top-level `.proto` items should be `syntax`, `package`, `import`, `option`, `message`, `enum`, or `service`.",
                         ));

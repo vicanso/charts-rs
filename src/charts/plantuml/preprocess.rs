@@ -81,6 +81,21 @@ pub(crate) fn diagram_err(
     }
 }
 
+pub(crate) fn tagged_err(
+    line: Option<usize>,
+    code: super::super::error_codes::ErrorCode,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: Option<&str>,
+) -> Error {
+    let mut d =
+        super::super::diag::Diag::diagram("plantuml", code, line, message).with_feature(feature);
+    if let Some(s) = suggestion {
+        d = d.with_suggestion(s);
+    }
+    d.into_tagged_error()
+}
+
 pub(crate) fn syntax_err(
     line: usize,
     message: impl Into<String>,
@@ -97,16 +112,21 @@ pub(crate) fn syntax_err(
 
 pub(crate) fn unsupported_err(
     line: usize,
+    feature: super::super::error_codes::FeatureTag,
     message: impl Into<String>,
     suggestion: impl Into<String>,
 ) -> Error {
-    Error::Diagram {
-        language: "plantuml",
-        line: Some(line),
-        code: "unsupported_syntax",
-        message: message.into(),
-        suggestion: Some(suggestion.into()),
-    }
+    let msg: String = message.into();
+    let sug: String = suggestion.into();
+    super::super::diag::Diag::diagram(
+        "plantuml",
+        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+        Some(line),
+        msg,
+    )
+    .with_feature(feature)
+    .with_suggestion(sug)
+    .into_tagged_error()
 }
 
 /// Parses a PlantUML color specification (`#RGB`, `#RRGGBB`, `#Name`, `Name`,
@@ -457,16 +477,18 @@ fn check_preprocessor_directive(trimmed: &str, line_no: usize) -> Result<()> {
             #[cfg(feature = "c4")]
             return Ok(());
             #[cfg(not(feature = "c4"))]
-            return Err(diagram_err(
+            return Err(tagged_err(
                 Some(line_no),
-                "feature_disabled",
+                super::super::error_codes::ErrorCode::FeatureDisabled,
+                super::super::error_codes::FeatureTag::ChartFeatureDisabled,
                 "PlantUML C4 stdlib requires the c4 engine integration",
                 Some("Enable the `c4` feature or use DiagramLanguage::C4"),
             ));
         }
-        return Err(diagram_err(
+        return Err(tagged_err(
             Some(line_no),
-            "unsafe_include",
+            super::super::error_codes::ErrorCode::UnsafeInclude,
+            super::super::error_codes::FeatureTag::PlantUmlUnsafeInclude,
             format!("PlantUML `{directive}` target `{rest}` is not allowed"),
             Some(
                 "remove local file or URL `!include` directives and inline elements directly; only built-in `<C4/...>` stdlib references are recognized",
@@ -479,9 +501,10 @@ fn check_preprocessor_directive(trimmed: &str, line_no: usize) -> Result<()> {
     } else {
         "general preprocessor directives (`!define`, `!procedure`, `!function`, `!if`, `!foreach`) are not supported; pass pre-expanded PlantUML"
     };
-    Err(diagram_err(
+    Err(tagged_err(
         Some(line_no),
-        "unsupported_preprocessor",
+        super::super::error_codes::ErrorCode::UnsupportedPreprocessor,
+        super::super::error_codes::FeatureTag::PlantUmlPreprocessorDefine,
         format!("PlantUML preprocessor directive `{directive}` is not supported"),
         Some(suggestion),
     ))
@@ -909,9 +932,10 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
             || is_legacy_if_then(t)
             || t.starts_with("-->[")
         {
-            return Err(diagram_err(
+            return Err(tagged_err(
                 Some(sl.line_no),
-                "legacy_activity_unsupported",
+                super::super::error_codes::ErrorCode::LegacyActivityUnsupported,
+                super::super::error_codes::FeatureTag::PlantUmlLegacyActivity,
                 "legacy PlantUML activity syntax (`(*) --> ...`) is not supported",
                 Some(
                     "use modern PlantUML activity syntax with `start`, `:action;`, `if (...) then (...) ... else ... endif`, and `stop`",
@@ -924,6 +948,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
             if strip_kw_ci(t, kw).is_some_and(|r| !r.is_empty()) {
                 return Err(unsupported_err(
                     sl.line_no,
+                    super::super::error_codes::FeatureTag::PlantUmlTiming,
                     format!(
                         "PlantUML timing diagram keyword `{kw}` is outside the supported subset"
                     ),
@@ -938,6 +963,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlSalt,
                 "PlantUML `salt` wireframes are outside the supported subset",
                 "use component or activity diagrams instead of `salt`",
             ));
@@ -947,6 +973,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlNwdiag,
                 "PlantUML `nwdiag` network diagrams are outside the supported subset",
                 "use component/deployment syntax (`node`, `cloud`, `component`, `-->`) instead",
             ));
@@ -954,6 +981,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         if strip_kw_ci(t, "archimate").is_some_and(|r| !r.is_empty()) {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlArchimate,
                 "PlantUML `archimate` diagrams are outside the supported subset",
                 "use component/deployment syntax (`node`, `component`, `package`) instead",
             ));
@@ -963,6 +991,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlDitaaDot,
                 "PlantUML `ditaa` ASCII diagrams are outside the supported subset",
                 "use `DiagramLanguage::Svgbob` (`svgbob`) for ASCII art diagrams",
             ));
@@ -974,6 +1003,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlEbnfRegex,
                 "PlantUML `regex`/`ebnf` diagrams are outside the supported subset",
                 "use flowchart or state syntax to represent grammar state machines",
             ));
@@ -981,6 +1011,7 @@ fn check_rejected_startuml_constructs(lines: &[SourceLine]) -> Result<()> {
         if t.eq_ignore_ascii_case("<style>") || t.to_ascii_lowercase().starts_with("<style>") {
             return Err(unsupported_err(
                 sl.line_no,
+                super::super::error_codes::FeatureTag::PlantUmlUnsupportedSyntax,
                 "PlantUML `<style>` CSS blocks are outside the supported subset",
                 "use allowlisted `skinparam` keys (`backgroundColor`, `handwritten`, `monochrome`, `defaultFontName`, `defaultFontSize`, `titleFontSize`) or `DiagramRenderOptions`",
             ));
@@ -1266,6 +1297,7 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
                 BlockState::AfterEnd | BlockState::Inside { .. } => {
                     return Err(unsupported_err(
                         sl.line_no,
+                        super::super::error_codes::FeatureTag::PlantUmlUnsupportedSyntax,
                         "multiple `@start*` blocks in one PlantUML document are not supported",
                         "split each diagram into a separate `@startuml` ... `@enduml` input",
                     ));
@@ -1279,6 +1311,7 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
                         "@startsalt" => {
                             return Err(unsupported_err(
                                 sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlSalt,
                                 "PlantUML `@startsalt` UI wireframes are outside the supported subset",
                                 "use component or activity diagrams instead of `@startsalt`",
                             ));
@@ -1286,6 +1319,7 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
                         "@startditaa" => {
                             return Err(unsupported_err(
                                 sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlDitaaDot,
                                 "PlantUML `@startditaa` ASCII diagrams are outside the supported subset",
                                 "use `DiagramLanguage::Svgbob` (`svgbob`) for ASCII art diagrams",
                             ));
@@ -1293,17 +1327,48 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
                         "@startjson" | "@startyaml" => {
                             return Err(unsupported_err(
                                 sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlJsonYaml,
                                 format!(
                                     "PlantUML `{tag}` data visualization is outside the supported subset"
                                 ),
                                 "use `convert_source` (sources feature) or `@startmindmap` instead",
                             ));
                         }
-                        "@startregex" | "@startebnf" | "@startnwdiag" | "@startarchimate"
-                        | "@startmath" | "@startlatex" | "@startcreole" | "@startboard"
+                        "@startregex" | "@startebnf" => {
+                            return Err(unsupported_err(
+                                sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlEbnfRegex,
+                                format!(
+                                    "PlantUML `{tag}` diagram type is outside the supported subset"
+                                ),
+                                "supported blocks are `@startuml`, `@startmindmap`, `@startwbs`, and `@startgantt`",
+                            ));
+                        }
+                        "@startnwdiag" => {
+                            return Err(unsupported_err(
+                                sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlNwdiag,
+                                format!(
+                                    "PlantUML `{tag}` diagram type is outside the supported subset"
+                                ),
+                                "supported blocks are `@startuml`, `@startmindmap`, `@startwbs`, and `@startgantt`",
+                            ));
+                        }
+                        "@startarchimate" => {
+                            return Err(unsupported_err(
+                                sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlArchimate,
+                                format!(
+                                    "PlantUML `{tag}` diagram type is outside the supported subset"
+                                ),
+                                "supported blocks are `@startuml`, `@startmindmap`, `@startwbs`, and `@startgantt`",
+                            ));
+                        }
+                        "@startmath" | "@startlatex" | "@startcreole" | "@startboard"
                         | "@startgit" | "@startchen" => {
                             return Err(unsupported_err(
                                 sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlUnsupportedSyntax,
                                 format!(
                                     "PlantUML `{tag}` diagram type is outside the supported subset"
                                 ),
@@ -1313,6 +1378,7 @@ pub(crate) fn preprocess(source: &str) -> Result<Preprocessed> {
                         _ => {
                             return Err(unsupported_err(
                                 sl.line_no,
+                                super::super::error_codes::FeatureTag::PlantUmlUnsupportedSyntax,
                                 format!("unknown PlantUML block header `{tag}`"),
                                 "start the diagram with `@startuml`, `@startmindmap`, `@startwbs`, or `@startgantt`",
                             ));

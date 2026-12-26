@@ -12,11 +12,11 @@
 
 use super::base::{ChartBase, axis_value_params, get_y_axis_config};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::font::text_ellipsis;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -81,20 +81,53 @@ impl From<(&str, f32, f32)> for Bullet {
     }
 }
 
-/// A bullet from its JSON object.
-fn bullet_from_value(value: &serde_json::Value) -> Option<Bullet> {
-    if !value.is_object() {
-        return None;
+codec::define_object_spec! {
+    static BULLET_ITEM_SPEC: ObjectSpec<Bullet> {
+        doc_section: "bullets",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "target" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.target = scalars::parse_f32(v); },
+            "ranges" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(rs) = scalars::parse_f32_slice(v) { t.ranges = rs; } },
+            "min" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.min = scalars::parse_f32(v); },
+            "max" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.max = scalars::parse_f32(v); },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
     }
-    Some(Bullet {
-        name: get_string_from_value(value, "name").unwrap_or_default(),
-        value: get_f32_from_value(value, "value").unwrap_or(NIL_VALUE),
-        target: get_f32_from_value(value, "target"),
-        ranges: get_f32_slice_from_value(value, "ranges").unwrap_or_default(),
-        min: get_f32_from_value(value, "min"),
-        max: get_f32_from_value(value, "max"),
-        color: get_color_from_value(value, "color"),
-    })
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<BulletChart> {
+        doc_section: "",
+        fields: [
+            "bullets" => ValueShape::ArrayOf(&BULLET_ITEM_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Bullet)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&BULLET_ITEM_SPEC, Bullet::default, v, ctx) {
+                        t.bullets = items;
+                    }
+                },
+            "range_colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.range_colors = cs; } },
+            "target_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.target_color = scalars::parse_color(v); },
+            "label_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Bullet)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.label_show = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for BulletChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
 }
 
 /// The start, the end and the number of parts of a scale whose ticks are
@@ -221,28 +254,9 @@ impl BulletChart {
     }
     pub(crate) fn from_value_checked(
         data: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<BulletChart> {
-        let mut c = BulletChart::default();
-        c.base.fill_option_value(
-            data,
-            &mut c.y_axis_configs,
-            super::schema::BULLET_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(bullets) = data.get("bullets").and_then(|v| v.as_array()) {
-            c.bullets = bullets.iter().filter_map(bullet_from_value).collect();
-        }
-        if let Some(colors) = get_color_slice_from_value(data, "range_colors") {
-            c.range_colors = colors;
-        }
-        if let Some(color) = get_color_from_value(data, "target_color") {
-            c.target_color = Some(color);
-        }
-        if let Some(show) = get_bool_from_value(data, "label_show") {
-            c.label_show = show;
-        }
-        Ok(c)
+        codec::decode_core(data, &[&codec::shared::ENVELOPE_META])
     }
 
     /// The scale of a row: from 0, or from below it where a value is, to

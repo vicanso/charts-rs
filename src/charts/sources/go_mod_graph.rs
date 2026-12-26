@@ -96,10 +96,11 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
             edges.insert((from, to));
 
             if nodes.len() > MAX_GO_NODES {
-                return Err(diagram_err(
+                return Err(super::common::diagram_err_tagged(
                     SourceFormat::GoModGraph,
                     Some(line_no),
-                    "limit_exceeded",
+                    crate::charts::error_codes::ErrorCode::LimitExceeded,
+                    crate::charts::error_codes::FeatureTag::LimitMaxNodes,
                     format!("`go mod graph` exceeds {MAX_GO_NODES} unique module nodes"),
                     "Filter the dependency lines to a smaller subgraph before visualizing.",
                 ));

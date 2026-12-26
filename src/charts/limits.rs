@@ -21,7 +21,9 @@
 
 use std::cell::RefCell;
 
+use super::diag::{Diag, DiagResult};
 use super::error::{Error, Result};
+use super::error_codes::FeatureTag;
 use super::schema::RenderLimits;
 
 struct ActiveLimits {
@@ -31,6 +33,7 @@ struct ActiveLimits {
     work: u64,
     guard_depth: usize,
     skip_structural_charge: usize,
+    tripped_feature: Option<FeatureTag>,
 }
 
 thread_local! {
@@ -60,6 +63,7 @@ impl LimitsGuard {
                         work: 0,
                         guard_depth: 1,
                         skip_structural_charge: 0,
+                        tripped_feature: None,
                     });
                 }
             }
@@ -250,6 +254,220 @@ pub(crate) fn effective_max_nesting(legacy: usize) -> usize {
     })
 }
 
+/// Maps a `RenderLimits` / `RasterOptions` / `PdfOptions` limit name to its
+/// compile-time [`FeatureTag`].
+pub(crate) fn limit_name_to_tag(limit: &str) -> Option<FeatureTag> {
+    match limit {
+        "max_json_bytes" => Some(FeatureTag::LimitMaxJsonBytes),
+        "max_canvas_side" => Some(FeatureTag::LimitMaxCanvasSide),
+        "max_data_points" => Some(FeatureTag::LimitMaxDataPoints),
+        "max_nodes" => Some(FeatureTag::LimitMaxNodes),
+        "max_edges" => Some(FeatureTag::LimitMaxEdges),
+        "max_nesting_depth" => Some(FeatureTag::LimitMaxNestingDepth),
+        "max_layout_work" => Some(FeatureTag::LimitMaxLayoutWork),
+        "max_svg_bytes" => Some(FeatureTag::LimitMaxSvgBytes),
+        "max_pixels" => Some(FeatureTag::LimitMaxPixels),
+        "max_page_size" => Some(FeatureTag::LimitMaxPageSize),
+        "max_diagram_source"
+        | "max_mermaid_source"
+        | "max_dot_source"
+        | "max_wavedrom_source"
+        | "max_svgbob_source"
+        | "max_c4_source"
+        | "max_dbml_source"
+        | "max_plantuml_source"
+        | "max_d2_source" => Some(FeatureTag::LimitMaxSourceBytes),
+        _ => None,
+    }
+}
+
+/// Takes and clears the [`FeatureTag`] recorded by the most recent limit failure
+/// inside the active [`LimitsGuard`], if any.
+pub(crate) fn take_tripped_feature() -> Option<FeatureTag> {
+    ACTIVE_LIMITS.with(|cell| {
+        cell.borrow_mut()
+            .as_mut()
+            .and_then(|active| active.tripped_feature.take())
+    })
+}
+
+/// Structural and constructive work accountant shared between
+/// `validate_chart_json_with_limits` (`MultiChart`-cumulative) and runtime `canvas()`.
+#[allow(dead_code)]
+pub(crate) enum LimitAccountant<'a> {
+    Validation {
+        limits: &'a RenderLimits,
+        usage: (usize, usize, u64),
+        issues: &'a mut Vec<Diag>,
+        max_issues: usize,
+        child_index: Option<usize>,
+        reported_nesting: bool,
+    },
+    Runtime,
+}
+
+#[allow(dead_code)]
+impl LimitAccountant<'_> {
+    fn format_field(&self, field: &'static str) -> String {
+        match self {
+            Self::Validation {
+                child_index: Some(i),
+                ..
+            } => format!("child_charts[{i}].{field}"),
+            _ => field.to_string(),
+        }
+    }
+
+    pub(crate) fn max_nesting_depth(&self) -> usize {
+        match self {
+            Self::Validation { limits, .. } => limits.max_nesting_depth,
+            Self::Runtime => effective_max_nesting(usize::MAX),
+        }
+    }
+
+    pub(crate) fn exceeded_nodes(&self, extra: usize) -> bool {
+        match self {
+            Self::Validation { limits, usage, .. } => {
+                usage.0.saturating_add(extra) > limits.max_nodes
+            }
+            Self::Runtime => ACTIVE_LIMITS.with(|cell| {
+                cell.borrow().as_ref().is_some_and(|active| {
+                    active.skip_structural_charge == 0
+                        && active.nodes.saturating_add(extra) > active.limits.max_nodes
+                })
+            }),
+        }
+    }
+
+    pub(crate) fn charge_nodes(&mut self, field: &'static str, count: usize) -> DiagResult<()> {
+        let path = self.format_field(field);
+        match self {
+            Self::Validation {
+                limits,
+                usage,
+                issues,
+                max_issues,
+                ..
+            } => {
+                usage.0 = usage.0.saturating_add(count);
+                if usage.0 > limits.max_nodes && issues.len() < *max_issues {
+                    issues.push(Diag::envelope_limit(
+                        path,
+                        FeatureTag::LimitMaxNodes,
+                        format!(
+                            "node count ({}) exceeds max_nodes ({})",
+                            usage.0, limits.max_nodes
+                        ),
+                        format!("<= {}", limits.max_nodes),
+                    ));
+                }
+                Ok(())
+            }
+            Self::Runtime => charge_nodes(count).map_err(|err| {
+                Box::new(Diag::from_public_error(None, err, take_tripped_feature()).with_path(path))
+            }),
+        }
+    }
+
+    pub(crate) fn charge_edges(&mut self, field: &'static str, count: usize) -> DiagResult<()> {
+        let path = self.format_field(field);
+        match self {
+            Self::Validation {
+                limits,
+                usage,
+                issues,
+                max_issues,
+                ..
+            } => {
+                usage.1 = usage.1.saturating_add(count);
+                if usage.1 > limits.max_edges && issues.len() < *max_issues {
+                    issues.push(Diag::envelope_limit(
+                        path,
+                        FeatureTag::LimitMaxEdges,
+                        format!(
+                            "edge count ({}) exceeds max_edges ({})",
+                            usage.1, limits.max_edges
+                        ),
+                        format!("<= {}", limits.max_edges),
+                    ));
+                }
+                Ok(())
+            }
+            Self::Runtime => charge_edges(count).map_err(|err| {
+                Box::new(Diag::from_public_error(None, err, take_tripped_feature()).with_path(path))
+            }),
+        }
+    }
+
+    pub(crate) fn check_nesting(&mut self, field: &'static str, depth: usize) -> DiagResult<()> {
+        let path = self.format_field(field);
+        match self {
+            Self::Validation {
+                limits,
+                issues,
+                max_issues,
+                reported_nesting,
+                ..
+            } => {
+                if !*reported_nesting
+                    && depth > limits.max_nesting_depth
+                    && issues.len() < *max_issues
+                {
+                    *reported_nesting = true;
+                    issues.push(Diag::envelope_limit(
+                        path,
+                        FeatureTag::LimitMaxNestingDepth,
+                        format!(
+                            "nesting depth ({depth}) exceeds max_nesting_depth ({})",
+                            limits.max_nesting_depth
+                        ),
+                        format!("<= {}", limits.max_nesting_depth),
+                    ));
+                }
+                Ok(())
+            }
+            Self::Runtime => check_nesting(depth).map_err(|err| {
+                Box::new(Diag::from_public_error(None, err, take_tripped_feature()).with_path(path))
+            }),
+        }
+    }
+
+    pub(crate) fn charge_constructive_work(
+        &mut self,
+        field: &'static str,
+        context: &'static str,
+        units: u64,
+    ) -> DiagResult<()> {
+        let path = self.format_field(field);
+        match self {
+            Self::Validation {
+                limits,
+                usage,
+                issues,
+                max_issues,
+                ..
+            } => {
+                usage.2 = usage.2.saturating_add(units);
+                if usage.2 > limits.max_layout_work && issues.len() < *max_issues {
+                    issues.push(Diag::envelope_limit(
+                        path,
+                        FeatureTag::LimitMaxLayoutWork,
+                        format!(
+                            "{context} work ({}) exceeds max_layout_work ({})",
+                            usage.2, limits.max_layout_work
+                        ),
+                        format!("<= {}", limits.max_layout_work),
+                    ));
+                }
+                Ok(())
+            }
+            Self::Runtime => charge_constructive_work(units, context).map_err(|err| {
+                Box::new(Diag::from_public_error(None, err, take_tripped_feature()).with_path(path))
+            }),
+        }
+    }
+}
+
 /// Charges `count` nodes against `max_nodes` if a guard is active and
 /// structural charging is not suppressed.
 pub(crate) fn charge_nodes(count: usize) -> Result<()> {
@@ -264,6 +482,7 @@ pub(crate) fn charge_nodes(count: usize) -> Result<()> {
         let next = active.nodes.saturating_add(count);
         let max = active.limits.max_nodes;
         if next > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxNodes);
             return Err(Error::LimitExceeded {
                 limit: "max_nodes",
                 message: format!("node count ({next}) exceeds max_nodes ({max})"),
@@ -288,6 +507,7 @@ pub(crate) fn charge_edges(count: usize) -> Result<()> {
         let next = active.edges.saturating_add(count);
         let max = active.limits.max_edges;
         if next > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxEdges);
             return Err(Error::LimitExceeded {
                 limit: "max_edges",
                 message: format!("edge count ({next}) exceeds max_edges ({max})"),
@@ -301,12 +521,13 @@ pub(crate) fn charge_edges(count: usize) -> Result<()> {
 /// Validates `depth <= max_nesting_depth` when a guard is active.
 pub(crate) fn check_nesting(depth: usize) -> Result<()> {
     ACTIVE_LIMITS.with(|cell| {
-        let slot = cell.borrow();
-        let Some(active) = slot.as_ref() else {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
             return Ok(());
         };
         let max = active.limits.max_nesting_depth;
         if depth > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxNestingDepth);
             return Err(Error::LimitExceeded {
                 limit: "max_nesting_depth",
                 message: format!("nesting depth ({depth}) exceeds max_nesting_depth ({max})"),
@@ -336,6 +557,7 @@ pub(crate) fn charge_nodes_diagram(
         let next = active.nodes.saturating_add(count);
         let max = active.limits.max_nodes;
         if next > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxNodes);
             return Err(Error::Diagram {
                 language,
                 line,
@@ -371,6 +593,7 @@ pub(crate) fn charge_edges_diagram(
         let next = active.edges.saturating_add(count);
         let max = active.limits.max_edges;
         if next > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxEdges);
             return Err(Error::Diagram {
                 language,
                 line,
@@ -396,12 +619,13 @@ pub(crate) fn check_nesting_diagram(
     label: &str,
 ) -> Result<()> {
     ACTIVE_LIMITS.with(|cell| {
-        let slot = cell.borrow();
-        let Some(active) = slot.as_ref() else {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
             return Ok(());
         };
         let max = active.limits.max_nesting_depth;
         if depth > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxNestingDepth);
             return Err(Error::Diagram {
                 language,
                 line,
@@ -451,6 +675,7 @@ pub(crate) fn charge_constructive_work(units: u64, context: &str) -> Result<()> 
         let next = active.work.saturating_add(units);
         if next > max {
             active.work = max;
+            active.tripped_feature = Some(FeatureTag::LimitMaxLayoutWork);
             return Err(Error::LimitExceeded {
                 limit: "max_layout_work",
                 message: format!("{context} work ({next}) exceeds max_layout_work ({max})"),
@@ -479,6 +704,7 @@ pub(crate) fn charge_constructive_work_diagram(
         let next = active.work.saturating_add(units);
         if next > max {
             active.work = max;
+            active.tripped_feature = Some(FeatureTag::LimitMaxLayoutWork);
             return Err(Error::Diagram {
                 language,
                 line,
@@ -497,12 +723,13 @@ pub(crate) fn charge_constructive_work_diagram(
 /// Checks `svg.len() <= max_svg_bytes` when a guard is active.
 pub(crate) fn check_svg_bytes(svg: &str) -> Result<()> {
     ACTIVE_LIMITS.with(|cell| {
-        let slot = cell.borrow();
-        let Some(active) = slot.as_ref() else {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
             return Ok(());
         };
         let max = active.limits.max_svg_bytes;
         if svg.len() > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxSvgBytes);
             return Err(Error::LimitExceeded {
                 limit: "max_svg_bytes",
                 message: format!(
@@ -519,12 +746,13 @@ pub(crate) fn check_svg_bytes(svg: &str) -> Result<()> {
 /// is active.
 pub(crate) fn check_svg_bytes_diagram(language: &'static str, svg: &str) -> Result<()> {
     ACTIVE_LIMITS.with(|cell| {
-        let slot = cell.borrow();
-        let Some(active) = slot.as_ref() else {
+        let mut slot = cell.borrow_mut();
+        let Some(active) = slot.as_mut() else {
             return Ok(());
         };
         let max = active.limits.max_svg_bytes;
         if svg.len() > max {
+            active.tripped_feature = Some(FeatureTag::LimitMaxSvgBytes);
             return Err(Error::Diagram {
                 language,
                 line: None,
@@ -540,4 +768,10 @@ pub(crate) fn check_svg_bytes_diagram(language: &'static str, svg: &str) -> Resu
         }
         Ok(())
     })
+}
+
+/// Clears any stale tripped feature tag when no longer needed.
+#[allow(dead_code)]
+pub(crate) fn clear_tripped_feature() {
+    let _ = take_tripped_feature();
 }

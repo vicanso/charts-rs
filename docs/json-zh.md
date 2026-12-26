@@ -680,6 +680,7 @@
 | `series_label_position` | `"inside"` / `"outside"` | `"outside"` | 标签位置：扇区内部，或带引导线的外部（默认）。 |
 | `min_show_label_angle` | 数字 | `0` | 角度小于该值的扇区不显示标签。 |
 | `ring_gap` | 数字 | `6` | 嵌套饼图（设置了 `ring` 的系列）相邻两环之间的间隙，单位为像素。 |
+| `avoid_label_overlap` | 布尔值 | `false` | 垂直错开外侧扇区标签，避免相邻引出标签重叠。 |
 
 <!-- example: pie -->
 

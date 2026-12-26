@@ -12,11 +12,11 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::map_chart::{MapProjection, MapRegion};
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 
@@ -81,6 +81,127 @@ pub struct LinesChart {
     pub projection: MapProjection,
 }
 
+const POINT_2D_TUPLE: &[ValueShape] = &[ValueShape::Number, ValueShape::Number];
+const POINT_2D_SHAPE: ValueShape = ValueShape::Tuple(POINT_2D_TUPLE);
+const COORDS_PAIR_TUPLE: &[ValueShape] = &[POINT_2D_SHAPE, POINT_2D_SHAPE];
+const COORDS_PAIR_SHAPE: ValueShape = ValueShape::Tuple(COORDS_PAIR_TUPLE);
+
+struct FlowLineDecode {
+    from: Option<(f64, f64)>,
+    to: Option<(f64, f64)>,
+    coords: Option<((f64, f64), (f64, f64))>,
+    value: f32,
+    name: String,
+}
+
+impl Default for FlowLineDecode {
+    fn default() -> Self {
+        Self {
+            from: None,
+            to: None,
+            coords: None,
+            value: 1.0,
+            name: String::new(),
+        }
+    }
+}
+
+fn parse_point_2d(v: &serde_json::Value) -> Option<(f64, f64)> {
+    let arr = v.as_array()?;
+    let x = arr.first()?.as_f64()?;
+    let y = arr.get(1)?.as_f64()?;
+    (x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+codec::define_object_spec! {
+    static FLOW_LINE_SPEC: ObjectSpec<FlowLineDecode> {
+        doc_section: "lines",
+        fields: [
+            "from" => POINT_2D_SHAPE, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.from = parse_point_2d(v); },
+            "to" => POINT_2D_SHAPE, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.to = parse_point_2d(v); },
+            "coords" => COORDS_PAIR_SHAPE, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array()
+                        && let (Some(a), Some(b)) = (arr.first().and_then(parse_point_2d), arr.get(1).and_then(parse_point_2d))
+                    {
+                        t.coords = Some((a, b));
+                    }
+                },
+            "value" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "name" => ValueShape::String, default = DefaultMeta::Str(""), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<LinesChart> {
+        doc_section: "",
+        finish: |t, obj, ctx| {
+            if let Some(geo_json) = obj.get("geo_json") && !geo_json.is_null() {
+                let name = obj
+                    .get("name_property")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("name");
+                t.regions = ctx.registry.resolve_geo_json_value(geo_json, name);
+            }
+        },
+        fields: [
+            "lines" => ValueShape::ArrayOf(&FLOW_LINE_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Lines)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&FLOW_LINE_SPEC, FlowLineDecode::default, v, ctx) {
+                        t.lines = items
+                            .into_iter()
+                            .filter_map(|item| {
+                                let (from, to) = match item.coords {
+                                    Some((a, b)) => (a, b),
+                                    None => (item.from?, item.to?),
+                                };
+                                Some(FlowLine {
+                                    from,
+                                    to,
+                                    value: item.value,
+                                    name: item.name,
+                                })
+                            })
+                            .collect();
+                    }
+                },
+            "curveness" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Lines)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.curveness = n; } },
+            "min_width" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min_width = n; } },
+            "max_width" => ValueShape::Number, default = DefaultMeta::Int(6), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max_width = n; } },
+            "arrow" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.arrow = b; } },
+            "geo_json" => ValueShape::GeoJson, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Lines)
+                => |_, _, _| {},
+            "name_property" => ValueShape::String, default = DefaultMeta::Str("name"), essential = EssentialMask::NONE
+                => |_, _, _| {},
+            "projection" => ValueShape::Enum(&["mercator", "equirectangular"]), default = DefaultMeta::Str("mercator"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("equirectangular")) {
+                        t.projection = MapProjection::Equirectangular;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for LinesChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.arrow = true;
+    }
+}
+
 impl LinesChart {
     /// Creates a lines chart on the plane.
     pub fn new(lines: Vec<FlowLine>) -> LinesChart {
@@ -108,44 +229,9 @@ impl LinesChart {
     }
     pub(crate) fn from_value_checked(
         data: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<LinesChart> {
-        let mut c = LinesChart {
-            arrow: true,
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            data,
-            &mut c.y_axis_configs,
-            super::schema::LINES_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(lines) = data.get("lines").and_then(|v| v.as_array()) {
-            c.lines = lines.iter().filter_map(flow_line_from_value).collect();
-        }
-        if let Some(curveness) = get_f32_from_value(data, "curveness") {
-            c.curveness = curveness;
-        }
-        if let Some(width) = get_f32_from_value(data, "min_width") {
-            c.min_width = width;
-        }
-        if let Some(width) = get_f32_from_value(data, "max_width") {
-            c.max_width = width;
-        }
-        if let Some(arrow) = get_bool_from_value(data, "arrow") {
-            c.arrow = arrow;
-        }
-        if get_string_from_value(data, "projection")
-            .is_some_and(|projection| projection.eq_ignore_ascii_case("equirectangular"))
-        {
-            c.projection = MapProjection::Equirectangular;
-        }
-        if let Some(geo_json) = data.get("geo_json") {
-            let name =
-                get_string_from_value(data, "name_property").unwrap_or_else(|| "name".into());
-            c.regions = super::map_chart::resolve_geo_json(geo_json, &name);
-        }
-        Ok(c)
+        codec::decode_core(data, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Renders the chart to an SVG string.
@@ -391,26 +477,6 @@ impl std::ops::DerefMut for LinesChart {
     fn deref_mut(&mut self) -> &mut ChartBase {
         &mut self.base
     }
-}
-
-fn flow_line_from_value(value: &serde_json::Value) -> Option<FlowLine> {
-    let pair = |value: &serde_json::Value| -> Option<(f64, f64)> {
-        let point = value.as_array()?;
-        let x = point.first()?.as_f64()?;
-        let y = point.get(1)?.as_f64()?;
-        (x.is_finite() && y.is_finite()).then_some((x, y))
-    };
-    let (from, to) = if let Some(coords) = value.get("coords").and_then(|c| c.as_array()) {
-        (pair(coords.first()?)?, pair(coords.get(1)?)?)
-    } else {
-        (pair(value.get("from")?)?, pair(value.get("to")?)?)
-    };
-    Some(FlowLine {
-        from,
-        to,
-        value: get_f32_from_value(value, "value").unwrap_or(1.0),
-        name: get_string_from_value(value, "name").unwrap_or_default(),
-    })
 }
 
 fn widths(min_width: f32, max_width: f32) -> (f32, f32) {

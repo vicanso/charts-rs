@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 
@@ -48,6 +48,24 @@ impl std::ops::Deref for ThemeRiverChart {
 impl std::ops::DerefMut for ThemeRiverChart {
     fn deref_mut(&mut self) -> &mut ChartBase {
         &mut self.base
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<ThemeRiverChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "stream_opacity" => ValueShape::Number, default = DefaultMeta::Float(0.85), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.stream_opacity = n; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for ThemeRiverChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
     }
 }
 
@@ -91,23 +109,9 @@ impl ThemeRiverChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<ThemeRiverChart> {
-        let mut c = ThemeRiverChart {
-            ..Default::default()
-        };
-        // `series_list` and `x_axis.data` are parsed by the derived fill_option.
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::THEME_RIVER_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(v) = get_f32_from_value(value, "stream_opacity") {
-            c.stream_opacity = v;
-        }
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Renders the chart to an SVG string.

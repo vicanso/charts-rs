@@ -992,10 +992,11 @@ pub(crate) fn transpile(input: &str) -> Result<String> {
 
     if create_table_count == 0 && schema.tables.is_empty() {
         if let Some((line, head)) = unrecognized_stmt {
-            return Err(diagram_err(
+            return Err(super::common::diagram_err_tagged(
                 SourceFormat::SqlDdl,
                 Some(line),
-                "unsupported_syntax",
+                crate::charts::error_codes::ErrorCode::UnsupportedSyntax,
+                crate::charts::error_codes::FeatureTag::SqlDdlUnsupportedSyntax,
                 format!("unsupported or non-DDL SQL statement `{head}` with no `CREATE TABLE`"),
                 "Provide SQL DDL statements (`CREATE TABLE`, `ALTER TABLE ... ADD FOREIGN KEY`) from the PostgreSQL/MySQL/SQLite subset.",
             ));

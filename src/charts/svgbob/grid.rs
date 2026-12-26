@@ -313,6 +313,20 @@ fn diagram_err(
     }
 }
 
+fn tagged_err(
+    line: Option<usize>,
+    code: super::super::error_codes::ErrorCode,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: impl Into<String>,
+) -> Error {
+    let sug: String = suggestion.into();
+    super::super::diag::Diag::diagram("svgbob", code, line, message)
+        .with_feature(feature)
+        .with_suggestion(sug)
+        .into_tagged_error()
+}
+
 fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
     let trimmed = source.strip_prefix('\u{FEFF}').unwrap_or(source);
     if trimmed.trim().is_empty() {
@@ -331,14 +345,21 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
         })
         .unwrap_or(MAX_SOURCE_BYTES);
     if trimmed.len() > max_bytes {
-        let code = if limits::is_active() {
-            "limit_exceeded"
+        let (code, feature) = if limits::is_active() {
+            (
+                super::super::error_codes::ErrorCode::LimitExceeded,
+                super::super::error_codes::FeatureTag::LimitMaxSourceBytes,
+            )
         } else {
-            "grid_too_large"
+            (
+                super::super::error_codes::ErrorCode::GridTooLarge,
+                super::super::error_codes::FeatureTag::SvgbobGridTooLarge,
+            )
         };
-        return Err(diagram_err(
+        return Err(tagged_err(
             None,
             code,
+            feature,
             format!(
                 "svgbob source ({} bytes) exceeds maximum allowed size ({max_bytes} bytes)",
                 trimmed.len()
@@ -391,9 +412,10 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
 
     let active_lines = &raw_lines[start_row..=end_row];
     if active_lines.len() > MAX_ROWS {
-        return Err(diagram_err(
+        return Err(tagged_err(
             Some(start_row + MAX_ROWS + 1),
-            "grid_too_large",
+            super::super::error_codes::ErrorCode::GridTooLarge,
+            super::super::error_codes::FeatureTag::SvgbobGridTooLarge,
             format!(
                 "diagram height ({} rows) exceeds maximum supported rows ({MAX_ROWS})",
                 active_lines.len()
@@ -420,9 +442,10 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
             if ch == '\t' {
                 let advance = TAB_WIDTH - (col % TAB_WIDTH);
                 if col + advance > MAX_COLS {
-                    return Err(diagram_err(
+                    return Err(tagged_err(
                         Some(abs_line),
-                        "grid_too_large",
+                        super::super::error_codes::ErrorCode::GridTooLarge,
+                        super::super::error_codes::FeatureTag::SvgbobGridTooLarge,
                         format!(
                             "line exceeds maximum supported width of {MAX_COLS} terminal columns"
                         ),
@@ -445,9 +468,10 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
             }
 
             if col + (w as usize) > MAX_COLS {
-                return Err(diagram_err(
+                return Err(tagged_err(
                     Some(abs_line),
-                    "grid_too_large",
+                    super::super::error_codes::ErrorCode::GridTooLarge,
+                    super::super::error_codes::FeatureTag::SvgbobGridTooLarge,
                     format!(
                         "line width ({} columns) exceeds maximum supported width ({MAX_COLS})",
                         col + (w as usize)
@@ -521,9 +545,10 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
     if let Some(lim) = limits::active_limits() {
         let max_cells = lim.max_nodes.saturating_mul(40);
         if rows * effective_cols > max_cells {
-            return Err(diagram_err(
+            return Err(tagged_err(
                 Some(start_row + rows),
-                "limit_exceeded",
+                super::super::error_codes::ErrorCode::LimitExceeded,
+                super::super::error_codes::FeatureTag::LimitMaxNodes,
                 format!(
                     "svgbob grid ({effective_cols}x{rows} = {} cells) exceeds max_nodes cell limit ({max_cells})",
                     rows * effective_cols
@@ -535,9 +560,10 @@ fn parse_raw_grid(source: &str) -> Result<DiagramGrid> {
         }
     }
     if rows * effective_cols > MAX_CELLS {
-        return Err(diagram_err(
+        return Err(tagged_err(
             Some(start_row + rows),
-            "grid_too_large",
+            super::super::error_codes::ErrorCode::GridTooLarge,
+            super::super::error_codes::FeatureTag::SvgbobGridTooLarge,
             format!(
                 "diagram grid ({effective_cols}x{rows} = {} cells) exceeds limit ({MAX_CELLS})",
                 rows * effective_cols

@@ -14,10 +14,13 @@ use std::f64::consts::PI;
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::{Diag, DiagResult};
+use super::error_codes::ErrorCode;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -59,102 +62,6 @@ impl<S: Into<String>> From<(Vec<S>, f32)> for VennData {
     fn from((sets, value): (Vec<S>, f32)) -> Self {
         Self::new(sets.into_iter().map(Into::into).collect(), value)
     }
-}
-
-/// Type alias for a single structured JSON validation finding emitted by [`inspect_venn_json`].
-pub(crate) type VennIssueTuple = (String, &'static str, String, Option<String>, Option<String>);
-
-/// Inspects a raw `data` JSON value from a Venn chart for structural limits
-/// and semantic constraints without aborting schema collection.
-///
-/// Returns `(entry_count, distinct_set_count, issues)`.
-pub(crate) fn inspect_venn_json(
-    data_val: &serde_json::Value,
-) -> (usize, usize, Vec<VennIssueTuple>) {
-    let mut issues = Vec::new();
-    let Some(items) = data_val.as_array() else {
-        return (0, 0, issues);
-    };
-
-    let mut distinct_sets: Vec<String> = Vec::new();
-    let mut reported_too_many = false;
-
-    for (idx, item) in items.iter().enumerate() {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        if let Some(sets) = obj.get("sets").and_then(|v| v.as_array()) {
-            if sets.is_empty() {
-                issues.push((
-                    format!("data[{idx}].sets"),
-                    "params",
-                    "each Venn data entry must name at least one set".to_string(),
-                    Some("1 to 3 set names".to_string()),
-                    None,
-                ));
-            } else {
-                for (si, s) in sets.iter().enumerate() {
-                    let Some(raw) = s.as_str() else {
-                        continue;
-                    };
-                    let name = raw.trim();
-                    if name.is_empty() {
-                        issues.push((
-                            format!("data[{idx}].sets[{si}]"),
-                            "params",
-                            "set name cannot be empty".to_string(),
-                            None,
-                            None,
-                        ));
-                        continue;
-                    }
-                    if !distinct_sets.iter().any(|existing| existing == name) {
-                        distinct_sets.push(name.to_string());
-                    }
-                }
-                if sets.len() > 3 && !reported_too_many {
-                    reported_too_many = true;
-                    issues.push((
-                        format!("data[{idx}].sets"),
-                        "out_of_range",
-                        format!(
-                            "Venn entry references {} sets; Venn diagrams support at most 3 sets",
-                            sets.len()
-                        ),
-                        Some("1 to 3 distinct sets".to_string()),
-                        Some(FOUR_PLUS_SUGGESTION.to_string()),
-                    ));
-                }
-            }
-        }
-        if let Some(val) = obj.get("value").and_then(|v| v.as_f64())
-            && (!val.is_finite() || val < 0.0)
-        {
-            issues.push((
-                format!("data[{idx}].value"),
-                "out_of_range",
-                format!("Venn entry value must be non-negative, got {val}"),
-                Some(">= 0".to_string()),
-                None,
-            ));
-        }
-    }
-
-    if distinct_sets.len() > 3 && !reported_too_many {
-        issues.push((
-            "data".to_string(),
-            "out_of_range",
-            format!(
-                "Venn chart has {} distinct sets ({}); maximum supported is 3",
-                distinct_sets.len(),
-                distinct_sets.join(", ")
-            ),
-            Some("1 to 3 distinct sets".to_string()),
-            Some(FOUR_PLUS_SUGGESTION.to_string()),
-        ));
-    }
-
-    (items.len(), distinct_sets.len(), issues)
 }
 
 fn validate_venn_entries(data: &[VennData]) -> canvas::Result<Vec<String>> {
@@ -499,6 +406,149 @@ impl std::ops::DerefMut for VennChart {
     }
 }
 
+codec::define_object_spec! {
+    static VENN_DATA_SPEC: ObjectSpec<VennData> {
+        doc_section: "data",
+        fields: [
+            "sets" => ValueShape::StringArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string_slice(v) { t.sets = s; } },
+            "value" => ValueShape::NonNegative, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "label" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.label = scalars::parse_string(v); },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<VennChart> {
+        doc_section: "",
+        finish: |_, obj, ctx| {
+            let Some(items) = obj.get("data").and_then(|v| v.as_array()) else {
+                return;
+            };
+            let prefix = ctx.current_path();
+            let full_path = |sub: String| -> String {
+                if prefix.is_empty() {
+                    sub
+                } else {
+                    format!("{prefix}.{sub}")
+                }
+            };
+            let mut distinct_sets: Vec<String> = Vec::new();
+            let mut reported_too_many = false;
+            for (idx, item) in items.iter().enumerate() {
+                if ctx.is_full() {
+                    return;
+                }
+                let Some(entry_obj) = item.as_object() else {
+                    continue;
+                };
+                match entry_obj.get("sets") {
+                    None | Some(serde_json::Value::Null) => {
+                        ctx.push_diag(
+                            Diag::params(
+                                ErrorCode::Params,
+                                full_path(format!("data[{idx}].sets")),
+                                "each Venn data entry must name at least one set",
+                            )
+                            .with_expected("1 to 3 set names"),
+                        );
+                    }
+                    Some(serde_json::Value::Array(sets)) => {
+                        if sets.is_empty() {
+                            ctx.push_diag(
+                                Diag::params(
+                                    ErrorCode::Params,
+                                    full_path(format!("data[{idx}].sets")),
+                                    "each Venn data entry must name at least one set",
+                                )
+                                .with_expected("1 to 3 set names"),
+                            );
+                        } else {
+                            for (si, s) in sets.iter().enumerate() {
+                                let Some(raw) = s.as_str() else {
+                                    continue;
+                                };
+                                let name = raw.trim();
+                                if name.is_empty() {
+                                    ctx.push_diag(Diag::params(
+                                        ErrorCode::Params,
+                                        full_path(format!("data[{idx}].sets[{si}]")),
+                                        "set name cannot be empty",
+                                    ));
+                                    continue;
+                                }
+                                if !distinct_sets.iter().any(|existing| existing == name) {
+                                    distinct_sets.push(name.to_string());
+                                }
+                            }
+                            if sets.len() > 3 && !reported_too_many {
+                                reported_too_many = true;
+                                ctx.push_diag(
+                                    Diag::params(
+                                        ErrorCode::OutOfRange,
+                                        full_path(format!("data[{idx}].sets")),
+                                        format!(
+                                            "Venn entry references {} sets; Venn diagrams support at most 3 sets",
+                                            sets.len()
+                                        ),
+                                    )
+                                    .with_expected("1 to 3 distinct sets")
+                                    .with_suggestion(FOUR_PLUS_SUGGESTION),
+                                );
+                            }
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            if distinct_sets.len() > 3 && !reported_too_many {
+                ctx.push_diag(
+                    Diag::params(
+                        ErrorCode::OutOfRange,
+                        full_path("data".to_string()),
+                        format!(
+                            "Venn chart has {} distinct sets ({}); maximum supported is 3",
+                            distinct_sets.len(),
+                            distinct_sets.join(", ")
+                        ),
+                    )
+                    .with_expected("1 to 3 distinct sets")
+                    .with_suggestion(FOUR_PLUS_SUGGESTION),
+                );
+            }
+        },
+        fields: [
+            "data" => ValueShape::ArrayOf(&VENN_DATA_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Venn)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&VENN_DATA_SPEC, VennData::default, v, ctx) {
+                        t.data = items;
+                    }
+                },
+            "proportional" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::bit(ChartId::Venn)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.proportional = b; } },
+            "label_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::bit(ChartId::Venn)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.label_show = b; } },
+            "fill_opacity" => ValueShape::NumberRange(0.0, 1.0), default = DefaultMeta::Float(0.35), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.fill_opacity = n; } },
+            "stroke_width" => ValueShape::NonNegative, default = DefaultMeta::Int(2), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.stroke_width = n; } },
+            "value_formatter" => ValueShape::String, default = DefaultMeta::Str(""), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.value_formatter = s; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for VennChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl VennChart {
     /// Creates a Venn diagram chart with the given theme.
     pub fn new_with_theme(data: Vec<VennData>, theme: &str) -> VennChart {
@@ -526,60 +576,22 @@ impl VennChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<VennChart> {
-        let mut c = VennChart::default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::VENN_FIELDS,
-            prevalidated,
-        )?;
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
 
-        if let Some(arr) = value.get("data").and_then(|v| v.as_array()) {
-            let mut parsed = Vec::with_capacity(arr.len());
-            for item in arr {
-                let sets = get_string_slice_from_value(item, "sets").unwrap_or_default();
-                let val = get_f32_from_value(item, "value").unwrap_or(0.0);
-                let label = get_string_from_value(item, "label");
-                let color = get_color_from_value(item, "color");
-                parsed.push(VennData {
-                    sets,
-                    value: val,
-                    label,
-                    color,
-                });
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let mut distinct_sets: Vec<&str> = Vec::new();
+        for entry in &self.data {
+            for raw in &entry.sets {
+                let name = raw.trim();
+                if !name.is_empty() && !distinct_sets.contains(&name) {
+                    distinct_sets.push(name);
+                }
             }
-            c.data = parsed;
         }
-        if let Some(v) = get_bool_from_value(value, "proportional") {
-            c.proportional = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "label_show") {
-            c.label_show = v;
-        }
-        if let Some(op) = get_f32_from_value(value, "fill_opacity") {
-            if !op.is_finite() || !(0.0..=1.0).contains(&op) {
-                return Err(canvas::Error::Params {
-                    message: format!("fill_opacity must be within 0.0..=1.0, got {op}"),
-                });
-            }
-            c.fill_opacity = op;
-        }
-        if let Some(sw) = get_f32_from_value(value, "stroke_width") {
-            if !sw.is_finite() || sw < 0.0 {
-                return Err(canvas::Error::Params {
-                    message: format!("stroke_width must be >= 0.0, got {sw}"),
-                });
-            }
-            c.stroke_width = sw;
-        }
-        if let Some(fmt) = get_string_from_value(value, "value_formatter") {
-            c.value_formatter = fmt;
-        }
-
-        let _ = validate_venn_entries(&c.data)?;
-        Ok(c)
+        acc.charge_nodes("data", self.data.len().max(distinct_sets.len()))
     }
 
     pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
@@ -620,7 +632,8 @@ impl VennChart {
     /// serialises.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
         let distinct_sets = validate_venn_entries(&self.data)?;
-        super::limits::charge_nodes(self.data.len().max(distinct_sets.len()))?;
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
 
         let n = distinct_sets.len();
         let mut c = self.new_canvas();

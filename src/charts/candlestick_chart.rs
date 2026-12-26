@@ -12,10 +12,10 @@
 
 use super::base::{ChartBase, XAxisMode};
 use super::canvas;
+use super::codec::{self, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,40 @@ impl std::ops::DerefMut for CandlestickChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<CandlestickChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "candlestick_up_color" => ValueShape::Color, default = DefaultMeta::Str("#EC0000"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.candlestick_up_color = c; } },
+            "candlestick_up_border_color" => ValueShape::Color, default = DefaultMeta::Str("#8A0000"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.candlestick_up_border_color = c; } },
+            "candlestick_down_color" => ValueShape::Color, default = DefaultMeta::Str("#00DA3C"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.candlestick_down_color = c; } },
+            "candlestick_down_border_color" => ValueShape::Color, default = DefaultMeta::Str("#008F28"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.candlestick_down_border_color = c; } },
+            "candlestick_style" => ValueShape::Enum(&["candle", "ohlc"]), default = DefaultMeta::Str("candle"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        t.candlestick_style = if s.eq_ignore_ascii_case("ohlc") {
+                            CandlestickStyle::Ohlc
+                        } else {
+                            CandlestickStyle::Candle
+                        };
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for CandlestickChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl CandlestickChart {
     fn fill_default(&mut self) {
         if self.candlestick_up_color.is_zero() {
@@ -105,38 +139,9 @@ impl CandlestickChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<CandlestickChart> {
-        let mut c = CandlestickChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::CANDLESTICK_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(value) = get_color_from_value(value, "candlestick_up_color") {
-            c.candlestick_up_color = value;
-        }
-        if let Some(value) = get_color_from_value(value, "candlestick_up_border_color") {
-            c.candlestick_up_border_color = value;
-        }
-        if let Some(value) = get_color_from_value(value, "candlestick_down_color") {
-            c.candlestick_down_color = value;
-        }
-        if let Some(value) = get_color_from_value(value, "candlestick_down_border_color") {
-            c.candlestick_down_border_color = value;
-        }
-        if let Some(style) = get_string_from_value(value, "candlestick_style") {
-            c.candlestick_style = if style.eq_ignore_ascii_case("ohlc") {
-                CandlestickStyle::Ohlc
-            } else {
-                CandlestickStyle::Candle
-            };
-        }
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     /// Creates a candlestick chart with custom theme.
     pub fn new_with_theme(

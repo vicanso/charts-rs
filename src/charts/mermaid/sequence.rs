@@ -422,10 +422,13 @@ fn parse_sequence(lines: &[SourceLine]) -> Result<ParsedSequence> {
             {
                 (NotePos::Over, p_trim[5..].trim())
             } else {
-                return Err(Error::Mermaid {
-                    line: Some(sl.line_no),
-                    message: format!("unsupported Note placement `{p_trim}`"),
-                });
+                return Err(super::super::diag::Diag::mermaid(
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    Some(sl.line_no),
+                    format!("unsupported Note placement `{p_trim}`"),
+                )
+                .with_feature(super::super::error_codes::FeatureTag::MermaidUnsupportedSyntax)
+                .into_tagged_error());
             };
             let (from_id, to_id) = match target_str.split_once(',') {
                 Some((a, b)) => (a.trim(), b.trim()),

@@ -12,14 +12,17 @@
 
 use super::base::{ChartBase, LabelBoxes};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::polar_bar_chart::{Beside, outward};
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
+use std::collections::HashSet;
 
 /// Thickness of the node ring unless set.
 const DEFAULT_NODE_WIDTH: f32 = 12.0;
@@ -144,6 +147,77 @@ impl std::ops::DerefMut for ChordChart {
     }
 }
 
+codec::define_object_spec! {
+    static CHORD_NODE_SPEC: ObjectSpec<ChordNode> {
+        doc_section: "nodes",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    static CHORD_LINK_SPEC: ObjectSpec<ChordLink> {
+        doc_section: "links",
+        fields: [
+            "source" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.source = s; } },
+            "target" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.target = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<ChordChart> {
+        doc_section: "",
+        fields: [
+            "nodes" => ValueShape::ArrayOf(&CHORD_NODE_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Chord)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&CHORD_NODE_SPEC, ChordNode::default, v, ctx) {
+                        t.nodes = items.into_iter().filter(|n| !n.name.is_empty()).collect();
+                    }
+                },
+            "links" => ValueShape::ArrayOf(&CHORD_LINK_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Chord)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&CHORD_LINK_SPEC, ChordLink::default, v, ctx) {
+                        t.links = items
+                            .into_iter()
+                            .filter(|l| !l.source.is_empty() && !l.target.is_empty())
+                            .collect();
+                    }
+                },
+            "radius" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.radius = scalars::parse_f32(v); },
+            "node_width" => ValueShape::Number, default = DefaultMeta::Int(12), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.node_width = n; } },
+            "node_gap" => ValueShape::Number, default = DefaultMeta::Int(3), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.node_gap = n; } },
+            "start_angle" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.start_angle = n; } },
+            "link_opacity" => ValueShape::Number, default = DefaultMeta::Float(0.5), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.link_opacity = n; } },
+            "link_gradient" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.link_gradient = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for ChordChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.fill_default();
+    }
+}
+
 impl ChordChart {
     fn fill_default(&mut self) {
         self.node_width = DEFAULT_NODE_WIDTH;
@@ -179,69 +253,41 @@ impl ChordChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<ChordChart> {
-        let mut c = ChordChart {
-            ..Default::default()
-        };
-        c.fill_default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::CHORD_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
-            c.nodes = arr
-                .iter()
-                .filter_map(|item| {
-                    let name = get_string_from_value(item, "name").unwrap_or_default();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(ChordNode {
-                        name,
-                        color: get_color_from_value(item, "color"),
-                    })
-                })
-                .collect();
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let mut names: HashSet<&str> = HashSet::new();
+        for node in &self.nodes {
+            if !node.name.is_empty() {
+                names.insert(node.name.as_str());
+            }
         }
-        if let Some(arr) = value.get("links").and_then(|v| v.as_array()) {
-            c.links = arr
-                .iter()
-                .filter_map(|item| {
-                    let source = get_string_from_value(item, "source").unwrap_or_default();
-                    let target = get_string_from_value(item, "target").unwrap_or_default();
-                    if source.is_empty() || target.is_empty() {
-                        return None;
-                    }
-                    Some(ChordLink {
-                        source,
-                        target,
-                        value: get_f32_from_value(item, "value").unwrap_or_default(),
-                    })
-                })
-                .collect();
+        let mut edges = 0usize;
+        for link in &self.links {
+            if !link.source.is_empty()
+                && !link.target.is_empty()
+                && link.value.is_finite()
+                && link.value > 0.0
+            {
+                names.insert(link.source.as_str());
+                names.insert(link.target.as_str());
+                edges += 1;
+            }
         }
-        if let Some(v) = get_f32_from_value(value, "radius") {
-            c.radius = Some(v);
+        let v = names.len();
+        acc.charge_nodes("nodes", v)?;
+        acc.charge_edges("links", edges)?;
+        let work = (v as u64)
+            .saturating_mul(edges as u64)
+            .saturating_add((v as u64).saturating_mul(v as u64))
+            .saturating_add(edges as u64);
+        if work > 0 {
+            acc.charge_constructive_work("links", "chord layout", work)?;
         }
-        if let Some(v) = get_f32_from_value(value, "node_width") {
-            c.node_width = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "node_gap") {
-            c.node_gap = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "start_angle") {
-            c.start_angle = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "link_opacity") {
-            c.link_opacity = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "link_gradient") {
-            c.link_gradient = v;
-        }
-        Ok(c)
+        Ok(())
     }
 
     /// The arcs of the nodes and of the ends of every link, or `None` when
@@ -282,9 +328,6 @@ impl ChordChart {
         if links.is_empty() {
             return Ok(None);
         }
-
-        super::limits::charge_nodes(names.len())?;
-        super::limits::charge_edges(links.len())?;
 
         let count = names.len();
         let mut nodes: Vec<LayoutNode> = names
@@ -338,11 +381,6 @@ impl ChordChart {
         // previous node from its start, so the ribbons fan out without
         // crossing next to their node; links between the same two nodes are
         // laid in opposite orders at either end for the same reason.
-        let work = (nodes.len() as u64)
-            .saturating_mul(links.len() as u64)
-            .saturating_add((nodes.len() as u64).saturating_mul(nodes.len() as u64))
-            .saturating_add(links.len() as u64);
-        super::limits::charge_constructive_work(work, "chord layout")?;
         for (index, node) in nodes.iter().enumerate() {
             let mut ends: Vec<(usize, usize)> = links
                 .iter()
@@ -405,6 +443,8 @@ impl ChordChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
         let axis_top = self.render_header(&mut c);
         let mut content = c.child(Box {

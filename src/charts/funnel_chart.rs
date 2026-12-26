@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -55,6 +55,32 @@ impl std::ops::Deref for FunnelChart {
 impl std::ops::DerefMut for FunnelChart {
     fn deref_mut(&mut self) -> &mut ChartBase {
         &mut self.base
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<FunnelChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "funnel_gap" => ValueShape::Number, default = DefaultMeta::Int(2), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.funnel_gap = n; } },
+            "min_width" => ValueShape::Number, default = DefaultMeta::Int(20), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min_width = n; } },
+            "sort_ascending" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.sort_ascending = b; } },
+            "series_label_position" => ValueShape::Enum(&["inside", "left", "right"]), default = DefaultMeta::Str("right"), essential = EssentialMask::bit(ChartId::Funnel)
+                => |t, v, _| { t.series_label_position = scalars::parse_enum_string(&["inside", "left", "right"], v); },
+            "funnel_align" => ValueShape::Enum(scalars::ALIGN_VALUES), default = DefaultMeta::Str("center"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(a) = scalars::parse_align(v) { t.funnel_align = a; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for FunnelChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
     }
 }
 
@@ -99,34 +125,9 @@ impl FunnelChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<FunnelChart> {
-        let mut c = FunnelChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::FUNNEL_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(v) = get_f32_from_value(value, "funnel_gap") {
-            c.funnel_gap = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "min_width") {
-            c.min_width = v;
-        }
-        if let Some(b) = get_bool_from_value(value, "sort_ascending") {
-            c.sort_ascending = b;
-        }
-        if let Some(s) = get_string_from_value(value, "series_label_position") {
-            c.series_label_position = Some(s);
-        }
-        if let Some(a) = get_align_from_value(value, "funnel_align") {
-            c.funnel_align = a;
-        }
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Renders the funnel chart to an SVG string.

@@ -877,10 +877,11 @@ impl<'a> Parser<'a> {
                     entry.union_members.extend(members);
                 }
                 other => {
-                    return Err(diagram_err(
+                    return Err(super::common::diagram_err_tagged(
                         SourceFormat::GraphqlSdl,
                         Some(kind_tok.line),
-                        "unsupported_syntax",
+                        crate::charts::error_codes::ErrorCode::UnsupportedSyntax,
+                        crate::charts::error_codes::FeatureTag::GraphqlSdlUnsupportedSyntax,
                         format!("unsupported GraphQL SDL statement `{other}`"),
                         "Use GraphQL SDL type definitions: `type`, `interface`, `input`, `enum`, `union`, `scalar`, `schema`.",
                     ));

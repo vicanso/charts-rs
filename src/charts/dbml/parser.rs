@@ -227,12 +227,35 @@ fn syntax_err(line: usize, message: impl Into<String>, suggestion: impl Into<Str
     dbml_error(Some(line), "syntax_error", message, Some(suggestion))
 }
 
+fn unsupported_tagged_err(
+    line: usize,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: impl Into<String>,
+) -> Error {
+    let sug: String = suggestion.into();
+    super::super::diag::Diag::diagram(
+        "dbml",
+        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+        Some(line),
+        message,
+    )
+    .with_feature(feature)
+    .with_suggestion(sug)
+    .into_tagged_error()
+}
+
 fn unsupported_err(
     line: usize,
     message: impl Into<String>,
     suggestion: impl Into<String>,
 ) -> Error {
-    dbml_error(Some(line), "unsupported_syntax", message, Some(suggestion))
+    unsupported_tagged_err(
+        line,
+        super::super::error_codes::FeatureTag::DbmlUnsupportedSyntax,
+        message,
+        suggestion,
+    )
 }
 
 fn is_ident_start(ch: char) -> bool {
@@ -1173,15 +1196,17 @@ impl Parser {
                             doc.notes.push(note);
                         }
                         "tablepartial" => {
-                            return Err(unsupported_err(
+                            return Err(unsupported_tagged_err(
                                 tok.line,
+                                super::super::error_codes::FeatureTag::DbmlTablePartial,
                                 "`TablePartial` is outside the supported DBML subset",
                                 "inline shared columns directly into each `Table` block",
                             ));
                         }
                         "records" => {
-                            return Err(unsupported_err(
+                            return Err(unsupported_tagged_err(
                                 tok.line,
+                                super::super::error_codes::FeatureTag::DbmlRecords,
                                 "`Records` data blocks are outside the supported DBML subset",
                                 "remove `Records` blocks; DBML ER diagrams render schema definitions only",
                             ));
@@ -1420,8 +1445,9 @@ impl Parser {
             // Check `~partial` unsupported inclusion
             if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Tilde)) {
                 let line = self.current_line();
-                return Err(unsupported_err(
+                return Err(unsupported_tagged_err(
                     line,
+                    super::super::error_codes::FeatureTag::DbmlTablePartial,
                     "`~partial` inclusion is outside the supported DBML subset",
                     "inline the shared columns directly into this Table block",
                 ));

@@ -12,11 +12,11 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::font::measure_max_text_width_family;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -172,6 +172,85 @@ impl std::ops::DerefMut for HeatmapChart {
     }
 }
 
+const HEATMAP_DATUM_TUPLE: &[ValueShape] = &[ValueShape::Index, ValueShape::Number];
+const HEATMAP_DATUM_SHAPE: ValueShape = ValueShape::Tuple(HEATMAP_DATUM_TUPLE);
+
+codec::define_object_spec! {
+    static HEATMAP_SERIES_SPEC: ObjectSpec<HeatmapSeries> {
+        doc_section: "series",
+        fields: [
+            "min" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min = n; } },
+            "max" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max = n; } },
+            "min_color" => ValueShape::Color, default = DefaultMeta::Str("#F0D99C"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.min_color = c; } },
+            "max_color" => ValueShape::Color, default = DefaultMeta::Str("#BF444C"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.max_color = c; } },
+            "min_font_color" => ValueShape::Color, default = DefaultMeta::Str("#464646"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.min_font_color = c; } },
+            "max_font_color" => ValueShape::Color, default = DefaultMeta::Str("#EEEEEE"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.max_font_color = c; } },
+            "colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.colors = cs; } },
+            "steps" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.steps = n; } },
+            "thresholds" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(ts) = scalars::parse_f32_slice(v) { t.thresholds = ts; } },
+            "symbol" => ValueShape::Enum(&["rect", "circle"]), default = DefaultMeta::Str("rect"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        t.symbol = if s.eq_ignore_ascii_case("circle") {
+                            HeatmapSymbol::Circle
+                        } else {
+                            HeatmapSymbol::Rect
+                        };
+                    }
+                },
+            "data" => ValueShape::Items(&HEATMAP_DATUM_SHAPE), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        let mut values = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            if let Some(pair) = item.as_array() && pair.len() == 2 {
+                                values.push(HeatmapData {
+                                    index: pair[0].as_i64().unwrap_or_default() as usize,
+                                    value: pair[1].as_f64().unwrap_or_default() as f32,
+                                });
+                            }
+                        }
+                        t.data = values;
+                    }
+                },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<HeatmapChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "y_axis_data" => ValueShape::StringArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Heatmap)
+                => |t, v, _| { if let Some(d) = scalars::parse_string_slice(v) { t.y_axis_data = d; } },
+            "series" => ValueShape::Object(&HEATMAP_SERIES_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Heatmap)
+                => |t, v, ctx| {
+                    let mut hs = HeatmapSeries::default();
+                    if codec::evaluate_object(&HEATMAP_SERIES_SPEC, &mut hs, v, ctx, 1) {
+                        t.heatmap_series = hs;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for HeatmapChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl HeatmapChart {
     fn fill_default(&mut self) {
         if self.y_axis_configs[0].stroke_color.is_zero() {
@@ -218,75 +297,9 @@ impl HeatmapChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<HeatmapChart> {
-        let mut h = HeatmapChart {
-            ..Default::default()
-        };
-        h.base.fill_option_value(
-            value,
-            &mut h.y_axis_configs,
-            super::schema::HEATMAP_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(y_axis_data) = get_string_slice_from_value(value, "y_axis_data") {
-            h.y_axis_data = y_axis_data;
-        }
-        if let Some(value) = value.get("series") {
-            if let Some(min) = get_f32_from_value(value, "min") {
-                h.heatmap_series.min = min;
-            }
-            if let Some(max) = get_f32_from_value(value, "max") {
-                h.heatmap_series.max = max;
-            }
-            if let Some(min_color) = get_color_from_value(value, "min_color") {
-                h.heatmap_series.min_color = min_color;
-            }
-            if let Some(max_color) = get_color_from_value(value, "max_color") {
-                h.heatmap_series.max_color = max_color;
-            }
-            if let Some(min_font_color) = get_color_from_value(value, "min_font_color") {
-                h.heatmap_series.min_font_color = min_font_color;
-            }
-            if let Some(max_font_color) = get_color_from_value(value, "max_font_color") {
-                h.heatmap_series.max_font_color = max_font_color;
-            }
-            if let Some(colors) = get_color_slice_from_value(value, "colors") {
-                h.heatmap_series.colors = colors;
-            }
-            if let Some(steps) = get_usize_from_value(value, "steps") {
-                h.heatmap_series.steps = steps;
-            }
-            if let Some(thresholds) = get_f32_slice_from_value(value, "thresholds") {
-                h.heatmap_series.thresholds = thresholds;
-            }
-            if let Some(symbol) = get_string_from_value(value, "symbol") {
-                h.heatmap_series.symbol = if symbol.eq_ignore_ascii_case("circle") {
-                    HeatmapSymbol::Circle
-                } else {
-                    HeatmapSymbol::Rect
-                };
-            }
-            if let Some(data) = value.get("data") {
-                let mut values = vec![];
-                if let Some(arr) = data.as_array() {
-                    for item in arr.iter() {
-                        if let Some(arr) = item.as_array() {
-                            if arr.len() != 2 {
-                                continue;
-                            }
-                            values.push(HeatmapData {
-                                index: arr[0].as_i64().unwrap_or_default() as usize,
-                                value: arr[1].as_f64().unwrap_or_default() as f32,
-                            });
-                        }
-                    }
-                }
-                h.heatmap_series.data = values;
-            }
-        }
-        h.fill_default();
-        Ok(h)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     /// Creates a heatmap chart with default theme.
     pub fn new(

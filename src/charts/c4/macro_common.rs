@@ -25,6 +25,19 @@ use super::super::error::{Error, Result};
 use super::super::layout::LayoutDirection;
 use super::super::limits;
 
+pub(crate) fn c4_tagged_err(
+    line: Option<usize>,
+    code: super::super::error_codes::ErrorCode,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: Option<String>,
+) -> Error {
+    super::super::diag::Diag::diagram("c4", code, line, message)
+        .with_feature(feature)
+        .with_maybe_suggestion(suggestion)
+        .into_tagged_error()
+}
+
 pub(crate) fn c4_err(
     line: Option<usize>,
     code: &'static str,
@@ -914,9 +927,10 @@ impl C4MacroBuilder {
             | "without_property_header"
             | "setpropertyheader"
             | "addproperty" => Ok(()),
-            _ => Err(c4_err(
+            _ => Err(c4_tagged_err(
                 Some(line),
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                 format!("unsupported C4 macro `{name}`"),
                 Some(
                     "use standard C4 macros such as `Person`, `System`, `Container`, `Component`, `System_Boundary`, or `Rel`"

@@ -19,6 +19,30 @@ use super::super::error::{Error, Result};
 use super::super::layout::LayoutDirection;
 use super::super::limits;
 
+fn d2_tagged_err(
+    line: usize,
+    code: super::super::error_codes::ErrorCode,
+    feature: super::super::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: impl Into<String>,
+) -> Error {
+    let sug: String = suggestion.into();
+    super::super::diag::Diag::diagram("d2", code, Some(line), message)
+        .with_feature(feature)
+        .with_suggestion(sug)
+        .into_tagged_error()
+}
+
+fn d2_forbidden_kw_tag(kw_lower: &str) -> super::super::error_codes::FeatureTag {
+    match kw_lower {
+        "vars" => super::super::error_codes::FeatureTag::D2Vars,
+        "layers" => super::super::error_codes::FeatureTag::D2Layers,
+        "scenarios" => super::super::error_codes::FeatureTag::D2Scenarios,
+        "steps" => super::super::error_codes::FeatureTag::D2Steps,
+        _ => super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
+    }
+}
+
 /// D2 node shapes supported in the subset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum D2Shape {
@@ -72,18 +96,15 @@ impl D2Shape {
             "sql_table" => Ok(Self::SqlTable),
             "class" => Ok(Self::Class),
             "image" => Ok(Self::Image),
-            other => Err(Error::Diagram {
-                language: "d2",
-                line: Some(line),
-                code: "invalid_shape",
-                message: format!("unsupported D2 shape `{other}`"),
-                suggestion: Some(
-                    "use one of: rectangle, square, page, parallelogram, document, cylinder, \
-                     queue, package, step, callout, stored_data, person, diamond, oval, circle, \
-                     hexagon, cloud, text, code, sql_table, class"
-                        .to_string(),
-                ),
-            }),
+            other => Err(d2_tagged_err(
+                line,
+                super::super::error_codes::ErrorCode::InvalidShape,
+                super::super::error_codes::FeatureTag::D2UnsupportedShape,
+                format!("unsupported D2 shape `{other}`"),
+                "use one of: rectangle, square, page, parallelogram, document, cylinder, \
+                 queue, package, step, callout, stored_data, person, diamond, oval, circle, \
+                 hexagon, cloud, text, code, sql_table, class",
+            )),
         }
     }
 }
@@ -113,15 +134,13 @@ impl SqlConstraint {
             "foreign_key" | "fk" | "foreign" => Ok(Self::ForeignKey),
             "unique" | "unq" | "uk" | "uq" => Ok(Self::Unique),
             "not_null" | "nn" | "notnull" => Ok(Self::NotNull),
-            other => Err(Error::Diagram {
-                language: "d2",
-                line: Some(line),
-                code: "invalid_constraint",
-                message: format!("unsupported sql_table constraint `{other}`"),
-                suggestion: Some(
-                    "use `primary_key`, `foreign_key`, `unique`, or `not_null`".to_string(),
-                ),
-            }),
+            other => Err(d2_tagged_err(
+                line,
+                super::super::error_codes::ErrorCode::InvalidConstraint,
+                super::super::error_codes::FeatureTag::D2UnsupportedConstraint,
+                format!("unsupported sql_table constraint `{other}`"),
+                "use `primary_key`, `foreign_key`, `unique`, or `not_null`",
+            )),
         }
     }
 }
@@ -362,17 +381,14 @@ impl D2ArrowShape {
             "cf-many" => Ok(Self::CfMany),
             "cf-many-required" => Ok(Self::CfManyRequired),
             "box" => Ok(Self::FilledDiamond),
-            other => Err(Error::Diagram {
-                language: "d2",
-                line: Some(line),
-                code: "invalid_style",
-                message: format!("unsupported arrowhead shape `{other}`"),
-                suggestion: Some(
-                    "use one of: none, arrow, triangle, diamond, filled-diamond, circle, \
-                     filled-circle, cross, cf-one, cf-one-required, cf-many, cf-many-required"
-                        .to_string(),
-                ),
-            }),
+            other => Err(d2_tagged_err(
+                line,
+                super::super::error_codes::ErrorCode::InvalidStyle,
+                super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                format!("unsupported arrowhead shape `{other}`"),
+                "use one of: none, arrow, triangle, diamond, filled-diamond, circle, \
+                 filled-circle, cross, cf-one, cf-one-required, cf-many, cf-many-required",
+            )),
         }
     }
 }
@@ -694,33 +710,37 @@ impl<'a> Parser<'a> {
 
         // Strict rejection of file imports & globs/filters at statement start.
         if rest.starts_with("...@") {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsafe_import",
+                super::super::error_codes::ErrorCode::UnsafeImport,
+                super::super::error_codes::FeatureTag::D2UnsafeImport,
                 "file imports (`...@file`) are disallowed in pure-Rust mode",
                 "inline the referenced D2 declarations directly instead of importing external files",
             ));
         }
         if rest.starts_with("...") {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
                 "D2 spread operator `...` is outside the supported subset",
                 "declare properties explicitly or via `classes: { ... }`",
             ));
         }
         if rest.starts_with('@') {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsafe_import",
+                super::super::error_codes::ErrorCode::UnsafeImport,
+                super::super::error_codes::FeatureTag::D2UnsafeImport,
                 "D2 `@import` / `@file` directives are disallowed in pure-Rust mode",
                 "inline the diagram definitions directly instead of using `@import`",
             ));
         }
         if rest.starts_with('&') || rest.starts_with("!*") || rest.starts_with('*') {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
                 "D2 glob and filter selectors (`*`, `&`) are outside the supported subset",
                 "apply styles to specific nodes or via `classes: { ... }`",
             ));
@@ -788,9 +808,10 @@ impl<'a> Parser<'a> {
         }
 
         if is_forbidden_kw && first_path.len() > 1 {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                d2_forbidden_kw_tag(&first_lower),
                 format!(
                     "D2 `{}` blocks and multi-board features are outside the supported subset",
                     first_path[0]
@@ -802,9 +823,10 @@ impl<'a> Parser<'a> {
         let is_color_hint = first_path.last().is_some_and(|s| is_color_property_name(s));
         let (value, block) = self.read_optional_value_and_block(is_color_hint)?;
         if is_forbidden_kw && block.is_some() {
-            return Err(self.err(
+            return Err(d2_tagged_err(
                 stmt_line,
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                d2_forbidden_kw_tag(&first_lower),
                 format!(
                     "D2 `{}` blocks are outside the supported subset",
                     first_path[0]
@@ -1057,9 +1079,10 @@ impl<'a> Parser<'a> {
                 break;
             }
             if seg == "*" || seg == "**" {
-                return Err(self.err(
+                return Err(d2_tagged_err(
                     self.line,
-                    "unsupported_syntax",
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
                     "D2 glob selectors (`*`, `**`) are outside the supported subset",
                     "apply styles to specific nodes or via `classes: { ... }`",
                 ));
@@ -1068,9 +1091,10 @@ impl<'a> Parser<'a> {
             self.skip_horiz_ws();
             if self.peek() == Some('.') {
                 if self.rest().starts_with("...") {
-                    return Err(self.err(
+                    return Err(d2_tagged_err(
                         self.line,
-                        "unsupported_syntax",
+                        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                        super::super::error_codes::FeatureTag::D2UnsupportedSyntax,
                         "unexpected `...` spread in key path",
                         "remove `...` or inline properties directly",
                     ));
@@ -1103,9 +1127,10 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     if ch == '$' && self.rest().starts_with("${") {
-                        return Err(self.err(
+                        return Err(d2_tagged_err(
                             self.line,
-                            "unsupported_syntax",
+                            super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                            super::super::error_codes::FeatureTag::D2Vars,
                             "D2 variable substitution `${...}` is outside the supported subset",
                             "inline the literal value instead of `${...}`",
                         ));
@@ -1223,9 +1248,10 @@ impl<'a> Parser<'a> {
                 return Ok(out);
             }
             if reject_subst && ch == '$' && self.peek() == Some('{') {
-                return Err(self.err(
+                return Err(d2_tagged_err(
                     self.line,
-                    "unsupported_syntax",
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    super::super::error_codes::FeatureTag::D2Vars,
                     "D2 variable substitution `${...}` is outside the supported subset",
                     "inline the literal text instead of `${...}`",
                 ));
@@ -1274,9 +1300,10 @@ impl<'a> Parser<'a> {
                 return Ok(AstValue::Empty);
             }
             Some('@') => {
-                return Err(self.err(
+                return Err(d2_tagged_err(
                     self.line,
-                    "unsafe_import",
+                    super::super::error_codes::ErrorCode::UnsafeImport,
+                    super::super::error_codes::FeatureTag::D2UnsafeImport,
                     "external `@file` references are disallowed in pure-Rust mode",
                     "inline the referenced content directly instead of using `@file`",
                 ));
@@ -1325,9 +1352,10 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if ch == '$' && self.rest().starts_with("${") {
-                return Err(self.err(
+                return Err(d2_tagged_err(
                     self.line,
-                    "unsupported_syntax",
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    super::super::error_codes::FeatureTag::D2Vars,
                     "D2 variable substitution `${...}` is outside the supported subset",
                     "inline the literal value instead of `${...}`",
                 ));
@@ -1426,9 +1454,10 @@ impl<'a> Parser<'a> {
                 }
                 Some(ch) => {
                     if ch == '$' && self.rest().starts_with("${") {
-                        return Err(self.err(
+                        return Err(d2_tagged_err(
                             self.line,
-                            "unsupported_syntax",
+                            super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                            super::super::error_codes::FeatureTag::D2Vars,
                             "D2 variable substitution `${...}` is outside the supported subset",
                             "inline the literal value instead of `${...}`",
                         ));
@@ -1744,15 +1773,13 @@ fn parse_color_strict(raw: &str, line: usize, key: &str) -> Result<Color> {
     if let Some(c) = parse_css_color(raw).or_else(|| parse_hsl_color(raw)) {
         return Ok(c);
     }
-    Err(Error::Diagram {
-        language: "d2",
-        line: Some(line),
-        code: "invalid_style",
-        message: format!("invalid color `{raw}` for `style.{key}`"),
-        suggestion: Some(
-            "use a hex color like `\"#3b82f6\"`, `rgb(...)`, or a CSS color name".to_string(),
-        ),
-    })
+    Err(d2_tagged_err(
+        line,
+        super::super::error_codes::ErrorCode::InvalidStyle,
+        super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+        format!("invalid color `{raw}` for `style.{key}`"),
+        "use a hex color like `\"#3b82f6\"`, `rgb(...)`, or a CSS color name",
+    ))
 }
 
 fn parse_hsl_color(raw: &str) -> Option<Color> {
@@ -1811,13 +1838,13 @@ fn parse_bool_strict(raw: &str, line: usize, key: &str) -> Result<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(true),
         "false" | "0" | "no" => Ok(false),
-        other => Err(Error::Diagram {
-            language: "d2",
-            line: Some(line),
-            code: "invalid_style",
-            message: format!("expected boolean (`true` or `false`) for `{key}`, got `{other}`"),
-            suggestion: Some(format!("set `{key}: true` or `{key}: false`")),
-        }),
+        other => Err(d2_tagged_err(
+            line,
+            super::super::error_codes::ErrorCode::InvalidStyle,
+            super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+            format!("expected boolean (`true` or `false`) for `{key}`, got `{other}`"),
+            format!("set `{key}: true` or `{key}: false`"),
+        )),
     }
 }
 
@@ -1825,13 +1852,13 @@ fn parse_f32_strict(raw: &str, line: usize, key: &str, min: f32, max: f32) -> Re
     let trimmed = raw.trim().trim_end_matches("px");
     match trimmed.parse::<f32>() {
         Ok(v) if v.is_finite() && (min..=max).contains(&v) => Ok(v),
-        _ => Err(Error::Diagram {
-            language: "d2",
-            line: Some(line),
-            code: "invalid_style",
-            message: format!("invalid numeric value `{raw}` for `{key}` (expected {min}..={max})"),
-            suggestion: Some(format!("set `{key}` to a number between {min} and {max}")),
-        }),
+        _ => Err(d2_tagged_err(
+            line,
+            super::super::error_codes::ErrorCode::InvalidStyle,
+            super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+            format!("invalid numeric value `{raw}` for `{key}` (expected {min}..={max})"),
+            format!("set `{key}` to a number between {min} and {max}"),
+        )),
     }
 }
 
@@ -1866,16 +1893,13 @@ fn parse_style_entity(entity: &AstEntity, style: &mut D2Style) -> Result<()> {
             "stroke-dash" => {
                 if let Ok(n) = val.trim().parse::<f32>() {
                     if !n.is_finite() || n < 0.0 {
-                        return Err(Error::Diagram {
-                            language: "d2",
-                            line: Some(line),
-                            code: "invalid_style",
-                            message: format!("invalid `style.stroke-dash` value `{val}`"),
-                            suggestion: Some(
-                                "set `style.stroke-dash` to a non-negative number (e.g. `3`)"
-                                    .to_string(),
-                            ),
-                        });
+                        return Err(d2_tagged_err(
+                            line,
+                            super::super::error_codes::ErrorCode::InvalidStyle,
+                            super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                            format!("invalid `style.stroke-dash` value `{val}`"),
+                            "set `style.stroke-dash` to a non-negative number (e.g. `3`)",
+                        ));
                     }
                     style.stroke_dash = Some(n);
                     style.stroke_dash_str = None;
@@ -1889,15 +1913,13 @@ fn parse_style_entity(entity: &AstEntity, style: &mut D2Style) -> Result<()> {
                             .iter()
                             .all(|p| p.parse::<f32>().is_ok_and(|x| x >= 0.0))
                     {
-                        return Err(Error::Diagram {
-                            language: "d2",
-                            line: Some(line),
-                            code: "invalid_style",
-                            message: format!("invalid `style.stroke-dash` value `{val}`"),
-                            suggestion: Some(
-                                "set `style.stroke-dash` to a number like `3` or `5`".to_string(),
-                            ),
-                        });
+                        return Err(d2_tagged_err(
+                            line,
+                            super::super::error_codes::ErrorCode::InvalidStyle,
+                            super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                            format!("invalid `style.stroke-dash` value `{val}`"),
+                            "set `style.stroke-dash` to a number like `3` or `5`",
+                        ));
                     }
                     style.stroke_dash_str = Some(parts.join(","));
                 }
@@ -1954,15 +1976,13 @@ fn parse_style_entity(entity: &AstEntity, style: &mut D2Style) -> Result<()> {
                     "capitalize" => Some(TextTransform::Capitalize),
                     "none" => None,
                     other => {
-                        return Err(Error::Diagram {
-                            language: "d2",
-                            line: Some(line),
-                            code: "invalid_style",
-                            message: format!("unsupported `style.text-transform` value `{other}`"),
-                            suggestion: Some(
-                                "use `uppercase`, `lowercase`, `capitalize`, or `none`".to_string(),
-                            ),
-                        });
+                        return Err(d2_tagged_err(
+                            line,
+                            super::super::error_codes::ErrorCode::InvalidStyle,
+                            super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                            format!("unsupported `style.text-transform` value `{other}`"),
+                            "use `uppercase`, `lowercase`, `capitalize`, or `none`",
+                        ));
                     }
                 };
             }
@@ -1970,28 +1990,25 @@ fn parse_style_entity(entity: &AstEntity, style: &mut D2Style) -> Result<()> {
                 // Validated cleanly against known D2 patterns; rendered cleanly as solid/tinted fill.
                 let pat = val.trim().to_ascii_lowercase();
                 if !matches!(pat.as_str(), "dots" | "lines" | "grain" | "none") {
-                    return Err(Error::Diagram {
-                        language: "d2",
-                        line: Some(line),
-                        code: "invalid_style",
-                        message: format!("unsupported `style.fill-pattern` value `{val}`"),
-                        suggestion: Some("use `dots`, `lines`, `grain`, or `none`".to_string()),
-                    });
+                    return Err(d2_tagged_err(
+                        line,
+                        super::super::error_codes::ErrorCode::InvalidStyle,
+                        super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                        format!("unsupported `style.fill-pattern` value `{val}`"),
+                        "use `dots`, `lines`, `grain`, or `none`",
+                    ));
                 }
             }
             other => {
-                return Err(Error::Diagram {
-                    language: "d2",
-                    line: Some(line),
-                    code: "invalid_style",
-                    message: format!("unsupported D2 style property `style.{other}`"),
-                    suggestion: Some(
-                        "supported style keys: fill, stroke, stroke-width, stroke-dash, \
-                         border-radius, opacity, font-size, font-color, bold, italic, \
-                         shadow, multiple, 3d"
-                            .to_string(),
-                    ),
-                });
+                return Err(d2_tagged_err(
+                    line,
+                    super::super::error_codes::ErrorCode::InvalidStyle,
+                    super::super::error_codes::FeatureTag::D2UnsupportedStyle,
+                    format!("unsupported D2 style property `style.{other}`"),
+                    "supported style keys: fill, stroke, stroke-width, stroke-dash, \
+                     border-radius, opacity, font-size, font-color, bold, italic, \
+                     shadow, multiple, 3d",
+                ));
             }
         }
     }
@@ -2894,13 +2911,13 @@ pub(crate) fn parse_d2(source: &str) -> Result<D2Graph> {
         if matches!(kl.as_str(), "vars" | "scenarios" | "layers" | "steps")
             && (child.had_block || !child.children.is_empty())
         {
-            return Err(Error::Diagram {
-                language: "d2",
-                line: Some(child.line),
-                code: "unsupported_syntax",
-                message: format!("D2 `{k}` blocks are outside the supported subset"),
-                suggestion: Some(forbidden_kw_suggestion(&kl).to_string()),
-            });
+            return Err(d2_tagged_err(
+                child.line,
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                d2_forbidden_kw_tag(&kl),
+                format!("D2 `{k}` blocks are outside the supported subset"),
+                forbidden_kw_suggestion(&kl),
+            ));
         }
         ctx.lower_entity(std::slice::from_ref(k), child, None)?;
     }

@@ -883,22 +883,46 @@ pub(crate) fn preprocess(raw: &str) -> Result<Preprocessed> {
             }
             #[cfg(not(feature = "c4"))]
             {
-                return Err(Error::Mermaid {
-                    line: Some(first.line_no),
-                    message: format!(
+                return Err(super::super::diag::Diag::mermaid(
+                    super::super::error_codes::ErrorCode::FeatureDisabled,
+                    Some(first.line_no),
+                    format!(
                         "unsupported Mermaid C4 diagram `{keyword}`: C4 support is disabled in this build (enable the `c4` Cargo feature)"
                     ),
-                });
+                )
+                .with_feature(super::super::error_codes::FeatureTag::MermaidC4Disabled)
+                .with_suggestion(
+                    "enable the `c4` Cargo feature or pass `DiagramLanguage::C4` with `--features c4`",
+                )
+                .into_tagged_error());
             }
         }
         _ => {
-            let hint = suggest_diagram_kind(keyword)
-                .map(|s| format!(" (did you mean `{s}`?)"))
-                .unwrap_or_default();
-            return Err(Error::Mermaid {
-                line: Some(first.line_no),
-                message: format!("unsupported Mermaid diagram type `{keyword}`{hint}"),
-            });
+            let diag = if let Some(cand) = suggest_diagram_kind(keyword) {
+                super::super::diag::Diag::mermaid(
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    Some(first.line_no),
+                    format!(
+                        "unsupported Mermaid diagram type `{keyword}` (did you mean `{cand}`?)"
+                    ),
+                )
+                .with_suggestion(format!("replace header keyword with `{cand}`"))
+            } else {
+                super::super::diag::Diag::mermaid(
+                    super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                    Some(first.line_no),
+                    format!("unsupported Mermaid diagram type `{keyword}`"),
+                )
+                .with_suggestion(
+                    "check `mermaid_capabilities()` or `list_diagram_languages()` for supported Mermaid diagram types",
+                )
+            };
+            let tag = if keyword.eq_ignore_ascii_case("zenuml") {
+                super::super::error_codes::FeatureTag::MermaidZenuml
+            } else {
+                super::super::error_codes::FeatureTag::MermaidUnsupportedSyntax
+            };
+            return Err(diag.with_feature(tag).into_tagged_error());
         }
     };
 

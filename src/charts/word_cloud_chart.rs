@@ -12,10 +12,12 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -72,18 +74,6 @@ impl<S: Into<String>> From<(S, f32)> for WordCloudItem {
     }
 }
 
-fn word_cloud_item_from_value(v: &serde_json::Value) -> Option<WordCloudItem> {
-    if !v.is_object() {
-        return None;
-    }
-    Some(WordCloudItem {
-        name: get_string_from_value(v, "name").unwrap_or_default(),
-        value: get_f32_from_value(v, "value").unwrap_or(0.0),
-        color: get_color_from_value(v, "color"),
-        category: get_string_from_value(v, "category").unwrap_or_default(),
-    })
-}
-
 // ── WordCloudChart ─────────────────────────────────────────────────────────────
 
 /// A deterministic word cloud laying out weighted words along an Archimedean
@@ -126,6 +116,58 @@ impl std::ops::DerefMut for WordCloudChart {
     }
 }
 
+codec::define_object_spec! {
+    static WORD_ITEM_SPEC: ObjectSpec<WordCloudItem> {
+        doc_section: "words",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+            "category" => ValueShape::String, default = DefaultMeta::Str(""), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.category = s; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<WordCloudChart> {
+        doc_section: "",
+        fields: [
+            "words" => ValueShape::ArrayOf(&WORD_ITEM_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::WordCloud)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&WORD_ITEM_SPEC, WordCloudItem::default, v, ctx) {
+                        t.words = items;
+                    }
+                },
+            "min_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::bit(ChartId::WordCloud)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min_font_size = n; } },
+            "max_font_size" => ValueShape::Number, default = DefaultMeta::Int(52), essential = EssentialMask::bit(ChartId::WordCloud)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max_font_size = n; } },
+            "word_gap" => ValueShape::Number, default = DefaultMeta::Int(4), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.word_gap = n; } },
+            "rotation_angles" => ValueShape::NumberArray, default = DefaultMeta::Json("[0]"), essential = EssentialMask::bit(ChartId::WordCloud)
+                => |t, v, _| { if let Some(a) = scalars::parse_f32_slice(v) { t.rotation_angles = a; } },
+            "seed" => ValueShape::Uint, default = DefaultMeta::Int(42), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = v.as_u64() { t.seed = s; } },
+            "font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.font_weight = scalars::parse_string(v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for WordCloudChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.fill_default();
+    }
+}
+
 impl WordCloudChart {
     fn fill_default(&mut self) {
         self.min_font_size = DEFAULT_MIN_FONT_SIZE;
@@ -162,38 +204,18 @@ impl WordCloudChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<WordCloudChart> {
-        let mut c = WordCloudChart::default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::WORD_CLOUD_FIELDS,
-            prevalidated,
-        )?;
-        c.fill_default();
-        if let Some(arr) = value.get("words").and_then(|v| v.as_array()) {
-            c.words = arr.iter().filter_map(word_cloud_item_from_value).collect();
-        }
-        if let Some(v) = get_f32_from_value(value, "min_font_size") {
-            c.min_font_size = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "max_font_size") {
-            c.max_font_size = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "word_gap") {
-            c.word_gap = v;
-        }
-        if let Some(v) = get_f32_slice_from_value(value, "rotation_angles") {
-            c.rotation_angles = v;
-        }
-        if let Some(v) = value.get("seed").and_then(|v| v.as_u64()) {
-            c.seed = v;
-        }
-        if let Some(v) = get_string_from_value(value, "font_weight") {
-            c.font_weight = Some(v);
-        }
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let count = self
+            .words
+            .iter()
+            .filter(|w| !w.name.trim().is_empty() && w.value.is_finite() && w.value > 0.0)
+            .count();
+        acc.charge_nodes("words", count)
     }
 
     /// Renders the word cloud chart to an SVG string.
@@ -226,7 +248,8 @@ impl WordCloudChart {
             .enumerate()
             .filter(|(_, w)| !w.name.trim().is_empty() && w.value.is_finite() && w.value > 0.0)
             .collect();
-        super::limits::charge_nodes(valid.len())?;
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
 
         let mut categories: Vec<&str> = Vec::new();
         for &(_, item) in &valid {

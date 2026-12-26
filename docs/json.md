@@ -680,6 +680,7 @@ A color-only override passed as `"dark_theme": "dark"` or `"dark_theme": { ... }
 | `series_label_position` | `"inside"` / `"outside"` | `"outside"` | Where the labels go: inside the slices, or outside with a leader line (the default). |
 | `min_show_label_angle` | number | `0` | Slices spanning fewer degrees than this get no label. |
 | `ring_gap` | number | `6` | Gap between two rings of nested pies (series with a `ring`), in pixels. |
+| `avoid_label_overlap` | boolean | `false` | Shift outside slice labels vertically so neighboring callouts do not overlap. |
 
 <!-- example: pie -->
 

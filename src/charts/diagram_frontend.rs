@@ -14,32 +14,14 @@
 //! static metadata, source-size structural limits, schema validation hooks,
 //! and the shared `*Chart` host lifecycle.
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+use std::collections::HashMap;
 use std::sync::Arc;
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
 use super::base::{ChartBase, DiagramState};
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::diagram_lang::{
     DiagramIssue, DiagramLanguage, DiagramRenderOptions, DiagramSeverity, check_empty_or_mismatch,
-    issue_from_diagram_error,
+    issue_from_diagram_error_with_lang,
 };
 #[cfg(any(
     feature = "mermaid",
@@ -53,21 +35,8 @@ use super::diagram_lang::{
 ))]
 use super::error::Error;
 use super::error::Result;
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
-use super::params::get_string_from_value;
-use super::schema::{
-    C4_FIELDS, D2_FIELDS, DBML_FIELDS, DOT_FIELDS, Field, MAX_VALIDATION_ISSUES, MERMAID_FIELDS,
-    PLANTUML_FIELDS, RenderLimits, SVGBOB_FIELDS, ValidationIssue, WAVEDROM_FIELDS,
-};
+use super::schema::{MAX_VALIDATION_ISSUES, RenderLimits, ValidationIssue};
+use super::theme::Theme;
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
@@ -94,6 +63,182 @@ pub(crate) enum DiagramCheckMode {
     Full,
 }
 
+/// Intermediate target for decoding diagram JSON options via [`codec`].
+#[derive(Default)]
+pub(crate) struct DiagramDecodeState {
+    pub(crate) base: ChartBase,
+    pub(crate) state: DiagramState,
+    pub(crate) source: String,
+    pub(crate) allow_links: bool,
+    #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
+    pub(crate) theme_variables: HashMap<String, String>,
+    pub(crate) default_allow_links: bool,
+}
+
+impl DiagramDecodeState {
+    fn init_theme(&mut self, theme: Arc<Theme>) {
+        self.allow_links = self.default_allow_links;
+        self.state = DiagramState::with_resolved_theme(&mut self.base, theme);
+    }
+
+    pub(crate) fn init_mermaid_theme(&mut self, theme: Arc<Theme>) {
+        self.default_allow_links = true;
+        self.init_theme(theme);
+    }
+
+    pub(crate) fn init_diagram_theme(&mut self, theme: Arc<Theme>) {
+        self.default_allow_links = false;
+        self.init_theme(theme);
+    }
+
+    fn finalize_theme_from_obj(
+        &mut self,
+        obj: &serde_json::Map<String, serde_json::Value>,
+        ctx: &codec::EvalCtx<'_, '_>,
+    ) {
+        match obj.get("theme") {
+            Some(serde_json::Value::String(name)) if !name.is_empty() => {
+                self.state.theme_name = Some(name.clone());
+                self.state.custom_theme = None;
+            }
+            Some(serde_json::Value::Object(_)) => {
+                self.state.theme_name = None;
+                self.state.custom_theme = Some(ctx.light_theme());
+            }
+            _ => {
+                self.state.theme_name = None;
+                self.state.custom_theme = None;
+            }
+        }
+    }
+}
+
+macro_rules! define_diagram_object_spec {
+    (
+        $vis:vis static $NAME:ident : ObjectSpec<DiagramDecodeState>,
+        allow_links_default = $al_def:expr,
+        common_essential = $ess_common:expr,
+        extra_essential = $ess_extra:expr
+        $(, extra_fields: [ $($extra:tt)* ])?
+    ) => {
+        codec::define_object_spec! {
+            $vis static $NAME: ObjectSpec<DiagramDecodeState> {
+                doc_section: "",
+                finish: |t, obj, ctx| t.finalize_theme_from_obj(obj, ctx),
+                fields: [
+                    "source" => ValueShape::String, default = DefaultMeta::None, essential = $ess_common
+                        => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.source = s; } },
+                    "theme" => ValueShape::Theme, default = DefaultMeta::Str("light"), essential = $ess_common
+                        => |_, _, _| {},
+                    "dark_theme" => ValueShape::DarkTheme, default = DefaultMeta::None, essential = EssentialMask::NONE
+                        => |_, _, _| {},
+                    "width" => ValueShape::Size, default = DefaultMeta::Auto, essential = $ess_common
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.width = n; } },
+                    "height" => ValueShape::Size, default = DefaultMeta::Auto, essential = $ess_common
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.height = n; } },
+                    "x" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.x = n; } },
+                    "y" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.y = n; } },
+                    "margin" => ValueShape::Margin, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.base.margin = m; } },
+                    "font_family" => ValueShape::String, default = DefaultMeta::Str("Roboto"), essential = $ess_extra
+                        => |t, v, _| { if let Some(ff) = scalars::parse_string(v) { t.state.set_explicit_font_family(&mut t.base, ff); } },
+                    "background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = $ess_extra
+                        => |t, v, _| { if let Some(bg) = scalars::parse_color(v) { t.state.set_explicit_background_color(&mut t.base, bg); } },
+                    "title_text" => ValueShape::String, default = DefaultMeta::None, essential = $ess_common
+                        => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.title.text = s; } },
+                    "title_font_size" => ValueShape::Number, default = DefaultMeta::Int(18), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.title.font.size = n; } },
+                    "title_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.base.title.font.color = c; } },
+                    "title_font_weight" => ValueShape::String, default = DefaultMeta::Str("bold"), essential = EssentialMask::NONE
+                        => |t, v, _| { t.base.title.font.weight = scalars::parse_string(v); },
+                    "title_margin" => ValueShape::Margin, default = DefaultMeta::None, essential = EssentialMask::NONE
+                        => |t, v, _| { t.base.title.margin = scalars::parse_margin(v); },
+                    "title_align" => ValueShape::Enum(scalars::ALIGN_VALUES), default = DefaultMeta::Str("center"), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(a) = scalars::parse_align(v) { t.base.title.align = a; } },
+                    "title_height" => ValueShape::Number, default = DefaultMeta::Int(45), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.title.height = n; } },
+                    "sub_title_text" => ValueShape::String, default = DefaultMeta::None, essential = $ess_extra
+                        => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.sub_title.text = s; } },
+                    "sub_title_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.sub_title.font.size = n; } },
+                    "sub_title_font_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.base.sub_title.font.color = c; } },
+                    "sub_title_font_weight" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                        => |t, v, _| { t.base.sub_title.font.weight = scalars::parse_string(v); },
+                    "sub_title_margin" => ValueShape::Margin, default = DefaultMeta::None, essential = EssentialMask::NONE
+                        => |t, v, _| { t.base.sub_title.margin = scalars::parse_margin(v); },
+                    "sub_title_align" => ValueShape::Enum(scalars::ALIGN_VALUES), default = DefaultMeta::Str("center"), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(a) = scalars::parse_align(v) { t.base.sub_title.align = a; } },
+                    "sub_title_height" => ValueShape::Number, default = DefaultMeta::Int(20), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.base.sub_title.height = n; } },
+                    "texts" => ValueShape::ArrayOf(&codec::shared::TEXT_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                        => |t, v, ctx| { if let Some(texts) = codec::shared::decode_texts(v, ctx) { t.base.texts = texts; } },
+                    "compact" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.base.compact = b; } },
+                    "text_as_paths" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.base.text_as_paths = b; } },
+                    "animation" => ValueShape::AnyOf(codec::shared::ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                        => |t, v, ctx| {
+                            if let Some(anim) = codec::shared::decode_animation(v, ctx) {
+                                t.base.animation = anim;
+                                t.base.explicit_animation = true;
+                            }
+                        },
+                    "sketch" => ValueShape::AnyOf(codec::shared::SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                        => |t, v, ctx| {
+                            if let Some(sk) = codec::shared::decode_sketch(v, ctx) {
+                                t.state.set_explicit_sketch(&mut t.base, sk);
+                            }
+                        },
+                    "tooltip_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                        => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.base.tooltip.show = b; } },
+                    "allow_links" => ValueShape::Bool, default = DefaultMeta::Bool($al_def), essential = $ess_common
+                        => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.allow_links = b; } },
+                    $($($extra)*)?
+                ]
+            }
+        }
+    };
+}
+
+const DIAGRAM_ALL_MASK: EssentialMask =
+    EssentialMask::DIAGRAM_SOURCE_ALL.union(EssentialMask::bit(ChartId::Mermaid));
+
+define_diagram_object_spec! {
+    pub(crate) static MERMAID_OBJECT_SPEC : ObjectSpec<DiagramDecodeState>,
+    allow_links_default = true,
+    common_essential = DIAGRAM_ALL_MASK,
+    extra_essential = EssentialMask::NONE,
+    extra_fields: [
+        "theme_variables" => ValueShape::ScalarMap, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Mermaid)
+            => |t, v, _| {
+                if let Some(tv) = v.as_object() {
+                    for (k, val) in tv {
+                        let s = match val {
+                            serde_json::Value::String(s) => s.trim().to_string(),
+                            serde_json::Value::Bool(b) => b.to_string(),
+                            serde_json::Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => n.to_string(),
+                            _ => continue,
+                        };
+                        if !s.is_empty() {
+                            t.theme_variables.insert(k.clone(), s);
+                        }
+                    }
+                }
+            },
+    ]
+}
+
+define_diagram_object_spec! {
+    pub(crate) static DIAGRAM_OBJECT_SPEC : ObjectSpec<DiagramDecodeState>,
+    allow_links_default = false,
+    common_essential = DIAGRAM_ALL_MASK,
+    extra_essential = EssentialMask::DIAGRAM_SOURCE_ALL
+}
+
 /// Single-sourced static metadata and optional backend hooks for one
 /// [`DiagramLanguage`]. Always compiled regardless of Cargo features.
 pub(crate) struct DiagramSpec {
@@ -115,8 +260,7 @@ pub(crate) struct DiagramSpec {
     pub(crate) file_extensions: &'static [&'static str],
     pub(crate) schema_title: &'static str,
     pub(crate) schema_description: &'static str,
-    #[allow(dead_code)]
-    pub(crate) fields: &'static [Field],
+    pub(crate) object_spec: &'static ObjectSpec<DiagramDecodeState>,
     pub(crate) minimal_example: &'static str,
     pub(crate) empty_suggestion: &'static str,
     pub(crate) supported_diagrams: fn() -> &'static [&'static str],
@@ -303,83 +447,8 @@ fn d2_unsupported() -> &'static [&'static str] {
     feature = "d2"
 ))]
 pub(crate) fn map_backend_error(language: DiagramLanguage, err: Error) -> Error {
-    match err {
-        Error::Diagram { .. } | Error::DarkThemeIncompatible { .. } => err,
-        Error::LimitExceeded { message, .. } => Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: "limit_exceeded",
-            message,
-            suggestion: None,
-        },
-        #[cfg(feature = "mermaid")]
-        Error::Mermaid { line, message } => {
-            let (code, suggestion) = if message.contains("enable the `c4` Cargo feature") {
-                (
-                    "feature_disabled",
-                    Some(
-                        "enable the `c4` Cargo feature or pass `DiagramLanguage::C4` with `--features c4`"
-                            .to_string(),
-                    ),
-                )
-            } else if message.starts_with("unsupported ") {
-                ("unsupported_syntax", mermaid_suggestion(&message))
-            } else {
-                ("syntax_error", mermaid_suggestion(&message))
-            };
-            Error::Diagram {
-                language: language.as_str(),
-                line,
-                code,
-                message,
-                suggestion,
-            }
-        }
-        #[cfg(feature = "dot")]
-        Error::Dot { line, message } => {
-            let suggestion = dot_suggestion(&message);
-            Error::Diagram {
-                language: language.as_str(),
-                line,
-                code: "syntax_error",
-                message,
-                suggestion,
-            }
-        }
-        other => Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: other.code(),
-            message: other.to_string(),
-            suggestion: None,
-        },
-    }
-}
-
-#[cfg(feature = "mermaid")]
-fn mermaid_suggestion(message: &str) -> Option<String> {
-    if let Some(idx) = message.find("(did you mean `") {
-        let rest = &message[idx + "(did you mean `".len()..];
-        if let Some(end) = rest.find('`') {
-            let cand = &rest[..end];
-            return Some(format!("replace header keyword with `{cand}`"));
-        }
-    }
-    if message.contains("unsupported Mermaid diagram type") {
-        return Some(
-            "check `mermaid_capabilities()` or `list_diagram_languages()` for supported Mermaid diagram types"
-                .to_string(),
-        );
-    }
-    None
-}
-
-#[cfg(feature = "dot")]
-fn dot_suggestion(message: &str) -> Option<String> {
-    if message.contains("expected `graph` or `digraph`") {
-        return Some("begin DOT input with `digraph G { ... }` or `graph G { ... }`".to_string());
-    }
-    None
+    super::diag::take_or_from_error(Some(language.as_str()), err)
+        .into_diagram_surface_error(language.as_str())
 }
 
 #[cfg(any(
@@ -397,9 +466,14 @@ fn wrap_validate(
     source: &str,
     validate_fn: fn(&str) -> Result<()>,
 ) -> Vec<DiagramIssue> {
+    super::diag::clear_origin_diag();
     match validate_fn(source) {
         Ok(()) => Vec::new(),
-        Err(err) => vec![issue_from_diagram_error(map_backend_error(language, err))],
+        Err(err) => {
+            vec![super::diagram_lang::issue_from_diagram_error_with_lang(
+                language, err,
+            )]
+        }
     }
 }
 
@@ -511,7 +585,7 @@ static MERMAID_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".mmd", ".mermaid"],
     schema_title: "Mermaid diagram options",
     schema_description: "Pure-Rust Mermaid diagram renderer supporting 21 diagram types from a Mermaid `source` string.",
-    fields: MERMAID_FIELDS,
+    object_spec: &MERMAID_OBJECT_SPEC,
     minimal_example: "flowchart LR\n  A[Start] --> B[End]",
     empty_suggestion: "start with a Mermaid header such as `flowchart LR` or `sequenceDiagram`",
     #[cfg(feature = "mermaid")]
@@ -549,7 +623,7 @@ static DOT_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".dot", ".gv"],
     schema_title: "Graphviz DOT diagram options",
     schema_description: "Pure-Rust Graphviz DOT diagram renderer supporting `digraph` (layered Sugiyama) and `graph` (force/circular) from a DOT `source` string.",
-    fields: DOT_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "digraph G {\n  A -> B;\n}",
     empty_suggestion: "start with `digraph G { A -> B; }` or `graph G { A -- B; }`",
     #[cfg(feature = "dot")]
@@ -587,7 +661,7 @@ static WAVEDROM_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".json", ".wavedrom"],
     schema_title: "WaveDrom diagram options",
     schema_description: "Pure-Rust WaveDrom timing waveform (`signal`) and register bitfield (`reg`) renderer from a WaveDrom JSON/JSON5 `source` string.",
-    fields: WAVEDROM_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "{\n  \"signal\": [\n    { \"name\": \"clk\", \"wave\": \"p....\" },\n    { \"name\": \"data\", \"wave\": \"x.=.x\", \"data\": [\"OK\"] }\n  ]\n}",
     empty_suggestion: "provide WaveDrom JSON such as `{\"signal\": [{\"name\": \"clk\", \"wave\": \"p..\"}]}`",
     #[cfg(feature = "wavedrom")]
@@ -625,7 +699,7 @@ static SVGBOB_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".bob", ".svgbob"],
     schema_title: "svgbob ASCII diagram options",
     schema_description: "Pure-Rust svgbob ASCII and Unicode box-drawing diagram renderer from an ASCII art `source` string.",
-    fields: SVGBOB_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "+-------+     +-------+\n| Input | --> |  Out  |\n+-------+     +-------+",
     empty_suggestion: "provide ASCII box/arrow art lines",
     #[cfg(feature = "svgbob")]
@@ -663,7 +737,7 @@ static C4_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".dsl", ".c4"],
     schema_title: "C4 architecture diagram options",
     schema_description: "Pure-Rust C4 architecture diagram renderer supporting Structurizr DSL (`workspace`), Mermaid C4 (`C4Context`..`C4Deployment`), and PlantUML C4 from a `source` string.",
-    fields: C4_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "workspace {\n  model {\n    user = person \"User\"\n    sys = softwareSystem \"System\"\n    user -> sys \"Uses\"\n  }\n  views {\n    systemContext sys {\n      include *\n      autoLayout lr\n    }\n  }\n}",
     empty_suggestion: "provide Structurizr DSL (`workspace { ... }`) or C4 elements",
     #[cfg(feature = "c4")]
@@ -701,7 +775,7 @@ static DBML_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".dbml"],
     schema_title: "DBML ER diagram options",
     schema_description: "Pure-Rust Database Markup Language (DBML) entity-relationship diagram renderer from a `source` string.",
-    fields: DBML_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "Table users {\n  id int [pk]\n}\n\nTable posts {\n  id int [pk]\n  user_id int [ref: > users.id]\n}",
     empty_suggestion: "define tables with `Table users { id int [pk] }`",
     #[cfg(feature = "dbml")]
@@ -739,7 +813,7 @@ static PLANTUML_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".puml", ".plantuml", ".iuml", ".pu"],
     schema_title: "PlantUML subset diagram options",
     schema_description: "Pure-Rust PlantUML diagram renderer supporting sequence, class, modern activity, state, component, mindmap, WBS, and gantt (plus PlantUML C4 when `c4` is enabled) from a `source` string.",
-    fields: PLANTUML_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "@startuml\nAlice -> Bob : Hello\n@enduml",
     empty_suggestion: "wrap diagram statements in `@startuml` ... `@enduml`",
     #[cfg(feature = "plantuml")]
@@ -777,7 +851,7 @@ static D2_SPEC: DiagramSpec = DiagramSpec {
     file_extensions: &[".d2"],
     schema_title: "D2 diagram options",
     schema_description: "Pure-Rust D2 declarative diagram renderer supporting nodes, nested containers, edges, `sql_table`, and `class` shapes from a `source` string.",
-    fields: D2_FIELDS,
+    object_spec: &DIAGRAM_OBJECT_SPEC,
     minimal_example: "a -> b: hello",
     empty_suggestion: "provide D2 declarations such as `a -> b: label`",
     #[cfg(feature = "d2")]
@@ -858,7 +932,7 @@ impl DiagramLanguage {
             return;
         }
         if let Err(err) = check_empty_or_mismatch(self, source) {
-            let issue = issue_from_diagram_error(err);
+            let issue = issue_from_diagram_error_with_lang(self, err);
             let code = if issue.code == "limit_exceeded" {
                 "limit_exceeded"
             } else {
@@ -924,6 +998,34 @@ impl RenderLimits {
     }
 }
 
+#[allow(dead_code)]
+pub(crate) fn evaluate_diagram_options<'doc>(
+    lang: DiagramLanguage,
+    value: &'doc serde_json::Value,
+    ctx: &mut codec::EvalCtx<'doc, '_>,
+    required: &[&'static str],
+    extra_metas: &[&'static codec::ObjectMeta],
+) -> DiagramDecodeState {
+    let spec = lang.spec();
+    let on_theme = if lang == DiagramLanguage::Mermaid {
+        DiagramDecodeState::init_mermaid_theme
+    } else {
+        DiagramDecodeState::init_diagram_theme
+    };
+    let mut decoded = DiagramDecodeState::default();
+    codec::evaluate_object_only(
+        &mut decoded,
+        spec.object_spec,
+        on_theme,
+        |t, dark| t.base.dark_theme = dark,
+        value,
+        ctx,
+        required,
+        extra_metas,
+    );
+    decoded
+}
+
 #[cfg(any(
     feature = "mermaid",
     feature = "dot",
@@ -938,19 +1040,22 @@ impl DiagramState {
     pub(crate) fn decode_diagram_value(
         lang: DiagramLanguage,
         value: &serde_json::Value,
-        prevalidated: bool,
-    ) -> Result<(ChartBase, Self, String, bool)> {
+        _prevalidated: bool,
+    ) -> Result<DiagramDecodeState> {
         let spec = lang.spec();
-        if !prevalidated {
-            super::schema::validate(value, &[spec.fields])?;
-        }
-        let source = get_string_from_value(value, "source").unwrap_or_default();
-        let mut base = ChartBase::default();
-        let mut state = Self::from_json_theme(&mut base, value)?;
-        let mut allow_links = spec.default_allow_links;
-        state.apply_common_json(&mut base, &mut allow_links, value);
-        state.resolve_dark_theme(&mut base, value)?;
-        Ok((base, state, source, allow_links))
+        let on_theme = if lang == DiagramLanguage::Mermaid {
+            DiagramDecodeState::init_mermaid_theme
+        } else {
+            DiagramDecodeState::init_diagram_theme
+        };
+        codec::decode_standalone_chart(
+            spec.object_spec,
+            on_theme,
+            |t, dark| t.base.dark_theme = dark,
+            value,
+            &[],
+            &[&codec::shared::ENVELOPE_META],
+        )
     }
 
     pub(crate) fn from_render_options(
@@ -1062,17 +1167,16 @@ macro_rules! impl_diagram_chart {
                 value: &serde_json::Value,
                 prevalidated: bool,
             ) -> $crate::charts::error::Result<Self> {
-                let (base, state, source, allow_links) =
-                    $crate::charts::base::DiagramState::decode_diagram_value(
-                        $lang,
-                        value,
-                        prevalidated,
-                    )?;
+                let decoded = $crate::charts::base::DiagramState::decode_diagram_value(
+                    $lang,
+                    value,
+                    prevalidated,
+                )?;
                 Ok(Self {
-                    base,
-                    source,
-                    allow_links,
-                    state,
+                    base: decoded.base,
+                    source: decoded.source,
+                    allow_links: decoded.allow_links,
+                    state: decoded.state,
                 })
             }
 

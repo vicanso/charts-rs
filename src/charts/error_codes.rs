@@ -81,670 +81,795 @@ const fn retired_tag(
     }
 }
 
-/// All registered error codes in alphabetical order.
-static ERROR_CODES: &[CodeInfo] = &[
-    code(
+const fn str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+macro_rules! define_error_codes {
+    (
+        $( $variant:ident => ($code:literal, $cat:literal, $desc:literal) ),+ $(,)?
+    ) => {
+        /// Compile-time registry of every error code exported by `charts-rs`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[allow(dead_code)]
+        pub(crate) enum ErrorCode {
+            $( $variant ),+
+        }
+
+        impl ErrorCode {
+            pub(crate) const fn as_str(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $code ),+
+                }
+            }
+
+            pub(crate) const fn try_from_str(s: &str) -> Option<Self> {
+                $(
+                    if str_eq(s, $code) {
+                        return Some(Self::$variant);
+                    }
+                )+
+                None
+            }
+
+            #[allow(dead_code)]
+            pub(crate) const fn from_str_checked(s: &str) -> Self {
+                match Self::try_from_str(s) {
+                    Some(code) => code,
+                    None => panic!("unknown ErrorCode literal"),
+                }
+            }
+        }
+
+        /// All registered error codes in alphabetical order.
+        static ERROR_CODES: &[CodeInfo] = &[
+            $( code($code, $cat, $desc) ),+
+        ];
+    };
+}
+
+macro_rules! build_feature_tag_items {
+    (
+        @step
+        enums: [ $( $variant:ident => $e_tag:literal, )* ]
+        infos: [ $( $info:expr, )* ]
+    ) => {
+        /// Active compile-time `feature` tags only; retired tags cannot be constructed.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[allow(dead_code)]
+        pub(crate) enum FeatureTag {
+            $( $variant ),*
+        }
+
+        #[allow(dead_code)]
+        impl FeatureTag {
+            pub(crate) const ALL: &'static [Self] = &[ $( Self::$variant ),* ];
+
+            pub(crate) const fn as_str(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $e_tag ),*
+                }
+            }
+        }
+
+        /// All registered `feature` tags in alphabetical order.
+        static FEATURE_TAGS: &[FeatureTagInfo] = &[
+            $( $info ),*
+        ];
+    };
+    (
+        @step
+        enums: [ $($enums:tt)* ]
+        infos: [ $($infos:tt)* ]
+        active $variant:ident ($tag:literal, $domain:literal, $desc:literal $(,)?) , $($rest:tt)*
+    ) => {
+        build_feature_tag_items!(
+            @step
+            enums: [ $($enums)* $variant => $tag, ]
+            infos: [ $($infos)* tag($tag, $domain, $desc), ]
+            $($rest)*
+        );
+    };
+    (
+        @step
+        enums: [ $($enums:tt)* ]
+        infos: [ $($infos:tt)* ]
+        retired ($tag:literal, $domain:literal, $desc:literal, $since:literal $(,)?) , $($rest:tt)*
+    ) => {
+        build_feature_tag_items!(
+            @step
+            enums: [ $($enums)* ]
+            infos: [ $($infos)* retired_tag($tag, $domain, $desc, $since), ]
+            $($rest)*
+        );
+    };
+}
+
+macro_rules! define_feature_tags {
+    ( $($body:tt)* ) => {
+        build_feature_tag_items!(
+            @step
+            enums: []
+            infos: []
+            $($body)*
+        );
+    };
+}
+
+define_error_codes! {
+    AmbiguousDiagram => (
         "ambiguous_diagram",
         "diagram",
-        "WaveDrom input contains both `signal` and `reg` root keys or ambiguous mode.",
+        "WaveDrom input contains both `signal` and `reg` root keys or ambiguous mode."
     ),
-    code(
+    C4Syntax => (
         "c4_syntax",
         "validation",
-        "C4 diagram `source` failed syntax validation inside chart JSON validation.",
+        "C4 diagram `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    D2Syntax => (
         "d2_syntax",
         "validation",
-        "D2 diagram `source` failed syntax validation inside chart JSON validation.",
+        "D2 diagram `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    DarkThemeIncompatible => (
         "dark_theme_incompatible",
         "core",
-        "Light and dark passes produced incompatible geometry or SVG DOM trees for `dark_theme`.",
+        "Light and dark passes produced incompatible geometry or SVG DOM trees for `dark_theme`."
     ),
-    code(
+    DbmlSyntax => (
         "dbml_syntax",
         "validation",
-        "DBML diagram `source` failed syntax validation inside chart JSON validation.",
+        "DBML diagram `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    Dot => (
         "dot",
         "diagram",
-        "Graphviz DOT parser or renderer error returned from `Error::Dot`.",
+        "Graphviz DOT parser or renderer error returned from `Error::Dot`."
     ),
-    code(
+    DotSyntax => (
         "dot_syntax",
         "validation",
-        "Graphviz DOT `source` failed syntax validation inside chart JSON validation.",
+        "Graphviz DOT `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    DuplicateId => (
         "duplicate_id",
         "diagram",
-        "Duplicate element or boundary identifier in a C4 diagram.",
+        "Duplicate element or boundary identifier in a C4 diagram."
     ),
-    code(
+    EmptyDiagram => (
         "empty_diagram",
         "diagram",
-        "Diagram parsed cleanly into zero renderable elements or lanes.",
+        "Diagram parsed cleanly into zero renderable elements or lanes."
     ),
-    code(
+    EmptyInput => (
         "empty_input",
         "diagram",
-        "Input string is empty or contains only whitespace/comments.",
+        "Input string is empty or contains only whitespace/comments."
     ),
-    code(
+    FeatureDisabled => (
         "feature_disabled",
         "diagram",
-        "Requested diagram language or integration requires an uncompiled Cargo feature.",
+        "Requested diagram language or integration requires an uncompiled Cargo feature."
     ),
-    code(
+    FontNotFound => (
         "font_not_found",
         "core",
-        "Requested font family is missing from the font registry.",
+        "Requested font family is missing from the font registry."
     ),
-    code(
+    GridTooLarge => (
         "grid_too_large",
         "diagram",
-        "svgbob ASCII grid dimensions or byte size exceed bounds.",
+        "svgbob ASCII grid dimensions or byte size exceed bounds."
     ),
-    code(
+    IgnoredSkinparam => (
         "ignored_skinparam",
         "diagram",
-        "Non-allowlisted PlantUML `skinparam` directive was ignored with a warning.",
+        "Non-allowlisted PlantUML `skinparam` directive was ignored with a warning."
     ),
-    code(
+    ImageEncode => (
         "image_encode",
         "raster",
-        "Raster image encoder (`png`/`jpeg`/`webp`/`avif`) failed.",
+        "Raster image encoder (`png`/`jpeg`/`webp`/`avif`) failed."
     ),
-    code(
+    ImageRaw => (
         "image_raw",
         "raster",
-        "RGBA pixel buffer length does not match target image dimensions.",
+        "RGBA pixel buffer length does not match target image dimensions."
     ),
-    code(
+    ImageSize => (
         "image_size",
         "raster",
-        "Raster target width or height is zero or invalid.",
+        "Raster target width or height is zero or invalid."
     ),
-    code(
+    InvalidBitfield => (
         "invalid_bitfield",
         "diagram",
-        "WaveDrom register `reg` field definition or bit width is invalid.",
+        "WaveDrom register `reg` field definition or bit width is invalid."
     ),
-    code(
+    InvalidCargoMetadata => (
         "invalid_cargo_metadata",
         "source",
-        "`cargo metadata` JSON is missing required workspace or package fields.",
+        "`cargo metadata` JSON is missing required workspace or package fields."
     ),
-    code(
+    InvalidCharacter => (
         "invalid_character",
         "diagram",
-        "svgbob input contains disallowed control characters.",
+        "svgbob input contains disallowed control characters."
     ),
-    code(
+    InvalidColor => (
         "invalid_color",
         "validation",
-        "Color value is not a valid hex string, CSS `rgb()`/`rgba()`, or named color.",
+        "Color value is not a valid hex string, CSS `rgb()`/`rgba()`, or named color."
     ),
-    code(
+    InvalidConfig => (
         "invalid_config",
         "diagram",
-        "WaveDrom `config` object contains invalid properties or values.",
+        "WaveDrom `config` object contains invalid properties or values."
     ),
-    code(
+    InvalidConstraint => (
         "invalid_constraint",
         "diagram",
-        "D2 `sql_table` or `class` member constraint is not supported.",
+        "D2 `sql_table` or `class` member constraint is not supported."
     ),
-    code(
+    InvalidData => (
         "invalid_data",
         "diagram",
-        "WaveDrom `data` array or wave data mapping is malformed.",
+        "WaveDrom `data` array or wave data mapping is malformed."
     ),
-    code(
+    InvalidDimensions => (
         "invalid_dimensions",
         "diagram",
-        "svgbob computed SVG canvas dimensions are zero or non-finite.",
+        "svgbob computed SVG canvas dimensions are zero or non-finite."
     ),
-    code(
+    InvalidDirection => (
         "invalid_direction",
         "diagram",
-        "D2 `direction` value is not one of `up`, `down`, `left`, `right`.",
+        "D2 `direction` value is not one of `up`, `down`, `left`, `right`."
     ),
-    code(
+    InvalidEdge => (
         "invalid_edge",
         "diagram",
-        "WaveDrom `edge` specification has an invalid operator or node label.",
+        "WaveDrom `edge` specification has an invalid operator or node label."
     ),
-    code(
+    InvalidEnum => (
         "invalid_enum",
         "validation",
-        "JSON string value is outside the allowed enumeration for that field.",
+        "JSON string value is outside the allowed enumeration for that field."
     ),
-    code(
+    InvalidGroup => (
         "invalid_group",
         "diagram",
-        "WaveDrom signal group nesting or array structure is invalid.",
+        "WaveDrom signal group nesting or array structure is invalid."
     ),
-    code(
+    InvalidJson => (
         "invalid_json",
         "source",
-        "JSON-based source-format input failed `serde_json` parsing.",
+        "JSON-based source-format input failed `serde_json` parsing."
     ),
-    code(
+    InvalidOpenapi => (
         "invalid_openapi",
         "source",
-        "OpenAPI JSON document is missing expected version or schema objects.",
+        "OpenAPI JSON document is missing expected version or schema objects."
     ),
-    code(
+    InvalidOption => (
         "invalid_option",
         "diagram",
-        "Diagram render option (such as `width` or `height`) is non-finite or negative.",
+        "Diagram render option (such as `width` or `height`) is non-finite or negative."
     ),
-    code(
+    InvalidPackageLock => (
         "invalid_package_lock",
         "source",
-        "npm `package-lock.json` is malformed or missing dependency metadata.",
+        "npm `package-lock.json` is malformed or missing dependency metadata."
     ),
-    code(
+    InvalidRoot => (
         "invalid_root",
         "diagram",
-        "WaveDrom root JSON5 value is not an object.",
+        "WaveDrom root JSON5 value is not an object."
     ),
-    code(
+    InvalidSchema => (
         "invalid_schema",
         "source",
-        "JSON Schema root document is not a valid schema object.",
+        "JSON Schema root document is not a valid schema object."
     ),
-    code(
+    InvalidShape => (
         "invalid_shape",
         "diagram",
-        "D2 `shape` property value is outside the supported shape set.",
+        "D2 `shape` property value is outside the supported shape set."
     ),
-    code(
+    InvalidStyle => (
         "invalid_style",
         "diagram",
-        "D2 `style.*` property key or value is invalid or unsupported.",
+        "D2 `style.*` property key or value is invalid or unsupported."
     ),
-    code(
+    InvalidType => (
         "invalid_type",
         "validation",
-        "JSON or WaveDrom field has an unexpected value type.",
+        "JSON or WaveDrom field has an unexpected value type."
     ),
-    code(
+    InvalidWaveToken => (
         "invalid_wave_token",
         "diagram",
-        "WaveDrom `wave` waveform string contains an unrecognized cycle character.",
+        "WaveDrom `wave` waveform string contains an unrecognized cycle character."
     ),
-    code(
+    Io => (
         "io",
         "core",
-        "Underlying filesystem I/O error (for example reading a font file).",
+        "Underlying filesystem I/O error (for example reading a font file)."
     ),
-    code(
+    Json => (
         "json",
         "core",
-        "Malformed JSON syntax (`serde_json::Error`).",
+        "Malformed JSON syntax (`serde_json::Error`)."
     ),
-    code(
+    LanguageMismatch => (
         "language_mismatch",
         "diagram",
-        "Input syntax clearly belongs to a different `DiagramLanguage` than requested.",
+        "Input syntax clearly belongs to a different `DiagramLanguage` than requested."
     ),
-    code(
+    LegacyActivityUnsupported => (
         "legacy_activity_unsupported",
         "diagram",
-        "PlantUML legacy `(*) -->` activity syntax is outside the supported subset.",
+        "PlantUML legacy `(*) -->` activity syntax is outside the supported subset."
     ),
-    code(
+    LimitExceeded => (
         "limit_exceeded",
         "validation",
-        "Input, structural, layout, output, or raster pixel bound was exceeded.",
+        "Input, structural, layout, output, or raster pixel bound was exceeded."
     ),
-    code(
+    Mermaid => (
         "mermaid",
         "diagram",
-        "Mermaid parser or renderer error returned from `Error::Mermaid`.",
+        "Mermaid parser or renderer error returned from `Error::Mermaid`."
     ),
-    code(
+    MermaidSyntax => (
         "mermaid_syntax",
         "validation",
-        "Mermaid `source` failed syntax validation inside chart JSON validation.",
+        "Mermaid `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    MissingDiagramBody => (
         "missing_diagram_body",
         "diagram",
-        "WaveDrom root object contains neither `signal` nor `reg`.",
+        "WaveDrom root object contains neither `signal` nor `reg`."
     ),
-    code(
+    MissingRequired => (
         "missing_required",
         "validation",
-        "Required JSON field is missing or null.",
+        "Required JSON field is missing or null."
     ),
-    code(
+    NestingLimit => (
         "nesting_limit",
         "diagram",
-        "Input nesting depth (such as WaveDrom JSON5 nesting) exceeded limit.",
+        "Input nesting depth (such as WaveDrom JSON5 nesting) exceeded limit."
     ),
-    code(
+    NoDefinitions => (
         "no_definitions",
         "source",
-        "Schema input (`graphql_sdl`/`json_schema`/`protobuf`) defines no types.",
+        "Schema input (`graphql_sdl`/`json_schema`/`protobuf`) defines no types."
     ),
-    code(
+    NoOutlineItems => (
         "no_outline_items",
         "source",
-        "Markdown outline contains no headings or list items to transpile.",
+        "Markdown outline contains no headings or list items to transpile."
     ),
-    code(
+    NoPackages => (
         "no_packages",
         "source",
-        "Dependency graph input contains no packages.",
+        "Dependency graph input contains no packages."
     ),
-    code(
+    NoSchemas => (
         "no_schemas",
         "source",
-        "OpenAPI document contains no `components.schemas` or `definitions`.",
+        "OpenAPI document contains no `components.schemas` or `definitions`."
     ),
-    code(
+    NoTables => (
         "no_tables",
         "source",
-        "SQL DDL input contains no `CREATE TABLE` statements.",
+        "SQL DDL input contains no `CREATE TABLE` statements."
     ),
-    code(
+    OutOfRange => (
         "out_of_range",
         "validation",
-        "Numeric JSON field is outside its valid bounds.",
+        "Numeric JSON field is outside its valid bounds."
     ),
-    code(
+    Params => (
         "params",
         "core",
-        "Invalid chart parameter, unknown chart type, or JSON limit error.",
+        "Invalid chart parameter, unknown chart type, or JSON limit error."
     ),
-    code(
+    ParseFont => (
         "parse_font",
         "core",
-        "Font binary failed `ttf-parser` header/table parsing.",
+        "Font binary failed `ttf-parser` header/table parsing."
     ),
-    code(
+    PdfEncode => (
         "pdf_encode",
         "pdf",
-        "Vector PDF export (`svg_to_pdf*`) failed while parsing SVG or serializing PDF.",
+        "Vector PDF export (`svg_to_pdf*`) failed while parsing SVG or serializing PDF."
     ),
-    code(
+    PlantumlSyntax => (
         "plantuml_syntax",
         "validation",
-        "PlantUML `source` failed syntax validation inside chart JSON validation.",
+        "PlantUML `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    SvgParse => (
         "svg_parse",
         "raster",
-        "SVG markup failed `usvg` parsing prior to rasterization.",
+        "SVG markup failed `usvg` parsing prior to rasterization."
     ),
-    code(
+    SvgbobSyntax => (
         "svgbob_syntax",
         "validation",
-        "svgbob `source` failed syntax validation inside chart JSON validation.",
+        "svgbob `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    SyntaxError => (
         "syntax_error",
         "diagram",
-        "Diagram or source input failed syntactic parsing.",
+        "Diagram or source input failed syntactic parsing."
     ),
-    code(
+    UnbalancedBrace => (
         "unbalanced_brace",
         "diagram",
-        "C4 Structurizr or macro input has unmatched `{` or `}` delimiters.",
+        "C4 Structurizr or macro input has unmatched `{` or `}` delimiters."
     ),
-    code(
+    UndefinedNode => (
         "undefined_node",
         "diagram",
-        "WaveDrom `edge` references an undeclared node glyph.",
+        "WaveDrom `edge` references an undeclared node glyph."
     ),
-    code(
+    UnknownEdge => (
         "unknown_edge",
         "diagram",
-        "D2 edge declaration references an invalid or malformed endpoint.",
+        "D2 edge declaration references an invalid or malformed endpoint."
     ),
-    code(
+    UnknownElement => (
         "unknown_element",
         "diagram",
-        "C4 relationship or view references an undeclared element identifier.",
+        "C4 relationship or view references an undeclared element identifier."
     ),
-    code(
+    UnknownField => (
         "unknown_field",
         "validation",
-        "JSON or WaveDrom object contains an unrecognized field key.",
+        "JSON or WaveDrom object contains an unrecognized field key."
     ),
-    code(
+    UnknownMap => (
         "unknown_map",
         "validation",
-        "`geo_json` string names a map not registered with `register_geo_json`.",
+        "`geo_json` string names a map not registered with `register_geo_json`."
     ),
-    code(
+    UnknownTheme => (
         "unknown_theme",
         "validation",
-        "`theme` names a theme not built in or registered with `add_theme`.",
+        "`theme` names a theme not built in or registered with `add_theme`."
     ),
-    code(
+    UnrenderableGrid => (
         "unrenderable_grid",
         "diagram",
-        "svgbob input produced no renderable geometric elements.",
+        "svgbob input produced no renderable geometric elements."
     ),
-    code(
+    UnsafeImport => (
         "unsafe_import",
         "diagram",
-        "D2 external `@import` or `@file` directive was rejected for sandbox safety.",
+        "D2 external `@import` or `@file` directive was rejected for sandbox safety."
     ),
-    code(
+    UnsafeInclude => (
         "unsafe_include",
         "diagram",
-        "Local filesystem or URL `!include` / `extends` directive was rejected.",
+        "Local filesystem or URL `!include` / `extends` directive was rejected."
     ),
-    code(
+    UnsupportedPreprocessor => (
         "unsupported_preprocessor",
         "diagram",
-        "General PlantUML preprocessor directive (`!define`, `!if`, etc.) is unsupported.",
+        "General PlantUML preprocessor directive (`!define`, `!if`, etc.) is unsupported."
     ),
-    code(
+    UnsupportedSkin => (
         "unsupported_skin",
         "diagram",
-        "WaveDrom `config.skin` value is not in the supported skin set.",
+        "WaveDrom `config.skin` value is not in the supported skin set."
     ),
-    code(
+    UnsupportedSyntax => (
         "unsupported_syntax",
         "diagram",
-        "Valid diagram construct lies outside the declared supported subset.",
+        "Valid diagram construct lies outside the declared supported subset."
     ),
-    code(
+    WavedromSyntax => (
         "wavedrom_syntax",
         "validation",
-        "WaveDrom `source` failed syntax validation inside chart JSON validation.",
+        "WaveDrom `source` failed syntax validation inside chart JSON validation."
     ),
-    code(
+    YamlUnsupported => (
         "yaml_unsupported",
         "source",
-        "YAML OpenAPI input was rejected because `open_api` accepts JSON only.",
+        "YAML OpenAPI input was rejected because `open_api` accepts JSON only."
     ),
-];
+}
 
-/// All registered `feature` tags in alphabetical order.
-static FEATURE_TAGS: &[FeatureTagInfo] = &[
-    tag(
+define_feature_tags! {
+    active C4UnsafeInclude (
         "c4.unsafe_include",
         "c4",
-        "External C4 `!include` or Structurizr `workspace extends` reference rejected.",
+        "External C4 `!include` or Structurizr `workspace extends` reference rejected."
     ),
-    tag(
+    active C4UnsupportedSyntax (
         "c4.unsupported_syntax",
         "c4",
-        "C4 Structurizr or macro directive outside the supported static subset.",
+        "C4 Structurizr or macro directive outside the supported static subset."
     ),
-    tag(
+    active C4UnsupportedView (
         "c4.unsupported_view",
         "c4",
-        "Structurizr view statement outside the supported view types.",
+        "Structurizr view statement outside the supported view types."
     ),
-    tag(
+    active ChartFeatureDisabled (
         "chart.feature_disabled",
         "chart",
-        "Chart or diagram language requires an optional Cargo feature not enabled in this build.",
+        "Chart or diagram language requires an optional Cargo feature not enabled in this build."
     ),
-    tag(
+    active ChartUnknownType (
         "chart.unknown_type",
         "chart",
-        "`MultiChart` child specifies an unrecognized chart type.",
+        "`MultiChart` child specifies an unrecognized chart type."
     ),
-    tag(
+    active D2Layers (
         "d2.layers",
         "d2",
-        "D2 multi-board `layers` block rejected (outside supported subset).",
+        "D2 multi-board `layers` block rejected (outside supported subset)."
     ),
-    tag(
+    active D2Scenarios (
         "d2.scenarios",
         "d2",
-        "D2 multi-board `scenarios` block rejected (outside supported subset).",
+        "D2 multi-board `scenarios` block rejected (outside supported subset)."
     ),
-    tag(
+    active D2Steps (
         "d2.steps",
         "d2",
-        "D2 multi-board `steps` block rejected (outside supported subset).",
+        "D2 multi-board `steps` block rejected (outside supported subset)."
     ),
-    tag(
+    active D2UnsafeImport (
         "d2.unsafe_import",
         "d2",
-        "D2 `@import` or `@file` external file reference rejected.",
+        "D2 `@import` or `@file` external file reference rejected."
     ),
-    tag(
+    active D2UnsupportedConstraint (
         "d2.unsupported_constraint",
         "d2",
-        "D2 `sql_table` or `class` constraint outside supported subset.",
+        "D2 `sql_table` or `class` constraint outside supported subset."
     ),
-    tag(
+    active D2UnsupportedShape (
         "d2.unsupported_shape",
         "d2",
-        "D2 `shape` value outside the supported shape list.",
+        "D2 `shape` value outside the supported shape list."
     ),
-    tag(
+    active D2UnsupportedStyle (
         "d2.unsupported_style",
         "d2",
-        "D2 `style.*` property or value outside supported subset.",
+        "D2 `style.*` property or value outside supported subset."
     ),
-    tag(
+    active D2UnsupportedSyntax (
         "d2.unsupported_syntax",
         "d2",
-        "D2 spread (`...`), glob selector (`*`/`&`), or other unsupported construct.",
+        "D2 spread (`...`), glob selector (`*`/`&`), or other unsupported construct."
     ),
-    tag(
+    active D2Vars (
         "d2.vars",
         "d2",
-        "D2 `vars` block or `${...}` variable substitution rejected.",
+        "D2 `vars` block or `${...}` variable substitution rejected."
     ),
-    tag(
+    active DbmlRecords (
         "dbml.records",
         "dbml",
-        "DBML `Records` data block rejected (schema definitions only).",
+        "DBML `Records` data block rejected (schema definitions only)."
     ),
-    tag(
+    active DbmlTablePartial (
         "dbml.table_partial",
         "dbml",
-        "DBML `TablePartial` or `~partial` reuse rejected.",
+        "DBML `TablePartial` or `~partial` reuse rejected."
     ),
-    tag(
+    active DbmlUnsupportedSyntax (
         "dbml.unsupported_syntax",
         "dbml",
-        "Other DBML construct or setting outside the supported subset.",
+        "Other DBML construct or setting outside the supported subset."
     ),
-    tag(
+    active DotUnsupportedSyntax (
         "dot.unsupported_syntax",
         "dot",
-        "Graphviz DOT construct outside the supported pure-Rust subset.",
+        "Graphviz DOT construct outside the supported pure-Rust subset."
     ),
-    tag(
+    active GraphqlSdlUnsupportedSyntax (
         "graphql_sdl.unsupported_syntax",
         "graphql_sdl",
-        "GraphQL SDL statement outside supported schema definitions.",
+        "GraphQL SDL statement outside supported schema definitions."
     ),
-    tag(
+    active LimitMaxCanvasSide (
         "limit.max_canvas_side",
         "limit",
-        "Canvas `width` or `height` exceeds `RenderLimits::max_canvas_side`.",
+        "Canvas `width` or `height` exceeds `RenderLimits::max_canvas_side`."
     ),
-    tag(
+    active LimitMaxDataPoints (
         "limit.max_data_points",
         "limit",
-        "Total JSON array elements exceed `RenderLimits::max_data_points`.",
+        "Total JSON array elements exceed `RenderLimits::max_data_points`."
     ),
-    tag(
+    active LimitMaxEdges (
         "limit.max_edges",
         "limit",
-        "Diagram or chart edge/link count exceeds `RenderLimits::max_edges`.",
+        "Diagram or chart edge/link count exceeds `RenderLimits::max_edges`."
     ),
-    tag(
+    active LimitMaxJsonBytes (
         "limit.max_json_bytes",
         "limit",
-        "Input JSON byte length exceeds `RenderLimits::max_json_bytes`.",
+        "Input JSON byte length exceeds `RenderLimits::max_json_bytes`."
     ),
-    tag(
+    active LimitMaxLayoutWork (
         "limit.max_layout_work",
         "limit",
-        "Constructive layout or density computation exceeds `RenderLimits::max_layout_work`.",
+        "Constructive layout or density computation exceeds `RenderLimits::max_layout_work`."
     ),
-    tag(
+    active LimitMaxNestingDepth (
         "limit.max_nesting_depth",
         "limit",
-        "Input or container nesting depth exceeds `RenderLimits::max_nesting_depth`.",
+        "Input or container nesting depth exceeds `RenderLimits::max_nesting_depth`."
     ),
-    tag(
+    active LimitMaxNodes (
         "limit.max_nodes",
         "limit",
-        "Diagram or chart node/item count exceeds `RenderLimits::max_nodes`.",
+        "Diagram or chart node/item count exceeds `RenderLimits::max_nodes`."
     ),
-    tag(
+    active LimitMaxPageSize (
         "limit.max_page_size",
         "limit",
-        "PDF page width or height exceeds `PdfOptions::max_page_size`.",
+        "PDF page width or height exceeds `PdfOptions::max_page_size`."
     ),
-    tag(
+    active LimitMaxPixels (
         "limit.max_pixels",
         "limit",
-        "Raster pixel output exceeds `RasterOptions::max_pixels`.",
+        "Raster pixel output exceeds `RasterOptions::max_pixels`."
     ),
-    tag(
+    active LimitMaxSourceBytes (
         "limit.max_source_bytes",
         "limit",
-        "Diagram source byte length exceeds `RenderLimits::max_*_source`.",
+        "Diagram source byte length exceeds `RenderLimits::max_*_source`."
     ),
-    tag(
+    active LimitMaxSvgBytes (
         "limit.max_svg_bytes",
         "limit",
-        "Rendered SVG byte size exceeds `RenderLimits::max_svg_bytes`.",
+        "Rendered SVG byte size exceeds `RenderLimits::max_svg_bytes`."
     ),
-    tag(
+    active MermaidC4Disabled (
         "mermaid.c4_disabled",
         "mermaid",
-        "Mermaid `C4*` header used when the `c4` feature is disabled.",
+        "Mermaid `C4*` header used when the `c4` feature is disabled."
     ),
-    retired_tag(
+    retired (
         "mermaid.journey",
         "mermaid",
         "Historical tag for Mermaid `journey` rejections; supported since v2.8.0.",
-        "2.8.0",
+        "2.8.0"
     ),
-    retired_tag(
+    retired (
         "mermaid.requirement_diagram",
         "mermaid",
         "Historical tag for Mermaid `requirementDiagram` rejections; supported since v2.8.0.",
-        "2.8.0",
+        "2.8.0"
     ),
-    tag(
+    active MermaidUnsupportedSyntax (
         "mermaid.unsupported_syntax",
         "mermaid",
-        "Other Mermaid diagram type or syntax outside the supported subset.",
+        "Other Mermaid diagram type or syntax outside the supported subset."
     ),
-    tag(
+    active MermaidZenuml (
         "mermaid.zenuml",
         "mermaid",
-        "Mermaid `zenuml` diagram type rejected (non-goal).",
+        "Mermaid `zenuml` diagram type rejected (non-goal)."
     ),
-    tag(
+    active OpenApiYamlInput (
         "open_api.yaml_input",
         "open_api",
-        "YAML OpenAPI specification rejected (`open_api` requires JSON).",
+        "YAML OpenAPI specification rejected (`open_api` requires JSON)."
     ),
-    tag(
+    active PlantUmlArchimate (
         "plantuml.archimate",
         "plantuml",
-        "PlantUML `archimate` or `@startarchimate` diagram rejected.",
+        "PlantUML `archimate` or `@startarchimate` diagram rejected."
     ),
-    tag(
+    active PlantUmlDitaaDot (
         "plantuml.ditaa_dot",
         "plantuml",
-        "PlantUML `ditaa` or `@startditaa` diagram rejected (use `svgbob`).",
+        "PlantUML `ditaa` or `@startditaa` diagram rejected (use `svgbob`)."
     ),
-    tag(
+    active PlantUmlEbnfRegex (
         "plantuml.ebnf_regex",
         "plantuml",
-        "PlantUML `regex`/`ebnf` or `@startregex`/`@startebnf` diagram rejected.",
+        "PlantUML `regex`/`ebnf` or `@startregex`/`@startebnf` diagram rejected."
     ),
-    tag(
+    active PlantUmlIgnoredSkinparam (
         "plantuml.ignored_skinparam",
         "plantuml",
-        "Non-allowlisted PlantUML `skinparam` key ignored with warning.",
+        "Non-allowlisted PlantUML `skinparam` key ignored with warning."
     ),
-    tag(
+    active PlantUmlJsonYaml (
         "plantuml.json_yaml",
         "plantuml",
-        "PlantUML `@startjson` or `@startyaml` diagram rejected (use `sources`).",
+        "PlantUML `@startjson` or `@startyaml` diagram rejected (use `sources`)."
     ),
-    tag(
+    active PlantUmlLegacyActivity (
         "plantuml.legacy_activity",
         "plantuml",
-        "Legacy PlantUML `(*) -->` activity diagram syntax rejected.",
+        "Legacy PlantUML `(*) -->` activity diagram syntax rejected."
     ),
-    tag(
+    active PlantUmlNwdiag (
         "plantuml.nwdiag",
         "plantuml",
-        "PlantUML `nwdiag` or `@startnwdiag` diagram rejected.",
+        "PlantUML `nwdiag` or `@startnwdiag` diagram rejected."
     ),
-    tag(
+    active PlantUmlPreprocessorDefine (
         "plantuml.preprocessor_define",
         "plantuml",
-        "PlantUML `!define`, `!procedure`, `!if`, or `!theme` preprocessor rejected.",
+        "PlantUML `!define`, `!procedure`, `!if`, or `!theme` preprocessor rejected."
     ),
-    tag(
+    active PlantUmlSalt (
         "plantuml.salt",
         "plantuml",
-        "PlantUML `salt` or `@startsalt` UI wireframe rejected.",
+        "PlantUML `salt` or `@startsalt` UI wireframe rejected."
     ),
-    tag(
+    active PlantUmlTiming (
         "plantuml.timing",
         "plantuml",
-        "PlantUML timing keywords (`robust`/`concise`/`clock`/`binary`/`analog`) rejected.",
+        "PlantUML timing keywords (`robust`/`concise`/`clock`/`binary`/`analog`) rejected."
     ),
-    tag(
+    active PlantUmlUnsafeInclude (
         "plantuml.unsafe_include",
         "plantuml",
-        "PlantUML local file or URL `!include` directive rejected.",
+        "PlantUML local file or URL `!include` directive rejected."
     ),
-    tag(
+    active PlantUmlUnsupportedSyntax (
         "plantuml.unsupported_syntax",
         "plantuml",
-        "Other PlantUML block header, `<style>`, or statement outside subset.",
+        "Other PlantUML block header, `<style>`, or statement outside subset."
     ),
-    tag(
+    active ProtobufUnsupportedSyntax (
         "protobuf.unsupported_syntax",
         "protobuf",
-        "Protobuf `.proto` construct outside supported subset.",
+        "Protobuf `.proto` construct outside supported subset."
     ),
-    tag(
+    active SqlDdlUnsupportedSyntax (
         "sql_ddl.unsupported_syntax",
         "sql_ddl",
-        "Non-DDL or unsupported SQL statement rejected by `sql_ddl` transpiler.",
+        "Non-DDL or unsupported SQL statement rejected by `sql_ddl` transpiler."
     ),
-    tag(
+    active SvgbobGridTooLarge (
         "svgbob.grid_too_large",
         "svgbob",
-        "svgbob ASCII art grid rows, columns, cells, or bytes exceeded bounds.",
+        "svgbob ASCII art grid rows, columns, cells, or bytes exceeded bounds."
     ),
-    tag(
+    active WaveDromAssign (
         "wavedrom.assign",
         "wavedrom",
-        "WaveDrom `assign` combinational schematic rejected.",
+        "WaveDrom `assign` combinational schematic rejected."
     ),
-    tag(
+    active WaveDromUnsupportedSkin (
         "wavedrom.unsupported_skin",
         "wavedrom",
-        "WaveDrom `config.skin` value outside supported skin names.",
+        "WaveDrom `config.skin` value outside supported skin names."
     ),
-    tag(
+    active WaveDromUnsupportedSyntax (
         "wavedrom.unsupported_syntax",
         "wavedrom",
-        "WaveDrom JsonML array markup or unsupported syntax rejected.",
+        "WaveDrom JsonML array markup or unsupported syntax rejected."
     ),
-];
+}
 
 /// Returns all registered machine-readable error codes in alphabetical order.
 pub fn error_codes() -> &'static [CodeInfo] {
@@ -754,207 +879,4 @@ pub fn error_codes() -> &'static [CodeInfo] {
 /// Returns all registered `feature` construct/limit tags in alphabetical order.
 pub fn feature_tags() -> &'static [FeatureTagInfo] {
     FEATURE_TAGS
-}
-
-/// Maps a `(language, code, message)` diagnostic emitted by diagram front-ends
-/// into a stable static `feature` tag when one applies.
-#[allow(dead_code)]
-pub(crate) fn classify_diagram_feature(
-    language: &str,
-    code: &str,
-    message: &str,
-) -> Option<&'static str> {
-    if code == "feature_disabled" {
-        if language == "mermaid" && message.contains("C4") {
-            return Some("mermaid.c4_disabled");
-        }
-        return Some("chart.feature_disabled");
-    }
-    if code == "limit_exceeded" {
-        return classify_limit_feature(message);
-    }
-    if code == "nesting_limit" {
-        return Some("limit.max_nesting_depth");
-    }
-    if code == "grid_too_large" {
-        return Some("svgbob.grid_too_large");
-    }
-    if code == "yaml_unsupported" {
-        return Some("open_api.yaml_input");
-    }
-    if code == "ignored_skinparam" {
-        return Some("plantuml.ignored_skinparam");
-    }
-    if code == "legacy_activity_unsupported" {
-        return Some("plantuml.legacy_activity");
-    }
-    if code == "unsupported_skin" {
-        return Some("wavedrom.unsupported_skin");
-    }
-    if code == "unsafe_include" {
-        return match language {
-            "plantuml" => Some("plantuml.unsafe_include"),
-            "c4" => Some("c4.unsafe_include"),
-            _ => None,
-        };
-    }
-    if code == "unsafe_import" {
-        return (language == "d2").then_some("d2.unsafe_import");
-    }
-    if code == "unsupported_preprocessor" {
-        return match language {
-            "plantuml" => Some("plantuml.preprocessor_define"),
-            "c4" => Some("c4.unsupported_syntax"),
-            _ => None,
-        };
-    }
-
-    match language {
-        "mermaid" => classify_mermaid_feature(code, message),
-        "plantuml" if code == "unsupported_syntax" => Some(classify_plantuml_unsupported(message)),
-        "d2" => classify_d2_feature(code, message),
-        "c4" if code == "unsupported_syntax" => Some(classify_c4_unsupported(message)),
-        "dbml" if code == "unsupported_syntax" => Some(classify_dbml_unsupported(message)),
-        "wavedrom" if code == "unsupported_syntax" => Some(classify_wavedrom_unsupported(message)),
-        "dot" if code == "unsupported_syntax" => Some("dot.unsupported_syntax"),
-        "sql_ddl" if code == "unsupported_syntax" => Some("sql_ddl.unsupported_syntax"),
-        "graphql_sdl" if code == "unsupported_syntax" => Some("graphql_sdl.unsupported_syntax"),
-        "protobuf" if code == "unsupported_syntax" => Some("protobuf.unsupported_syntax"),
-        _ => None,
-    }
-}
-
-#[allow(dead_code)]
-fn classify_limit_feature(message: &str) -> Option<&'static str> {
-    if message.contains("max_json_bytes") {
-        Some("limit.max_json_bytes")
-    } else if message.contains("max_canvas_side") {
-        Some("limit.max_canvas_side")
-    } else if message.contains("max_data_points") {
-        Some("limit.max_data_points")
-    } else if message.contains("max_diagram_source")
-        || message.contains("_source")
-        || message.contains("maximum allowed size")
-    {
-        Some("limit.max_source_bytes")
-    } else if message.contains("max_layout_work") {
-        Some("limit.max_layout_work")
-    } else if message.contains("max_svg_bytes") {
-        Some("limit.max_svg_bytes")
-    } else if message.contains("max_pixels") {
-        Some("limit.max_pixels")
-    } else if message.contains("max_nesting_depth")
-        || message.contains("subgraph depth")
-        || message.contains("nesting")
-    {
-        Some("limit.max_nesting_depth")
-    } else if message.contains("max_edges") || message.contains("edge count") {
-        Some("limit.max_edges")
-    } else if message.contains("max_nodes")
-        || message.contains("node count")
-        || message.contains("lane count")
-        || message.contains("cycle span")
-        || message.contains("bitfield")
-        || message.contains("config.bits")
-        || message.contains("packages")
-        || message.contains("module nodes")
-    {
-        Some("limit.max_nodes")
-    } else {
-        None
-    }
-}
-
-#[allow(dead_code)]
-fn classify_mermaid_feature(code: &str, message: &str) -> Option<&'static str> {
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("c4 support is disabled") || lower.contains("enable the `c4` cargo feature") {
-        return Some("mermaid.c4_disabled");
-    }
-    if lower.contains("unsupported mermaid diagram type `journey`") {
-        return Some("mermaid.journey");
-    }
-    if lower.contains("unsupported mermaid diagram type `requirementdiagram`") {
-        return Some("mermaid.requirement_diagram");
-    }
-    if lower.contains("unsupported mermaid diagram type `zenuml`") {
-        return Some("mermaid.zenuml");
-    }
-    if code == "unsupported_syntax" || lower.starts_with("unsupported ") {
-        return Some("mermaid.unsupported_syntax");
-    }
-    None
-}
-
-#[allow(dead_code)]
-fn classify_plantuml_unsupported(message: &str) -> &'static str {
-    if message.contains("timing diagram") {
-        "plantuml.timing"
-    } else if message.contains("`salt`") || message.contains("`@startsalt`") {
-        "plantuml.salt"
-    } else if message.contains("`nwdiag`") || message.contains("`@startnwdiag`") {
-        "plantuml.nwdiag"
-    } else if message.contains("`archimate`") || message.contains("`@startarchimate`") {
-        "plantuml.archimate"
-    } else if message.contains("`ditaa`") || message.contains("`@startditaa`") {
-        "plantuml.ditaa_dot"
-    } else if message.contains("regex") || message.contains("ebnf") {
-        "plantuml.ebnf_regex"
-    } else if message.contains("@startjson") || message.contains("@startyaml") {
-        "plantuml.json_yaml"
-    } else {
-        "plantuml.unsupported_syntax"
-    }
-}
-
-#[allow(dead_code)]
-fn classify_d2_feature(code: &str, message: &str) -> Option<&'static str> {
-    match code {
-        "invalid_shape" => Some("d2.unsupported_shape"),
-        "invalid_style" => Some("d2.unsupported_style"),
-        "invalid_constraint" => Some("d2.unsupported_constraint"),
-        "unsupported_syntax" => {
-            if message.contains("`vars`") || message.contains("${...}") {
-                Some("d2.vars")
-            } else if message.contains("`layers`") {
-                Some("d2.layers")
-            } else if message.contains("`scenarios`") {
-                Some("d2.scenarios")
-            } else if message.contains("`steps`") {
-                Some("d2.steps")
-            } else {
-                Some("d2.unsupported_syntax")
-            }
-        }
-        _ => None,
-    }
-}
-
-#[allow(dead_code)]
-fn classify_c4_unsupported(message: &str) -> &'static str {
-    if message.contains("view") {
-        "c4.unsupported_view"
-    } else {
-        "c4.unsupported_syntax"
-    }
-}
-
-#[allow(dead_code)]
-fn classify_dbml_unsupported(message: &str) -> &'static str {
-    if message.contains("TablePartial") || message.contains("~partial") {
-        "dbml.table_partial"
-    } else if message.contains("Records") {
-        "dbml.records"
-    } else {
-        "dbml.unsupported_syntax"
-    }
-}
-
-#[allow(dead_code)]
-fn classify_wavedrom_unsupported(message: &str) -> &'static str {
-    if message.contains("`assign`") {
-        "wavedrom.assign"
-    } else {
-        "wavedrom.unsupported_syntax"
-    }
 }

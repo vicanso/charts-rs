@@ -158,31 +158,14 @@ impl MermaidChart {
         value: &serde_json::Value,
         prevalidated: bool,
     ) -> Result<Self> {
-        let (base, state, source, allow_links) =
+        let decoded =
             DiagramState::decode_diagram_value(DiagramLanguage::Mermaid, value, prevalidated)?;
-        let mut theme_variables = HashMap::new();
-        if let Some(tv) = value.get("theme_variables").and_then(|v| v.as_object()) {
-            for (k, v) in tv {
-                let val = match v {
-                    serde_json::Value::String(s) => s.trim().to_string(),
-                    serde_json::Value::Bool(b) => b.to_string(),
-                    serde_json::Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => {
-                        n.to_string()
-                    }
-                    _ => continue,
-                };
-                if !val.is_empty() {
-                    theme_variables.insert(k.clone(), val);
-                }
-            }
-        }
-
         Ok(Self {
-            base,
-            source,
-            allow_links,
-            theme_variables,
-            state,
+            base: decoded.base,
+            source: decoded.source,
+            allow_links: decoded.allow_links,
+            theme_variables: decoded.theme_variables,
+            state: decoded.state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         })
@@ -670,6 +653,7 @@ impl MermaidChart {
 
 #[cfg(feature = "c4")]
 fn retag_c4_err_as_mermaid(err: Error) -> Error {
+    super::diag::retag_origin_for_mermaid();
     match err {
         Error::Diagram {
             language: "c4",

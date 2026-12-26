@@ -23,7 +23,7 @@ use super::super::diagram::c4::{
 use super::super::error::Result;
 use super::super::layout::LayoutDirection;
 use super::super::limits;
-use super::macro_common::{c4_err, parse_c4_color, parse_c4_shape, split_tags};
+use super::macro_common::{c4_err, c4_tagged_err, parse_c4_color, parse_c4_shape, split_tags};
 
 // ── Tokenizer ─────────────────────────────────────────────────────────────────
 
@@ -614,9 +614,10 @@ impl Parser {
         match kw.as_str() {
             "!include" | "!include_many" | "!include_once" => {
                 let target = stmt.get(1).map(|t| self.tok_text(t)).unwrap_or_default();
-                Err(c4_err(
+                Err(c4_tagged_err(
                     Some(line),
-                    "unsafe_include",
+                    super::super::error_codes::ErrorCode::UnsafeInclude,
+                    super::super::error_codes::FeatureTag::C4UnsafeInclude,
                     format!("Structurizr `!include {target}` is forbidden"),
                     Some(
                         "inline model and view definitions directly inside the workspace (local files and URLs are never read)"
@@ -624,9 +625,10 @@ impl Parser {
                     ),
                 ))
             }
-            "!plugin" | "!script" => Err(c4_err(
+            "!plugin" | "!script" => Err(c4_tagged_err(
                 Some(line),
-                "unsupported_syntax",
+                super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                 format!("Structurizr `{kw}` is outside the supported static subset"),
                 Some(
                     "remove dynamic plugin/script blocks and use static model/view declarations"
@@ -720,9 +722,10 @@ impl Parser {
                     .get(1)
                     .is_some_and(|t| self.tok_text(t).eq_ignore_ascii_case("extends"))
                 {
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line),
-                        "unsafe_include",
+                        super::super::error_codes::ErrorCode::UnsafeInclude,
+                        super::super::error_codes::FeatureTag::C4UnsafeInclude,
                         "`workspace extends ...` external inheritance is forbidden",
                         Some("declare the full workspace inline without external file/URL references".to_string()),
                     ));
@@ -842,9 +845,10 @@ impl Parser {
                     }
                 }
                 _ => {
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line),
-                        "unsupported_syntax",
+                        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                        super::super::error_codes::FeatureTag::C4UnsupportedSyntax,
                         format!("unsupported workspace directive `{}`", self.tok_text(&stmt[0])),
                         Some("place elements inside `model { ... }` and views inside `views { ... }`".to_string()),
                     ));
@@ -1345,9 +1349,10 @@ impl Parser {
                     }
                 }
                 _ => {
-                    return Err(c4_err(
+                    return Err(c4_tagged_err(
                         Some(line),
-                        "unsupported_syntax",
+                        super::super::error_codes::ErrorCode::UnsupportedSyntax,
+                        super::super::error_codes::FeatureTag::C4UnsupportedView,
                         format!("unsupported Structurizr view statement `{}`", self.tok_text(&stmt[0])),
                         Some(
                             "supported views are `systemLandscape`, `systemContext`, `container`, `component`, `deployment`, `dynamic`, and `styles`"
@@ -2516,9 +2521,10 @@ fn lower_to_diagram(ast: &WorkspaceAst) -> Result<ParsedC4Diagram> {
                     );
                     if seen_edges.insert(key) {
                         if diagram.relations.len() >= max_edges {
-                            return Err(c4_err(
+                            return Err(c4_tagged_err(
                                 Some(rel.line),
-                                "limit_exceeded",
+                                super::super::error_codes::ErrorCode::LimitExceeded,
+                                super::super::error_codes::FeatureTag::LimitMaxEdges,
                                 format!(
                                     "C4 lifted relationship count ({}) exceeds max_edges ({max_edges})",
                                     diagram.relations.len() + 1

@@ -39,7 +39,11 @@ static PAGE: &str = include_str!("../../docs/json.md");
 
 /// One documented key.
 pub(crate) struct Row {
+    /// The type column, as written.
+    #[allow(dead_code)]
+    pub r#type: &'static str,
     /// The default column, as written (backticks included).
+    #[allow(dead_code)]
     pub default: &'static str,
     /// The description column, as written.
     pub description: &'static str,
@@ -214,28 +218,78 @@ fn parse(page: &'static str) -> Reference {
         {
             pending_intro = Some(intro);
         } else if let Some(section) = section
-            && let Some(row) = line.strip_prefix("| `")
-            && let Some((key, rest)) = row.split_once('`')
+            && line.starts_with("| `")
+            && let [key_cell, r#type, default, description] = split_markdown_cells(line)[..]
+            && let Some(key) = key_cell.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
         {
-            let cells: Vec<&'static str> = rest
-                .trim()
-                .trim_start_matches('|')
-                .trim_end_matches('|')
-                .splitn(3, '|')
-                .map(str::trim)
-                .collect();
-            if let [_, default, description] = cells[..] {
-                reference.sections.entry(section).or_default().push((
-                    key,
-                    Row {
-                        default,
-                        description,
-                    },
-                ));
-            }
+            reference.sections.entry(section).or_default().push((
+                key,
+                Row {
+                    r#type,
+                    default,
+                    description,
+                },
+            ));
         }
     }
     reference
+}
+
+/// Splits a pipe-delimited Markdown table row into trimmed cells while ignoring
+/// pipes escaped with `\` or enclosed in backtick code spans.
+pub(crate) fn split_markdown_cells(line: &'static str) -> Vec<&'static str> {
+    let s = line.trim();
+    let Some(rest) = s.strip_prefix('|') else {
+        return Vec::new();
+    };
+    let bytes = rest.as_bytes();
+    let mut cells = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut tick_len = 0usize;
+    let mut ended_with_pipe = false;
+
+    while i < bytes.len() {
+        if tick_len == 0 {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'`' {
+                let mut run = 1usize;
+                while i + run < bytes.len() && bytes[i + run] == b'`' {
+                    run += 1;
+                }
+                tick_len = run;
+                i += run;
+                continue;
+            }
+            if bytes[i] == b'|' {
+                cells.push(rest[start..i].trim());
+                i += 1;
+                start = i;
+                ended_with_pipe = i == bytes.len();
+                continue;
+            }
+            i += 1;
+        } else if bytes[i] == b'`' {
+            let mut run = 1usize;
+            while i + run < bytes.len() && bytes[i + run] == b'`' {
+                run += 1;
+            }
+            if run == tick_len {
+                tick_len = 0;
+            }
+            i += run;
+        } else {
+            i += 1;
+        }
+    }
+
+    if !ended_with_pipe {
+        cells.push(rest[start..].trim());
+    }
+    cells
 }
 
 /// `bar` for `bar`, `bar.series_list`, …
@@ -329,11 +383,32 @@ mod tests {
         assert!(r.row("scatter", "x_axis_config", "axis_min").is_some());
         assert!(r.row("bar", "series_symbol", "type").is_some());
         assert!(r.row("bar", "", "no_such_key").is_none());
+        assert_eq!(row.r#type, "number > 0");
         assert!(r.intro("line").unwrap().starts_with("Lines over"));
         assert!(r.intro("mermaid").is_some());
         let example: serde_json::Value =
             serde_json::from_str(r.example("calendar").unwrap()).unwrap();
         assert!(example["data"].is_array());
+        // Pipe characters inside backticks stay inside their cell instead of splitting columns.
+        let delta = r.row("stat", "", "delta_formatter").unwrap();
+        assert_eq!(delta.default, "`\"{c}%\"`");
+        assert!(delta.description.contains("`|delta|`"));
+        let bob = r.row("svgbob", "", "source").unwrap();
+        assert_eq!(bob.r#type, "string");
+        assert!(bob.description.contains("`|`"));
+    }
+
+    #[test]
+    fn splits_markdown_cells_with_backticks_and_escapes() {
+        assert_eq!(
+            split_markdown_cells(r#"| `k` | `a|b` | `c` | desc \| pipe and ``a|b`` |"#),
+            vec![
+                r#"`k`"#,
+                r#"`a|b`"#,
+                r#"`c`"#,
+                r#"desc \| pipe and ``a|b``"#
+            ]
+        );
     }
 
     #[test]

@@ -12,10 +12,11 @@
 
 use super::base::{ChartBase, LabelBoxes};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::error_codes::ErrorCode;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -448,22 +449,6 @@ fn is_valid_geo_coord(lon: f64, lat: f64) -> bool {
         && (-90.0..=90.0).contains(&lat)
 }
 
-fn map_point_from_value(value: &serde_json::Value) -> Option<MapPoint> {
-    let arr = value.get("coord")?.as_array()?;
-    let lon = arr.first()?.as_f64()?;
-    let lat = arr.get(1)?.as_f64()?;
-    if !is_valid_geo_coord(lon, lat) {
-        return None;
-    }
-    Some(MapPoint {
-        name: get_string_from_value(value, "name").unwrap_or_default(),
-        coord: (lon, lat),
-        value: get_f32_from_value(value, "value").filter(|n| n.is_finite()),
-        color: get_color_from_value(value, "color"),
-        category: get_string_from_value(value, "category").unwrap_or_default(),
-    })
-}
-
 fn format_unvalued_point_label(fmt: &str, category: &str, name: &str) -> String {
     if fmt == THOUSANDS_FORMAT_LABEL
         || fmt == VALUE_FORMAT_LABEL
@@ -569,6 +554,173 @@ struct Outline {
     center: Point,
 }
 
+const GEO_COORD_TUPLE: &[ValueShape] = &[
+    ValueShape::NumberRange(-180.0, 180.0),
+    ValueShape::NumberRange(-90.0, 90.0),
+];
+const GEO_COORD_SHAPE: ValueShape = ValueShape::Tuple(GEO_COORD_TUPLE);
+const MAP_DATUM_TUPLE: &[ValueShape] = &[ValueShape::String, ValueShape::Number];
+const MAP_DATUM_SHAPE: ValueShape = ValueShape::Tuple(MAP_DATUM_TUPLE);
+
+#[derive(Default)]
+struct MapPointDecode {
+    name: String,
+    coord: Option<(f64, f64)>,
+    value: Option<f32>,
+    color: Option<Color>,
+    category: String,
+}
+
+codec::define_object_spec! {
+    static MAP_POINT_SPEC: ObjectSpec<MapPointDecode> {
+        doc_section: "points",
+        finish: |t, _, ctx| {
+            if t.coord.is_none() && !ctx.is_full() {
+                ctx.path.push(codec::PathPart::Key("coord"));
+                let p = ctx.current_path();
+                ctx.push_diag(crate::charts::diag::Diag::params(
+                    ErrorCode::InvalidType,
+                    p.clone(),
+                    format!("field `{p}` must be [lon, lat] with lon in -180..=180 and lat in -90..=90"),
+                ));
+                ctx.path.pop();
+            }
+        },
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::Str(""), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "coord" => GEO_COORD_SHAPE, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array()
+                        && let (Some(lon), Some(lat)) = (arr.first().and_then(|x| x.as_f64()), arr.get(1).and_then(|x| x.as_f64()))
+                        && is_valid_geo_coord(lon, lat)
+                    {
+                        t.coord = Some((lon, lat));
+                    }
+                },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.value = scalars::parse_f32(v).filter(|n| n.is_finite()); },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+            "category" => ValueShape::String, default = DefaultMeta::Str(""), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.category = s; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<MapChart> {
+        doc_section: "",
+        finish: |t, obj, ctx| {
+            t.theme_label_color = obj
+                .get("series_label_font_color")
+                .and_then(scalars::parse_color)
+                .is_none()
+                .then_some(t.series.label.font.color);
+            if let Some(geo_json) = obj.get("geo_json") && !geo_json.is_null() {
+                let name_property = obj
+                    .get("name_property")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("name");
+                t.regions = ctx.registry.resolve_geo_json_value(geo_json, name_property);
+            }
+        },
+        fields: [
+            "geo_json" => ValueShape::GeoJson, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Map)
+                => |_, _, _| {},
+            "name_property" => ValueShape::String, default = DefaultMeta::Str("name"), essential = EssentialMask::NONE
+                => |_, _, _| {},
+            "data" => ValueShape::Items(&MAP_DATUM_SHAPE), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        t.data = arr
+                            .iter()
+                            .filter_map(|item| {
+                                let pair = item.as_array()?;
+                                let name = pair.first()?.as_str()?;
+                                Some((name.to_string(), pair.get(1)?.as_f64()? as f32))
+                            })
+                            .collect();
+                    }
+                },
+            "projection" => ValueShape::Enum(&["mercator", "equirectangular"]), default = DefaultMeta::Str("mercator"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(s) = v.as_str() {
+                        t.projection = if s.eq_ignore_ascii_case("equirectangular") {
+                            MapProjection::Equirectangular
+                        } else {
+                            MapProjection::Mercator
+                        };
+                    }
+                },
+            "min" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min = n; } },
+            "max" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max = n; } },
+            "min_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.min_color = c; } },
+            "max_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.max_color = c; } },
+            "colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.colors = cs; } },
+            "steps" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.steps = n; } },
+            "thresholds" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, _| { if let Some(ts) = scalars::parse_f32_slice(v) { t.thresholds = ts; } },
+            "empty_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.empty_color = c; } },
+            "border_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.border_color = c; } },
+            "border_width" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(w) = scalars::parse_f32(v) { t.border_width = w; } },
+            "label_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.label_show = b; } },
+            "visual_map_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { t.visual_map_show = scalars::parse_bool(v); },
+            "points" => ValueShape::ArrayOf(&MAP_POINT_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&MAP_POINT_SPEC, MapPointDecode::default, v, ctx) {
+                        t.points = items
+                            .into_iter()
+                            .filter_map(|p| Some(MapPoint {
+                                name: p.name,
+                                coord: p.coord?,
+                                value: p.value,
+                                color: p.color,
+                                category: p.category,
+                            }))
+                            .collect();
+                    }
+                },
+            "point_min_size" => ValueShape::Number, default = DefaultMeta::Int(4), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.point_min_size = n; } },
+            "point_max_size" => ValueShape::Number, default = DefaultMeta::Int(20), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.point_max_size = n; } },
+            "point_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.point_color = scalars::parse_color(v); },
+            "point_colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.point_colors = cs; } },
+            "point_label_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Map)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.point_label_show = b; } },
+            "point_label_formatter" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.point_label_formatter = scalars::parse_string(v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for MapChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, base: &codec::BaseDecodeTarget) {
+        self.base.is_light = base.base.is_light;
+        self.base.background_color = base.base.background_color;
+        self.base.series.colors = base.base.series.colors.clone();
+        self.fill_default();
+    }
+}
+
 impl MapChart {
     fn fill_default(&mut self) {
         let first = get_color(&self.series.colors, 0);
@@ -626,113 +778,9 @@ impl MapChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<MapChart> {
-        let mut c = MapChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::MAP_FIELDS,
-            prevalidated,
-        )?;
-        c.fill_default();
-        c.theme_label_color = get_color_from_value(value, "series_label_font_color")
-            .is_none()
-            .then_some(c.series.label.font.color);
-        let name_property =
-            get_string_from_value(value, "name_property").unwrap_or_else(|| "name".to_string());
-        if let Some(geo_json) = value.get("geo_json") {
-            c.regions = resolve_geo_json(geo_json, &name_property);
-        }
-        // [[name, value], ...]
-        if let Some(arr) = value.get("data").and_then(|v| v.as_array()) {
-            c.data = arr
-                .iter()
-                .filter_map(|item| {
-                    let pair = item.as_array()?;
-                    let name = pair.first()?.as_str()?;
-                    Some((name.to_string(), pair.get(1)?.as_f64()? as f32))
-                })
-                .collect();
-        }
-        if let Some(projection) = get_string_from_value(value, "projection") {
-            c.projection = if projection.eq_ignore_ascii_case("equirectangular") {
-                MapProjection::Equirectangular
-            } else {
-                MapProjection::Mercator
-            };
-        }
-        if let Some(v) = get_f32_from_value(value, "min") {
-            c.min = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "max") {
-            c.max = v;
-        }
-        if let Some(v) = get_color_from_value(value, "min_color") {
-            c.min_color = v;
-        }
-        if let Some(v) = get_color_from_value(value, "max_color") {
-            c.max_color = v;
-        }
-        if let Some(v) = get_color_slice_from_value(value, "colors") {
-            c.colors = v;
-        }
-        if let Some(v) = get_usize_from_value(value, "steps") {
-            c.steps = v;
-        }
-        if let Some(v) = get_f32_slice_from_value(value, "thresholds") {
-            c.thresholds = v;
-        }
-        if let Some(v) = get_color_from_value(value, "empty_color") {
-            c.empty_color = v;
-        }
-        if let Some(v) = get_color_from_value(value, "border_color") {
-            c.border_color = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "border_width") {
-            c.border_width = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "label_show") {
-            c.label_show = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "visual_map_show") {
-            c.visual_map_show = Some(v);
-        }
-        if let Some(arr) = value.get("points").and_then(|v| v.as_array()) {
-            let mut points = Vec::with_capacity(arr.len());
-            for (i, item) in arr.iter().enumerate() {
-                let Some(point) = map_point_from_value(item) else {
-                    return Err(canvas::Error::Params {
-                        message: format!(
-                            "field `points[{i}].coord` must be [lon, lat] with lon in -180..=180 and lat in -90..=90"
-                        ),
-                    });
-                };
-                points.push(point);
-            }
-            c.points = points;
-        }
-        if let Some(v) = get_f32_from_value(value, "point_min_size") {
-            c.point_min_size = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "point_max_size") {
-            c.point_max_size = v;
-        }
-        if let Some(v) = get_color_from_value(value, "point_color") {
-            c.point_color = Some(v);
-        }
-        if let Some(v) = get_color_slice_from_value(value, "point_colors") {
-            c.point_colors = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "point_label_show") {
-            c.point_label_show = v;
-        }
-        if let Some(v) = get_string_from_value(value, "point_label_formatter") {
-            c.point_label_formatter = Some(v);
-        }
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// A longitude and a latitude on the plane, y growing downwards.

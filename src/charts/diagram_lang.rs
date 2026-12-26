@@ -480,24 +480,29 @@ pub fn validate_diagram_with_limits(
     source: &str,
     limits: &RenderLimits,
 ) -> DiagramValidation {
+    super::diag::clear_origin_diag();
     let mut issues = Vec::new();
     let (max_source, limit_field) = limits.effective_diagram_source_limit(language);
     if let Err(err) = check_enabled(language) {
         issues.push(issue_from_diagram_error(err));
     } else if source.len() > max_source {
-        issues.push(issue_from_diagram_error(Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: "limit_exceeded",
-            message: format!(
-                "{} source ({} bytes) exceeds {limit_field} ({max_source})",
-                language.display_name(),
-                source.len(),
-            ),
-            suggestion: Some(format!(
+        issues.push(
+            super::diag::Diag::diagram_limit(
+                language.as_str(),
+                limit_field,
+                super::error_codes::FeatureTag::LimitMaxSourceBytes,
+                None,
+                format!(
+                    "{} source ({} bytes) exceeds {limit_field} ({max_source})",
+                    language.display_name(),
+                    source.len(),
+                ),
+            )
+            .with_suggestion(format!(
                 "reduce source size to <= {max_source} bytes or increase `RenderLimits::{limit_field}`"
-            )),
-        }));
+            ))
+            .into_diagram_issue(),
+        );
     } else if let Err(err) = check_empty_or_mismatch(language, source) {
         issues.push(issue_from_diagram_error(err));
     } else {
@@ -512,6 +517,7 @@ pub fn validate_diagram_with_limits(
 }
 
 fn validate_diagram_backend(language: DiagramLanguage, source: &str) -> Vec<DiagramIssue> {
+    super::diag::clear_origin_diag();
     language
         .spec()
         .validate_fn
@@ -559,6 +565,7 @@ pub(crate) fn render_diagram_inner(
 ) -> Result<String> {
     const LEGACY_MAX_SIDE: f32 = 8192.0;
 
+    super::diag::clear_origin_diag();
     check_enabled(language)?;
 
     let ((max_source, limit_field), max_side) = match limits {
@@ -573,19 +580,21 @@ pub(crate) fn render_diagram_inner(
     };
 
     if check_source_bytes && source.len() > max_source {
-        return Err(Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: "limit_exceeded",
-            message: format!(
+        return Err(super::diag::Diag::diagram_limit(
+            language.as_str(),
+            limit_field,
+            super::error_codes::FeatureTag::LimitMaxSourceBytes,
+            None,
+            format!(
                 "{} source ({} bytes) exceeds {limit_field} ({max_source})",
                 language.display_name(),
                 source.len(),
             ),
-            suggestion: Some(format!(
-                "reduce source size to <= {max_source} bytes or increase `RenderLimits::{limit_field}`",
-            )),
-        });
+        )
+        .with_suggestion(format!(
+            "reduce source size to <= {max_source} bytes or increase `RenderLimits::{limit_field}`",
+        ))
+        .into_tagged_error());
     }
 
     check_canvas_option(language, "width", options.width, max_side)?;
@@ -642,20 +651,22 @@ fn check_enabled(language: DiagramLanguage) -> Result<()> {
     if language.is_enabled() {
         return Ok(());
     }
-    Err(Error::Diagram {
-        language: language.as_str(),
-        line: None,
-        code: "feature_disabled",
-        message: format!(
+    Err(super::diag::Diag::diagram(
+        language.as_str(),
+        super::error_codes::ErrorCode::FeatureDisabled,
+        None,
+        format!(
             "diagram language `{}` ({}) is not enabled in this build",
             language.as_str(),
             language.display_name()
         ),
-        suggestion: Some(format!(
-            "enable the `{}` Cargo feature (or choose an enabled language from `list_diagram_languages()`)",
-            language.feature_name()
-        )),
-    })
+    )
+    .with_feature(super::error_codes::FeatureTag::ChartFeatureDisabled)
+    .with_suggestion(format!(
+        "enable the `{}` Cargo feature (or choose an enabled language from `list_diagram_languages()`)",
+        language.feature_name()
+    ))
+    .into_tagged_error())
 }
 
 fn check_canvas_option(
@@ -668,26 +679,29 @@ fn check_canvas_option(
         return Ok(());
     };
     if !v.is_finite() || v < 0.0 {
-        return Err(Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: "invalid_option",
-            message: format!("option `{name}` must be a finite non-negative number (got {v})"),
-            suggestion: Some(format!(
-                "set `{name}` to `None` for auto-sizing or a positive pixel value <= {max_side}"
-            )),
-        });
+        return Err(super::diag::Diag::diagram(
+            language.as_str(),
+            super::error_codes::ErrorCode::InvalidOption,
+            None,
+            format!("option `{name}` must be a finite non-negative number (got {v})"),
+        )
+        .with_suggestion(format!(
+            "set `{name}` to `None` for auto-sizing or a positive pixel value <= {max_side}"
+        ))
+        .into_tagged_error());
     }
     if v > max_side {
-        return Err(Error::Diagram {
-            language: language.as_str(),
-            line: None,
-            code: "limit_exceeded",
-            message: format!("option `{name}` ({v}) exceeds max_canvas_side ({max_side})"),
-            suggestion: Some(format!(
-                "set `{name}` <= {max_side} or increase `RenderLimits::max_canvas_side`"
-            )),
-        });
+        return Err(super::diag::Diag::diagram_limit(
+            language.as_str(),
+            "max_canvas_side",
+            super::error_codes::FeatureTag::LimitMaxCanvasSide,
+            None,
+            format!("option `{name}` ({v}) exceeds max_canvas_side ({max_side})"),
+        )
+        .with_suggestion(format!(
+            "set `{name}` <= {max_side} or increase `RenderLimits::max_canvas_side`"
+        ))
+        .into_tagged_error());
     }
     Ok(())
 }
@@ -732,34 +746,15 @@ fn preflight_check(language: DiagramLanguage, source: &str) -> Result<()> {
     check_empty_or_mismatch(language, source)
 }
 
-pub(crate) fn issue_from_diagram_error(err: Error) -> DiagramIssue {
-    match err {
-        Error::Diagram {
-            language,
-            line,
-            code,
-            message,
-            suggestion,
-        } => {
-            let feature = super::error_codes::classify_diagram_feature(language, code, &message);
-            DiagramIssue {
-                severity: DiagramSeverity::Error,
-                code,
-                line,
-                message,
-                suggestion,
-                feature,
-            }
-        }
-        other => DiagramIssue {
-            severity: DiagramSeverity::Error,
-            code: other.code(),
-            line: None,
-            message: other.to_string(),
-            suggestion: None,
-            feature: None,
-        },
-    }
+fn issue_from_diagram_error(err: Error) -> DiagramIssue {
+    super::diag::take_or_from_error(None, err).into_diagram_issue()
+}
+
+pub(crate) fn issue_from_diagram_error_with_lang(
+    language: DiagramLanguage,
+    err: Error,
+) -> DiagramIssue {
+    super::diag::take_or_from_error(Some(language.as_str()), err).into_diagram_issue()
 }
 
 /// Finds the first non-comment, non-frontmatter meaningful line for mismatch

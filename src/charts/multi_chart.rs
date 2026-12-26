@@ -28,14 +28,11 @@ use super::SvgbobChart;
 use super::WaveDromChart;
 use super::base::{overlay_texts, reserved_margin};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ValueShape, scalars};
 use super::common::{AnimationConfig, SketchConfig, TextConfig};
 use super::component::Rect;
-use super::entry::InheritedMultiOpts;
+use super::diagram_frontend::DiagramCheckMode;
 use super::font::DEFAULT_FONT_FAMILY;
-use super::params::{
-    get_animation_from_value, get_bool_from_value, get_color_from_value, get_f32_from_value,
-    get_margin_from_value, get_sketch_from_value, get_texts_from_value, get_usize_from_value,
-};
 use super::theme::{get_default_theme_name, get_theme};
 use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChordChart, FunnelChart,
@@ -200,98 +197,98 @@ pub struct MultiChart {
     /// default to `(1, 1)`.
     pub spans: Vec<(usize, usize)>,
 }
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<MultiChart> {
+        doc_section: "",
+        finish: |t, obj, ctx| {
+            let has_explicit_theme = obj
+                .get("theme")
+                .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()));
+            let resolved_theme = ctx.light_theme();
+            t.applied_theme = has_explicit_theme.then(|| std::sync::Arc::clone(&resolved_theme));
+            if t.columns > 0 && t.background_color.is_none() && has_explicit_theme {
+                t.background_color = Some(resolved_theme.background_color);
+            }
+            if obj.get("texts").is_some_and(|v| !v.is_null()) {
+                for text in &mut t.texts {
+                    if text.font.color.is_zero() {
+                        text.font.color = resolved_theme.sub_title.font.color;
+                    }
+                }
+                t.font_family = resolved_theme.font_family.clone();
+            }
+            if ctx.mode == codec::DecodeMode::FailFast {
+                super::entry::collect_multi_children(
+                    Some(t),
+                    obj,
+                    ctx,
+                    None,
+                    DiagramCheckMode::Full,
+                    None,
+                    None,
+                );
+            }
+        },
+        fields: [
+            "theme" => ValueShape::Theme, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Multi)
+                => |_, _, _| {},
+            "dark_theme" => ValueShape::DarkTheme, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |_, _, _| {},
+            "margin" => ValueShape::Margin, default = DefaultMeta::Int(10), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.margin = m; } },
+            "gap" => ValueShape::Number, default = DefaultMeta::Int(10), essential = EssentialMask::bit(ChartId::Multi)
+                => |t, v, _| { if let Some(g) = scalars::parse_f32(v) { t.gap = g; } },
+            "background_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(bg) = scalars::parse_color(v) {
+                        t.background_color = Some(bg);
+                        t.explicit_background = true;
+                    }
+                },
+            "child_charts" => ValueShape::ChildCharts, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Multi)
+                => |_, _, _| {},
+            "compact" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.compact = b; } },
+            "text_as_paths" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.text_as_paths = b; } },
+            "animation" => ValueShape::AnyOf(codec::shared::ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, ctx| { if let Some(anim) = codec::shared::decode_animation(v, ctx) { t.animation = anim; } },
+            "sketch" => ValueShape::AnyOf(codec::shared::SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, ctx| { if let Some(sk) = codec::shared::decode_sketch(v, ctx) { t.sketch = sk; } },
+            "texts" => ValueShape::ArrayOf(&codec::shared::TEXT_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| { if let Some(texts) = codec::shared::decode_texts(v, ctx) { t.texts = texts; } },
+            "align_plots" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Multi)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.align_plots = b; } },
+            "columns" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Multi)
+                => |t, v, _| { if let Some(c) = scalars::parse_usize(v) { t.columns = c; } },
+            "width" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.width = scalars::parse_f32(v); },
+            "row_gap" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Multi)
+                => |t, v, _| { t.row_gap = scalars::parse_f32(v); },
+            "column_gap" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Multi)
+                => |t, v, _| { t.column_gap = scalars::parse_f32(v); },
+        ]
+    }
+}
+
 impl MultiChart {
+    pub(crate) fn init_theme_for_codec(&mut self, _theme: std::sync::Arc<super::theme::Theme>) {
+        self.gap = 10.0;
+        self.margin = (10.0).into();
+    }
+
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<MultiChart> {
-        if !prevalidated {
-            super::schema::validate(value, &[super::schema::MULTI_FIELDS])?;
-        }
-        // The top-level theme and sketch are inherited by children that do not set theirs.
-        let theme = value.get("theme");
-        let sketch_val = value.get("sketch").filter(|v| !v.is_null());
-        let animation_val = value.get("animation").filter(|v| !v.is_null());
-        let text_as_paths_val = value.get("text_as_paths").filter(|v| !v.is_null());
-        let mut multi_chart = MultiChart::new();
-        if let Some(sketch) = get_sketch_from_value(value, "sketch") {
-            multi_chart.sketch = sketch;
-        }
-        if let Some(anim) = get_animation_from_value(value, "animation") {
-            multi_chart.animation = anim;
-        }
-        if let Some(margin) = get_margin_from_value(value, "margin") {
-            multi_chart.margin = margin;
-        }
-        if let Some(gap) = get_f32_from_value(value, "gap") {
-            multi_chart.gap = gap;
-        }
-        if let Some(background_color) = get_color_from_value(value, "background_color") {
-            multi_chart.background_color = Some(background_color);
-            multi_chart.explicit_background = true;
-        }
-        if let Some(compact) = get_bool_from_value(value, "compact") {
-            multi_chart.compact = compact;
-        }
-        if let Some(text_as_paths) = get_bool_from_value(value, "text_as_paths") {
-            multi_chart.text_as_paths = text_as_paths;
-        }
-        if let Some(align) = get_bool_from_value(value, "align_plots") {
-            multi_chart.align_plots = align;
-        }
-        if let Some(columns) = get_usize_from_value(value, "columns") {
-            multi_chart.columns = columns;
-        }
-        if let Some(width) = get_f32_from_value(value, "width") {
-            if !width.is_finite() || width <= 0.0 {
-                return Err(canvas::Error::Params {
-                    message: "field `width` must be a positive number".to_string(),
-                });
-            }
-            multi_chart.width = Some(width);
-        }
-        if let Some(row_gap) = get_f32_from_value(value, "row_gap") {
-            multi_chart.row_gap = Some(row_gap);
-        }
-        if let Some(column_gap) = get_f32_from_value(value, "column_gap") {
-            multi_chart.column_gap = Some(column_gap);
-        }
-        let has_explicit_theme =
-            theme.is_some_and(|t| !t.is_null() && t.as_str().is_none_or(|s| !s.is_empty()));
-        let resolved_theme = super::theme::resolve_option_theme(value)?;
-        multi_chart.applied_theme =
-            has_explicit_theme.then(|| std::sync::Arc::clone(&resolved_theme));
-        if multi_chart.columns > 0 && multi_chart.background_color.is_none() && has_explicit_theme {
-            multi_chart.background_color = Some(resolved_theme.background_color);
-        }
-        // The texts are written in the font of the theme, as those of a
-        // chart are, and in the color of its sub-title.
-        if let Some(mut texts) = get_texts_from_value(value, "texts") {
-            for text in texts.iter_mut() {
-                if text.font.color.is_zero() {
-                    text.font.color = resolved_theme.sub_title.font.color;
-                }
-            }
-            multi_chart.font_family = resolved_theme.font_family.clone();
-            multi_chart.texts = texts;
-        }
-        multi_chart.dark_theme = super::theme::resolve_option_dark_theme(value, &resolved_theme)?;
-        if let Some(child_charts) = value.get("child_charts")
-            && let Some(values) = child_charts.as_array()
-        {
-            let inherited = InheritedMultiOpts {
-                theme,
-                sketch: sketch_val,
-                animation: animation_val,
-                text_as_paths: text_as_paths_val,
-            };
-            for (index, item) in values.iter().enumerate() {
-                let (child, col_span, row_span) =
-                    ChildChart::from_multi_child_value(index, item, &inherited, prevalidated)?;
-                multi_chart.add_with_span(child, col_span, row_span);
-            }
-        }
-        Ok(multi_chart)
+        codec::decode_standalone_chart(
+            &SPEC,
+            Self::init_theme_for_codec,
+            |t, dark| t.dark_theme = dark,
+            value,
+            &[],
+            &[&codec::shared::ENVELOPE_META],
+        )
     }
 
     #[allow(dead_code)]

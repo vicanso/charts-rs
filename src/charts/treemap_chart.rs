@@ -12,11 +12,13 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
-use super::sunburst_chart::{SunburstData, lighten, parse_node};
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
+use super::sunburst_chart::{SunburstData, account_tree_limits, lighten, make_sunburst_node};
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -234,6 +236,30 @@ impl std::ops::DerefMut for TreemapChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<TreemapChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "item_gap" => ValueShape::Number, default = DefaultMeta::Int(2), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.item_gap = n; } },
+            "series_data" => ValueShape::ArrayOf(&codec::shared::TREE_NODE_META), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Treemap)
+                => |t, v, ctx| {
+                    if let Some(nodes) = codec::evaluate_tree_nodes(v, ctx, make_sunburst_node) {
+                        t.series_data = nodes;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for TreemapChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl TreemapChart {
     fn fill_default(&mut self) {
         if self.item_gap < 0.0 {
@@ -282,31 +308,19 @@ impl TreemapChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<TreemapChart> {
-        let mut c = TreemapChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::TREEMAP_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(v) = get_f32_from_value(value, "item_gap") {
-            c.item_gap = v;
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        if !self.series_data.is_empty() {
+            account_tree_limits(&self.series_data, acc)
+        } else if !self.series_list.is_empty() {
+            acc.charge_nodes("series_list", self.series_list.len())
+        } else {
+            Ok(())
         }
-        if let Some(arr) = value.get("series_data").and_then(|v| v.as_array()) {
-            let mut series_data = Vec::with_capacity(arr.len());
-            for item in arr {
-                if let Some(node) = parse_node(item)? {
-                    series_data.push(node);
-                }
-            }
-            c.series_data = series_data;
-        }
-        c.fill_default();
-        Ok(c)
     }
 
     /// Renders the chart to an SVG string.
@@ -330,11 +344,8 @@ impl TreemapChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
-        if !self.series_data.is_empty() {
-            super::sunburst_chart::validate_tree_limits(&self.series_data)?;
-        } else {
-            super::limits::charge_nodes(self.series_list.len())?;
-        }
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
         let top = self.render_header(&mut c);
 

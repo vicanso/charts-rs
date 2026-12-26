@@ -12,11 +12,13 @@
 
 use super::base::{ChartBase, axis_value_params, get_y_axis_config};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
+use super::diag::DiagResult;
 use super::kde;
-use super::params::*;
+use super::limits::LimitAccountant;
 use super::theme::{DEFAULT_Y_AXIS_WIDTH, get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -109,6 +111,116 @@ impl Default for BoxPlotChart {
     }
 }
 
+const BOX_FIVE_ELEMS: &[ValueShape] = &[ValueShape::Number; 5];
+const BOX_FIVE_SHAPE: ValueShape = ValueShape::Tuple(BOX_FIVE_ELEMS);
+
+codec::define_object_spec! {
+    static BOX_SERIES_SPEC: ObjectSpec<BoxPlotSeries> {
+        doc_section: "box_series",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "index" => ValueShape::Index, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.index = scalars::parse_usize(v); },
+            "data" => ValueShape::Items(&BOX_FIVE_SHAPE), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(rows) = v.as_array() {
+                        for row in rows {
+                            if let Some(vals) = row.as_array()
+                                && vals.len() >= 5
+                            {
+                                let f = |idx: usize| vals[idx].as_f64().unwrap_or(0.0) as f32;
+                                t.data.push([f(0), f(1), f(2), f(3), f(4)]);
+                            }
+                        }
+                    }
+                },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    static VIOLIN_SERIES_SPEC: ObjectSpec<ViolinSeries> {
+        doc_section: "violin_series",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "index" => ValueShape::Index, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.index = scalars::parse_usize(v); },
+            "data" => ValueShape::Items(&ValueShape::NumberArray), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(rows) = v.as_array() {
+                        for row in rows {
+                            if let Some(vals) = row.as_array() {
+                                let sample: Vec<f32> = vals
+                                    .iter()
+                                    .filter_map(|val| val.as_f64().map(|x| x as f32))
+                                    .filter(|x| x.is_finite())
+                                    .collect();
+                                t.data.push(sample);
+                            }
+                        }
+                    }
+                },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<BoxPlotChart> {
+        doc_section: "",
+        finish: |t, _, _| {
+            let box_len = t.box_series.len();
+            for (i, bs) in t.box_series.iter_mut().enumerate() {
+                bs.index.get_or_insert(i);
+            }
+            for (vi, vs) in t.violin_series.iter_mut().enumerate() {
+                vs.index.get_or_insert(box_len + vi);
+            }
+            t.fill_default();
+        },
+        fields: [
+            "box_series" => ValueShape::ArrayOf(&BOX_SERIES_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::BoxPlot)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&BOX_SERIES_SPEC, BoxPlotSeries::default, v, ctx) {
+                        t.box_series = items;
+                    }
+                },
+            "violin_series" => ValueShape::ArrayOf(&VIOLIN_SERIES_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::BoxPlot)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&VIOLIN_SERIES_SPEC, ViolinSeries::default, v, ctx) {
+                        t.violin_series = items;
+                    }
+                },
+            "box_style" => ValueShape::Enum(&["box", "violin", "ridgeline"]), default = DefaultMeta::Str("box"), essential = EssentialMask::bit(ChartId::BoxPlot)
+                => |t, v, _| {
+                    if let Some(style) = v.as_str() {
+                        if style.eq_ignore_ascii_case("violin") {
+                            t.box_style = BoxPlotStyle::Violin;
+                        } else if style.eq_ignore_ascii_case("ridgeline") {
+                            t.box_style = BoxPlotStyle::Ridgeline;
+                        } else if style.eq_ignore_ascii_case("box") {
+                            t.box_style = BoxPlotStyle::Box;
+                        }
+                    }
+                },
+            "inner_box_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.inner_box_show = b; } },
+            "bandwidth" => ValueShape::Size, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.bandwidth = scalars::parse_f32(v); },
+            "ridgeline_overlap" => ValueShape::NumberRange(0.0, 1.0), default = DefaultMeta::Float(0.5), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.ridgeline_overlap = n; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for BoxPlotChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl std::ops::Deref for BoxPlotChart {
     type Target = ChartBase;
     fn deref(&self) -> &ChartBase {
@@ -149,11 +261,7 @@ struct RidgeRow<'a> {
     scaled_sorted: Option<&'a [f64]>,
 }
 
-fn compute_tapered_density(
-    scaled_sorted: &[f64],
-    (eval_lo, eval_hi): (f64, f64),
-    bw_override: Option<f64>,
-) -> canvas::Result<Vec<(f64, f64)>> {
+fn violin_kde_steps_and_iqr(scaled_sorted: &[f64]) -> (usize, f64, bool, f64, f64) {
     let s_min = scaled_sorted[0];
     let s_max = *scaled_sorted.last().unwrap();
     let span = s_max - s_min;
@@ -173,7 +281,23 @@ fn compute_tapered_density(
     } else {
         VIOLIN_STEPS
     };
-    let densities = kde::density_1d(scaled_sorted, (eval_lo, eval_hi), steps, bw_override)?;
+    (steps, robust_iqr, stretched, q1, q3)
+}
+
+fn violin_kde_steps(scaled_sorted: &[f64]) -> usize {
+    violin_kde_steps_and_iqr(scaled_sorted).0
+}
+
+fn compute_tapered_density(
+    scaled_sorted: &[f64],
+    (eval_lo, eval_hi): (f64, f64),
+    bw_override: Option<f64>,
+) -> Vec<(f64, f64)> {
+    let s_min = scaled_sorted[0];
+    let s_max = *scaled_sorted.last().unwrap();
+    let span = s_max - s_min;
+    let (steps, robust_iqr, stretched, q1, q3) = violin_kde_steps_and_iqr(scaled_sorted);
+    let densities = kde::density_1d(scaled_sorted, (eval_lo, eval_hi), steps, bw_override);
     let h_eff = bw_override
         .filter(|b| b.is_finite() && *b > 0.0)
         .unwrap_or_else(|| kde::bandwidth_1d(scaled_sorted, span, steps))
@@ -212,7 +336,7 @@ fn compute_tapered_density(
         }
         profile.push((s, rel));
     }
-    Ok(profile)
+    profile
 }
 
 fn interpolate_profile_rel(profile: &[(f64, f64)], s: f64) -> f64 {
@@ -378,90 +502,38 @@ impl BoxPlotChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<BoxPlotChart> {
-        let mut c = BoxPlotChart::default();
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::BOX_PLOT_FIELDS,
-            prevalidated,
-        )?;
-        // Parse box_series array
-        if let Some(arr) = value.get("box_series").and_then(|v| v.as_array()) {
-            for (i, item) in arr.iter().enumerate() {
-                let name = get_string_from_value(item, "name").unwrap_or_default();
-                let index = get_f32_from_value(item, "index").map(|v| v as usize);
-                let mut data: Vec<[f32; 5]> = vec![];
-                if let Some(rows) = item.get("data").and_then(|v| v.as_array()) {
-                    for row in rows {
-                        if let Some(vals) = row.as_array()
-                            && vals.len() >= 5
-                        {
-                            let f = |idx: usize| vals[idx].as_f64().unwrap_or(0.0) as f32;
-                            data.push([f(0), f(1), f(2), f(3), f(4)]);
-                        }
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let y_scale = get_y_axis_config(&self.y_axis_configs, 0).scale;
+        let (prepared, _) = self.prepare_series(&y_scale);
+        let mut kde_work = 0u64;
+        for ps in &prepared {
+            for cell in ps.cells.iter().flatten() {
+                if let PreparedCell::Violin { scaled_sorted, .. } = cell {
+                    let s_min = scaled_sorted[0];
+                    let s_max = *scaled_sorted.last().unwrap();
+                    if (s_max - s_min).abs() >= 1e-9 {
+                        let steps = violin_kde_steps(scaled_sorted) as u64;
+                        kde_work = kde_work.saturating_add(
+                            (scaled_sorted.len() as u64).saturating_mul(steps.saturating_add(1)),
+                        );
                     }
                 }
-                c.box_series.push(BoxPlotSeries {
-                    name,
-                    data,
-                    index: index.or(Some(i)),
-                });
             }
         }
-        if let Some(arr) = value.get("violin_series").and_then(|v| v.as_array()) {
-            for (i, item) in arr.iter().enumerate() {
-                let name = get_string_from_value(item, "name").unwrap_or_default();
-                let index = get_f32_from_value(item, "index").map(|v| v as usize);
-                let mut data: Vec<Vec<f32>> = vec![];
-                if let Some(rows) = item.get("data").and_then(|v| v.as_array()) {
-                    for row in rows {
-                        if let Some(vals) = row.as_array() {
-                            let sample: Vec<f32> = vals
-                                .iter()
-                                .filter_map(|v| v.as_f64().map(|x| x as f32))
-                                .filter(|x| x.is_finite())
-                                .collect();
-                            data.push(sample);
-                        }
-                    }
-                }
-                c.violin_series.push(ViolinSeries {
-                    name,
-                    data,
-                    index: index.or(Some(c.box_series.len() + i)),
-                });
-            }
+        if kde_work > 0 {
+            let field = if !self.violin_series.is_empty() {
+                "violin_series"
+            } else {
+                "box_series"
+            };
+            acc.charge_constructive_work(field, "violin 1D KDE", kde_work)?;
         }
-        if let Some(style) = get_string_from_value(value, "box_style") {
-            if style.eq_ignore_ascii_case("violin") {
-                c.box_style = BoxPlotStyle::Violin;
-            } else if style.eq_ignore_ascii_case("ridgeline") {
-                c.box_style = BoxPlotStyle::Ridgeline;
-            } else if style.eq_ignore_ascii_case("box") {
-                c.box_style = BoxPlotStyle::Box;
-            }
-        }
-        if let Some(show) = get_bool_from_value(value, "inner_box_show") {
-            c.inner_box_show = show;
-        }
-        if let Some(bw) = get_f32_from_value(value, "bandwidth")
-            && bw.is_finite()
-            && bw > 0.0
-        {
-            c.bandwidth = Some(bw);
-        }
-        if let Some(overlap) = get_f32_from_value(value, "ridgeline_overlap") {
-            if !overlap.is_finite() || !(0.0..=1.0).contains(&overlap) {
-                return Err(canvas::Error::Params {
-                    message: format!("ridgeline_overlap must be within 0.0..=1.0, got {overlap}"),
-                });
-            }
-            c.ridgeline_overlap = overlap;
-        }
-        c.fill_default();
-        Ok(c)
+        Ok(())
     }
 
     fn anim_attrs(&self, step: usize) -> (Option<String>, Option<String>) {
@@ -691,7 +763,7 @@ impl BoxPlotChart {
                 scaled_sorted,
                 (s_min, s_max),
                 self.bandwidth.map(f64::from),
-            )?;
+            );
             let steps = profile.len() - 1;
             let mut points = Vec::with_capacity(2 * (steps + 1));
             let mut y_coords = Vec::with_capacity(steps + 1);
@@ -879,7 +951,7 @@ impl BoxPlotChart {
                 (s_min, s_max)
             };
             let mut raw_profile =
-                compute_tapered_density(scaled_sorted, (domain_lo, domain_hi), bw_override)?;
+                compute_tapered_density(scaled_sorted, (domain_lo, domain_hi), bw_override);
             let last_idx = raw_profile.len().saturating_sub(1);
             let lo_pad = (s_min - domain_lo).max(0.0);
             let hi_pad = (domain_hi - s_max).max(0.0);
@@ -1614,6 +1686,8 @@ impl BoxPlotChart {
             return self.finish_canvas(c);
         }
 
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         if self.box_style == BoxPlotStyle::Ridgeline {
             return self.render_ridgeline();
         }

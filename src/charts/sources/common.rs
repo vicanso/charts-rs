@@ -35,6 +35,22 @@ pub(crate) fn diagram_err(
     }
 }
 
+/// Constructs a structured [`Error::Diagram`] carrying a compile-time [`FeatureTag`].
+pub(crate) fn diagram_err_tagged(
+    format: SourceFormat,
+    line: Option<usize>,
+    code: crate::charts::error_codes::ErrorCode,
+    feature: crate::charts::error_codes::FeatureTag,
+    message: impl Into<String>,
+    suggestion: impl Into<String>,
+) -> Error {
+    let sug: String = suggestion.into();
+    crate::charts::diag::Diag::diagram(format.as_str(), code, line, message)
+        .with_feature(feature)
+        .with_suggestion(sug)
+        .into_tagged_error()
+}
+
 /// Converts a `serde_json::Error` into a structured [`Error::Diagram`].
 pub(crate) fn json_parse_err(
     format: SourceFormat,
@@ -91,10 +107,11 @@ pub(crate) fn check_json_depth(format: SourceFormat, value: &serde_json::Value) 
             serde_json::Value::Array(items) => {
                 let next_depth = depth + 1;
                 if next_depth > max_depth {
-                    return Err(diagram_err(
+                    return Err(diagram_err_tagged(
                         format,
                         Some(1),
-                        "limit_exceeded",
+                        crate::charts::error_codes::ErrorCode::LimitExceeded,
+                        crate::charts::error_codes::FeatureTag::LimitMaxNestingDepth,
                         format!(
                             "{} JSON depth ({next_depth}) exceeds max_nesting_depth ({max_depth})",
                             format.as_str()
@@ -113,10 +130,11 @@ pub(crate) fn check_json_depth(format: SourceFormat, value: &serde_json::Value) 
             serde_json::Value::Object(map) => {
                 let next_depth = depth + 1;
                 if next_depth > max_depth {
-                    return Err(diagram_err(
+                    return Err(diagram_err_tagged(
                         format,
                         Some(1),
-                        "limit_exceeded",
+                        crate::charts::error_codes::ErrorCode::LimitExceeded,
+                        crate::charts::error_codes::FeatureTag::LimitMaxNestingDepth,
                         format!(
                             "{} JSON depth ({next_depth}) exceeds max_nesting_depth ({max_depth})",
                             format.as_str()

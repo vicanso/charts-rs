@@ -23,7 +23,6 @@ mod catalog;
 mod json_schema;
 mod limits;
 mod repair;
-mod tables;
 mod validate;
 
 #[cfg(test)]
@@ -44,6 +43,6 @@ pub use repair::{
 };
 pub use validate::{ValidationIssue, validate_chart_json};
 
-pub(crate) use limits::{check_limits, serialized_json_len};
-pub(crate) use tables::*;
-pub(crate) use validate::{validate, validate_chart_json_with_mode, validate_multi_child};
+pub(crate) use crate::charts::codec::MAX_VALIDATION_ISSUES;
+pub(crate) use limits::{serialized_json_len, validate_chart_json_with_limits_and_mode};
+pub(crate) use validate::validate_chart_json_with_mode;

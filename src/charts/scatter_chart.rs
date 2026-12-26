@@ -16,10 +16,12 @@ use super::base::{
     y_axis_split_number,
 };
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::theme::{DEFAULT_Y_AXIS_WIDTH, get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -746,11 +748,7 @@ fn density_lines(
     if !(x.1 > x.0 && y.1 > y.0) {
         return Ok(Vec::new());
     }
-    let grid = super::kde::density_grid_2d(samples, x, y, cells)?;
-    let trace_work = (levels as u64)
-        .saturating_mul(cells as u64)
-        .saturating_mul(cells as u64);
-    super::limits::charge_constructive_work(trace_work, "scatter contour tracing")?;
+    let grid = super::kde::density_grid_2d(samples, x, y, cells);
     let peak = grid.iter().copied().fold(0.0_f64, f64::max);
     if peak <= 0.0 {
         return Ok(Vec::new());
@@ -820,6 +818,128 @@ pub struct ScatterChart {
     /// Density contours of the points, drawn under them in the color of
     /// each series. `None` (the default) draws the points alone.
     pub contour: Option<DensityContour>,
+}
+
+const SCATTER_SYMBOL_SHAPE: ValueShape = ValueShape::AnyOf(&[
+    ValueShape::Enum(scalars::SYMBOL_TYPE_VALUES),
+    ValueShape::Object(&codec::shared::SYMBOL_SPEC.meta),
+]);
+
+codec::define_object_spec! {
+    static MARGINAL_SPEC: ObjectSpec<MarginalHistogram> {
+        doc_section: "marginal",
+        fields: [
+            "size" => ValueShape::Size, default = DefaultMeta::Int(64), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.size = n; } },
+            "bin_count" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.bin_count = n; } },
+            "bar_gap" => ValueShape::Number, default = DefaultMeta::Int(1), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.bar_gap = n; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    static CONTOUR_SPEC: ObjectSpec<DensityContour> {
+        doc_section: "contour",
+        fields: [
+            "levels" => ValueShape::Count, default = DefaultMeta::Int(4), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.levels = n; } },
+            "grid_size" => ValueShape::Count, default = DefaultMeta::Int(64), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.grid_size = n; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<ScatterChart> {
+        doc_section: "",
+        finish: |t, obj, _| {
+            let has_x_cfg = obj.get("x_axis_config").is_some_and(|v| v.is_object());
+            t.fill_default_with_x_config(!has_x_cfg);
+        },
+        fields: [
+            "series_symbol_sizes" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(sizes) = scalars::parse_f32_slice(v) { t.series_symbol_sizes = sizes; } },
+            "bubble" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Scatter)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.bubble = b; } },
+            "bubble_min_size" => ValueShape::Number, default = DefaultMeta::Int(4), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.bubble_min_size = n; } },
+            "bubble_max_size" => ValueShape::Number, default = DefaultMeta::Int(30), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.bubble_max_size = n; } },
+            "series_symbols" => ValueShape::Items(&SCATTER_SYMBOL_SHAPE), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        t.series_symbols = arr
+                            .iter()
+                            .filter_map(|item| match item {
+                                serde_json::Value::String(kind) => Some(if kind.eq_ignore_ascii_case("none") {
+                                    Symbol::None
+                                } else if kind.eq_ignore_ascii_case("rect") || kind.eq_ignore_ascii_case("square") {
+                                    Symbol::Rect(3.0, None)
+                                } else if kind.eq_ignore_ascii_case("triangle") {
+                                    Symbol::Triangle(3.0, None)
+                                } else if kind.eq_ignore_ascii_case("diamond") {
+                                    Symbol::Diamond(3.0, None)
+                                } else {
+                                    Symbol::Circle(3.0, None)
+                                }),
+                                serde_json::Value::Object(_) => Some(scalars::parse_symbol_object(item)),
+                                _ => None,
+                            })
+                            .collect();
+                    }
+                },
+            "marginal" => ValueShape::Object(&MARGINAL_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    let mut m = MarginalHistogram::default();
+                    if codec::evaluate_object(&MARGINAL_SPEC, &mut m, v, ctx, 1) {
+                        t.marginal = Some(m);
+                    }
+                },
+            "contour" => ValueShape::Object(&CONTOUR_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    let mut d = DensityContour::default();
+                    if codec::evaluate_object(&CONTOUR_SPEC, &mut d, v, ctx, 1) {
+                        t.contour = Some(d);
+                    }
+                },
+            "x_axis_config" => ValueShape::Object(&codec::shared::Y_AXIS_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, ctx| {
+                    let mut xc = ctx.light_theme().y_axis.clone();
+                    if codec::evaluate_object(&codec::shared::Y_AXIS_SPEC, &mut xc, v, ctx, 1) {
+                        t.x_axis_config = xc;
+                    }
+                },
+            "regression" => ValueShape::Enum(&["linear", "exponential", "logarithmic", "polynomial"]), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Scatter)
+                => |t, v, _| {
+                    if let Some(kind) = v.as_str() {
+                        t.regression = if kind.eq_ignore_ascii_case("linear") {
+                            Some(Regression::Linear)
+                        } else if kind.eq_ignore_ascii_case("exponential") {
+                            Some(Regression::Exponential)
+                        } else if kind.eq_ignore_ascii_case("logarithmic") {
+                            Some(Regression::Logarithmic)
+                        } else if kind.eq_ignore_ascii_case("polynomial") {
+                            Some(Regression::Polynomial)
+                        } else {
+                            None
+                        };
+                    }
+                },
+            "regression_order" => ValueShape::Count, default = DefaultMeta::Int(2), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.regression_order = n; } },
+            "regression_label_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.regression_label_show = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for ScatterChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
 }
 
 impl std::ops::Deref for ScatterChart {
@@ -941,88 +1061,9 @@ impl ScatterChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<ScatterChart> {
-        let mut s = ScatterChart {
-            ..Default::default()
-        };
-        s.base.fill_option_value(
-            value,
-            &mut s.y_axis_configs,
-            super::schema::SCATTER_FIELDS,
-            prevalidated,
-        )?;
-        s.fill_default();
-
-        if let Some(series_symbol_sizes) = get_f32_slice_from_value(value, "series_symbol_sizes") {
-            s.series_symbol_sizes = series_symbol_sizes;
-        }
-        if let Some(arr) = value.get("series_symbols").and_then(|v| v.as_array()) {
-            s.series_symbols = arr
-                .iter()
-                .filter_map(|item| match item {
-                    // Just the type: "circle", "triangle", etc.
-                    serde_json::Value::String(kind) => {
-                        Some(get_symbol_from_object(&serde_json::json!({ "type": kind })))
-                    }
-                    serde_json::Value::Object(_) => Some(get_symbol_from_object(item)),
-                    _ => None,
-                })
-                .collect();
-        }
-        if let Some(bubble) = get_bool_from_value(value, "bubble") {
-            s.bubble = bubble;
-        }
-        if let Some(size) = get_f32_from_value(value, "bubble_min_size") {
-            s.bubble_min_size = size;
-        }
-        if let Some(size) = get_f32_from_value(value, "bubble_max_size") {
-            s.bubble_max_size = size;
-        }
-        if let Some(kind) = get_string_from_value(value, "regression") {
-            s.regression = match kind.to_lowercase().as_str() {
-                "linear" => Some(Regression::Linear),
-                "exponential" => Some(Regression::Exponential),
-                "logarithmic" => Some(Regression::Logarithmic),
-                "polynomial" => Some(Regression::Polynomial),
-                _ => None,
-            };
-        }
-        if let Some(order) = get_usize_from_value(value, "regression_order") {
-            s.regression_order = order;
-        }
-        if let Some(show) = get_bool_from_value(value, "regression_label_show") {
-            s.regression_label_show = show;
-        }
-        if let Some(marginal) = value.get("marginal") {
-            let mut histogram = MarginalHistogram::default();
-            if let Some(size) = get_f32_from_value(marginal, "size") {
-                histogram.size = size;
-            }
-            if let Some(count) = get_usize_from_value(marginal, "bin_count") {
-                histogram.bin_count = count;
-            }
-            if let Some(gap) = get_f32_from_value(marginal, "bar_gap") {
-                histogram.bar_gap = gap;
-            }
-            s.marginal = Some(histogram);
-        }
-        if let Some(contour) = value.get("contour") {
-            let mut density = DensityContour::default();
-            if let Some(levels) = get_usize_from_value(contour, "levels") {
-                density.levels = levels;
-            }
-            if let Some(grid_size) = get_usize_from_value(contour, "grid_size") {
-                density.grid_size = grid_size;
-            }
-            s.contour = Some(density);
-        }
-        s.fill_default();
-        if let Some(x_axis_config) = value.get("x_axis_config") {
-            let theme = super::theme::resolve_option_theme(value)?;
-            s.x_axis_config = get_y_axis_config_from_value(theme, x_axis_config);
-        }
-        Ok(s)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
     /// Creates a scatter chart with  theme.
     pub fn new_with_theme(series_list: Vec<Series>, theme: &str) -> ScatterChart {
@@ -1037,10 +1078,13 @@ impl ScatterChart {
         s
     }
     fn fill_default(&mut self) {
+        self.fill_default_with_x_config(self.x_axis_config.split_number == 0);
+    }
+    fn fill_default_with_x_config(&mut self, inherit_x_axis_config: bool) {
         if self.y_axis_configs[0].stroke_color.is_zero() {
             self.y_axis_configs[0].stroke_color = self.x_axis.stroke_color;
         }
-        if self.x_axis_config.split_number == 0 {
+        if inherit_x_axis_config {
             self.x_axis_config = self.y_axis_configs[0].clone();
             // The y axis' title is not the x axis' (that is `x_axis.title`).
             self.x_axis_config.title = None;
@@ -1068,6 +1112,62 @@ impl ScatterChart {
             contour.levels = levels;
             contour.grid_size = grid_size;
         }
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let Some(ref contour) = self.contour else {
+            return Ok(());
+        };
+        let (levels, cells) = contour.resolved();
+        if cells < 2 || levels == 0 {
+            return Ok(());
+        }
+        let x_scale = &self.x_axis_config.scale;
+        let y_scale = get_y_axis_config(&self.y_axis_configs, 0).scale;
+        let valid_scale = |scale: &AxisScale| match scale {
+            AxisScale::Linear => true,
+            AxisScale::Log(base) => {
+                let b = f64::from(*base);
+                b > 0.0 && (b - 1.0).abs() >= 1e-9
+            }
+        };
+        if !valid_scale(x_scale) || !valid_scale(&y_scale) {
+            return Ok(());
+        }
+        let point_ok = |scale: &AxisScale, v: f32| -> bool {
+            v != NIL_VALUE
+                && v.is_finite()
+                && match scale {
+                    AxisScale::Linear => true,
+                    AxisScale::Log(_) => v > 0.0,
+                }
+        };
+        let grid_pts = ((cells as u64) + 1).saturating_mul((cells as u64) + 1);
+        let trace_work = (levels as u64)
+            .saturating_mul(cells as u64)
+            .saturating_mul(cells as u64);
+        let mut scatter_work = 0u64;
+        for series in &self.series_list {
+            let mut coords = series.iter_values();
+            let mut samples = 0u64;
+            while let (Some(x), Some(y)) = (coords.next(), coords.next()) {
+                if self.bubble {
+                    coords.next();
+                }
+                if point_ok(x_scale, x) && point_ok(&y_scale, y) {
+                    samples += 1;
+                }
+            }
+            if samples >= MIN_CONTOUR_POINTS as u64 {
+                scatter_work = scatter_work
+                    .saturating_add(samples.saturating_mul(grid_pts))
+                    .saturating_add(trace_work);
+            }
+        }
+        if scatter_work > 0 {
+            acc.charge_constructive_work("contour", "scatter 2D KDE", scatter_work)?;
+        }
+        Ok(())
     }
     /// The band the marginal histograms take off the plot, or 0 when they
     /// are off or the plot would have nothing left to be read in.
@@ -1349,6 +1449,8 @@ impl ScatterChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
 
         let mut x_axis_height = self.x_axis.height;

@@ -247,26 +247,26 @@ impl<'a> Parser<'a> {
             let max_d = limits::effective_max_nesting(MAX_NESTING_DEPTH);
             // Allow 5 wrapper levels for valid `{ signal: [ <G groups> { data: [...] } ] }` JSON5 overhead.
             if max_d == 0 || depth > max_d.saturating_add(5) {
-                return Err(Error::Diagram {
-                    language: "wavedrom",
-                    line: Some(self.line),
-                    code: "limit_exceeded",
-                    message: format!(
-                        "WaveDrom JSON5 depth ({depth}) exceeds max_nesting_depth ({max_d})"
-                    ),
-                    suggestion: Some("Flatten deeply nested signal groups or arrays.".to_string()),
-                });
+                return Err(super::super::diag::Diag::diagram_limit(
+                    "wavedrom",
+                    "max_nesting_depth",
+                    super::super::error_codes::FeatureTag::LimitMaxNestingDepth,
+                    Some(self.line),
+                    format!("WaveDrom JSON5 depth ({depth}) exceeds max_nesting_depth ({max_d})"),
+                )
+                .with_suggestion("Flatten deeply nested signal groups or arrays.")
+                .into_tagged_error());
             }
         } else if depth > MAX_NESTING_DEPTH {
-            return Err(Error::Diagram {
-                language: "wavedrom",
-                line: Some(self.line),
-                code: "nesting_limit",
-                message: format!(
-                    "WaveDrom JSON5 nesting exceeds maximum depth ({MAX_NESTING_DEPTH})"
-                ),
-                suggestion: Some("Flatten deeply nested signal groups or arrays.".to_string()),
-            });
+            return Err(super::super::diag::Diag::diagram(
+                "wavedrom",
+                super::super::error_codes::ErrorCode::NestingLimit,
+                Some(self.line),
+                format!("WaveDrom JSON5 nesting exceeds maximum depth ({MAX_NESTING_DEPTH})"),
+            )
+            .with_feature(super::super::error_codes::FeatureTag::LimitMaxNestingDepth)
+            .with_suggestion("Flatten deeply nested signal groups or arrays.")
+            .into_tagged_error());
         }
 
         self.skip_ws_and_comments()?;

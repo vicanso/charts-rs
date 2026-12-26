@@ -10,9 +10,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::tables::*;
-pub(super) use crate::charts::entry::{CHART_TYPES, CHILD_CHART_TYPES};
-use crate::charts::entry::{ChartEntry, lookup_chart_entry};
+use crate::charts::codec::{ChartId, ObjectMeta};
+use crate::charts::entry::{CHART_TYPES, ChartEntry, lookup_chart_entry};
 use crate::charts::error::Result;
 
 /// Returns all supported chart type names in alphabetical order.
@@ -27,24 +26,20 @@ pub fn list_chart_types() -> &'static [&'static str] {
 }
 
 pub(super) struct ChartSchemaMeta {
+    pub(super) chart_id: ChartId,
     pub(super) title: &'static str,
     pub(super) description: &'static str,
-    tables: &'static [&'static [Field]],
+    pub(super) metas: &'static [&'static ObjectMeta],
     pub(super) required: &'static [&'static str],
-}
-
-impl ChartSchemaMeta {
-    pub(super) fn tables(&self) -> &'static [&'static [Field]] {
-        self.tables
-    }
 }
 
 pub(super) fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
     let entry = lookup_chart_entry(chart_type)?;
     Ok(ChartSchemaMeta {
+        chart_id: entry.chart_id,
         title: entry.title(),
         description: entry.description(),
-        tables: entry.tables,
+        metas: entry.metas(),
         required: entry.required,
     })
 }

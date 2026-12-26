@@ -12,12 +12,15 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
+use super::diag::DiagResult;
+use super::limits::LimitAccountant;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
+use std::collections::HashSet;
 
 // ── Public data model ──────────────────────────────────────────────────────────
 
@@ -163,6 +166,75 @@ const RELAX_ITERATIONS: usize = 32;
 /// Number of straight segments used to approximate each Bézier link edge.
 const LINK_SEGMENTS: usize = 24;
 
+codec::define_object_spec! {
+    static SANKEY_NODE_SPEC: ObjectSpec<SankeyNode> {
+        doc_section: "nodes",
+        fields: [
+            "name" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.name = s; } },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    static SANKEY_LINK_SPEC: ObjectSpec<SankeyLink> {
+        doc_section: "links",
+        fields: [
+            "source" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.source = s; } },
+            "target" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.target = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+        ]
+    }
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<SankeyChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "nodes" => ValueShape::ArrayOf(&SANKEY_NODE_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Sankey)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&SANKEY_NODE_SPEC, SankeyNode::default, v, ctx) {
+                        t.nodes = items.into_iter().filter(|n| !n.name.is_empty()).collect();
+                    }
+                },
+            "links" => ValueShape::ArrayOf(&SANKEY_LINK_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Sankey)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&SANKEY_LINK_SPEC, SankeyLink::default, v, ctx) {
+                        t.links = items
+                            .into_iter()
+                            .filter(|l| !l.source.is_empty() && !l.target.is_empty())
+                            .collect();
+                    }
+                },
+            "node_width" => ValueShape::Number, default = DefaultMeta::Int(16), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.node_width = n; } },
+            "node_gap" => ValueShape::Number, default = DefaultMeta::Int(8), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.node_gap = n; } },
+            "link_opacity" => ValueShape::Number, default = DefaultMeta::Float(0.45), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.link_opacity = n; } },
+            "node_align" => ValueShape::Enum(&["left", "right", "justify"]), default = DefaultMeta::Str("left"), essential = EssentialMask::NONE
+                => |t, v, _| { t.node_align = scalars::parse_enum_string(&["left", "right", "justify"], v); },
+            "link_gradient" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.link_gradient = b; } },
+            "orient" => ValueShape::Enum(&["horizontal", "vertical"]), default = DefaultMeta::Str("horizontal"), essential = EssentialMask::bit(ChartId::Sankey)
+                => |t, v, _| { t.orient = scalars::parse_enum_string(&["horizontal", "vertical"], v); },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for SankeyChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl SankeyChart {
     fn fill_default(&mut self) {
         if !self.node_width.is_finite() || self.node_width <= 0.0 {
@@ -218,69 +290,39 @@ impl SankeyChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<SankeyChart> {
-        let mut c = SankeyChart {
-            ..Default::default()
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
+    }
+
+    pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
+        let mut names: HashSet<&str> = HashSet::new();
+        for node in &self.nodes {
+            if !node.name.is_empty() {
+                names.insert(node.name.as_str());
+            }
+        }
+        let mut edges = 0usize;
+        for link in &self.links {
+            if !link.source.is_empty()
+                && !link.target.is_empty()
+                && link.source != link.target
+                && link.value.is_finite()
+                && link.value > 0.0
+            {
+                names.insert(link.source.as_str());
+                names.insert(link.target.as_str());
+                edges += 1;
+            }
+        }
+        let node_field = if !self.nodes.is_empty() {
+            "nodes"
+        } else {
+            "links"
         };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::SANKEY_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(arr) = value.get("nodes").and_then(|v| v.as_array()) {
-            c.nodes = arr
-                .iter()
-                .filter_map(|item| {
-                    let name = get_string_from_value(item, "name").unwrap_or_default();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(SankeyNode {
-                        name,
-                        color: get_color_from_value(item, "color"),
-                    })
-                })
-                .collect();
-        }
-        if let Some(arr) = value.get("links").and_then(|v| v.as_array()) {
-            c.links = arr
-                .iter()
-                .filter_map(|item| {
-                    let source = get_string_from_value(item, "source").unwrap_or_default();
-                    let target = get_string_from_value(item, "target").unwrap_or_default();
-                    if source.is_empty() || target.is_empty() {
-                        return None;
-                    }
-                    Some(SankeyLink {
-                        source,
-                        target,
-                        value: get_f32_from_value(item, "value").unwrap_or_default(),
-                    })
-                })
-                .collect();
-        }
-        if let Some(v) = get_f32_from_value(value, "node_width") {
-            c.node_width = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "node_gap") {
-            c.node_gap = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "link_opacity") {
-            c.link_opacity = v;
-        }
-        if let Some(s) = get_string_from_value(value, "node_align") {
-            c.node_align = Some(s);
-        }
-        if let Some(b) = get_bool_from_value(value, "link_gradient") {
-            c.link_gradient = b;
-        }
-        if let Some(s) = get_string_from_value(value, "orient") {
-            c.orient = Some(s);
-        }
-        c.fill_default();
-        Ok(c)
+        acc.charge_nodes(node_field, names.len())?;
+        acc.charge_edges("links", edges)?;
+        Ok(())
     }
 
     /// Builds the laid-out nodes and links, or `None` when there is nothing to
@@ -333,9 +375,6 @@ impl SankeyChart {
         if links.is_empty() || names.is_empty() {
             return Ok(None);
         }
-
-        super::limits::charge_nodes(names.len())?;
-        super::limits::charge_edges(links.len())?;
 
         let node_count = names.len();
         let mut nodes: Vec<LayoutNode> = names
@@ -563,6 +602,8 @@ impl SankeyChart {
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.account_limits(&mut LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
         let mut c = self.new_canvas();
 
         let axis_top = self.render_header(&mut c);

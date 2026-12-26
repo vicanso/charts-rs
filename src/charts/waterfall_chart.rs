@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{DEFAULT_Y_AXIS_WIDTH, get_default_theme_name, get_theme};
 use super::util::*;
 use crate::charts::measure_text_width_family;
@@ -111,6 +111,61 @@ impl std::ops::DerefMut for WaterfallChart {
     }
 }
 
+const WATERFALL_PAIR_SHAPE: &[ValueShape] = &[ValueShape::Number, ValueShape::Bool];
+const WATERFALL_DATUM_VARIANTS: &[ValueShape] =
+    &[ValueShape::Number, ValueShape::Tuple(WATERFALL_PAIR_SHAPE)];
+const WATERFALL_DATUM_SHAPE: ValueShape = ValueShape::AnyOf(WATERFALL_DATUM_VARIANTS);
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<WaterfallChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "label_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::bit(ChartId::Waterfall)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.label_show = b; } },
+            "connector_line_show" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.connector_line_show = b; } },
+            "connector_line_dash_array" => ValueShape::String, default = DefaultMeta::Str("4,4"), essential = EssentialMask::NONE
+                => |t, v, _| { t.connector_line_dash_array = scalars::parse_string(v); },
+            "bar_width_ratio" => ValueShape::Number, default = DefaultMeta::Float(0.6), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.bar_width_ratio = n; } },
+            "increase_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.increase_color = c; } },
+            "decrease_color" => ValueShape::Color, default = DefaultMeta::Str("#EE6666"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.decrease_color = c; } },
+            "total_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.total_color = c; } },
+            "data" => ValueShape::Items(&WATERFALL_DATUM_SHAPE), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Waterfall)
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        let mut items = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            if let Some(pair) = item.as_array() {
+                                let val = pair.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                let is_total = pair.get(1).and_then(|x| x.as_bool()).unwrap_or(false);
+                                items.push(WaterfallData { value: val, is_total });
+                            } else if let Some(num) = item.as_f64() {
+                                items.push(WaterfallData { value: num as f32, is_total: false });
+                            }
+                        }
+                        t.data = items;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for WaterfallChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, _base: &codec::BaseDecodeTarget) {
+        self.label_show = true;
+        self.connector_line_show = true;
+    }
+}
+
 impl WaterfallChart {
     fn fill_default(&mut self) {
         // legend hidden by default (no series names in the usual sense)
@@ -168,68 +223,9 @@ impl WaterfallChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<WaterfallChart> {
-        let mut c = WaterfallChart {
-            label_show: true,
-            connector_line_show: true,
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::WATERFALL_FIELDS,
-            prevalidated,
-        )?;
-
-        if let Some(b) = get_bool_from_value(value, "label_show") {
-            c.label_show = b;
-        }
-        if let Some(b) = get_bool_from_value(value, "connector_line_show") {
-            c.connector_line_show = b;
-        }
-        if let Some(dash) = get_string_from_value(value, "connector_line_dash_array") {
-            c.connector_line_dash_array = Some(dash);
-        }
-        if let Some(v) = get_f32_from_value(value, "bar_width_ratio") {
-            c.bar_width_ratio = v;
-        }
-        if let Some(col) = get_color_from_value(value, "increase_color") {
-            c.increase_color = col;
-        }
-        if let Some(col) = get_color_from_value(value, "decrease_color") {
-            c.decrease_color = col;
-        }
-        if let Some(col) = get_color_from_value(value, "total_color") {
-            c.total_color = col;
-        }
-
-        // parse data: array of either [value, is_total] or bare numbers
-        if let Some(arr) = value.get("data").and_then(|v| v.as_array()) {
-            let mut items = vec![];
-            for item in arr {
-                if let Some(pair) = item.as_array() {
-                    let val = pair.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                    let is_total = pair.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
-                    items.push(WaterfallData {
-                        value: val,
-                        is_total,
-                    });
-                } else if let Some(v) = item.as_f64() {
-                    items.push(WaterfallData {
-                        value: v as f32,
-                        is_total: false,
-                    });
-                }
-            }
-            c.data = items;
-        }
-        if let Some(x) = get_string_slice_from_value(value, "x_axis_data") {
-            c.x_axis.data = x;
-        }
-
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Computes the cumulative running sum at each bar position.

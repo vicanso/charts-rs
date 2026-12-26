@@ -12,10 +12,10 @@
 
 use super::base::{ChartBase, reserved_margin};
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 
@@ -202,6 +202,82 @@ impl std::ops::DerefMut for CalendarChart {
     }
 }
 
+const DOW_LABEL_SHAPE: ValueShape = ValueShape::IntRange(0, 6);
+const CALENDAR_DATUM_TUPLE: &[ValueShape] = &[ValueShape::Date, ValueShape::Number];
+const CALENDAR_DATUM_SHAPE: ValueShape = ValueShape::Tuple(CALENDAR_DATUM_TUPLE);
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<CalendarChart> {
+        doc_section: "",
+        finish: |t, _, _| {
+            t.fill_default();
+            t.width = t.auto_width();
+            t.height = t.auto_height();
+        },
+        fields: [
+            "start_date" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Calendar)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.start_date = s; } },
+            "end_date" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Calendar)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.end_date = s; } },
+            "min" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min = n; } },
+            "max" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max = n; } },
+            "min_color" => ValueShape::Color, default = DefaultMeta::Str("#EBEDF0"), essential = EssentialMask::bit(ChartId::Calendar)
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.min_color = c; } },
+            "max_color" => ValueShape::Color, default = DefaultMeta::Str("#216E39"), essential = EssentialMask::bit(ChartId::Calendar)
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.max_color = c; } },
+            "colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.colors = cs; } },
+            "steps" => ValueShape::Count, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.steps = n; } },
+            "thresholds" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(ts) = scalars::parse_f32_slice(v) { t.thresholds = ts; } },
+            "empty_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.empty_color = c; } },
+            "cell_size" => ValueShape::Number, default = DefaultMeta::Int(13), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.cell_size = n; } },
+            "cell_gap" => ValueShape::Number, default = DefaultMeta::Int(3), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.cell_gap = n; } },
+            "month_label_height" => ValueShape::Number, default = DefaultMeta::Int(20), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.month_label_height = n; } },
+            "week_label_width" => ValueShape::Number, default = DefaultMeta::Int(30), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.week_label_width = n; } },
+            "show_dow_labels" => ValueShape::Items(&DOW_LABEL_SHAPE), default = DefaultMeta::Json("[1, 3, 5]"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        t.show_dow_labels = arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|n| n as usize))
+                            .collect();
+                    }
+                },
+            "data" => ValueShape::Items(&CALENDAR_DATUM_SHAPE), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Calendar)
+                => |t, v, _| {
+                    if let Some(arr) = v.as_array() {
+                        let mut items = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            if let Some(pair) = item.as_array()
+                                && pair.len() == 2
+                                && let (Some(date), Some(val)) = (pair[0].as_str(), pair[1].as_f64())
+                            {
+                                items.push((date.to_string(), val as f32));
+                            }
+                        }
+                        t.data = items;
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for CalendarChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl CalendarChart {
     fn fill_default(&mut self) {
         if !self.cell_size.is_finite() || self.cell_size <= 0.0 {
@@ -337,84 +413,9 @@ impl CalendarChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<CalendarChart> {
-        let mut c = CalendarChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::CALENDAR_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(start) = get_string_from_value(value, "start_date") {
-            c.start_date = start;
-        }
-        if let Some(end) = get_string_from_value(value, "end_date") {
-            c.end_date = end;
-        }
-        if let Some(min) = get_f32_from_value(value, "min") {
-            c.min = min;
-        }
-        if let Some(max) = get_f32_from_value(value, "max") {
-            c.max = max;
-        }
-        if let Some(col) = get_color_from_value(value, "min_color") {
-            c.min_color = col;
-        }
-        if let Some(col) = get_color_from_value(value, "max_color") {
-            c.max_color = col;
-        }
-        if let Some(colors) = get_color_slice_from_value(value, "colors") {
-            c.colors = colors;
-        }
-        if let Some(steps) = get_usize_from_value(value, "steps") {
-            c.steps = steps;
-        }
-        if let Some(thresholds) = get_f32_slice_from_value(value, "thresholds") {
-            c.thresholds = thresholds;
-        }
-        if let Some(col) = get_color_from_value(value, "empty_color") {
-            c.empty_color = col;
-        }
-        if let Some(v) = get_f32_from_value(value, "cell_size") {
-            c.cell_size = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "cell_gap") {
-            c.cell_gap = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "month_label_height") {
-            c.month_label_height = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "week_label_width") {
-            c.week_label_width = v;
-        }
-        if let Some(arr) = value.get("show_dow_labels").and_then(|v| v.as_array()) {
-            c.show_dow_labels = arr
-                .iter()
-                .filter_map(|v| v.as_u64().map(|n| n as usize))
-                .collect();
-        }
-        // parse data: [[date_str, value], ...]
-        if let Some(arr) = value.get("data").and_then(|v| v.as_array()) {
-            let mut items = vec![];
-            for item in arr {
-                if let Some(pair) = item.as_array()
-                    && pair.len() == 2
-                    && let (Some(date), Some(val)) = (pair[0].as_str(), pair[1].as_f64())
-                {
-                    items.push((date.to_string(), val as f32));
-                }
-            }
-            c.data = items;
-        }
-        c.fill_default();
-        // CalendarChart always auto-sizes: layout is driven by cell_size/cell_gap,
-        // not by a fixed canvas width. Users control size via those fields instead.
-        c.width = c.auto_width();
-        c.height = c.auto_height();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// Computes the number of week-columns needed for the current date range.

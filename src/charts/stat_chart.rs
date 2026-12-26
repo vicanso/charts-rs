@@ -12,11 +12,11 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
 use super::font::text_ellipsis;
-use super::params::*;
 use super::table_chart::{SparklineType, draw_sparkline};
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
@@ -73,23 +73,99 @@ impl From<(&str, f32)> for StatItem {
     }
 }
 
-fn stat_item_from_value(value: &serde_json::Value) -> Option<StatItem> {
-    if !value.is_object() {
-        return None;
+codec::define_object_spec! {
+    static STAT_ITEM_SPEC: ObjectSpec<StatItem> {
+        doc_section: "items",
+        fields: [
+            "label" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.label = s; } },
+            "value" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value = n; } },
+            "value_text" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.value_text = scalars::parse_string(v); },
+            "unit" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| { t.unit = scalars::parse_string(v); },
+            "delta" => ValueShape::Number, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| { t.delta = scalars::parse_f32(v); },
+            "delta_label" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.delta_label = scalars::parse_string(v); },
+            "sparkline" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| {
+                    if let Some(vals) = scalars::parse_f32_slice_nil(v) {
+                        t.sparkline = vals.into_iter().map(|x| x.unwrap_or(NIL_VALUE)).collect();
+                    }
+                },
+            "color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.color = scalars::parse_color(v); },
+        ]
     }
-    let sparkline = get_f32_slice_from_value_support_nil(value, "sparkline")
-        .map(|vals| vals.into_iter().map(|v| v.unwrap_or(NIL_VALUE)).collect())
-        .unwrap_or_default();
-    Some(StatItem {
-        label: get_string_from_value(value, "label").unwrap_or_default(),
-        value: get_f32_from_value(value, "value").unwrap_or(NIL_VALUE),
-        value_text: get_string_from_value(value, "value_text"),
-        unit: get_string_from_value(value, "unit"),
-        delta: get_f32_from_value(value, "delta"),
-        delta_label: get_string_from_value(value, "delta_label"),
-        sparkline,
-        color: get_color_from_value(value, "color"),
-    })
+}
+
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<StatChart> {
+        doc_section: "",
+        finish: |t, obj, _| {
+            if obj.get("height").and_then(scalars::parse_f32).is_none() {
+                t.height = t.natural_height();
+            }
+        },
+        fields: [
+            "items" => ValueShape::ArrayOf(&STAT_ITEM_SPEC.meta), default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, ctx| {
+                    if let Some(items) = codec::evaluate_array_of(&STAT_ITEM_SPEC, StatItem::default, v, ctx) {
+                        t.items = items;
+                    }
+                },
+            "columns" => ValueShape::Uint, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Stat)
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.columns = n; } },
+            "gap" => ValueShape::Number, default = DefaultMeta::Int(12), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.gap = n; } },
+            "card_height" => ValueShape::Number, default = DefaultMeta::Int(104), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.card_height = n; } },
+            "value_formatter" => ValueShape::String, default = DefaultMeta::Str("{t}"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.value_formatter = s; } },
+            "delta_formatter" => ValueShape::String, default = DefaultMeta::Str("{c}%"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.delta_formatter = s; } },
+            "up_color" => ValueShape::Color, default = DefaultMeta::Str("#3BA272"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.up_color = c; } },
+            "down_color" => ValueShape::Color, default = DefaultMeta::Str("#EE6666"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.down_color = c; } },
+            "card_background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { t.card_background_color = scalars::parse_color(v); },
+            "card_border_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
+                => |t, v, _| { t.card_border_color = scalars::parse_color(v); },
+            "card_radius" => ValueShape::Number, default = DefaultMeta::Int(6), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.card_radius = n; } },
+            "value_font_size" => ValueShape::Number, default = DefaultMeta::Int(28), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.value_font_size = n; } },
+            "label_font_size" => ValueShape::Number, default = DefaultMeta::Int(14), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.label_font_size = n; } },
+            "sparkline_type" => ValueShape::Enum(&["line", "bar"]), default = DefaultMeta::Str("line"), essential = EssentialMask::NONE
+                => |t, v, _| {
+                    if let Some(kind) = v.as_str() {
+                        t.sparkline_type = if kind.eq_ignore_ascii_case("bar") {
+                            SparklineType::Bar
+                        } else {
+                            SparklineType::Line
+                        };
+                    }
+                },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for StatChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+    fn on_theme_init(&mut self, base: &codec::BaseDecodeTarget) {
+        self.default_border_color = base
+            .theme_arc
+            .as_ref()
+            .map(|t| t.table_border_color)
+            .unwrap_or_default();
+    }
 }
 
 /// A grid of KPI / stat cards showing big values, period-over-period changes,
@@ -237,68 +313,9 @@ impl StatChart {
     }
     pub(crate) fn from_value_checked(
         data: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<StatChart> {
-        let mut c = StatChart::default();
-        c.base.fill_option_value(
-            data,
-            &mut c.y_axis_configs,
-            super::schema::STAT_FIELDS,
-            prevalidated,
-        )?;
-        let theme = super::theme::resolve_option_theme(data)?;
-        c.default_border_color = theme.table_border_color;
-
-        if let Some(items) = data.get("items").and_then(|v| v.as_array()) {
-            c.items = items.iter().filter_map(stat_item_from_value).collect();
-        }
-        if let Some(columns) = get_usize_from_value(data, "columns") {
-            c.columns = columns;
-        }
-        if let Some(gap) = get_f32_from_value(data, "gap") {
-            c.gap = gap;
-        }
-        if let Some(card_height) = get_f32_from_value(data, "card_height") {
-            c.card_height = card_height;
-        }
-        if let Some(fmt) = get_string_from_value(data, "value_formatter") {
-            c.value_formatter = fmt;
-        }
-        if let Some(fmt) = get_string_from_value(data, "delta_formatter") {
-            c.delta_formatter = fmt;
-        }
-        if let Some(color) = get_color_from_value(data, "up_color") {
-            c.up_color = color;
-        }
-        if let Some(color) = get_color_from_value(data, "down_color") {
-            c.down_color = color;
-        }
-        if let Some(color) = get_color_from_value(data, "card_background_color") {
-            c.card_background_color = Some(color);
-        }
-        if let Some(color) = get_color_from_value(data, "card_border_color") {
-            c.card_border_color = Some(color);
-        }
-        if let Some(radius) = get_f32_from_value(data, "card_radius") {
-            c.card_radius = radius;
-        }
-        if let Some(size) = get_f32_from_value(data, "value_font_size") {
-            c.value_font_size = size;
-        }
-        if let Some(size) = get_f32_from_value(data, "label_font_size") {
-            c.label_font_size = size;
-        }
-        if let Some(kind) = get_string_from_value(data, "sparkline_type") {
-            c.sparkline_type = if kind.eq_ignore_ascii_case("bar") {
-                SparklineType::Bar
-            } else {
-                SparklineType::Line
-            };
-        }
-        if get_f32_from_value(data, "height").is_none() {
-            c.height = c.natural_height();
-        }
-        Ok(c)
+        codec::decode_core(data, &[&codec::shared::ENVELOPE_META])
     }
 
     fn format_value(&self, item: &StatItem) -> String {

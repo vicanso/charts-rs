@@ -17,7 +17,9 @@
 use serde_json::Value;
 
 use super::SourceFormat;
-use super::common::{check_json_depth, diagram_err, json_parse_err, prepare_input};
+use super::common::{
+    check_json_depth, diagram_err, diagram_err_tagged, json_parse_err, prepare_input,
+};
 use super::schema_model::ClassModel;
 use crate::Result;
 
@@ -52,10 +54,11 @@ fn looks_like_yaml_openapi(input: &str) -> Option<usize> {
 }
 
 fn yaml_unsupported_error(line: usize) -> crate::Error {
-    diagram_err(
+    diagram_err_tagged(
         SourceFormat::OpenApi,
         Some(line),
-        "yaml_unsupported",
+        crate::charts::error_codes::ErrorCode::YamlUnsupported,
+        crate::charts::error_codes::FeatureTag::OpenApiYamlInput,
         "YAML OpenAPI input is not supported; OpenAPI transpiler accepts JSON only",
         "Convert YAML OpenAPI to JSON first (for example `yq -o=json spec.yaml` or `python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' < spec.yaml`) and pass the JSON string.",
     )

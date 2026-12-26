@@ -12,10 +12,10 @@
 
 use super::base::ChartBase;
 use super::canvas;
+use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::color::*;
 use super::common::*;
 use super::component::*;
-use super::params::*;
 use super::theme::{get_default_theme_name, get_theme};
 use super::util::*;
 
@@ -172,6 +172,54 @@ impl std::ops::DerefMut for GaugeChart {
     }
 }
 
+codec::define_object_spec! {
+    pub(crate) static SPEC: ObjectSpec<GaugeChart> {
+        doc_section: "",
+        finish: |t, _, _| t.fill_default(),
+        fields: [
+            "min" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.min = n; } },
+            "max" => ValueShape::Number, default = DefaultMeta::Int(100), essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.max = n; } },
+            "start_angle" => ValueShape::Number, default = DefaultMeta::Int(225), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.start_angle = n; } },
+            "sweep_angle" => ValueShape::Number, default = DefaultMeta::Int(270), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.sweep_angle = n; } },
+            "radius" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.radius = n; } },
+            "arc_width" => ValueShape::Number, default = DefaultMeta::Int(15), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.arc_width = n; } },
+            "background_arc_color" => ValueShape::Color, default = DefaultMeta::Str("#E6E6E6"), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.background_arc_color = c; } },
+            "show_pointer" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { t.show_pointer = scalars::parse_bool(v); },
+            "pointer_color" => ValueShape::Color, default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.pointer_color = c; } },
+            "show_axis_label" => ValueShape::Bool, default = DefaultMeta::Bool(true), essential = EssentialMask::NONE
+                => |t, v, _| { t.show_axis_label = scalars::parse_bool(v); },
+            "split_number" => ValueShape::Count, default = DefaultMeta::Int(5), essential = EssentialMask::NONE
+                => |t, v, _| { if let Some(n) = scalars::parse_usize(v) { t.split_number = n; } },
+            "value_formatter" => ValueShape::String, default = DefaultMeta::Str("{c}"), essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.value_formatter = s; } },
+            "value_precision" => ValueShape::IntRange(0, MAX_AXIS_PRECISION as u64), default = DefaultMeta::None, essential = EssentialMask::NONE
+                => |t, v, _| { t.value_precision = scalars::parse_usize(v); },
+            "thresholds" => ValueShape::NumberArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(ts) = scalars::parse_f32_slice(v) { t.thresholds = ts; } },
+            "colors" => ValueShape::ColorArray, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(cs) = scalars::parse_color_slice(v) { t.colors = cs; } },
+            "multi_ring" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::bit(ChartId::Gauge)
+                => |t, v, _| { if let Some(b) = scalars::parse_bool(v) { t.multi_ring = b; } },
+        ]
+    }
+}
+
+impl codec::CoreChartCodec for GaugeChart {
+    const SPEC: &'static ObjectSpec<Self> = &SPEC;
+    fn base_and_y_axis_mut(&mut self) -> (&mut ChartBase, &mut Vec<YAxisConfig>) {
+        (&mut self.base, &mut self.y_axis_configs)
+    }
+}
+
 impl GaugeChart {
     fn geometry_params(&self) -> (f32, f32, f32) {
         let start = if self.start_angle.is_finite() {
@@ -246,67 +294,9 @@ impl GaugeChart {
     }
     pub(crate) fn from_value_checked(
         value: &serde_json::Value,
-        prevalidated: bool,
+        _prevalidated: bool,
     ) -> canvas::Result<GaugeChart> {
-        let mut c = GaugeChart {
-            ..Default::default()
-        };
-        c.base.fill_option_value(
-            value,
-            &mut c.y_axis_configs,
-            super::schema::GAUGE_FIELDS,
-            prevalidated,
-        )?;
-        if let Some(v) = get_f32_from_value(value, "min") {
-            c.min = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "max") {
-            c.max = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "start_angle") {
-            c.start_angle = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "sweep_angle") {
-            c.sweep_angle = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "radius") {
-            c.radius = v;
-        }
-        if let Some(v) = get_f32_from_value(value, "arc_width") {
-            c.arc_width = v;
-        }
-        if let Some(v) = get_color_from_value(value, "background_arc_color") {
-            c.background_arc_color = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "show_pointer") {
-            c.show_pointer = Some(v);
-        }
-        if let Some(v) = get_color_from_value(value, "pointer_color") {
-            c.pointer_color = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "show_axis_label") {
-            c.show_axis_label = Some(v);
-        }
-        if let Some(v) = get_usize_from_value(value, "split_number") {
-            c.split_number = v;
-        }
-        if let Some(v) = get_string_from_value(value, "value_formatter") {
-            c.value_formatter = v;
-        }
-        if let Some(v) = get_usize_from_value(value, "value_precision") {
-            c.value_precision = Some(v);
-        }
-        if let Some(v) = get_f32_slice_from_value(value, "thresholds") {
-            c.thresholds = v;
-        }
-        if let Some(v) = get_color_slice_from_value(value, "colors") {
-            c.colors = v;
-        }
-        if let Some(v) = get_bool_from_value(value, "multi_ring") {
-            c.multi_ring = v;
-        }
-        c.fill_default();
-        Ok(c)
+        codec::decode_core(value, &[&codec::shared::ENVELOPE_META])
     }
 
     /// The ends of the segments of the scale that lie on it, in order.

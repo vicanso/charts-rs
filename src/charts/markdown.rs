@@ -17,7 +17,7 @@ use super::diagram_lang::DiagramLanguage;
 use super::entry::ChartEntry;
 use super::error::Error;
 use super::schema::{
-    MAX_VALIDATION_ISSUES, RenderLimits, check_limits, list_chart_types, serialized_json_len,
+    RenderLimits, list_chart_types, serialized_json_len, validate_chart_json_with_limits_and_mode,
     validate_chart_json_with_mode,
 };
 
@@ -436,32 +436,26 @@ fn render_block(
         .as_ref()
         .map(super::limits::LimitsGuard::enter);
 
-    let mut issues = validate_chart_json_with_mode(
-        &chart_type,
-        &value,
-        options.limits.as_ref(),
-        DiagramCheckMode::PreflightOnly,
-    )
+    let issues = match options.limits {
+        Some(ref limits) => validate_chart_json_with_limits_and_mode(
+            &chart_type,
+            &value,
+            limits,
+            DiagramCheckMode::PreflightOnly,
+        ),
+        None => validate_chart_json_with_mode(
+            &chart_type,
+            &value,
+            None,
+            DiagramCheckMode::PreflightOnly,
+        ),
+    }
     .map_err(|err| {
         vec![MarkdownIssue {
             line: open_line_no,
             message: err.to_string(),
         }]
     })?;
-
-    if let Some(ref limits) = options.limits
-        && issues.len() < MAX_VALIDATION_ISSUES
-    {
-        check_limits(
-            &chart_type,
-            &value,
-            limits,
-            &mut issues,
-            MAX_VALIDATION_ISSUES,
-            true,
-        );
-        issues.truncate(MAX_VALIDATION_ISSUES);
-    }
 
     if !issues.is_empty() {
         return Err(issues
