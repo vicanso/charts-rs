@@ -14,43 +14,16 @@
 //! for adaptive light/dark SVGs (`dark_theme`).
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::base::ChartBase;
+use super::canvas::Canvas;
 use super::common::{LegendConfig, Symbol, TextConfig, TitleConfig, XAxisConfig, YAxisConfig};
 use super::compact::{self, Element, Node};
 use super::error::{Error, Result};
 use super::theme::{Theme, get_default_theme_name, get_theme};
-
-thread_local! {
-    static DUAL_PASS_MODE: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Returns `true` while executing one of the twin passes for `dark_theme`
-/// adaptive SVG generation.
-#[inline]
-pub(crate) fn in_dual_pass_mode() -> bool {
-    DUAL_PASS_MODE.with(Cell::get)
-}
-
-struct DualPassGuard(bool);
-
-impl Drop for DualPassGuard {
-    fn drop(&mut self) {
-        DUAL_PASS_MODE.with(|flag| flag.set(self.0));
-    }
-}
-
-/// Runs `f` with dual-pass rendering mode active, restoring the previous state
-/// even if `f` returns early or unwinds.
-pub(crate) fn with_dual_pass_mode<T>(f: impl FnOnce() -> T) -> T {
-    let prev = DUAL_PASS_MODE.with(|flag| flag.replace(true));
-    let _guard = DualPassGuard(prev);
-    f()
-}
 
 #[inline]
 fn f32_eq(a: f32, b: f32) -> bool {
@@ -295,21 +268,18 @@ pub(crate) fn check_themes_geometry_compatible(light: &Theme, dark: &Theme) -> R
 }
 
 /// Runs dual-pass light + dark rendering for any `ChartBase`-backed chart when
-/// `dark_theme` is set (and we are not already inside a dual-pass call).
+/// `dark_theme` is set.
 pub(crate) fn render_chart_svg<C: Clone>(
     chart: &C,
     get_base: impl Fn(&C) -> &ChartBase,
     get_base_mut: impl Fn(&mut C) -> &mut ChartBase,
     to_dark: impl FnOnce(&C, &Theme, &Arc<Theme>) -> Result<C>,
-    render_once: impl Fn(&C) -> Result<String>,
+    render_canvas: impl Fn(&C) -> Result<Canvas>,
 ) -> Result<String> {
     let base = get_base(chart);
     let Some(ref dark_theme) = base.dark_theme else {
-        return render_once(chart);
+        return render_canvas(chart)?.svg();
     };
-    if in_dual_pass_mode() {
-        return render_once(chart);
-    }
 
     let light_theme = base
         .applied_theme
@@ -323,21 +293,21 @@ pub(crate) fn render_chart_svg<C: Clone>(
         let b = get_base_mut(&mut light_chart);
         b.dark_theme = None;
         b.compact = false;
+        b.retain_transparent = true;
     }
     let mut dark_chart = to_dark(chart, &light_theme, dark_theme)?;
     {
         let b = get_base_mut(&mut dark_chart);
         b.dark_theme = None;
         b.compact = false;
+        b.retain_transparent = true;
     }
 
-    let (light_svg, dark_svg) = with_dual_pass_mode(|| -> Result<(String, String)> {
-        let l = render_once(&light_chart)?;
-        let d = render_once(&dark_chart)?;
-        Ok((l, d))
-    })?;
+    let pre_light = super::limits::snapshot_counters();
+    let light_canvas = render_canvas(&light_chart)?;
+    let dark_canvas = super::limits::with_mirrored_pass(pre_light, || render_canvas(&dark_chart))?;
 
-    merge_adaptive_svg(&light_svg, &dark_svg, compact)
+    merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)
 }
 
 /// Applies dark-theme color/polarity deltas to a diagram chart's [`ChartBase`].
@@ -407,15 +377,13 @@ pub(crate) fn render_diagram_svg<C: Clone>(
     get_base_mut: impl Fn(&mut C) -> &mut ChartBase,
     light_theme: impl FnOnce(&C) -> Arc<Theme>,
     to_dark: impl FnOnce(&C, &Arc<Theme>) -> C,
-    render_once: impl Fn(&C) -> Result<(String, f32, f32)>,
+    layout_once: impl Fn(&C) -> Result<(Canvas, f32, f32)>,
 ) -> Result<(String, f32, f32)> {
     let base = get_base(chart);
     let Some(ref dark_theme) = base.dark_theme else {
-        return render_once(chart);
+        let (canvas, w, h) = layout_once(chart)?;
+        return Ok((canvas.svg()?, w, h));
     };
-    if in_dual_pass_mode() {
-        return render_once(chart);
-    }
 
     let light = light_theme(chart);
     check_themes_geometry_compatible(&light, dark_theme)?;
@@ -426,22 +394,22 @@ pub(crate) fn render_diagram_svg<C: Clone>(
         let b = get_base_mut(&mut light_chart);
         b.dark_theme = None;
         b.compact = false;
+        b.retain_transparent = true;
     }
     let mut dark_chart = to_dark(chart, dark_theme);
     {
         let b = get_base_mut(&mut dark_chart);
         b.dark_theme = None;
         b.compact = false;
+        b.retain_transparent = true;
     }
 
-    let (light_svg, w, h, dark_svg) =
-        with_dual_pass_mode(|| -> Result<(String, f32, f32, String)> {
-            let (ls, lw, lh) = render_once(&light_chart)?;
-            let (ds, _dw, _dh) = render_once(&dark_chart)?;
-            Ok((ls, lw, lh, ds))
-        })?;
+    let pre_light = super::limits::snapshot_counters();
+    let (light_canvas, w, h) = layout_once(&light_chart)?;
+    let (dark_canvas, _dw, _dh) =
+        super::limits::with_mirrored_pass(pre_light, || layout_once(&dark_chart))?;
 
-    let merged = merge_adaptive_svg(&light_svg, &dark_svg, compact)?;
+    let merged = merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)?;
     Ok((merged, w, h))
 }
 
@@ -866,30 +834,26 @@ fn has_duplicate_grad_ids(root: &Element<'_>) -> bool {
     visit(root, &mut HashSet::new())
 }
 
-/// Merges matched light-pass and dark-pass SVGs into a single self-contained
-/// SVG using `@media (prefers-color-scheme: dark)` CSS classes.
-pub(crate) fn merge_adaptive_svg(light_svg: &str, dark_svg: &str, compact: bool) -> Result<String> {
-    let Some(mut light_root) = compact::parse(light_svg) else {
-        return Err(Error::DarkThemeIncompatible {
-            message: "failed to parse light-pass SVG for `dark_theme` merge".to_string(),
-        });
-    };
-    let Some(mut dark_root) = compact::parse(dark_svg) else {
-        return Err(Error::DarkThemeIncompatible {
-            message: "failed to parse dark-pass SVG for `dark_theme` merge".to_string(),
-        });
-    };
+/// Merges matched light-pass and dark-pass canvases directly via their
+/// structured SVG element trees using `@media (prefers-color-scheme: dark)` CSS
+/// classes, avoiding intermediate full-document XML string parsing.
+pub(crate) fn merge_adaptive_canvases(
+    light: &Canvas,
+    dark: &Canvas,
+    compact: bool,
+) -> Result<String> {
+    let mut light_root = light.to_element_tree_with_style(None)?;
+    let mut dark_root = dark.to_element_tree_with_style(None)?;
 
     let mut merger = Merger::default();
     let _ = merger.merge_element(&mut light_root, &mut dark_root)?;
     let css = merger.build_stylesheet();
     inject_stylesheet(&mut light_root, css);
-
-    let mut out = String::with_capacity(light_svg.len() + 256);
-    compact::serialize(&light_root, &mut out);
     if compact {
-        Ok(compact::compact_svg(&out))
-    } else {
-        Ok(out)
+        compact::compact_element_tree(&mut light_root);
     }
+
+    let mut out = String::with_capacity(2048);
+    compact::serialize(&light_root, &mut out);
+    Ok(out)
 }

@@ -78,6 +78,9 @@ pub struct ChartBase {
     /// `@media (prefers-color-scheme: dark)` CSS overrides.
     pub dark_theme: Option<Arc<Theme>>,
     pub(crate) applied_theme: Option<Arc<Theme>>,
+    /// Retain transparent fills/strokes for structural lockstep during
+    /// light/dark adaptive merging (set internally during adaptive passes).
+    pub(crate) retain_transparent: bool,
     /// Text shown in the middle of the plot when there is no data to draw
     /// (every series is empty); nothing is shown when unset.
     pub empty_text: Option<String>,

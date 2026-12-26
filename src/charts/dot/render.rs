@@ -1679,7 +1679,7 @@ pub(crate) fn render(
     chart: &DotChart,
     graph: &DotGraph,
     theme: &Theme,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let dot_bg = if !chart.has_custom_background() {
         attr_str(&graph.graph_attrs, "bgcolor").and_then(resolve_dot_color)
     } else {
@@ -1928,16 +1928,7 @@ pub(crate) fn render(
     } else {
         theme.background_color
     };
-    if !canvas_bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
-        canvas.rect(Rect {
-            fill: Some(Fill::Solid(canvas_bg)),
-            left: 0.0,
-            top: 0.0,
-            width: content_w,
-            height: content_h,
-            ..Default::default()
-        });
-    }
+    canvas.background_rect(canvas_bg, content_w, content_h);
 
     if header_h > 0.0 {
         draw_diagram_header(
@@ -2031,7 +2022,7 @@ pub(crate) fn render(
         );
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((canvas, out_w, out_h))
 }
 
 fn compute_undirected_bfs_steps(node_count: usize, edges: &[DotEdge]) -> Vec<usize> {

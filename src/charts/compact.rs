@@ -40,11 +40,17 @@ pub fn compact_svg(svg: &str) -> String {
     let Some(mut root) = parse(svg) else {
         return svg.to_string();
     };
-    hoist_font_family(&mut root);
-    compact_node(&mut root, false, false, false);
+    compact_element_tree(&mut root);
     let mut out = String::with_capacity(svg.len());
     serialize(&root, &mut out);
     out
+}
+
+/// Runs all structural/attribute/path compaction passes directly on a parsed or
+/// directly constructed [`Element`] tree without XML parsing overhead.
+pub(crate) fn compact_element_tree(root: &mut Element<'_>) {
+    hoist_font_family(root);
+    compact_node(root, false, false, false);
 }
 
 #[derive(Debug, Clone)]

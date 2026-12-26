@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::diagram::mindmap as diag_mindmap;
 pub(crate) use super::super::diagram::mindmap::{MindNode, MindShape, ParsedMindmap};
 use super::super::error::{Error, Result};
@@ -293,7 +294,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut mm = parse_mindmap(lines)?;
     if fm_title.is_some() {
         mm.title = fm_title.map(str::to_string);
@@ -326,7 +327,8 @@ mindmap
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 200.0 && h > 150.0);
         assert!(svg.contains("Core Vision"));
         assert!(svg.contains("Cloud Branch"));

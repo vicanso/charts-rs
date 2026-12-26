@@ -12,6 +12,7 @@
 
 //! Mermaid `erDiagram` parser delegating layout & rendering to [`diagram::er`].
 
+use super::super::canvas::Canvas;
 use super::super::diagram::er as diag_er;
 pub(crate) use super::super::diagram::er::{ErAttr, ErRelation, ParsedErDiagram};
 use super::super::error::{Error, Result};
@@ -382,7 +383,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut er = parse_er_diagram(lines)?;
     if er.entities.is_empty() {
         return Err(Error::Mermaid {
@@ -427,7 +428,8 @@ erDiagram
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 100.0 && h > 100.0);
         assert!(svg.contains("Customer"));
         assert!(svg.contains("unique login"));

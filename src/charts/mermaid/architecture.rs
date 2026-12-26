@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::diagram::architecture as diag_arch;
 pub(crate) use super::super::diagram::architecture::{
     ArchGroup, ArchJunction, ArchService, ArchTarget, ArchitectureOptions, ParsedArchitecture,
@@ -740,7 +741,7 @@ pub(crate) fn render(
     fm_title: Option<&str>,
     init_cfg: &MermaidInitConfig,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut parsed = parse_architecture(lines)?;
     if parsed.title.is_none() {
         parsed.title = fm_title.map(str::to_string);

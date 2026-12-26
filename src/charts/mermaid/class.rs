@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::diagram::class as diag_class;
 pub(crate) use super::super::diagram::class::{
     ClassMember, ClassNamespace, ClassNode, ClassRelation, ParsedClassDiagram,
@@ -712,7 +713,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut cd = parse_class_diagram(lines)?;
     if cd.nodes.is_empty() && cd.namespaces.is_empty() {
         return Err(Error::Mermaid {
@@ -776,7 +777,8 @@ classDiagram
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 100.0 && h > 100.0);
         assert!(svg.contains("Commerce"));
         assert!(svg.contains("List&lt;OrderItem&gt;"));

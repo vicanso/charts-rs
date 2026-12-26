@@ -1884,7 +1884,7 @@ pub(crate) fn render(
     chart: &D2Chart,
     graph: &D2Graph,
     theme: &Theme,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let bg_override = chart
         .has_custom_background()
         .then_some(chart.base.background_color);
@@ -2834,7 +2834,7 @@ pub(crate) fn render(
         }
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((canvas, out_w, out_h))
 }
 
 fn node_effective_tooltip(n: &D2Node, tooltip_show: bool) -> Option<String> {

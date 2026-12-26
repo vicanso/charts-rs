@@ -32,8 +32,8 @@ use super::PlantUmlChart;
 use super::SvgbobChart;
 #[cfg(feature = "wavedrom")]
 use super::WaveDromChart;
+use super::canvas::Canvas;
 use super::common::{AnimationConfig, SketchConfig};
-use super::diagram_frontend::{RenderPayload, RenderedEntry};
 use super::diagram_lang::DiagramLanguage;
 use super::error::{Error, Result};
 use super::params::{get_f32_from_value, get_usize_from_value};
@@ -493,6 +493,7 @@ pub(crate) struct FrameMut<'a> {
     pub(crate) animation: &'a mut Option<AnimationConfig>,
     #[allow(dead_code)]
     pub(crate) explicit_animation: &'a mut bool,
+    pub(crate) retain_transparent: &'a mut bool,
 }
 
 /// Top-level `MultiChart` JSON options inherited by child charts when absent.
@@ -503,9 +504,9 @@ pub(crate) struct InheritedMultiOpts<'a> {
     pub(crate) text_as_paths: Option<&'a serde_json::Value>,
 }
 
-/// Rendered child output along with its right/bottom canvas extent.
-pub(crate) struct PlacedChildSvg {
-    pub(crate) svg: String,
+/// Laid-out child canvas along with its right/bottom canvas extent.
+pub(crate) struct PlacedChildCanvas {
+    pub(crate) canvas: Canvas,
     pub(crate) right: f32,
     pub(crate) bottom: f32,
 }
@@ -713,6 +714,7 @@ impl ChildChart {
                 explicit_sketch: &mut b.explicit_sketch,
                 animation: &mut b.animation,
                 explicit_animation: &mut b.explicit_animation,
+                retain_transparent: &mut b.retain_transparent,
             }
         })
     }
@@ -832,42 +834,42 @@ impl ChildChart {
                 match item.as_ref() {
                     #[cfg(feature = "mermaid")]
                     ChildChart::Mermaid(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "dot")]
                     ChildChart::Dot(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "wavedrom")]
                     ChildChart::WaveDrom(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "svgbob")]
                     ChildChart::Svgbob(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "c4")]
                     ChildChart::C4(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "dbml")]
                     ChildChart::Dbml(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "plantuml")]
                     ChildChart::PlantUml(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     #[cfg(feature = "d2")]
                     ChildChart::D2(c, _) => {
-                        let (_, w, h) = c.render()?;
+                        let (_, w, h) = c.layout_canvas()?;
                         return Ok((w, Some((w, h))));
                     }
                     _ => {}
@@ -920,7 +922,7 @@ impl ChildChart {
                     }
                     let mut c = $c.clone();
                     c.width = width;
-                    let (_, _, height) = c.render()?;
+                    let (_, _, height) = c.layout_canvas()?;
                     Ok(height)
                 }};
             }
@@ -962,7 +964,7 @@ impl ChildChart {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn render_placed(
+    pub(crate) fn layout_placed(
         &self,
         x: f32,
         y: f32,
@@ -971,7 +973,8 @@ impl ChildChart {
         sketch: &Option<SketchConfig>,
         animation: &Option<AnimationConfig>,
         text_as_paths: bool,
-    ) -> Result<PlacedChildSvg> {
+        retain_transparent: bool,
+    ) -> Result<PlacedChildCanvas> {
         let mut placed = self
             .with_inherited_options(sketch, animation, text_as_paths)
             .into_owned();
@@ -979,6 +982,7 @@ impl ChildChart {
             let f = placed.frame_mut();
             *f.x = x;
             *f.y = y;
+            *f.retain_transparent = retain_transparent;
         }
         if let Some(w) = width {
             match &mut placed {
@@ -1012,11 +1016,11 @@ impl ChildChart {
                 _ => {}
             }
         }
-        let rendered = ChartEntry::render_leaf(&placed)?;
-        Ok(PlacedChildSvg {
-            svg: rendered.payload.into_svg()?,
-            right: x + rendered.width,
-            bottom: y + rendered.height,
+        let (canvas, out_w, out_h) = ChartEntry::layout_leaf(&placed)?;
+        Ok(PlacedChildCanvas {
+            canvas,
+            right: x + out_w,
+            bottom: y + out_h,
         })
     }
 
@@ -1331,118 +1335,70 @@ impl ChartEntry {
         Self::from_value_checked(chart_type, options, false)
     }
 
-    pub(crate) fn render_leaf(child: &ChildChart) -> Result<RenderedEntry> {
-        macro_rules! render_core {
-            ($c:expr) => {{
-                let payload = if $c.dark_theme.is_none() || super::adaptive::in_dual_pass_mode() {
-                    RenderPayload::Scene($c.canvas()?)
-                } else {
-                    RenderPayload::Svg($c.svg()?)
-                };
-                Ok(RenderedEntry {
-                    payload,
-                    width: $c.width,
-                    height: $c.height,
-                })
-            }};
-        }
-        #[cfg(any(
-            feature = "mermaid",
-            feature = "dot",
-            feature = "dbml",
-            feature = "wavedrom",
-            feature = "svgbob",
-            feature = "plantuml",
-            feature = "c4",
-            feature = "d2"
-        ))]
-        macro_rules! render_diagram {
-            ($c:expr) => {{
-                let (svg, width, height) = $c.render()?;
-                Ok(RenderedEntry {
-                    payload: RenderPayload::Svg(svg),
-                    width,
-                    height,
-                })
-            }};
+    pub(crate) fn layout_leaf(child: &ChildChart) -> Result<(Canvas, f32, f32)> {
+        macro_rules! layout_core {
+            ($c:expr) => {{ Ok(($c.canvas()?, $c.width, $c.height)) }};
         }
 
         match child {
-            ChildChart::Bar(c, _) => render_core!(c),
-            ChildChart::Candlestick(c, _) => render_core!(c),
-            ChildChart::HorizontalBar(c, _) => render_core!(c),
-            ChildChart::Line(c, _) => render_core!(c),
-            ChildChart::Pie(c, _) => render_core!(c),
-            ChildChart::Radar(c, _) => render_core!(c),
-            ChildChart::Scatter(c, _) => render_core!(c),
-            ChildChart::Heatmap(c, _) => render_core!(c),
-            ChildChart::Funnel(c, _) => render_core!(c),
-            ChildChart::Waterfall(c, _) => render_core!(c),
-            ChildChart::Calendar(c, _) => render_core!(c),
-            ChildChart::Gauge(c, _) => render_core!(c),
-            ChildChart::Treemap(c, _) => render_core!(c),
-            ChildChart::Venn(c, _) => render_core!(c),
-            ChildChart::BoxPlot(c, _) => render_core!(c),
-            ChildChart::Sunburst(c, _) => render_core!(c),
-            ChildChart::Sankey(c, _) => render_core!(c),
-            ChildChart::Tree(c, _) => render_core!(c),
-            ChildChart::Graph(c, _) => render_core!(c),
-            ChildChart::Parallel(c, _) => render_core!(c),
-            ChildChart::ThemeRiver(c, _) => render_core!(c),
-            ChildChart::Histogram(c, _) => render_core!(c),
-            ChildChart::PolarBar(c, _) => render_core!(c),
-            ChildChart::Chord(c, _) => render_core!(c),
-            ChildChart::Gantt(c, _) => render_core!(c),
-            ChildChart::Map(c, _) => render_core!(c),
-            ChildChart::Lines(c, _) => render_core!(c),
-            ChildChart::Bullet(c, _) => render_core!(c),
-            ChildChart::Stat(c, _) => render_core!(c),
-            ChildChart::Timeline(c, _) => render_core!(c),
-            ChildChart::WordCloud(c, _) => render_core!(c),
+            ChildChart::Bar(c, _) => layout_core!(c),
+            ChildChart::Candlestick(c, _) => layout_core!(c),
+            ChildChart::HorizontalBar(c, _) => layout_core!(c),
+            ChildChart::Line(c, _) => layout_core!(c),
+            ChildChart::Pie(c, _) => layout_core!(c),
+            ChildChart::Radar(c, _) => layout_core!(c),
+            ChildChart::Scatter(c, _) => layout_core!(c),
+            ChildChart::Heatmap(c, _) => layout_core!(c),
+            ChildChart::Funnel(c, _) => layout_core!(c),
+            ChildChart::Waterfall(c, _) => layout_core!(c),
+            ChildChart::Calendar(c, _) => layout_core!(c),
+            ChildChart::Gauge(c, _) => layout_core!(c),
+            ChildChart::Treemap(c, _) => layout_core!(c),
+            ChildChart::Venn(c, _) => layout_core!(c),
+            ChildChart::BoxPlot(c, _) => layout_core!(c),
+            ChildChart::Sunburst(c, _) => layout_core!(c),
+            ChildChart::Sankey(c, _) => layout_core!(c),
+            ChildChart::Tree(c, _) => layout_core!(c),
+            ChildChart::Graph(c, _) => layout_core!(c),
+            ChildChart::Parallel(c, _) => layout_core!(c),
+            ChildChart::ThemeRiver(c, _) => layout_core!(c),
+            ChildChart::Histogram(c, _) => layout_core!(c),
+            ChildChart::PolarBar(c, _) => layout_core!(c),
+            ChildChart::Chord(c, _) => layout_core!(c),
+            ChildChart::Gantt(c, _) => layout_core!(c),
+            ChildChart::Map(c, _) => layout_core!(c),
+            ChildChart::Lines(c, _) => layout_core!(c),
+            ChildChart::Bullet(c, _) => layout_core!(c),
+            ChildChart::Stat(c, _) => layout_core!(c),
+            ChildChart::Timeline(c, _) => layout_core!(c),
+            ChildChart::WordCloud(c, _) => layout_core!(c),
             ChildChart::Table(c, _) => {
-                if c.dark_theme.is_none() || super::adaptive::in_dual_pass_mode() {
-                    let (canvas, height) = c.layout()?;
-                    Ok(RenderedEntry {
-                        payload: RenderPayload::Scene(canvas),
-                        width: c.width,
-                        height,
-                    })
-                } else {
-                    let (svg, height) = c.render()?;
-                    Ok(RenderedEntry {
-                        payload: RenderPayload::Svg(svg),
-                        width: c.width,
-                        height,
-                    })
-                }
+                let (canvas, height) = c.layout()?;
+                Ok((canvas, c.width, height))
             }
             #[cfg(feature = "mermaid")]
-            ChildChart::Mermaid(c, _) => render_diagram!(c),
+            ChildChart::Mermaid(c, _) => c.layout_canvas(),
             #[cfg(feature = "dot")]
-            ChildChart::Dot(c, _) => render_diagram!(c),
+            ChildChart::Dot(c, _) => c.layout_canvas(),
             #[cfg(feature = "wavedrom")]
-            ChildChart::WaveDrom(c, _) => render_diagram!(c),
+            ChildChart::WaveDrom(c, _) => c.layout_canvas(),
             #[cfg(feature = "svgbob")]
-            ChildChart::Svgbob(c, _) => render_diagram!(c),
+            ChildChart::Svgbob(c, _) => c.layout_canvas(),
             #[cfg(feature = "c4")]
-            ChildChart::C4(c, _) => render_diagram!(c),
+            ChildChart::C4(c, _) => c.layout_canvas(),
             #[cfg(feature = "dbml")]
-            ChildChart::Dbml(c, _) => render_diagram!(c),
+            ChildChart::Dbml(c, _) => c.layout_canvas(),
             #[cfg(feature = "plantuml")]
-            ChildChart::PlantUml(c, _) => render_diagram!(c),
+            ChildChart::PlantUml(c, _) => c.layout_canvas(),
             #[cfg(feature = "d2")]
-            ChildChart::D2(c, _) => render_diagram!(c),
+            ChildChart::D2(c, _) => c.layout_canvas(),
         }
     }
 
-    pub(crate) fn render_sized(&self) -> Result<RenderedEntry> {
+    pub(crate) fn svg(&self) -> Result<String> {
         match self {
-            Self::Leaf(child) => Self::render_leaf(child),
-            Self::Multi(multi) => Ok(RenderedEntry {
-                payload: RenderPayload::Svg(multi.svg()?),
-                width: multi.width.unwrap_or(0.0),
-                height: 0.0,
-            }),
+            Self::Leaf(child) => for_each_leaf_chart!(child.as_ref(), c, c.svg()),
+            Self::Multi(multi) => multi.svg(),
         }
     }
 }

@@ -24,6 +24,7 @@ mod parser;
 mod render;
 
 use super::base::{ChartBase, DiagramState};
+use super::canvas::Canvas;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 use super::error::{Error, Result};
@@ -59,7 +60,7 @@ impl_diagram_chart!(
 );
 
 impl D2Chart {
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         if self.source.trim().is_empty() {
             return Err(Error::Diagram {
                 language: "d2",

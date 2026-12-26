@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::diagram::sequence as diag_seq;
 use super::super::diagram::sequence::{
@@ -1289,7 +1290,7 @@ pub(crate) fn render(
     chart: &PlantUmlChart,
     theme_name: &str,
     prep: &Preprocessed,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut seq = parse(&prep.lines)?;
     if seq.title.is_none() {
         seq.title = prep.title.clone();

@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::diagram::sequence as diag_seq;
 pub(crate) use super::super::diagram::sequence::{
@@ -580,7 +581,7 @@ pub(crate) fn render(
     fm_title: Option<&str>,
     init_cfg: &MermaidInitConfig,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut seq = parse_sequence(lines)?;
     if init_cfg.sequence_show_numbers == Some(true) {
         seq.autonumber = true;

@@ -17,6 +17,7 @@ mod grid;
 mod render;
 
 use super::base::{ChartBase, DiagramState};
+use super::canvas::Canvas;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 use super::error::Result;
@@ -60,7 +61,7 @@ impl_diagram_chart!(
 );
 
 impl SvgbobChart {
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         let grid = grid::parse_and_classify(&self.source)?;
         let scene = extract::extract_scene(&grid)?;
         let theme = self.active_theme();

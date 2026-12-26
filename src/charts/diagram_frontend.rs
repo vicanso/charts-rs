@@ -37,7 +37,6 @@ use std::sync::Arc;
     feature = "d2"
 ))]
 use super::base::{ChartBase, DiagramState};
-use super::canvas::Canvas;
 use super::diagram_lang::{
     DiagramIssue, DiagramLanguage, DiagramRenderOptions, DiagramSeverity, check_empty_or_mismatch,
     issue_from_diagram_error,
@@ -84,28 +83,6 @@ use super::theme::{get_default_theme_name, get_theme};
 /// Default source-byte structural limit shared by `max_diagram_source` and
 /// every per-language `max_<lang>_source` field.
 pub(crate) const DEFAULT_DIAGRAM_SOURCE_BYTES: usize = 64 * 1024;
-
-/// Polymorphic rendering payload returned behind the outer `ChartEntry` seam.
-pub(crate) enum RenderPayload {
-    Scene(Canvas),
-    Svg(String),
-}
-
-impl RenderPayload {
-    pub(crate) fn into_svg(self) -> Result<String> {
-        match self {
-            Self::Scene(canvas) => canvas.svg(),
-            Self::Svg(svg) => Ok(svg),
-        }
-    }
-}
-
-/// Rendered entry output bundled with its logical `(width, height)`.
-pub(crate) struct RenderedEntry {
-    pub(crate) payload: RenderPayload,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-}
 
 /// Depth of diagram source validation requested via `validate_chart_json*`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1163,6 +1140,13 @@ macro_rules! impl_diagram_chart {
                 let mut dc = self.clone();
                 dc.state.apply_dark_pass(&mut dc.base, dark);
                 dc
+            }
+
+            #[allow(dead_code)]
+            pub(crate) fn layout_canvas(
+                &self,
+            ) -> $crate::charts::error::Result<($crate::charts::canvas::Canvas, f32, f32)> {
+                self.render_single()
             }
 
             pub(crate) fn render(&self) -> $crate::charts::error::Result<(String, f32, f32)> {

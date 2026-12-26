@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ttf_parser::{Face, GlyphId, Language, OutlineBuilder, PlatformId, name_id};
 
 mod outline;
-pub(crate) use outline::{TextPathRun, TextPathSpec, text_to_svg_path};
+pub(crate) use outline::{TextPathRun, TextPathSpec, text_to_svg_path_transformed};
 
 // Crate-level error/result (see `error.rs`); re-exported to keep `font::Error`.
 pub use super::error::{Error, Result};

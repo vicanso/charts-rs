@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::diagram::journey::{
     self as diag_journey, JourneySection, JourneyTask, ParsedJourney,
 };
@@ -180,7 +181,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut ir = parse_journey(lines)?;
     if ir.title.is_none() {
         ir.title = fm_title.map(str::to_string);
@@ -211,7 +212,8 @@ journey
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 400.0 && h > 200.0);
         assert!(svg.contains("My working day"));
         assert!(svg.contains("Go to work"));
@@ -227,7 +229,8 @@ journey
         let src = "journey\n  Start: 4\n  Finish: 2\n";
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, _, _) = render(&chart, "dark", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, _, _) = render(&chart, "dark", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.contains("Start"));
         assert!(svg.contains("Finish"));
     }

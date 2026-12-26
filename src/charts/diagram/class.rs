@@ -96,7 +96,7 @@ pub(crate) struct ParsedClassDiagram {
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     cd: &mut ParsedClassDiagram,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if cd.nodes.is_empty() && cd.namespaces.is_empty() {
         return Err(Error::Params {
             message: "classDiagram has no classes".to_string(),
@@ -1032,8 +1032,7 @@ pub(crate) fn render(
         ctx.end_linked_item(&mut cc, item);
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }
 
 fn pill_aabb(cx: f32, cy: f32, ft: &FormattedText) -> (f32, f32, f32, f32) {

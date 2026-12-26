@@ -1,6 +1,6 @@
 use charts_rs::{
-    BarChart, Color, Error, MultiChart, TableChart, add_theme, get_theme, render_chart_from_json,
-    validate_chart_json,
+    BarChart, Color, Error, MultiChart, RenderLimits, TableChart, add_theme, get_theme,
+    render_chart_from_json, render_chart_from_json_with_limits, validate_chart_json,
 };
 #[cfg(any(
     feature = "mermaid",
@@ -379,4 +379,139 @@ fn adaptive_svg_rasterizes_cleanly_in_light_mode() {
     // Corner background pixel (2, 2) must be light white (255, 255, 255), NOT dark (#100c2a).
     let idx = (2 * 400 + 2) * 4;
     assert_eq!(&rgba[idx..idx + 4], &[255, 255, 255, 255]);
+}
+
+#[test]
+fn dark_theme_charges_render_limits_once_and_early_stops_symmetrically() {
+    let sankey_base = r#"{
+        "nodes": [
+            {"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"},
+            {"name": "E"}, {"name": "F"}, {"name": "G"}, {"name": "H"}
+        ],
+        "links": [
+            {"source": "A", "target": "C", "value": 10},
+            {"source": "A", "target": "D", "value": 8},
+            {"source": "B", "target": "D", "value": 6},
+            {"source": "B", "target": "E", "value": 5},
+            {"source": "C", "target": "F", "value": 7},
+            {"source": "D", "target": "F", "value": 4},
+            {"source": "D", "target": "G", "value": 9},
+            {"source": "E", "target": "H", "value": 5},
+            {"source": "F", "target": "H", "value": 6},
+            {"source": "G", "target": "H", "value": 7}
+        ]
+    }"#;
+    let multi_base = r#"{
+        "columns": 2,
+        "child_charts": [
+            {
+                "type": "sankey",
+                "nodes": [{"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}],
+                "links": [{"source": "A", "target": "B", "value": 5}, {"source": "C", "target": "D", "value": 3}]
+            },
+            {
+                "type": "treemap",
+                "series_list": [
+                    {"name": "X", "data": [10]},
+                    {"name": "Y", "data": [6]},
+                    {"name": "Z", "data": [4]}
+                ]
+            }
+        ]
+    }"#;
+    let graph_base = r#"{
+        "nodes": [
+            {"name": "N1"}, {"name": "N2"}, {"name": "N3"},
+            {"name": "N4"}, {"name": "N5"}, {"name": "N6"}
+        ],
+        "links": [
+            {"source": "N1", "target": "N2"},
+            {"source": "N2", "target": "N3"},
+            {"source": "N3", "target": "N4"},
+            {"source": "N4", "target": "N5"},
+            {"source": "N5", "target": "N6"},
+            {"source": "N1", "target": "N4"},
+            {"source": "N2", "target": "N5"},
+            {"source": "N3", "target": "N6"}
+        ]
+    }"#;
+
+    #[cfg_attr(not(feature = "mermaid"), allow(unused_mut))]
+    let mut cases: Vec<(&str, &str, String)> = vec![
+        ("sankey", "sankey", sankey_base.to_string()),
+        ("multi", "multi", multi_base.to_string()),
+        ("graph", "graph", graph_base.to_string()),
+    ];
+
+    #[cfg(feature = "mermaid")]
+    cases.push((
+        "mermaid_sankey",
+        "mermaid",
+        serde_json::json!({
+            "source": "sankey-beta\nA,B,10\nA,C,5\nB,D,8\nC,D,5\nD,E,13"
+        })
+        .to_string(),
+    ));
+
+    // 1. Exact 1x node budget: find exact single-pass minimum `max_nodes` and
+    // verify `dark_theme` fails below it and succeeds at the exact same 1x limit.
+    for (name, chart_type, plain_json) in cases {
+        let mut min_single = 1usize;
+        while min_single <= 64 {
+            let mut limits = RenderLimits::default();
+            limits.max_nodes = min_single;
+            if render_chart_from_json_with_limits(chart_type, &plain_json, &limits).is_ok() {
+                break;
+            }
+            min_single += 1;
+        }
+        assert!(min_single <= 64, "{name}: exceeded probe limit");
+
+        let dark_json = plain_json.replacen('{', r#"{"dark_theme": "dark", "#, 1);
+
+        if min_single > 1 {
+            let mut too_tight = RenderLimits::default();
+            too_tight.max_nodes = min_single - 1;
+            let err =
+                render_chart_from_json_with_limits(chart_type, &dark_json, &too_tight).unwrap_err();
+            assert_eq!(
+                err.code(),
+                "limit_exceeded",
+                "{name}: expected limit_exceeded below 1x"
+            );
+        }
+
+        let mut exact_1x = RenderLimits::default();
+        exact_1x.max_nodes = min_single;
+        let svg = render_chart_from_json_with_limits(chart_type, &dark_json, &exact_1x)
+            .unwrap_or_else(|e| {
+                panic!("{name}: dark_theme must fit in exact 1x budget ({min_single}): {e:?}")
+            });
+        assert_adaptive_svg(&svg, &format!("limits_1x:{name}"));
+    }
+
+    // 2. Symmetric layout work-budget early-stop under `dark_theme`:
+    // Force/relaxation loops stop early at the exact same iteration in both passes,
+    // so SVG trees align without `dark_theme_incompatible` structural drift.
+    let dark_graph = graph_base.replacen('{', r#"{"dark_theme": "dark", "#, 1);
+    let mut tiny_work = RenderLimits::default();
+    tiny_work.max_layout_work = 5;
+    let graph_svg = render_chart_from_json_with_limits("graph", &dark_graph, &tiny_work).unwrap();
+    assert_adaptive_svg(&graph_svg, "work_early_stop:graph");
+
+    let dark_sankey = sankey_base.replacen('{', r#"{"dark_theme": "dark", "#, 1);
+    let sankey_svg =
+        render_chart_from_json_with_limits("sankey", &dark_sankey, &tiny_work).unwrap();
+    assert_adaptive_svg(&sankey_svg, "work_early_stop:sankey");
+
+    #[cfg(feature = "mermaid")]
+    {
+        let dark_fc = serde_json::json!({
+            "source": "flowchart LR\n  A-->B\n  B-->C\n  C-->D\n  D-->E\n  A-->C\n  B-->D\n  C-->E\n  A-->E",
+            "dark_theme": "dark",
+        })
+        .to_string();
+        let fc_svg = render_chart_from_json_with_limits("mermaid", &dark_fc, &tiny_work).unwrap();
+        assert_adaptive_svg(&fc_svg, "work_early_stop:mermaid_flowchart");
+    }
 }

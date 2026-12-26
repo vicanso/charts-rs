@@ -52,8 +52,6 @@ use super::base::{
 };
 use super::canvas::Canvas;
 use super::common::TitleConfig;
-use super::component::Rect;
-use super::error::Result;
 use super::font::measure_text_width_family;
 use super::theme::Theme;
 
@@ -129,16 +127,7 @@ impl<'a> DiagramRenderContext<'a> {
     }
 
     pub(crate) fn paint_background(&self, canvas: &mut Canvas, content_w: f32, content_h: f32) {
-        if !self.palette.bg.is_transparent() || super::adaptive::in_dual_pass_mode() {
-            canvas.rect(Rect {
-                fill: Some(self.palette.bg.into()),
-                left: 0.0,
-                top: 0.0,
-                width: content_w,
-                height: content_h,
-                ..Default::default()
-            });
-        }
+        canvas.background_rect(self.palette.bg, content_w, content_h);
     }
 
     pub(crate) fn draw_header(
@@ -222,8 +211,8 @@ impl<'a> DiagramRenderContext<'a> {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn finish_svg(&self, canvas: &Canvas) -> Result<String> {
-        finish_diagram_svg(self.base, canvas)
+    pub(crate) fn finish_canvas(&self, canvas: Canvas) -> Canvas {
+        finish_diagram_canvas(self.base, canvas)
     }
 }
 
@@ -268,10 +257,10 @@ pub(crate) fn close_diagram_group(canvas: &mut Canvas, opened: bool) {
 }
 
 #[allow(dead_code)]
-pub(crate) fn finish_diagram_svg(base: &ChartBase, canvas: &Canvas) -> Result<String> {
+pub(crate) fn finish_diagram_canvas(base: &ChartBase, canvas: Canvas) -> Canvas {
     match &base.animation {
-        Some(anim) => canvas.svg_with_style(&anim.diagram_fade_css()),
-        None => canvas.svg(),
+        Some(anim) => canvas.with_style(&anim.diagram_fade_css()),
+        None => canvas,
     }
 }
 

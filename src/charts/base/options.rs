@@ -834,6 +834,8 @@ pub(crate) fn create_scaled_diagram_canvas(
     canvas.compact = base.compact;
     canvas.text_as_paths = base.text_as_paths;
     canvas.sketch = base.sketch.clone();
+    canvas.explicit_chrome = true;
+    canvas.retain_transparent = base.retain_transparent;
     canvas.view_box = view_box;
     if !base.font_family.is_empty() {
         canvas.default_font_family = Some(std::rc::Rc::from(base.font_family.as_str()));

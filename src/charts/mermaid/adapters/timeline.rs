@@ -12,6 +12,7 @@
 
 //! Mermaid `timeline` diagram adapter -> [`TimelineChart`](crate::TimelineChart).
 
+use super::super::super::canvas::Canvas;
 use super::super::super::error::{Error, Result};
 use super::super::super::limits::charge_nodes_diagram;
 use super::super::super::timeline_chart::{TimelineChart, TimelinePeriod};
@@ -69,7 +70,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut title = fm_title.map(str::to_string);
     let mut current_section: Option<String> = None;
     let mut periods: Vec<TimelinePeriod> = Vec::new();
@@ -169,5 +170,5 @@ pub(crate) fn render(
         tl.height = tl.natural_height();
     }
     let (w, h) = (tl.width, tl.height);
-    Ok((tl.svg()?, w, h))
+    Ok((tl.canvas()?, w, h))
 }

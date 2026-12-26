@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::diagram::state as diag_state;
 pub(crate) use super::super::diagram::state::{
     ParsedStateDiagram, StateEdge, StateEndpoint, StateKind, StateNode, StateSubgraph,
@@ -862,7 +863,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut st = parse_state_diagram(lines)?;
     if st.nodes.is_empty() && st.subgraphs.is_empty() {
         return Err(Error::Mermaid {
@@ -912,7 +913,8 @@ stateDiagram-v2
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 100.0 && h > 100.0);
         assert!(svg.contains("Processing: Payment and shipping"));
         assert!(

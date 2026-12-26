@@ -14,6 +14,7 @@
 //! [`HorizontalBarChart`](crate::HorizontalBarChart).
 
 use super::super::super::bar_chart::BarChart;
+use super::super::super::canvas::Canvas;
 use super::super::super::common::{AxisType, Series, SeriesCategory};
 use super::super::super::error::{Error, Result};
 use super::super::super::horizontal_bar_chart::HorizontalBarChart;
@@ -127,7 +128,7 @@ pub(crate) fn render(
     horizontal: bool,
     show_legend: Option<bool>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut title = fm_title.map(str::to_string);
     let mut x_categories: Vec<String> = Vec::new();
     let mut x_title: Option<String> = None;
@@ -301,7 +302,7 @@ pub(crate) fn render(
             hbar.margin.right = 24.0;
         }
         let (w, h) = (hbar.width, hbar.height);
-        return Ok((hbar.svg()?, w, h));
+        return Ok((hbar.canvas()?, w, h));
     }
 
     let mut bar =
@@ -355,7 +356,7 @@ pub(crate) fn render(
         400.0,
     );
     let (w, h) = (bar.width, bar.height);
-    Ok((bar.svg()?, w, h))
+    Ok((bar.canvas()?, w, h))
 }
 
 #[cfg(test)]
@@ -379,7 +380,7 @@ xychart-beta
 "#;
         let prep = preprocess(named_src).unwrap();
         let chart = MermaidChart::new(named_src);
-        let (svg, _, _) = render(
+        let (canvas, _, _) = render(
             &chart,
             "light",
             prep.title.as_deref(),
@@ -388,6 +389,7 @@ xychart-beta
             &prep.lines,
         )
         .unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.contains("Revenue"), "{svg}");
         assert!(svg.contains("Target"), "{svg}");
         assert!(!svg.contains("Bar 1"), "{svg}");
@@ -407,7 +409,7 @@ xychart-beta
 "#;
         let prep = preprocess(unnamed_src).unwrap();
         let chart = MermaidChart::new(unnamed_src);
-        let (svg, _, _) = render(
+        let (canvas, _, _) = render(
             &chart,
             "light",
             prep.title.as_deref(),
@@ -416,6 +418,7 @@ xychart-beta
             &prep.lines,
         )
         .unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.contains("Bar 1"), "{svg}");
         assert!(svg.contains("Line 1"), "{svg}");
     }

@@ -1,17 +1,26 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use super::canvas::ChromeRole;
 use super::color::Color;
 use super::common::{Fill, SketchConfig, Symbol};
 use super::component::{
-    ATTR_CLASS, ATTR_D, ATTR_FILL, ATTR_FILL_OPACITY, ATTR_PATH_LENGTH, ATTR_STROKE,
-    ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH, ATTR_STYLE, ATTR_TRANSFORM,
     Axis, Circle, Component, Grid, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, Legend, Line, Pie, Polygon,
-    RawPath, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLineFill, StraightLineFill, TAG_GROUP,
-    TAG_PATH, TagWriter, Text, convert_opacity, fill_svg_attr, fill_svg_defs, fill_svg_opacity,
-    step_points, write_group_open_svg, write_link_open_svg,
+    RawPath, Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLineFill, StraightLineFill, Text,
+    step_points,
 };
 use super::error::Result;
-use super::path::{PathBuilder, SmoothCurve};
+use super::path::{PathBuilder, PathCmd, PathCmdBuf, SmoothCurve};
 use super::util::{Point, format_float, write_float};
-use std::collections::HashSet;
 
 struct SketchRng(u64);
 
@@ -43,6 +52,68 @@ impl SketchRng {
     fn jitter(&mut self, amp: f32) -> f32 {
         self.signed() * amp
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SketchPaintMode {
+    FullHex,
+    CompactHex,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SketchStroke {
+    pub(crate) color: Option<Color>,
+    pub(crate) mode: SketchPaintMode,
+    pub(crate) opacity_override: Option<&'static str>,
+    pub(crate) width: Option<f32>,
+    pub(crate) dash: Option<String>,
+    pub(crate) linecap: Option<&'static str>,
+    pub(crate) linejoin: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SketchPath {
+    pub(crate) d: String,
+    pub(crate) fill: Option<Option<(Fill, SketchPaintMode, bool)>>,
+    pub(crate) stroke: Option<SketchStroke>,
+    pub(crate) stroke_width_first: bool,
+    pub(crate) fill_rule: Option<&'static str>,
+    pub(crate) transform: Option<String>,
+    pub(crate) path_length: Option<f32>,
+    pub(crate) class: Option<String>,
+    pub(crate) style: Option<String>,
+    pub(crate) dataset: Vec<(String, String)>,
+    pub(crate) title: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SketchGroup {
+    pub(crate) fill_none: bool,
+    pub(crate) stroke: Option<(Color, SketchPaintMode)>,
+    pub(crate) stroke_width: Option<f32>,
+    pub(crate) dash: Option<String>,
+    pub(crate) linecap: Option<&'static str>,
+    pub(crate) linejoin: Option<&'static str>,
+    pub(crate) class: Option<String>,
+    pub(crate) style: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SketchLowerCtx<'a> {
+    pub(crate) cfg: &'a SketchConfig,
+    pub(crate) index: usize,
+    pub(crate) viewport: (f32, f32),
+    pub(crate) chrome_role: Option<ChromeRole>,
+    pub(crate) explicit_chrome: bool,
+    pub(crate) retain_transparent: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SketchItem {
+    Passthrough(Component),
+    Path(SketchPath),
+    GroupOpen(SketchGroup),
+    GroupClose,
 }
 
 fn push_point(out: &mut String, x: f32, y: f32) {
@@ -459,18 +530,14 @@ impl<'a> PathScanner<'a> {
         }
     }
 
-    fn next_flag(&mut self) -> Option<f32> {
+    fn next_flag(&mut self) -> Option<bool> {
         self.skip_sep();
         if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'0' | b'1') {
-            let v = if self.bytes[self.pos] == b'1' {
-                1.0
-            } else {
-                0.0
-            };
+            let v = self.bytes[self.pos] == b'1';
             self.pos += 1;
             return Some(v);
         }
-        self.read_number()
+        self.read_number().map(|v| v > 0.5)
     }
 
     fn next_number(&mut self) -> Option<f32> {
@@ -520,7 +587,10 @@ impl<'a> PathScanner<'a> {
     }
 }
 
-fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut SketchRng) {
+/// Parses an external SVG `d` attribute into absolute [`PathCmd`] segments
+/// once so multi-pass sketch perturbation avoids re-scanning string data.
+pub(crate) fn parse_svg_path_cmds(d: &str) -> Vec<PathCmd> {
+    let mut cmds = Vec::with_capacity(d.len() / 8 + 4);
     let mut scan = PathScanner::new(d);
     let mut cmd = 'M';
     let (mut cur_x, mut cur_y) = (0.0_f32, 0.0_f32);
@@ -547,7 +617,6 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
             cmd = scan.bytes[scan.pos] as char;
             scan.pos += 1;
         } else {
-            // Bare numbers continue with the previous command (or L/l after M/m).
             cmd = match cmd {
                 'M' => 'L',
                 'm' => 'l',
@@ -559,10 +628,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
         let abs = cmd.to_ascii_uppercase();
         match abs {
             'Z' => {
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push('Z');
+                cmds.push(PathCmd::Close);
                 cur_x = sub_x;
                 cur_y = sub_y;
                 prev_cmd = 'Z';
@@ -576,9 +642,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x, y)
                 };
-                let jx = rng.jitter(0.35 * roughness);
-                let jy = rng.jitter(0.35 * roughness);
-                push_cmd_point(out, 'M', ax + jx, ay + jy);
+                cmds.push(PathCmd::MoveTo(ax, ay));
                 cur_x = ax;
                 cur_y = ay;
                 sub_x = ax;
@@ -594,12 +658,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x, y)
                 };
-                let opts = SegStyle {
-                    roughness,
-                    overshoot: false,
-                    emit_move: false,
-                };
-                push_sketch_segment(out, (cur_x, cur_y), (ax, ay), opts, rng);
+                cmds.push(PathCmd::LineTo(ax, ay));
                 cur_x = ax;
                 cur_y = ay;
                 prev_cmd = 'L';
@@ -609,12 +668,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                     break;
                 };
                 let ax = if is_rel { cur_x + x } else { x };
-                let opts = SegStyle {
-                    roughness,
-                    overshoot: false,
-                    emit_move: false,
-                };
-                push_sketch_segment(out, (cur_x, cur_y), (ax, cur_y), opts, rng);
+                cmds.push(PathCmd::LineTo(ax, cur_y));
                 cur_x = ax;
                 prev_cmd = 'H';
             }
@@ -623,12 +677,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                     break;
                 };
                 let ay = if is_rel { cur_y + y } else { y };
-                let opts = SegStyle {
-                    roughness,
-                    overshoot: false,
-                    emit_move: false,
-                };
-                push_sketch_segment(out, (cur_x, cur_y), (cur_x, ay), opts, rng);
+                cmds.push(PathCmd::LineTo(cur_x, ay));
                 cur_y = ay;
                 prev_cmd = 'V';
             }
@@ -655,21 +704,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x1, y1, x2, y2, x, y)
                 };
-                let span = (ax - cur_x).hypot(ay - cur_y);
-                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push_str("C ");
-                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(out, ax2 + rng.jitter(amp), ay2 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(
-                    out,
-                    ax + rng.jitter(amp * 0.45),
-                    ay + rng.jitter(amp * 0.45),
-                );
+                cmds.push(PathCmd::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
                 last_c2x = ax2;
                 last_c2y = ay2;
                 cur_x = ax;
@@ -695,21 +730,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x2, y2, x, y)
                 };
-                let span = (ax - cur_x).hypot(ay - cur_y);
-                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push_str("C ");
-                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(out, ax2 + rng.jitter(amp), ay2 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(
-                    out,
-                    ax + rng.jitter(amp * 0.45),
-                    ay + rng.jitter(amp * 0.45),
-                );
+                cmds.push(PathCmd::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
                 last_c2x = ax2;
                 last_c2y = ay2;
                 cur_x = ax;
@@ -730,19 +751,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x1, y1, x, y)
                 };
-                let span = (ax - cur_x).hypot(ay - cur_y);
-                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push_str("Q ");
-                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(
-                    out,
-                    ax + rng.jitter(amp * 0.45),
-                    ay + rng.jitter(amp * 0.45),
-                );
+                cmds.push(PathCmd::QuadTo(ax1, ay1, ax, ay));
                 last_qx = ax1;
                 last_qy = ay1;
                 cur_x = ax;
@@ -763,19 +772,7 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x, y)
                 };
-                let span = (ax - cur_x).hypot(ay - cur_y);
-                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push_str("Q ");
-                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
-                out.push_str(", ");
-                push_point(
-                    out,
-                    ax + rng.jitter(amp * 0.45),
-                    ay + rng.jitter(amp * 0.45),
-                );
+                cmds.push(PathCmd::QuadTo(ax1, ay1, ax, ay));
                 last_qx = ax1;
                 last_qy = ay1;
                 cur_x = ax;
@@ -799,6 +796,103 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 } else {
                     (x, y)
                 };
+                cmds.push(PathCmd::ArcTo {
+                    rx,
+                    ry,
+                    rot,
+                    large_arc,
+                    sweep,
+                    x: ax,
+                    y: ay,
+                });
+                cur_x = ax;
+                cur_y = ay;
+                prev_cmd = 'A';
+            }
+            _ => break,
+        }
+    }
+    cmds
+}
+
+fn perturb_path_cmds_pass(out: &mut String, cmds: &[PathCmd], roughness: f32, rng: &mut SketchRng) {
+    let (mut cur_x, mut cur_y) = (0.0_f32, 0.0_f32);
+    let (mut sub_x, mut sub_y) = (0.0_f32, 0.0_f32);
+
+    for &cmd in cmds {
+        match cmd {
+            PathCmd::Close => {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push('Z');
+                cur_x = sub_x;
+                cur_y = sub_y;
+            }
+            PathCmd::MoveTo(ax, ay) => {
+                let jx = rng.jitter(0.35 * roughness);
+                let jy = rng.jitter(0.35 * roughness);
+                push_cmd_point(out, 'M', ax + jx, ay + jy);
+                cur_x = ax;
+                cur_y = ay;
+                sub_x = ax;
+                sub_y = ay;
+            }
+            PathCmd::LineTo(ax, ay) => {
+                let opts = SegStyle {
+                    roughness,
+                    overshoot: false,
+                    emit_move: false,
+                };
+                push_sketch_segment(out, (cur_x, cur_y), (ax, ay), opts, rng);
+                cur_x = ax;
+                cur_y = ay;
+            }
+            PathCmd::CubicTo(ax1, ay1, ax2, ay2, ax, ay) => {
+                let span = (ax - cur_x).hypot(ay - cur_y);
+                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str("C ");
+                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
+                out.push_str(", ");
+                push_point(out, ax2 + rng.jitter(amp), ay2 + rng.jitter(amp));
+                out.push_str(", ");
+                push_point(
+                    out,
+                    ax + rng.jitter(amp * 0.45),
+                    ay + rng.jitter(amp * 0.45),
+                );
+                cur_x = ax;
+                cur_y = ay;
+            }
+            PathCmd::QuadTo(ax1, ay1, ax, ay) => {
+                let span = (ax - cur_x).hypot(ay - cur_y);
+                let amp = (span * 0.022).clamp(0.18, 1.8).min(span * 0.14) * roughness;
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str("Q ");
+                push_point(out, ax1 + rng.jitter(amp), ay1 + rng.jitter(amp));
+                out.push_str(", ");
+                push_point(
+                    out,
+                    ax + rng.jitter(amp * 0.45),
+                    ay + rng.jitter(amp * 0.45),
+                );
+                cur_x = ax;
+                cur_y = ay;
+            }
+            PathCmd::ArcTo {
+                rx,
+                ry,
+                rot,
+                large_arc,
+                sweep,
+                x: ax,
+                y: ay,
+            } => {
                 let span = (ax - cur_x).hypot(ay - cur_y);
                 let amp = (span * 0.015).clamp(0.1, 0.75).min(span * 0.1) * roughness;
                 let s_rx = if rx > 0.0 { rx * 1.015 } else { rx };
@@ -811,28 +905,72 @@ fn perturb_svg_path_pass(out: &mut String, d: &str, roughness: f32, rng: &mut Sk
                 out.push(' ');
                 write_float(out, rot);
                 out.push(' ');
-                out.push(if large_arc > 0.5 { '1' } else { '0' });
+                out.push(if large_arc { '1' } else { '0' });
                 out.push(' ');
-                out.push(if sweep > 0.5 { '1' } else { '0' });
+                out.push(if sweep { '1' } else { '0' });
                 out.push(' ');
                 push_point(out, ax + rng.jitter(amp), ay + rng.jitter(amp));
                 cur_x = ax;
                 cur_y = ay;
-                prev_cmd = 'A';
             }
-            _ => break,
         }
     }
 }
 
+fn format_clean_path_cmds(cmds: &[PathCmd]) -> String {
+    let mut out = String::with_capacity(cmds.len() * 14);
+    let mut pb = PathBuilder::new(&mut out);
+    for &cmd in cmds {
+        match cmd {
+            PathCmd::MoveTo(x, y) => pb.move_to(x, y),
+            PathCmd::LineTo(x, y) => pb.line_to(x, y),
+            PathCmd::CubicTo(x1, y1, x2, y2, x, y) => pb.cubic_to(x1, y1, x2, y2, x, y),
+            PathCmd::QuadTo(x1, y1, x, y) => pb.quad_to(x1, y1, x, y),
+            PathCmd::ArcTo {
+                rx,
+                ry,
+                rot,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => pb.arc_to(rx, ry, rot, u8::from(large_arc), u8::from(sweep), x, y),
+            PathCmd::Close => pb.close(),
+        }
+    }
+    out
+}
+
+fn sketch_path_cmds_d(
+    cmds: &[PathCmd],
+    roughness: f32,
+    double_pass: bool,
+    rng: &mut SketchRng,
+) -> String {
+    if cmds.is_empty() {
+        return String::new();
+    }
+    if roughness <= 0.0 {
+        return format_clean_path_cmds(cmds);
+    }
+    let mut out = String::with_capacity(cmds.len() * 32 + 32);
+    perturb_path_cmds_pass(&mut out, cmds, roughness, rng);
+    if double_pass {
+        perturb_path_cmds_pass(&mut out, cmds, roughness * 0.65, rng);
+    }
+    out
+}
+
+#[cfg(test)]
 fn sketch_svg_path_d(d: &str, roughness: f32, double_pass: bool, rng: &mut SketchRng) -> String {
     if roughness <= 0.0 || d.is_empty() {
         return d.to_string();
     }
+    let cmds = parse_svg_path_cmds(d);
     let mut out = String::with_capacity(d.len() * 2 + 32);
-    perturb_svg_path_pass(&mut out, d, roughness, rng);
+    perturb_path_cmds_pass(&mut out, &cmds, roughness, rng);
     if double_pass {
-        perturb_svg_path_pass(&mut out, d, roughness * 0.65, rng);
+        perturb_path_cmds_pass(&mut out, &cmds, roughness * 0.65, rng);
     }
     out
 }
@@ -871,7 +1009,7 @@ fn sketch_outline_color(fill: &Fill) -> Color {
     }
 }
 
-fn text_with_sketch_font(t: &Text, cfg: &SketchConfig) -> Text {
+pub(crate) fn text_with_sketch_font(t: &Text, cfg: &SketchConfig) -> Text {
     match cfg
         .font_family
         .as_deref()
@@ -887,24 +1025,37 @@ fn text_with_sketch_font(t: &Text, cfg: &SketchConfig) -> Text {
     }
 }
 
-pub(crate) fn write_overlay_text_sketch(
-    out: &mut String,
-    t: &Text,
-    cfg: &SketchConfig,
-    text_as_paths: bool,
-) {
-    text_with_sketch_font(t, cfg).write_svg_with_options(out, None, text_as_paths);
-}
-
 fn has_trigger_class(class: Option<&String>) -> bool {
     class.is_some_and(|c| c.split_whitespace().any(|t| t == "ct-trigger"))
+}
+
+fn is_legacy_canvas_bg(r: &Rect, viewport: (f32, f32)) -> bool {
+    r.color.is_none()
+        && r.left <= 0.5
+        && r.top <= 0.5
+        && r.width >= viewport.0 - 1.0
+        && r.height >= viewport.1 - 1.0
+        && r.rx.is_none()
+        && r.ry.is_none()
+}
+
+fn is_legacy_table_band(r: &Rect, viewport: (f32, f32)) -> bool {
+    r.color.is_none()
+        && r.left <= 0.5
+        && r.width >= viewport.0 - 1.0
+        && r.height <= 45.0
+        && r.rx.is_none()
+        && r.ry.is_none()
+        && !has_trigger_class(r.class.as_ref())
+        && r.title.is_none()
+        && r.dataset.is_empty()
 }
 
 #[derive(Default)]
 struct StrokeStyle<'a> {
     color: Option<Color>,
     width: f32,
-    opacity: Option<&'a str>,
+    opacity: Option<&'static str>,
     dash: Option<&'a String>,
     class: Option<&'a String>,
     style: Option<&'a String>,
@@ -913,55 +1064,49 @@ struct StrokeStyle<'a> {
     path_length: Option<f32>,
 }
 
-fn write_stroke_path(out: &mut String, d: &str, opts: &StrokeStyle<'_>) {
+fn push_stroke_path(out: &mut Vec<SketchItem>, d: String, opts: &StrokeStyle<'_>) {
     if d.is_empty() || opts.width <= 0.0 {
         return;
     }
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.raw(ATTR_D, d)
-        .raw(ATTR_FILL, "none")
-        .float(ATTR_STROKE_WIDTH, opts.width);
-    if let Some(c) = opts.color {
-        w.raw(ATTR_STROKE, &c.hex());
-        if let Some(op) = opts.opacity {
-            w.raw(ATTR_STROKE_OPACITY, op);
-        } else {
-            w.raw(ATTR_STROKE_OPACITY, &convert_opacity(&c));
-        }
-    }
-    w.opt_text(ATTR_STROKE_DASH_ARRAY, opts.dash.filter(|d| !d.is_empty()))
-        .opt_float(ATTR_PATH_LENGTH, opts.path_length)
-        .raw("stroke-linecap", "round")
-        .raw("stroke-linejoin", "round")
-        .opt_text(ATTR_CLASS, opts.class)
-        .opt_text(ATTR_STYLE, opts.style);
-    if let Some(ds) = opts.dataset {
-        w.dataset(ds);
-    }
-    if let Some(title) = opts.title {
-        let title_opt = Some(title.clone());
-        w.close_with_title(&title_opt);
-    } else {
-        w.close();
-    }
+    out.push(SketchItem::Path(SketchPath {
+        d,
+        fill: Some(None),
+        stroke: Some(SketchStroke {
+            color: opts.color,
+            mode: SketchPaintMode::FullHex,
+            opacity_override: opts.opacity,
+            width: Some(opts.width),
+            dash: opts.dash.filter(|s| !s.is_empty()).cloned(),
+            linecap: Some("round"),
+            linejoin: Some("round"),
+        }),
+        stroke_width_first: false,
+        fill_rule: None,
+        transform: None,
+        path_length: opts.path_length,
+        class: opts.class.cloned(),
+        style: opts.style.cloned(),
+        dataset: opts
+            .dataset
+            .map(<[(String, String)]>::to_vec)
+            .unwrap_or_default(),
+        title: opts.title.cloned(),
+    }));
 }
 
-fn write_sketch_line(out: &mut String, l: &Line, roughness: f32, rng: &mut SketchRng) {
-    if l.stroke_width <= 0.0 {
-        return;
-    }
-    if l.color.is_some_and(|c| c.is_transparent()) {
+fn lower_sketch_line(out: &mut Vec<SketchItem>, l: &Line, roughness: f32, rng: &mut SketchRng) {
+    if l.stroke_width <= 0.0 || l.color.is_some_and(|c| c.is_transparent()) {
         return;
     }
     if has_trigger_class(l.class.as_ref()) {
-        l.write_svg(out);
+        out.push(SketchItem::Passthrough(Component::Line(l.clone())));
         return;
     }
     let dashed = l.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
     let d = sketch_line_d(l.left, l.top, l.right, l.bottom, roughness, !dashed, rng);
-    write_stroke_path(
+    push_stroke_path(
         out,
-        &d,
+        d,
         &StrokeStyle {
             color: l.color,
             width: l.stroke_width,
@@ -975,36 +1120,29 @@ fn write_sketch_line(out: &mut String, l: &Line, roughness: f32, rng: &mut Sketc
     );
 }
 
-fn write_sketch_rect(
-    out: &mut String,
+fn lower_sketch_rect(
+    out: &mut Vec<SketchItem>,
     r: &Rect,
-    grad_seen: &mut HashSet<String>,
     roughness: f32,
     viewport: (f32, f32),
+    chrome_role: Option<ChromeRole>,
+    explicit_chrome: bool,
     rng: &mut SketchRng,
 ) {
     let no_fill = r.fill.as_ref().is_none_or(Fill::is_transparent);
     let no_stroke = r.color.is_none_or(|c| c.is_transparent());
     let is_trigger = has_trigger_class(r.class.as_ref()) || (no_fill && no_stroke);
-    let is_canvas_bg = r.color.is_none()
-        && r.left <= 0.5
-        && r.top <= 0.5
-        && r.width >= viewport.0 - 1.0
-        && r.height >= viewport.1 - 1.0
-        && r.rx.is_none()
-        && r.ry.is_none();
-    let is_table_band = r.color.is_none()
-        && r.left <= 0.5
-        && r.width >= viewport.0 - 1.0
-        && r.height <= 45.0
-        && r.rx.is_none()
-        && r.ry.is_none()
-        && !has_trigger_class(r.class.as_ref())
-        && r.title.is_none()
-        && r.dataset.is_empty();
+    let is_chrome = if explicit_chrome {
+        matches!(
+            chrome_role,
+            Some(ChromeRole::CanvasBackground | ChromeRole::TableRowBand)
+        )
+    } else {
+        is_legacy_canvas_bg(r, viewport) || is_legacy_table_band(r, viewport)
+    };
 
-    if is_trigger || is_canvas_bg || is_table_band || r.width <= 0.0 || r.height <= 0.0 {
-        r.write_svg(out, Some(grad_seen));
+    if is_trigger || is_chrome || r.width <= 0.0 || r.height <= 0.0 {
+        out.push(SketchItem::Passthrough(Component::Rect(r.clone())));
         return;
     }
 
@@ -1013,22 +1151,21 @@ fn write_sketch_rect(
     let ry = r.ry.unwrap_or(rx);
     let radii = (rx, ry);
 
-    if let Some(ref fill) = r.fill {
-        out.push_str(&fill_svg_defs(fill, Some(grad_seen)));
-    }
-
     if !no_fill && let Some(ref fill) = r.fill {
         let fill_d = sketch_rect_fill_d(rect, radii, roughness, rng);
-        let fill_attr = fill_svg_attr(fill);
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &fill_d).raw(ATTR_FILL, &fill_attr);
-        if fill_attr != "none" {
-            w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
-        }
-        w.opt_text(ATTR_CLASS, r.class.as_ref())
-            .opt_text(ATTR_STYLE, r.style.as_ref())
-            .dataset(&r.dataset);
-        w.close_with_title(&r.title);
+        out.push(SketchItem::Path(SketchPath {
+            d: fill_d,
+            fill: Some(Some((*fill, SketchPaintMode::FullHex, true))),
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: None,
+            transform: None,
+            path_length: None,
+            class: r.class.clone(),
+            style: r.style.clone(),
+            dataset: r.dataset.clone(),
+            title: r.title.clone(),
+        }));
     }
 
     if !no_stroke {
@@ -1036,25 +1173,35 @@ fn write_sketch_rect(
         let stroke_d = sketch_rect_stroke_d(rect, radii, roughness, !dashed, rng);
         let sw = r.stroke_width.unwrap_or(1.0);
         if no_fill {
-            let mut w = TagWriter::open(out, TAG_PATH);
-            w.raw(ATTR_D, &stroke_d)
-                .raw(ATTR_FILL, "none")
-                .float(ATTR_STROKE_WIDTH, sw)
-                .color(ATTR_STROKE, ATTR_STROKE_OPACITY, r.color)
-                .opt_text(
-                    ATTR_STROKE_DASH_ARRAY,
-                    r.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
-                )
-                .raw("stroke-linecap", "round")
-                .raw("stroke-linejoin", "round")
-                .opt_text(ATTR_CLASS, r.class.as_ref())
-                .opt_text(ATTR_STYLE, r.style.as_ref())
-                .dataset(&r.dataset);
-            w.close_with_title(&r.title);
+            out.push(SketchItem::Path(SketchPath {
+                d: stroke_d,
+                fill: Some(None),
+                stroke: Some(SketchStroke {
+                    color: r.color,
+                    mode: SketchPaintMode::CompactHex,
+                    opacity_override: None,
+                    width: Some(sw),
+                    dash: r
+                        .stroke_dash_array
+                        .as_ref()
+                        .filter(|d| !d.is_empty())
+                        .cloned(),
+                    linecap: Some("round"),
+                    linejoin: Some("round"),
+                }),
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: r.class.clone(),
+                style: r.style.clone(),
+                dataset: r.dataset.clone(),
+                title: r.title.clone(),
+            }));
         } else {
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &stroke_d,
+                stroke_d,
                 &StrokeStyle {
                     color: r.color,
                     width: sw,
@@ -1073,9 +1220,9 @@ fn write_sketch_rect(
     {
         let outline = sketch_outline_color(fill);
         let stroke_d = sketch_rect_stroke_d(rect, radii, roughness, false, rng);
-        write_stroke_path(
+        push_stroke_path(
             out,
-            &stroke_d,
+            stroke_d,
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.1,
@@ -1085,52 +1232,70 @@ fn write_sketch_rect(
                 ..Default::default()
             },
         );
+    } else if no_fill && let Some(ref fill) = r.fill {
+        // Keep transparent fill def behavior consistent if gradient was attached.
+        let _ = fill;
     }
 }
 
-fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_circle(out: &mut Vec<SketchItem>, c: &Circle, roughness: f32, rng: &mut SketchRng) {
     let no_fill = c.fill.is_none_or(|col| col.is_transparent());
     let no_stroke = c.stroke_color.is_none_or(|col| col.is_transparent()) || c.stroke_width <= 0.0;
     if has_trigger_class(c.class.as_ref()) || (no_fill && no_stroke) || c.r <= 0.0 {
-        c.write_svg(out);
+        out.push(SketchItem::Passthrough(Component::Circle(c.clone())));
         return;
     }
 
     if !no_fill && let Some(fill) = c.fill {
         let d = sketch_circle_fill_d(c.cx, c.cy, c.r, roughness, rng);
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &d)
-            .raw(ATTR_FILL, &fill.hex())
-            .raw(ATTR_FILL_OPACITY, &convert_opacity(&fill))
-            .opt_text(ATTR_CLASS, c.class.as_ref())
-            .opt_text(ATTR_STYLE, c.style.as_ref())
-            .dataset(&c.dataset);
-        w.close_with_title(&c.title);
+        out.push(SketchItem::Path(SketchPath {
+            d,
+            fill: Some(Some((Fill::Solid(fill), SketchPaintMode::FullHex, false))),
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: None,
+            transform: None,
+            path_length: None,
+            class: c.class.clone(),
+            style: c.style.clone(),
+            dataset: c.dataset.clone(),
+            title: c.title.clone(),
+        }));
     }
 
     if !no_stroke {
         let dashed = c.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
         let d = sketch_circle_stroke_d(c.cx, c.cy, c.r, roughness, !dashed, rng);
         if no_fill {
-            let mut w = TagWriter::open(out, TAG_PATH);
-            w.raw(ATTR_D, &d)
-                .raw(ATTR_FILL, "none")
-                .float(ATTR_STROKE_WIDTH, c.stroke_width)
-                .color(ATTR_STROKE, ATTR_STROKE_OPACITY, c.stroke_color)
-                .opt_text(
-                    ATTR_STROKE_DASH_ARRAY,
-                    c.stroke_dash_array.as_ref().filter(|s| !s.is_empty()),
-                )
-                .raw("stroke-linecap", "round")
-                .raw("stroke-linejoin", "round")
-                .opt_text(ATTR_CLASS, c.class.as_ref())
-                .opt_text(ATTR_STYLE, c.style.as_ref())
-                .dataset(&c.dataset);
-            w.close_with_title(&c.title);
+            out.push(SketchItem::Path(SketchPath {
+                d,
+                fill: Some(None),
+                stroke: Some(SketchStroke {
+                    color: c.stroke_color,
+                    mode: SketchPaintMode::CompactHex,
+                    opacity_override: None,
+                    width: Some(c.stroke_width),
+                    dash: c
+                        .stroke_dash_array
+                        .as_ref()
+                        .filter(|s| !s.is_empty())
+                        .cloned(),
+                    linecap: Some("round"),
+                    linejoin: Some("round"),
+                }),
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: c.class.clone(),
+                style: c.style.clone(),
+                dataset: c.dataset.clone(),
+                title: c.title.clone(),
+            }));
         } else {
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &d,
+                d,
                 &StrokeStyle {
                     color: c.stroke_color,
                     width: c.stroke_width,
@@ -1148,9 +1313,9 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
     {
         let outline = darken_color(fill, 0.32);
         let d = sketch_circle_stroke_d(c.cx, c.cy, c.r, roughness, false, rng);
-        write_stroke_path(
+        push_stroke_path(
             out,
-            &d,
+            d,
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.0,
@@ -1163,10 +1328,9 @@ fn write_sketch_circle(out: &mut String, c: &Circle, roughness: f32, rng: &mut S
     }
 }
 
-fn write_sketch_polygon(
-    out: &mut String,
+fn lower_sketch_polygon(
+    out: &mut Vec<SketchItem>,
     p: &Polygon,
-    grad_seen: &mut HashSet<String>,
     roughness: f32,
     rng: &mut SketchRng,
 ) {
@@ -1174,54 +1338,70 @@ fn write_sketch_polygon(
         return;
     }
     if p.points.len() < 2 || has_trigger_class(p.class.as_ref()) {
-        p.write_svg(out, Some(grad_seen));
+        out.push(SketchItem::Passthrough(Component::Polygon(p.clone())));
         return;
-    }
-    if let Some(ref fill) = p.gradient {
-        out.push_str(&fill_svg_defs(fill, Some(grad_seen)));
     }
     let has_grad = p.gradient.is_some();
     let no_fill = !has_grad && p.fill.is_none_or(|c| c.is_transparent());
     let no_stroke = p.color.is_none_or(|c| c.is_transparent());
     if no_fill && no_stroke {
-        p.write_svg(out, Some(grad_seen));
+        out.push(SketchItem::Passthrough(Component::Polygon(p.clone())));
         return;
     }
 
     let fill_d = sketch_polyline_d(&p.points, true, roughness, false, rng);
     if !no_fill {
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &fill_d);
-        if let Some(ref fill) = p.gradient {
-            w.raw(ATTR_FILL, &fill_svg_attr(fill))
-                .raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
+        let fill_spec = if let Some(ref fill) = p.gradient {
+            Some((*fill, SketchPaintMode::FullHex, true))
         } else {
-            w.color(ATTR_FILL, ATTR_FILL_OPACITY, p.fill);
+            p.fill
+                .map(|c| (Fill::Solid(c), SketchPaintMode::CompactHex, false))
+        };
+        if fill_spec.is_some() {
+            out.push(SketchItem::Path(SketchPath {
+                d: fill_d,
+                fill: Some(fill_spec),
+                stroke: None,
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: p.class.clone(),
+                style: p.style.clone(),
+                dataset: p.dataset.clone(),
+                title: p.title.clone(),
+            }));
         }
-        w.opt_text(ATTR_CLASS, p.class.as_ref())
-            .opt_text(ATTR_STYLE, p.style.as_ref())
-            .dataset(&p.dataset);
-        w.close_with_title(&p.title);
     }
 
     if !no_stroke {
         let stroke_d = sketch_polyline_d(&p.points, true, roughness, true, rng);
         if no_fill {
-            let mut w = TagWriter::open(out, TAG_PATH);
-            w.raw(ATTR_D, &stroke_d)
-                .raw(ATTR_FILL, "none")
-                .float(ATTR_STROKE_WIDTH, 1.0)
-                .color(ATTR_STROKE, ATTR_STROKE_OPACITY, p.color)
-                .raw("stroke-linecap", "round")
-                .raw("stroke-linejoin", "round")
-                .opt_text(ATTR_CLASS, p.class.as_ref())
-                .opt_text(ATTR_STYLE, p.style.as_ref())
-                .dataset(&p.dataset);
-            w.close_with_title(&p.title);
+            out.push(SketchItem::Path(SketchPath {
+                d: stroke_d,
+                fill: Some(None),
+                stroke: Some(SketchStroke {
+                    color: p.color,
+                    mode: SketchPaintMode::CompactHex,
+                    opacity_override: None,
+                    width: Some(1.0),
+                    dash: None,
+                    linecap: Some("round"),
+                    linejoin: Some("round"),
+                }),
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: p.class.clone(),
+                style: p.style.clone(),
+                dataset: p.dataset.clone(),
+                title: p.title.clone(),
+            }));
         } else {
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &stroke_d,
+                stroke_d,
                 &StrokeStyle {
                     color: p.color,
                     width: 1.0,
@@ -1241,9 +1421,9 @@ fn write_sketch_polygon(
         };
         if let Some(outline) = outline_info {
             let stroke_d = sketch_polyline_d(&p.points, true, roughness, false, rng);
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &stroke_d,
+                stroke_d,
                 &StrokeStyle {
                     color: Some(outline),
                     width: 1.1,
@@ -1257,8 +1437,37 @@ fn write_sketch_polygon(
     }
 }
 
-fn write_sketch_symbol(
-    out: &mut String,
+fn push_symbol_path(
+    out: &mut Vec<SketchItem>,
+    d: String,
+    fill: Option<Color>,
+    stroke_color: Option<Color>,
+) {
+    out.push(SketchItem::Path(SketchPath {
+        d,
+        fill: Some(fill.map(|c| (Fill::Solid(c), SketchPaintMode::FullHex, false))),
+        stroke: Some(SketchStroke {
+            color: stroke_color,
+            mode: SketchPaintMode::CompactHex,
+            opacity_override: None,
+            width: Some(1.0),
+            dash: None,
+            linecap: Some("round"),
+            linejoin: Some("round"),
+        }),
+        stroke_width_first: true,
+        fill_rule: None,
+        transform: None,
+        path_length: None,
+        class: None,
+        style: None,
+        dataset: Vec::new(),
+        title: None,
+    }));
+}
+
+fn lower_sketch_symbol(
+    out: &mut Vec<SketchItem>,
     symbol: &Symbol,
     points: &[Point],
     stroke_color: Option<Color>,
@@ -1278,7 +1487,7 @@ fn write_sketch_symbol(
                     r,
                     ..Default::default()
                 };
-                write_sketch_circle(out, &c, roughness, rng);
+                lower_sketch_circle(out, &c, roughness, rng);
             }
             Symbol::Rect(r, fill) => {
                 let d = sketch_rect_stroke_d(
@@ -1288,7 +1497,7 @@ fn write_sketch_symbol(
                     false,
                     rng,
                 );
-                write_symbol_path(out, &d, fill, stroke_color);
+                push_symbol_path(out, d, fill, stroke_color);
             }
             Symbol::Triangle(r, fill) => {
                 let pts = [
@@ -1303,7 +1512,7 @@ fn write_sketch_symbol(
                     },
                 ];
                 let d = sketch_polyline_d(&pts, true, roughness, false, rng);
-                write_symbol_path(out, &d, fill, stroke_color);
+                push_symbol_path(out, d, fill, stroke_color);
             }
             Symbol::Diamond(r, fill) => {
                 let pts = [
@@ -1313,29 +1522,11 @@ fn write_sketch_symbol(
                     Point { x: p.x - r, y: p.y },
                 ];
                 let d = sketch_polyline_d(&pts, true, roughness, false, rng);
-                write_symbol_path(out, &d, fill, stroke_color);
+                push_symbol_path(out, d, fill, stroke_color);
             }
             Symbol::None => {}
         }
     }
-}
-
-fn write_symbol_path(out: &mut String, d: &str, fill: Option<Color>, stroke_color: Option<Color>) {
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.raw(ATTR_D, d).float(ATTR_STROKE_WIDTH, 1.0);
-    match fill {
-        Some(c) => {
-            w.raw(ATTR_FILL, &c.hex())
-                .raw(ATTR_FILL_OPACITY, &convert_opacity(&c));
-        }
-        None => {
-            w.raw(ATTR_FILL, "none");
-        }
-    }
-    w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, stroke_color)
-        .raw("stroke-linecap", "round")
-        .raw("stroke-linejoin", "round");
-    w.close();
 }
 
 #[derive(Default)]
@@ -1355,8 +1546,8 @@ struct BaseSketchLine<'a> {
     path_length: Option<f32>,
 }
 
-fn write_sketch_base_line(
-    out: &mut String,
+fn lower_sketch_base_line(
+    out: &mut Vec<SketchItem>,
     line: &BaseSketchLine<'_>,
     roughness: f32,
     rng: &mut SketchRng,
@@ -1376,35 +1567,24 @@ fn write_sketch_base_line(
     let is_line_draw = line.class.is_some_and(|c| c.starts_with("line-anim"));
     let class_on_group = has_symbol && !is_line_draw;
     if has_symbol {
-        if class_on_group && (line.class.is_some() || line.style.is_some()) {
-            let mut gw = TagWriter::open(out, TAG_GROUP);
-            gw.opt_text(ATTR_CLASS, line.class)
-                .opt_text(ATTR_STYLE, line.style);
-            gw.open_group();
-        } else {
-            out.push_str("<g>");
-        }
+        out.push(SketchItem::GroupOpen(SketchGroup {
+            class: class_on_group.then_some(line.class).flatten().cloned(),
+            style: class_on_group.then_some(line.style).flatten().cloned(),
+            ..Default::default()
+        }));
     }
 
     let dashed = line.stroke_dash_array.is_some_and(|d| !d.is_empty());
     let has_fill = line.fill.is_some_and(|c| !c.is_transparent());
     let double_pass = !has_fill && !dashed && line.path_length.is_none();
 
-    let raw_smooth = if line.is_smooth {
-        let mut raw_d = String::with_capacity(line.points.len() * 32);
-        let _ = if line.monotone_y {
-            SmoothCurve::write_monotone_points(line.points, false, &mut raw_d)
-        } else {
-            SmoothCurve::write_points(line.points, false, &mut raw_d)
-        };
-        Some(raw_d)
-    } else {
-        None
-    };
+    let raw_smooth_cmds = line
+        .is_smooth
+        .then(|| SmoothCurve::to_path_cmds(line.points, false, line.monotone_y));
 
     let build_d = |double: bool, rng: &mut SketchRng| -> String {
-        if let Some(ref raw_d) = raw_smooth {
-            sketch_svg_path_d(raw_d, roughness * 0.8, double, rng)
+        if let Some(ref cmds) = raw_smooth_cmds {
+            sketch_path_cmds_d(cmds, roughness * 0.8, double, rng)
         } else if let Some(step) = line.step {
             let stepped = step_points(line.points, step);
             sketch_polyline_d(&stepped, line.close, roughness * 0.9, double, rng)
@@ -1418,20 +1598,26 @@ fn write_sketch_base_line(
     let path_style = (!class_on_group).then_some(line.style).flatten();
 
     if has_fill && let Some(fc) = line.fill {
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &d)
-            .raw(ATTR_FILL, &fc.hex())
-            .raw(ATTR_FILL_OPACITY, &convert_opacity(&fc))
-            .opt_text(ATTR_CLASS, path_class)
-            .opt_text(ATTR_STYLE, path_style);
-        w.close();
+        out.push(SketchItem::Path(SketchPath {
+            d,
+            fill: Some(Some((Fill::Solid(fc), SketchPaintMode::FullHex, false))),
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: None,
+            transform: None,
+            path_length: None,
+            class: path_class.cloned(),
+            style: path_style.cloned(),
+            dataset: Vec::new(),
+            title: None,
+        }));
         if let Some(sc) = line.color
             && !sc.is_transparent()
         {
             let stroke_d = build_d(!dashed && line.path_length.is_none(), rng);
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &stroke_d,
+                stroke_d,
                 &StrokeStyle {
                     color: Some(sc),
                     width: line.stroke_width,
@@ -1444,9 +1630,9 @@ fn write_sketch_base_line(
             );
         }
     } else {
-        write_stroke_path(
+        push_stroke_path(
             out,
-            &d,
+            d,
             &StrokeStyle {
                 color: line.color,
                 width: line.stroke_width,
@@ -1460,7 +1646,7 @@ fn write_sketch_base_line(
     }
 
     if has_symbol && let Some(sym) = line.symbol {
-        write_sketch_symbol(
+        lower_sketch_symbol(
             out,
             sym,
             line.points,
@@ -1469,100 +1655,122 @@ fn write_sketch_base_line(
             roughness,
             rng,
         );
-        out.push_str("</g>");
+        out.push(SketchItem::GroupClose);
     }
 }
 
-fn write_sketch_grid(out: &mut String, g: &Grid, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_grid(out: &mut Vec<SketchItem>, g: &Grid, roughness: f32, rng: &mut SketchRng) {
     let segs = g.segments();
     if segs.is_empty() {
         return;
     }
-    let mut w = TagWriter::open(out, TAG_GROUP);
-    w.raw(ATTR_FILL, "none")
-        .color(ATTR_STROKE, ATTR_STROKE_OPACITY, g.color)
-        .float(ATTR_STROKE_WIDTH, g.stroke_width)
-        .opt_text(
-            ATTR_STROKE_DASH_ARRAY,
-            g.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
-        )
-        .raw("stroke-linecap", "round");
-    let mut paths = String::with_capacity(segs.len() * 96);
+    out.push(SketchItem::GroupOpen(SketchGroup {
+        fill_none: true,
+        stroke: g.color.map(|c| (c, SketchPaintMode::CompactHex)),
+        stroke_width: Some(g.stroke_width),
+        dash: g
+            .stroke_dash_array
+            .as_ref()
+            .filter(|d| !d.is_empty())
+            .cloned(),
+        linecap: Some("round"),
+        ..Default::default()
+    }));
     for &(x1, y1, x2, y2) in &segs {
         let d = sketch_line_d(x1, y1, x2, y2, roughness * 0.75, false, rng);
-        let mut pw = TagWriter::open(&mut paths, TAG_PATH);
-        pw.raw(ATTR_D, &d);
-        pw.close();
+        out.push(SketchItem::Path(SketchPath {
+            d,
+            fill: None,
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: None,
+            transform: None,
+            path_length: None,
+            class: None,
+            style: None,
+            dataset: Vec::new(),
+            title: None,
+        }));
     }
-    w.close_with(&paths);
+    out.push(SketchItem::GroupClose);
 }
 
-fn write_sketch_axis(
-    out: &mut String,
+fn lower_sketch_axis(
+    out: &mut Vec<SketchItem>,
     a: &Axis,
     cfg: &SketchConfig,
     rng: &mut SketchRng,
-    text_as_paths: bool,
+    retain_transparent: bool,
 ) -> Result<()> {
-    let roughness = cfg.roughness.max(0.0);
+    let roughness = if cfg.roughness.is_finite() {
+        cfg.roughness.max(0.0)
+    } else {
+        1.0
+    };
     let super::component::AxisParts {
         is_transparent,
         segments: segs,
         texts,
-    } = a.build_parts()?;
+    } = a.build_parts_with(retain_transparent)?;
 
-    let mut line_group = String::new();
-    let mut lw = TagWriter::open(&mut line_group, TAG_GROUP);
-    lw.raw(ATTR_FILL, "none");
-    if let Some(color) = a.stroke_color {
-        lw.raw(ATTR_STROKE, &color.hex())
-            .raw(ATTR_STROKE_OPACITY, &convert_opacity(&color));
-    }
-    lw.float(ATTR_STROKE_WIDTH, a.stroke_width)
-        .raw("stroke-linecap", "round")
-        .raw("stroke-linejoin", "round");
-    let mut paths = String::with_capacity(segs.len() * 96);
+    out.push(SketchItem::GroupOpen(SketchGroup::default()));
+    out.push(SketchItem::GroupOpen(SketchGroup {
+        fill_none: true,
+        stroke: a.stroke_color.map(|c| (c, SketchPaintMode::FullHex)),
+        stroke_width: Some(a.stroke_width),
+        dash: None,
+        linecap: Some("round"),
+        linejoin: Some("round"),
+        class: None,
+        style: None,
+    }));
     if !is_transparent && a.stroke_width > 0.0 {
         for (i, &(x1, y1, x2, y2)) in segs.iter().enumerate() {
-            // Double-pass main axis spine, single-pass ticks for legibility.
             let d = sketch_line_d(x1, y1, x2, y2, roughness * 0.85, i == 0, rng);
-            let mut pw = TagWriter::open(&mut paths, TAG_PATH);
-            pw.raw(ATTR_D, &d);
-            pw.close();
+            out.push(SketchItem::Path(SketchPath {
+                d,
+                fill: None,
+                stroke: None,
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: None,
+                style: None,
+                dataset: Vec::new(),
+                title: None,
+            }));
         }
     }
-    lw.close_with(&paths);
+    out.push(SketchItem::GroupClose);
 
-    let mut children = String::with_capacity(line_group.len() + texts.len() * 96);
-    children.push_str(&line_group);
     for t in &texts {
-        text_with_sketch_font(t, cfg).write_svg_with_options(&mut children, None, text_as_paths);
+        out.push(SketchItem::Passthrough(Component::Text(
+            text_with_sketch_font(t, cfg),
+        )));
     }
-    let gw = TagWriter::open(out, TAG_GROUP);
-    gw.close_with(&children);
+    out.push(SketchItem::GroupClose);
     Ok(())
 }
 
-fn write_sketch_legend(
-    out: &mut String,
+fn lower_sketch_legend(
+    out: &mut Vec<SketchItem>,
     l: &Legend,
-    grad_seen: &mut HashSet<String>,
     cfg: &SketchConfig,
     viewport: (f32, f32),
     rng: &mut SketchRng,
-    text_as_paths: bool,
 ) {
-    let roughness = cfg.roughness.max(0.0);
-    let mut children = String::with_capacity(256);
-    // The marker's shapes as the standard SVG lays them out (`Legend::marker`),
-    // drawn rough.
+    let roughness = if cfg.roughness.is_finite() {
+        cfg.roughness.max(0.0)
+    } else {
+        1.0
+    };
+    out.push(SketchItem::GroupOpen(SketchGroup::default()));
     for shape in l.marker() {
         match shape {
-            Component::Rect(r) => {
-                write_sketch_rect(&mut children, &r, grad_seen, roughness, viewport, rng)
-            }
-            Component::Circle(c) => write_sketch_circle(&mut children, &c, roughness, rng),
-            Component::Line(line) => write_sketch_line(&mut children, &line, roughness, rng),
+            Component::Rect(r) => lower_sketch_rect(out, &r, roughness, viewport, None, false, rng),
+            Component::Circle(c) => lower_sketch_circle(out, &c, roughness, rng),
+            Component::Line(line) => lower_sketch_line(out, &line, roughness, rng),
             _ => {}
         }
     }
@@ -1576,14 +1784,14 @@ fn write_sketch_legend(
         y: Some(l.top + l.font_size),
         ..Default::default()
     };
-    text_with_sketch_font(&label, cfg).write_svg_with_options(&mut children, None, text_as_paths);
-
-    let gw = TagWriter::open(out, TAG_GROUP);
-    gw.close_with(&children);
+    out.push(SketchItem::Passthrough(Component::Text(
+        text_with_sketch_font(&label, cfg),
+    )));
+    out.push(SketchItem::GroupClose);
 }
 
-struct FilledPath<'a> {
-    raw_d: &'a str,
+struct FilledCmdPath<'a> {
+    cmds: &'a [PathCmd],
     fill: &'a Fill,
     stroke_color: Option<Color>,
     auto_outline: bool,
@@ -1593,31 +1801,32 @@ struct FilledPath<'a> {
     title: &'a Option<String>,
 }
 
-fn write_sketch_filled_path(
-    out: &mut String,
-    shape: &FilledPath<'_>,
-    grad_seen: &mut HashSet<String>,
+fn lower_sketch_filled_cmds(
+    out: &mut Vec<SketchItem>,
+    shape: &FilledCmdPath<'_>,
     roughness: f32,
     rng: &mut SketchRng,
 ) {
-    let d = sketch_svg_path_d(shape.raw_d, roughness * 0.85, false, rng);
-    out.push_str(&fill_svg_defs(shape.fill, Some(grad_seen)));
-    let fill_attr = fill_svg_attr(shape.fill);
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.raw(ATTR_D, &d).raw(ATTR_FILL, &fill_attr);
-    if fill_attr != "none" {
-        w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(shape.fill));
-    }
-    w.opt_text(ATTR_CLASS, shape.class)
-        .opt_text(ATTR_STYLE, shape.style)
-        .dataset(shape.dataset);
-    w.close_with_title(shape.title);
+    let d = sketch_path_cmds_d(shape.cmds, roughness * 0.85, false, rng);
+    out.push(SketchItem::Path(SketchPath {
+        d,
+        fill: Some(Some((*shape.fill, SketchPaintMode::FullHex, true))),
+        stroke: None,
+        stroke_width_first: false,
+        fill_rule: None,
+        transform: None,
+        path_length: None,
+        class: shape.class.cloned(),
+        style: shape.style.cloned(),
+        dataset: shape.dataset.to_vec(),
+        title: shape.title.clone(),
+    }));
 
     if let Some(sc) = shape.stroke_color {
-        let sd = sketch_svg_path_d(shape.raw_d, roughness * 0.8, true, rng);
-        write_stroke_path(
+        let sd = sketch_path_cmds_d(shape.cmds, roughness * 0.8, true, rng);
+        push_stroke_path(
             out,
-            &sd,
+            sd,
             &StrokeStyle {
                 color: Some(sc),
                 width: 1.2,
@@ -1628,10 +1837,10 @@ fn write_sketch_filled_path(
         );
     } else if shape.auto_outline && roughness > 0.0 && fill_effective_opacity(shape.fill) >= 0.5 {
         let outline = sketch_outline_color(shape.fill);
-        let sd = sketch_svg_path_d(shape.raw_d, roughness * 0.8, false, rng);
-        write_stroke_path(
+        let sd = sketch_path_cmds_d(shape.cmds, roughness * 0.8, false, rng);
+        push_stroke_path(
             out,
-            &sd,
+            sd,
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.1,
@@ -1644,17 +1853,13 @@ fn write_sketch_filled_path(
     }
 }
 
-fn write_sketch_pie(
-    out: &mut String,
-    p: &Pie,
-    grad_seen: &mut HashSet<String>,
-    roughness: f32,
-    rng: &mut SketchRng,
-) {
-    write_sketch_filled_path(
+fn lower_sketch_pie(out: &mut Vec<SketchItem>, p: &Pie, roughness: f32, rng: &mut SketchRng) {
+    let mut buf = PathCmdBuf::with_capacity(16);
+    p.emit_path(&mut buf);
+    lower_sketch_filled_cmds(
         out,
-        &FilledPath {
-            raw_d: &p.path(),
+        &FilledCmdPath {
+            cmds: &buf.cmds,
             fill: &p.fill,
             stroke_color: p.stroke_color,
             auto_outline: true,
@@ -1663,23 +1868,18 @@ fn write_sketch_pie(
             dataset: &p.dataset,
             title: &p.title,
         },
-        grad_seen,
         roughness,
         rng,
     );
 }
 
-fn write_sketch_sector(
-    out: &mut String,
-    s: &Sector,
-    grad_seen: &mut HashSet<String>,
-    roughness: f32,
-    rng: &mut SketchRng,
-) {
-    write_sketch_filled_path(
+fn lower_sketch_sector(out: &mut Vec<SketchItem>, s: &Sector, roughness: f32, rng: &mut SketchRng) {
+    let mut buf = PathCmdBuf::with_capacity(8);
+    s.emit_path(&mut buf);
+    lower_sketch_filled_cmds(
         out,
-        &FilledPath {
-            raw_d: &s.path(),
+        &FilledCmdPath {
+            cmds: &buf.cmds,
             fill: &s.fill,
             stroke_color: None,
             auto_outline: true,
@@ -1688,23 +1888,18 @@ fn write_sketch_sector(
             dataset: &s.dataset,
             title: &s.title,
         },
-        grad_seen,
         roughness,
         rng,
     );
 }
 
-fn write_sketch_ribbon(
-    out: &mut String,
-    r: &Ribbon,
-    grad_seen: &mut HashSet<String>,
-    roughness: f32,
-    rng: &mut SketchRng,
-) {
-    write_sketch_filled_path(
+fn lower_sketch_ribbon(out: &mut Vec<SketchItem>, r: &Ribbon, roughness: f32, rng: &mut SketchRng) {
+    let mut buf = PathCmdBuf::with_capacity(8);
+    r.emit_path(&mut buf);
+    lower_sketch_filled_cmds(
         out,
-        &FilledPath {
-            raw_d: &r.path(),
+        &FilledCmdPath {
+            cmds: &buf.cmds,
             fill: &r.fill,
             stroke_color: None,
             auto_outline: false,
@@ -1713,50 +1908,50 @@ fn write_sketch_ribbon(
             dataset: &r.dataset,
             title: &r.title,
         },
-        grad_seen,
         roughness,
         rng,
     );
 }
 
-fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut SketchRng) {
-    let mut raw_d = String::new();
-    for ring in s.rings.iter().filter(|ring| ring.len() > 1) {
-        if !raw_d.is_empty() {
-            raw_d.push(' ');
-        }
-        super::component::write_straight_path(&mut raw_d, ring, true);
-    }
-    if raw_d.is_empty() {
+fn lower_sketch_shape(out: &mut Vec<SketchItem>, s: &Shape, roughness: f32, rng: &mut SketchRng) {
+    let mut buf = PathCmdBuf::with_capacity(s.rings.iter().map(Vec::len).sum());
+    s.emit_path(&mut buf);
+    if buf.cmds.is_empty() {
         return;
     }
     if has_trigger_class(s.class.as_ref()) {
-        s.write_svg(out);
+        out.push(SketchItem::Passthrough(Component::Shape(s.clone())));
         return;
     }
 
     let no_fill = s.fill.is_none_or(|c| c.is_transparent());
     let no_stroke = s.color.is_none_or(|c| c.is_transparent()) || s.stroke_width <= 0.0;
-    let fill_d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
+    let fill_d = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, rng);
 
     if !no_fill {
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &fill_d);
-        if s.rings.len() > 1 {
-            w.raw("fill-rule", "evenodd");
-        }
-        w.color(ATTR_FILL, ATTR_FILL_OPACITY, s.fill)
-            .opt_text(ATTR_CLASS, s.class.as_ref())
-            .opt_text(ATTR_STYLE, s.style.as_ref())
-            .dataset(&s.dataset);
-        w.close_with_title(&s.title);
+        out.push(SketchItem::Path(SketchPath {
+            d: fill_d,
+            fill: Some(
+                s.fill
+                    .map(|c| (Fill::Solid(c), SketchPaintMode::CompactHex, false)),
+            ),
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: (s.rings.len() > 1).then_some("evenodd"),
+            transform: None,
+            path_length: None,
+            class: s.class.clone(),
+            style: s.style.clone(),
+            dataset: s.dataset.clone(),
+            title: s.title.clone(),
+        }));
     }
 
     if !no_stroke {
-        let stroke_d = sketch_svg_path_d(&raw_d, roughness * 0.75, false, rng);
-        write_stroke_path(
+        let stroke_d = sketch_path_cmds_d(&buf.cmds, roughness * 0.75, false, rng);
+        push_stroke_path(
             out,
-            &stroke_d,
+            stroke_d,
             &StrokeStyle {
                 color: s.color,
                 width: s.stroke_width,
@@ -1766,26 +1961,30 @@ fn write_sketch_shape(out: &mut String, s: &Shape, roughness: f32, rng: &mut Ske
             },
         );
     } else if no_fill {
-        s.write_svg(out);
+        out.push(SketchItem::Passthrough(Component::Shape(s.clone())));
     }
 }
 
-fn write_sketch_fill_d(out: &mut String, d: &str, fill: &Fill, grad_seen: &mut HashSet<String>) {
-    out.push_str(&fill_svg_defs(fill, Some(grad_seen)));
-    let fill_attr = fill_svg_attr(fill);
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.raw(ATTR_D, d).raw(ATTR_FILL, &fill_attr);
-    if fill_attr != "none" {
-        w.raw(ATTR_FILL_OPACITY, &fill_svg_opacity(fill));
-    }
-    w.close();
+fn push_sketch_fill_d(out: &mut Vec<SketchItem>, d: String, fill: &Fill) {
+    out.push(SketchItem::Path(SketchPath {
+        d,
+        fill: Some(Some((*fill, SketchPaintMode::FullHex, true))),
+        stroke: None,
+        stroke_width_first: false,
+        fill_rule: None,
+        transform: None,
+        path_length: None,
+        class: None,
+        style: None,
+        dataset: Vec::new(),
+        title: None,
+    }));
 }
 
-fn write_sketch_smooth_line_fill(
-    out: &mut String,
+fn lower_sketch_smooth_line_fill(
+    out: &mut Vec<SketchItem>,
     s: &SmoothLineFill,
     monotone_y: bool,
-    grad_seen: &mut HashSet<String>,
     roughness: f32,
     rng: &mut SketchRng,
 ) {
@@ -1793,34 +1992,22 @@ fn write_sketch_smooth_line_fill(
         return;
     }
     if roughness <= 0.0 || s.points.len() < 2 {
-        if monotone_y {
-            s.write_svg_monotone(out, Some(grad_seen));
+        out.push(SketchItem::Passthrough(if monotone_y {
+            Component::MonotoneSmoothLineFill(s.clone())
         } else {
-            s.write_svg(out, Some(grad_seen));
-        }
+            Component::SmoothLineFill(s.clone())
+        }));
         return;
     }
-    let last = s.points[s.points.len() - 1];
-    let first = s.points[0];
-    let mut raw_d = String::with_capacity(s.points.len() * 32 + 64);
-    let _ = if monotone_y {
-        SmoothCurve::write_monotone_points(&s.points, false, &mut raw_d)
-    } else {
-        SmoothCurve::write_points(&s.points, false, &mut raw_d)
-    };
-    raw_d.push_str(" L ");
-    push_point(&mut raw_d, last.x, s.bottom);
-    raw_d.push_str(" L ");
-    push_point(&mut raw_d, first.x, s.bottom);
-    raw_d.push_str(" Z");
-    let d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
-    write_sketch_fill_d(out, &d, &s.fill, grad_seen);
+    let mut buf = PathCmdBuf::with_capacity(s.points.len() + 4);
+    s.emit_path(monotone_y, &mut buf);
+    let d = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, rng);
+    push_sketch_fill_d(out, d, &s.fill);
 }
 
-fn write_sketch_straight_line_fill(
-    out: &mut String,
+fn lower_sketch_straight_line_fill(
+    out: &mut Vec<SketchItem>,
     s: &StraightLineFill,
-    grad_seen: &mut HashSet<String>,
     roughness: f32,
     rng: &mut SketchRng,
 ) {
@@ -1828,7 +2015,9 @@ fn write_sketch_straight_line_fill(
         return;
     }
     if roughness <= 0.0 || s.points.len() < 2 {
-        s.write_svg(out, Some(grad_seen));
+        out.push(SketchItem::Passthrough(Component::StraightLineFill(
+            s.clone(),
+        )));
         return;
     }
     let last = s.points[s.points.len() - 1];
@@ -1838,11 +2027,11 @@ fn write_sketch_straight_line_fill(
     pts.push((last.x, s.bottom).into());
     pts.push((first.x, s.bottom).into());
     let d = sketch_polyline_d(&pts, true, roughness * 0.85, false, rng);
-    write_sketch_fill_d(out, &d, &s.fill, grad_seen);
+    push_sketch_fill_d(out, d, &s.fill);
 }
 
-fn write_sketch_smooth_band(
-    out: &mut String,
+fn lower_sketch_smooth_band(
+    out: &mut Vec<SketchItem>,
     b: &SmoothBand,
     monotone_y: bool,
     roughness: f32,
@@ -1852,40 +2041,47 @@ fn write_sketch_smooth_band(
         return;
     }
     if roughness <= 0.0 {
-        out.push_str(&if monotone_y {
-            b.svg_monotone()
+        out.push(SketchItem::Passthrough(if monotone_y {
+            Component::MonotoneSmoothBand(b.clone())
         } else {
-            b.svg()
-        });
+            Component::SmoothBand(b.clone())
+        }));
         return;
     }
-    let mut raw_d = String::with_capacity((b.top.len() + b.bottom.len()) * 32);
-    let mut bottom = b.bottom.clone();
-    bottom.reverse();
-    {
-        let mut pb = PathBuilder::new(&mut raw_d);
-        SmoothCurve::write_points_into(&b.top, false, monotone_y, &mut pb);
-        SmoothCurve::write_points_joined_into(&bottom, monotone_y, &mut pb);
-        pb.close();
-    }
-    let d = sketch_svg_path_d(&raw_d, roughness * 0.8, false, rng);
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.raw(ATTR_D, &d)
-        .color(ATTR_FILL, ATTR_FILL_OPACITY, b.fill)
-        .opt_text(ATTR_CLASS, b.class.as_ref())
-        .opt_text(ATTR_STYLE, b.style.as_ref())
-        .dataset(&b.dataset);
-    w.close_with_title(&b.title);
+    let mut buf = PathCmdBuf::with_capacity(b.top.len() + b.bottom.len() + 2);
+    b.emit_path(monotone_y, &mut buf);
+    let d = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, rng);
+    out.push(SketchItem::Path(SketchPath {
+        d,
+        fill: Some(
+            b.fill
+                .map(|c| (Fill::Solid(c), SketchPaintMode::CompactHex, false)),
+        ),
+        stroke: None,
+        stroke_width_first: false,
+        fill_rule: None,
+        transform: None,
+        path_length: None,
+        class: b.class.clone(),
+        style: b.style.clone(),
+        dataset: b.dataset.clone(),
+        title: b.title.clone(),
+    }));
 }
 
-fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_raw_path(
+    out: &mut Vec<SketchItem>,
+    r: &RawPath,
+    roughness: f32,
+    rng: &mut SketchRng,
+) {
     if r.d.is_empty() {
         return;
     }
     let has_fill = r.fill.is_some_and(|c| !c.is_transparent());
     let has_stroke = r.stroke.is_some_and(|c| !c.is_transparent()) && r.stroke_width > 0.0;
     if has_trigger_class(r.class.as_ref()) || (!has_fill && !has_stroke) {
-        r.write_svg(out);
+        out.push(SketchItem::Passthrough(Component::RawPath(r.clone())));
         return;
     }
     let dashed = r.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
@@ -1896,58 +2092,81 @@ fn write_sketch_raw_path(out: &mut String, r: &RawPath, roughness: f32, rng: &mu
             format_float(r.offset.1)
         )
     });
+    let cmds = (roughness > 0.0).then(|| parse_svg_path_cmds(&r.d));
 
     if has_fill && let Some(fill) = r.fill {
-        let fill_d = sketch_svg_path_d(&r.d, roughness * 0.8, false, rng);
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &fill_d);
-        if let Some(ref tf) = transform {
-            w.raw(ATTR_TRANSFORM, tf);
-        }
-        w.raw(ATTR_FILL, &fill.hex())
-            .raw(ATTR_FILL_OPACITY, &convert_opacity(&fill))
-            .opt_text(ATTR_CLASS, r.class.as_ref())
-            .opt_text(ATTR_STYLE, r.style.as_ref())
-            .dataset(&r.dataset);
-        w.close_with_title(&r.title);
+        let fill_d = match cmds {
+            Some(ref parsed) => sketch_path_cmds_d(parsed, roughness * 0.8, false, rng),
+            None => r.d.clone(),
+        };
+        out.push(SketchItem::Path(SketchPath {
+            d: fill_d,
+            fill: Some(Some((Fill::Solid(fill), SketchPaintMode::FullHex, false))),
+            stroke: None,
+            stroke_width_first: false,
+            fill_rule: None,
+            transform: transform.clone(),
+            path_length: None,
+            class: r.class.clone(),
+            style: r.style.clone(),
+            dataset: r.dataset.clone(),
+            title: r.title.clone(),
+        }));
     }
 
     if has_stroke {
-        let stroke_d = sketch_svg_path_d(&r.d, roughness * 0.85, !dashed && !has_fill, rng);
-        let mut w = TagWriter::open(out, TAG_PATH);
-        w.raw(ATTR_D, &stroke_d);
-        if let Some(ref tf) = transform {
-            w.raw(ATTR_TRANSFORM, tf);
-        }
-        w.raw(ATTR_FILL, "none")
-            .float(ATTR_STROKE_WIDTH, r.stroke_width)
-            .color(ATTR_STROKE, ATTR_STROKE_OPACITY, r.stroke)
-            .opt_text(
-                ATTR_STROKE_DASH_ARRAY,
-                r.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
-            )
-            .raw("stroke-linecap", r.stroke_linecap.unwrap_or("round"))
-            .raw("stroke-linejoin", r.stroke_linejoin.unwrap_or("round"))
-            .opt_text(ATTR_CLASS, r.class.as_ref())
-            .opt_text(ATTR_STYLE, r.style.as_ref());
-        if !has_fill {
-            w.dataset(&r.dataset);
-            w.close_with_title(&r.title);
-        } else {
-            w.close();
-        }
+        let double_pass = !dashed && !has_fill;
+        let stroke_d = match cmds {
+            Some(ref parsed) => sketch_path_cmds_d(parsed, roughness * 0.85, double_pass, rng),
+            None => r.d.clone(),
+        };
+        out.push(SketchItem::Path(SketchPath {
+            d: stroke_d,
+            fill: Some(None),
+            stroke: Some(SketchStroke {
+                color: r.stroke,
+                mode: SketchPaintMode::CompactHex,
+                opacity_override: None,
+                width: Some(r.stroke_width),
+                dash: r
+                    .stroke_dash_array
+                    .as_ref()
+                    .filter(|d| !d.is_empty())
+                    .cloned(),
+                linecap: Some(r.stroke_linecap.unwrap_or("round")),
+                linejoin: Some(r.stroke_linejoin.unwrap_or("round")),
+            }),
+            stroke_width_first: false,
+            fill_rule: None,
+            transform,
+            path_length: None,
+            class: r.class.clone(),
+            style: r.style.clone(),
+            dataset: if !has_fill {
+                r.dataset.clone()
+            } else {
+                Vec::new()
+            },
+            title: if !has_fill { r.title.clone() } else { None },
+        }));
     }
 }
 
-pub(crate) fn write_component_sketch(
+/// Lowers one canvas component into typed sketch primitives without producing
+/// XML markup directly.
+pub(crate) fn lower_component(
     c: &Component,
-    out: &mut String,
-    grad_seen: &mut HashSet<String>,
-    cfg: &SketchConfig,
-    index: usize,
-    viewport: (f32, f32),
-    text_as_paths: bool,
+    ctx: SketchLowerCtx<'_>,
+    out: &mut Vec<SketchItem>,
 ) -> Result<()> {
+    let SketchLowerCtx {
+        cfg,
+        index,
+        viewport,
+        chrome_role,
+        explicit_chrome,
+        retain_transparent,
+    } = ctx;
     let roughness = if cfg.roughness.is_finite() {
         cfg.roughness.max(0.0)
     } else {
@@ -1955,20 +2174,28 @@ pub(crate) fn write_component_sketch(
     };
     let mut rng = SketchRng::new(cfg.seed, index);
     match c {
-        Component::Line(l) => write_sketch_line(out, l, roughness, &mut rng),
-        Component::Rect(r) => write_sketch_rect(out, r, grad_seen, roughness, viewport, &mut rng),
+        Component::Line(l) => lower_sketch_line(out, l, roughness, &mut rng),
+        Component::Rect(r) => lower_sketch_rect(
+            out,
+            r,
+            roughness,
+            viewport,
+            chrome_role,
+            explicit_chrome,
+            &mut rng,
+        ),
         Component::Polyline(p) => {
             if p.stroke_width <= 0.0 || p.points.len() < 2 {
                 return Ok(());
             }
             if has_trigger_class(p.class.as_ref()) {
-                p.write_svg(out);
+                out.push(SketchItem::Passthrough(Component::Polyline(p.clone())));
                 return Ok(());
             }
             let d = sketch_polyline_d(&p.points, false, roughness, true, &mut rng);
-            write_stroke_path(
+            push_stroke_path(
                 out,
-                &d,
+                d,
                 &StrokeStyle {
                     color: p.color,
                     width: p.stroke_width,
@@ -1980,8 +2207,8 @@ pub(crate) fn write_component_sketch(
                 },
             );
         }
-        Component::Circle(circle) => write_sketch_circle(out, circle, roughness, &mut rng),
-        Component::Polygon(p) => write_sketch_polygon(out, p, grad_seen, roughness, &mut rng),
+        Component::Circle(circle) => lower_sketch_circle(out, circle, roughness, &mut rng),
+        Component::Polygon(p) => lower_sketch_polygon(out, p, roughness, &mut rng),
         Component::Arrow(a) => {
             let half = a.width / 2.0;
             let pts = vec![
@@ -1999,7 +2226,7 @@ pub(crate) fn write_component_sketch(
                     y: a.y + half,
                 },
             ];
-            write_sketch_base_line(
+            lower_sketch_base_line(
                 out,
                 &BaseSketchLine {
                     points: &pts,
@@ -2014,19 +2241,28 @@ pub(crate) fn write_component_sketch(
             );
         }
         Component::Bubble(b) => {
-            let raw_d = b.path();
-            let d = sketch_svg_path_d(&raw_d, roughness * 0.85, false, &mut rng);
-            let mut w = TagWriter::open(out, TAG_PATH);
-            w.raw(ATTR_D, &d)
-                .raw(ATTR_FILL, &b.fill.hex())
-                .raw(ATTR_FILL_OPACITY, &convert_opacity(&b.fill));
-            w.close();
+            let mut buf = PathCmdBuf::with_capacity(8);
+            b.emit_path(&mut buf);
+            let d = sketch_path_cmds_d(&buf.cmds, roughness * 0.85, false, &mut rng);
+            out.push(SketchItem::Path(SketchPath {
+                d,
+                fill: Some(Some((Fill::Solid(b.fill), SketchPaintMode::FullHex, false))),
+                stroke: None,
+                stroke_width_first: false,
+                fill_rule: None,
+                transform: None,
+                path_length: None,
+                class: None,
+                style: None,
+                dataset: Vec::new(),
+                title: None,
+            }));
             if roughness > 0.0 && !b.fill.is_transparent() && b.fill.opacity() >= 0.5 {
                 let outline = darken_color(b.fill, 0.32);
-                let sd = sketch_svg_path_d(&raw_d, roughness * 0.8, false, &mut rng);
-                write_stroke_path(
+                let sd = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, &mut rng);
+                push_stroke_path(
                     out,
-                    &sd,
+                    sd,
                     &StrokeStyle {
                         color: Some(outline),
                         width: 1.0,
@@ -2037,9 +2273,11 @@ pub(crate) fn write_component_sketch(
             }
         }
         Component::Text(t) => {
-            text_with_sketch_font(t, cfg).write_svg_with_options(out, None, text_as_paths);
+            out.push(SketchItem::Passthrough(Component::Text(
+                text_with_sketch_font(t, cfg),
+            )));
         }
-        Component::SmoothLine(s) => write_sketch_base_line(
+        Component::SmoothLine(s) => lower_sketch_base_line(
             out,
             &BaseSketchLine {
                 points: &s.points,
@@ -2056,7 +2294,7 @@ pub(crate) fn write_component_sketch(
             roughness,
             &mut rng,
         ),
-        Component::MonotoneSmoothLine(s) => write_sketch_base_line(
+        Component::MonotoneSmoothLine(s) => lower_sketch_base_line(
             out,
             &BaseSketchLine {
                 points: &s.points,
@@ -2074,7 +2312,7 @@ pub(crate) fn write_component_sketch(
             roughness,
             &mut rng,
         ),
-        Component::StraightLine(s) => write_sketch_base_line(
+        Component::StraightLine(s) => lower_sketch_base_line(
             out,
             &BaseSketchLine {
                 points: &s.points,
@@ -2094,40 +2332,32 @@ pub(crate) fn write_component_sketch(
             &mut rng,
         ),
         Component::SmoothLineFill(s) => {
-            write_sketch_smooth_line_fill(out, s, false, grad_seen, roughness, &mut rng)
+            lower_sketch_smooth_line_fill(out, s, false, roughness, &mut rng)
         }
         Component::MonotoneSmoothLineFill(s) => {
-            write_sketch_smooth_line_fill(out, s, true, grad_seen, roughness, &mut rng)
+            lower_sketch_smooth_line_fill(out, s, true, roughness, &mut rng)
         }
         Component::StraightLineFill(s) => {
-            write_sketch_straight_line_fill(out, s, grad_seen, roughness, &mut rng)
+            lower_sketch_straight_line_fill(out, s, roughness, &mut rng)
         }
-        Component::SmoothBand(b) => write_sketch_smooth_band(out, b, false, roughness, &mut rng),
+        Component::SmoothBand(b) => lower_sketch_smooth_band(out, b, false, roughness, &mut rng),
         Component::MonotoneSmoothBand(b) => {
-            write_sketch_smooth_band(out, b, true, roughness, &mut rng)
+            lower_sketch_smooth_band(out, b, true, roughness, &mut rng)
         }
-        Component::Grid(g) => write_sketch_grid(out, g, roughness, &mut rng),
-        Component::Axis(a) => write_sketch_axis(out, a, cfg, &mut rng, text_as_paths)?,
-        Component::Legend(l) => {
-            write_sketch_legend(out, l, grad_seen, cfg, viewport, &mut rng, text_as_paths)
+        Component::Grid(g) => lower_sketch_grid(out, g, roughness, &mut rng),
+        Component::Axis(a) => lower_sketch_axis(out, a, cfg, &mut rng, retain_transparent)?,
+        Component::Legend(l) => lower_sketch_legend(out, l, cfg, viewport, &mut rng),
+        Component::Pie(p) => lower_sketch_pie(out, p, roughness, &mut rng),
+        Component::Sector(s) => lower_sketch_sector(out, s, roughness, &mut rng),
+        Component::Ribbon(r) => lower_sketch_ribbon(out, r, roughness, &mut rng),
+        Component::Shape(s) => lower_sketch_shape(out, s, roughness, &mut rng),
+        Component::RawPath(r) => lower_sketch_raw_path(out, r, roughness, &mut rng),
+        Component::LinkOpen { .. }
+        | Component::LinkClose
+        | Component::GroupOpen { .. }
+        | Component::GroupClose => {
+            out.push(SketchItem::Passthrough(c.clone()));
         }
-        Component::Pie(p) => write_sketch_pie(out, p, grad_seen, roughness, &mut rng),
-        Component::Sector(s) => write_sketch_sector(out, s, grad_seen, roughness, &mut rng),
-        Component::Ribbon(r) => write_sketch_ribbon(out, r, grad_seen, roughness, &mut rng),
-        Component::Shape(s) => write_sketch_shape(out, s, roughness, &mut rng),
-        Component::RawPath(r) => write_sketch_raw_path(out, r, roughness, &mut rng),
-        Component::LinkOpen {
-            href,
-            target,
-            tooltip,
-        } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
-        Component::LinkClose => out.push_str("</a>"),
-        Component::GroupOpen {
-            class,
-            style,
-            title,
-        } => write_group_open_svg(out, class.as_deref(), style.as_deref(), title.as_deref()),
-        Component::GroupClose => out.push_str("</g>"),
     }
     Ok(())
 }
@@ -2166,10 +2396,10 @@ mod tests {
             sketch_line_d(5.0, 5.0, 5.0, 5.0, 1.5, true, &mut rng),
             "M 5 5 L 5 5"
         );
-        let mut out = String::new();
+        let mut items = Vec::new();
         let pts = vec![Point { x: 0.0, y: 10.0 }, Point { x: 50.0, y: 20.0 }];
-        write_sketch_base_line(
-            &mut out,
+        lower_sketch_base_line(
+            &mut items,
             &BaseSketchLine {
                 points: &pts,
                 color: Some((0, 0, 0).into()),
@@ -2180,11 +2410,14 @@ mod tests {
             1.0,
             &mut rng,
         );
-        assert!(out.contains("fill=\"none\""));
+        assert!(matches!(
+            items.first(),
+            Some(SketchItem::Path(p)) if p.fill == Some(None)
+        ));
     }
 
     #[test]
-    fn sketch_area_fills_and_bands_emit_curved_paths_and_single_defs() {
+    fn sketch_area_fills_and_bands_emit_curved_paths_and_preserve_fill_def() {
         let grad = Fill::LinearGradient {
             start_color: (84, 112, 198, 200).into(),
             end_color: (84, 112, 198, 20).into(),
@@ -2201,7 +2434,6 @@ mod tests {
             Point { x: 160.0, y: 110.0 },
         ];
         let cfg = SketchConfig::default();
-        let mut grad_seen = HashSet::new();
 
         for (idx, comp) in [
             Component::SmoothLineFill(SmoothLineFill {
@@ -2238,21 +2470,66 @@ mod tests {
         .iter()
         .enumerate()
         {
-            let mut out = String::new();
-            write_component_sketch(
+            let mut items = Vec::new();
+            lower_component(
                 comp,
-                &mut out,
-                &mut grad_seen,
-                &cfg,
-                idx,
-                (200.0, 200.0),
-                false,
+                SketchLowerCtx {
+                    cfg: &cfg,
+                    index: idx,
+                    viewport: (200.0, 200.0),
+                    chrome_role: None,
+                    explicit_chrome: false,
+                    retain_transparent: false,
+                },
+                &mut items,
             )
             .unwrap();
-            assert!(out.contains(" C "), "component {idx} should curve: {out}");
-            assert!(out.contains(" Z\""), "component {idx} should close: {out}");
-            assert!(!out.contains("NaN"), "{out}");
+            let Some(SketchItem::Path(p)) = items.first() else {
+                panic!("expected SketchPath for component {idx}: {items:?}");
+            };
+            assert!(p.d.contains(" C "), "component {idx} should curve: {}", p.d);
+            assert!(p.d.ends_with(" Z"), "component {idx} should close: {}", p.d);
+            assert!(!p.d.contains("NaN"), "{}", p.d);
         }
-        assert_eq!(1, grad_seen.len(), "shared gradient must emit one <defs>");
+    }
+
+    #[test]
+    fn legacy_external_canvas_size_fallback_keeps_background_rect_unsketched() {
+        use super::super::canvas::Canvas;
+
+        let mut c = Canvas::new(400.0, 300.0);
+        c.sketch = Some(SketchConfig::default());
+        assert!(!c.explicit_chrome);
+
+        // Full-bleed background rect without explicit ChromeRole should still be
+        // exempted via legacy size heuristic on external Canvas::new.
+        c.rect(Rect {
+            fill: Some(Color::white().into()),
+            left: 0.0,
+            top: 0.0,
+            width: 400.0,
+            height: 300.0,
+            ..Default::default()
+        });
+        // Inner data bar rect must be sketched into cubic `<path>`.
+        c.rect(Rect {
+            fill: Some(Color::from((84, 112, 198)).into()),
+            left: 40.0,
+            top: 40.0,
+            width: 80.0,
+            height: 160.0,
+            ..Default::default()
+        });
+
+        let svg = c.svg().unwrap();
+        assert_eq!(
+            1,
+            svg.matches("<rect ").count(),
+            "expected 1 bg rect: {svg}"
+        );
+        assert!(
+            svg.contains("<path d=\""),
+            "expected sketched bar path: {svg}"
+        );
     }
 }

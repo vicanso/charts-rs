@@ -12,6 +12,7 @@
 
 //! Mermaid `gantt` diagram adapter -> [`GanttChart`](crate::GanttChart).
 
+use super::super::super::canvas::Canvas;
 use super::super::super::color::{Color, get_color};
 use super::super::super::component::LegendCategory;
 use super::super::super::error::{Error, Result};
@@ -555,7 +556,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut title = fm_title.map(str::to_string);
     let mut date_format = "YYYY-MM-DD".to_string();
     let mut axis_format: Option<String> = None;
@@ -827,7 +828,7 @@ pub(crate) fn render(
         gantt.legend.category = LegendCategory::RoundRect;
     }
     let (w, h) = (gantt.width, gantt.height);
-    Ok((gantt.svg()?, w, h))
+    Ok((gantt.canvas()?, w, h))
 }
 
 #[cfg(test)]

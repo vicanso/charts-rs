@@ -653,7 +653,7 @@ pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     parsed: &ParsedBlockDiagram,
     options: &BlockOptions,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if parsed.leaves.is_empty() && parsed.scopes.len() <= 1 {
         return Err(Error::Params {
             message: "block diagram has no blocks".to_string(),
@@ -1171,8 +1171,7 @@ pub(crate) fn render(
     }
 
     let _ = EdgeRouting::Orthogonal;
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }
 
 fn is_scope_ancestor(

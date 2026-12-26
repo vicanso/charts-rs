@@ -53,11 +53,11 @@ pub struct RawPath {
 
 #[allow(dead_code)]
 impl RawPath {
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         if self.d.is_empty() {
             return;
         }
-        let mut w = TagWriter::open(out, TAG_PATH);
+        let mut w = TagWriter::open(sink, TAG_PATH);
         w.raw(ATTR_D, &self.d);
         if self.offset != (0.0, 0.0) {
             w.attr_raw_fn(ATTR_TRANSFORM, |out| {
@@ -73,7 +73,7 @@ impl RawPath {
                 w.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(c));
             }
             _ => {
-                w.raw(ATTR_FILL, "none");
+                w.static_attr(ATTR_FILL, "none");
             }
         }
         if self.stroke.is_some() && self.stroke_width > 0.0 {
@@ -94,6 +94,10 @@ impl RawPath {
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
 }
 #[derive(Clone, PartialEq, Debug)]
@@ -158,11 +162,11 @@ impl Line {
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         if self.stroke_width <= 0.0 {
             return;
         }
-        let mut w = TagWriter::open(out, TAG_LINE);
+        let mut w = TagWriter::open(sink, TAG_LINE);
         w.stroke_width(self.stroke_width, false);
         self.write_coordinates(&mut w);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
@@ -172,14 +176,23 @@ impl Line {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
+    }
     /// Writes only the end points, for lines inside a `<g>` that carries the
     /// stroke attributes.
-    pub(crate) fn write_bare(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_LINE);
+    pub(crate) fn emit_bare(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_LINE);
         self.write_coordinates(&mut w);
         w.close();
     }
-    fn write_coordinates(&self, w: &mut TagWriter<'_>) {
+    #[allow(dead_code)]
+    pub(crate) fn write_bare(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_bare(&mut sink);
+    }
+    fn write_coordinates<S: TagSink>(&self, w: &mut TagWriter<'_, S>) {
         w.float(ATTR_X1, self.left)
             .float(ATTR_Y1, self.top)
             .float(ATTR_X2, self.right)
@@ -229,11 +242,15 @@ impl Rect {
         self.write_svg(&mut out, None);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+    pub(crate) fn emit_svg(
+        &self,
+        sink: &mut impl TagSink,
+        grad_seen: Option<&mut HashSet<String>>,
+    ) {
         if let Some(fill) = &self.fill {
-            write_fill_svg_defs(out, fill, grad_seen);
+            emit_fill_svg_defs(sink, fill, grad_seen);
         }
-        let mut w = TagWriter::open(out, TAG_RECT);
+        let mut w = TagWriter::open(sink, TAG_RECT);
         self.write_geometry(&mut w);
         w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color)
             .opt_stroke_width(self.stroke_width, false)
@@ -249,17 +266,26 @@ impl Rect {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink, grad_seen);
+    }
     /// Writes geometry and non-paint attributes for rects inside a `<g>` that
     /// carries the paint attributes.
-    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_RECT);
+    pub(crate) fn emit_svg_in_group(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_RECT);
         self.write_geometry(&mut w);
         w.opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
-    fn write_geometry(&self, w: &mut TagWriter<'_>) {
+    #[allow(dead_code)]
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_in_group(&mut sink);
+    }
+    fn write_geometry<S: TagSink>(&self, w: &mut TagWriter<'_, S>) {
         if !is_zero_coord(self.left) {
             w.float(ATTR_X, self.left);
         }
@@ -327,12 +353,12 @@ impl Polyline {
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         if self.stroke_width <= 0.0 {
             return;
         }
-        let mut w = TagWriter::open(out, TAG_POLYLINE);
-        w.raw(ATTR_FILL, "none")
+        let mut w = TagWriter::open(sink, TAG_POLYLINE);
+        w.static_attr(ATTR_FILL, "none")
             .stroke_width(self.stroke_width, false);
         if !self.points.is_empty() {
             w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points));
@@ -342,6 +368,10 @@ impl Polyline {
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
 }
 
@@ -398,8 +428,8 @@ impl Circle {
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_CIRCLE);
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_CIRCLE);
         self.write_geometry(&mut w);
         // A stroke width without a stroke color would be dead weight.
         if self.stroke_color.is_some() {
@@ -424,7 +454,7 @@ impl Circle {
                 );
             }
             None => {
-                w.raw(ATTR_FILL, "none");
+                w.static_attr(ATTR_FILL, "none");
             }
         }
         w.opt_text(ATTR_CLASS, self.class.as_ref())
@@ -432,17 +462,26 @@ impl Circle {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
+    }
     /// Writes geometry and non-paint attributes for circles inside a `<g>` that
     /// carries the paint attributes.
-    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_CIRCLE);
+    pub(crate) fn emit_svg_in_group(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_CIRCLE);
         self.write_geometry(&mut w);
         w.opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
-    fn write_geometry(&self, w: &mut TagWriter<'_>) {
+    #[allow(dead_code)]
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_in_group(&mut sink);
+    }
+    fn write_geometry<S: TagSink>(&self, w: &mut TagWriter<'_, S>) {
         w.float(ATTR_CX, self.cx)
             .float(ATTR_CY, self.cy)
             .float(ATTR_R, self.r);
@@ -480,7 +519,7 @@ impl Arrow {
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         let x_offset = self.width / 2.0;
         let y_offset = self.width / 2.0;
         let points = [
@@ -516,7 +555,11 @@ impl Arrow {
             style: None,
             path_length: None,
         }
-        .write_svg(out);
+        .emit_svg(sink);
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
 }
 
@@ -548,14 +591,18 @@ impl Polygon {
         self.write_svg(&mut out, None);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+    pub(crate) fn emit_svg(
+        &self,
+        sink: &mut impl TagSink,
+        grad_seen: Option<&mut HashSet<String>>,
+    ) {
         if self.points.is_empty() {
             return;
         }
         if let Some(ref fill) = self.gradient {
-            write_fill_svg_defs(out, fill, grad_seen);
+            emit_fill_svg_defs(sink, fill, grad_seen);
         }
-        let mut w = TagWriter::open(out, TAG_POLYGON);
+        let mut w = TagWriter::open(sink, TAG_POLYGON);
         w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points))
             .color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
         if let Some(ref fill) = self.gradient {
@@ -568,18 +615,27 @@ impl Polygon {
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
     }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink, grad_seen);
+    }
     /// Writes points and non-paint attributes for polygons inside a `<g>` that
     /// carries the paint attributes.
-    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+    pub(crate) fn emit_svg_in_group(&self, sink: &mut impl TagSink) {
         if self.points.is_empty() {
             return;
         }
-        let mut w = TagWriter::open(out, TAG_POLYGON);
+        let mut w = TagWriter::open(sink, TAG_POLYGON);
         w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &self.points))
             .opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
+    }
+    #[allow(dead_code)]
+    pub(crate) fn write_svg_in_group(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_in_group(&mut sink);
     }
 }
 
@@ -606,26 +662,29 @@ pub struct Shape {
 }
 
 impl Shape {
+    pub(crate) fn emit_path(&self, sink: &mut impl PathSink) {
+        for ring in self.rings.iter().filter(|ring| ring.len() > 1) {
+            write_straight_path_into(sink, ring, true);
+        }
+    }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
         let mut out = String::new();
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         if !self.rings.iter().any(|ring| ring.len() > 1) {
             return;
         }
-        let mut w = TagWriter::open(out, TAG_PATH);
+        let mut w = TagWriter::open(sink, TAG_PATH);
         w.attr_raw_fn(ATTR_D, |out| {
             let mut pb = PathBuilder::new(out);
-            for ring in self.rings.iter().filter(|ring| ring.len() > 1) {
-                write_straight_path_into(&mut pb, ring, true);
-            }
+            self.emit_path(&mut pb);
         });
         // An outline inside another one is cut out of it.
         if self.rings.len() > 1 {
-            w.raw("fill-rule", "evenodd");
+            w.static_attr("fill-rule", "evenodd");
         }
         w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill);
         if self.color.is_some() && self.stroke_width > 0.0 {
@@ -639,6 +698,10 @@ impl Shape {
             .opt_text(ATTR_STYLE, self.style.as_ref())
             .dataset(&self.dataset);
         w.close_with_title(&self.title);
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
 }
 
@@ -656,32 +719,34 @@ pub struct Bubble {
 }
 
 impl Bubble {
-    /// Writes the SVG path data for this bubble pin into `out`.
-    pub(crate) fn write_path(&self, out: &mut String) {
+    /// Emits path commands for this bubble pin into `sink`.
+    pub(crate) fn emit_path(&self, sink: &mut impl PathSink) {
         let first = get_pie_point(self.x, self.y, self.r, -140.0);
         let last = get_pie_point(self.x, self.y, self.r, 140.0);
+        sink.move_to(first.x, first.y);
+        sink.arc_to(self.r, self.r, 0.0, 0, 1, self.x - self.r, self.y);
+        sink.arc_to(self.r, self.r, 0.0, 0, 1, self.x + self.r, self.y);
+        sink.arc_to(self.r, self.r, 0.0, 0, 1, last.x, last.y);
+        sink.line_to(self.x, self.y + self.r * 1.5);
+        sink.close();
+    }
+    /// Writes the SVG path data for this bubble pin into `out`.
+    pub(crate) fn write_path(&self, out: &mut String) {
         let mut pb = PathBuilder::new(out);
-        pb.move_to(first.x, first.y);
-        pb.arc_to(self.r, self.r, 0.0, 0, 1, self.x - self.r, self.y);
-        pb.arc_to(self.r, self.r, 0.0, 0, 1, self.x + self.r, self.y);
-        pb.arc_to(self.r, self.r, 0.0, 0, 1, last.x, last.y);
-        pb.line_to(self.x, self.y + self.r * 1.5);
-        pb.close();
+        self.emit_path(&mut pb);
     }
-    /// Returns the SVG path data for this bubble pin.
-    pub(crate) fn path(&self) -> String {
-        let mut out = String::new();
-        self.write_path(&mut out);
-        out
-    }
-    pub(crate) fn write_svg(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_PATH);
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_PATH);
         w.attr_raw_fn(ATTR_D, |out| self.write_path(out)).color(
             ATTR_FILL,
             ATTR_FILL_OPACITY,
             Some(self.fill),
         );
         w.close();
+    }
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
     /// Renders the bubble pin to an SVG fragment.
     pub fn svg(&self) -> String {
@@ -757,9 +822,9 @@ impl Text {
     pub(crate) fn write_svg_with_font(&self, out: &mut String, default_font: Option<&str>) {
         self.write_svg_with_options(out, default_font, false);
     }
-    pub(crate) fn write_svg_with_options(
+    pub(crate) fn emit_svg_with_options(
         &self,
-        out: &mut String,
+        sink: &mut impl TagSink,
         default_font: Option<&str>,
         text_as_paths: bool,
     ) {
@@ -767,10 +832,10 @@ impl Text {
             return;
         }
         if text_as_paths {
-            self.write_svg_as_paths(out, default_font, true);
+            self.emit_svg_as_paths(sink, default_font, true);
             return;
         }
-        let mut w = TagWriter::open(out, TAG_TEXT);
+        let mut w = TagWriter::open(sink, TAG_TEXT);
         w.opt_float(ATTR_FONT_SIZE, self.font_size)
             .opt_float(ATTR_X, self.x)
             .opt_float(ATTR_Y, self.y)
@@ -805,7 +870,16 @@ impl Text {
             .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color)
             .opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref());
-        self.write_content(w);
+        self.emit_content(w);
+    }
+    pub(crate) fn write_svg_with_options(
+        &self,
+        out: &mut String,
+        default_font: Option<&str>,
+        text_as_paths: bool,
+    ) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_with_options(&mut sink, default_font, text_as_paths);
     }
     pub(crate) fn plain_label(&self) -> Cow<'_, str> {
         if self.spans.is_empty() {
@@ -818,15 +892,7 @@ impl Text {
         }
         Cow::Owned(label)
     }
-    pub(crate) fn write_svg_as_paths(
-        &self,
-        out: &mut String,
-        default_font: Option<&str>,
-        emit_fill: bool,
-    ) {
-        if self.spans.is_empty() && self.text.is_empty() {
-            return;
-        }
+    pub(crate) fn to_path_d(&self, default_font: Option<&str>, transform: Option<&str>) -> String {
         let runs: Vec<font::TextPathRun<'_>> = self
             .spans
             .iter()
@@ -856,9 +922,20 @@ impl Text {
             text: &self.text,
             runs: &runs,
         };
-        let path_d = font::text_to_svg_path(&spec);
+        font::text_to_svg_path_transformed(&spec, transform)
+    }
+    pub(crate) fn emit_svg_as_paths(
+        &self,
+        sink: &mut impl TagSink,
+        default_font: Option<&str>,
+        emit_fill: bool,
+    ) {
+        if self.spans.is_empty() && self.text.is_empty() {
+            return;
+        }
+        let path_d = self.to_path_d(default_font, None);
         let label = self.plain_label();
-        let mut w = TagWriter::open(out, TAG_GROUP);
+        let mut w = TagWriter::open(sink, TAG_GROUP);
         w.text(ATTR_ARIA_LABEL, &label)
             .opt_text(ATTR_TRANSFORM, self.transform.as_ref());
         if emit_fill {
@@ -869,19 +946,20 @@ impl Text {
         if path_d.is_empty() {
             w.close();
         } else {
-            w.close_with_fn(|out| {
-                out.push_str("<path d=\"");
-                out.push_str(&path_d);
-                out.push_str("\"/>");
+            w.close_with_fn(|sink| {
+                let mut pw = TagWriter::open(sink, TAG_PATH);
+                pw.raw(ATTR_D, &path_d);
+                pw.close();
             });
         }
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_in_group_opts(&self, out: &mut String, emit_text_anchor: bool) {
         self.write_svg_in_group_with_options(out, emit_text_anchor, None, false);
     }
-    pub(crate) fn write_svg_in_group_with_options(
+    pub(crate) fn emit_svg_in_group_with_options(
         &self,
-        out: &mut String,
+        sink: &mut impl TagSink,
         emit_text_anchor: bool,
         default_font: Option<&str>,
         text_as_paths: bool,
@@ -890,10 +968,10 @@ impl Text {
             return;
         }
         if text_as_paths {
-            self.write_svg_as_paths(out, default_font, false);
+            self.emit_svg_as_paths(sink, default_font, false);
             return;
         }
-        let mut w = TagWriter::open(out, TAG_TEXT);
+        let mut w = TagWriter::open(sink, TAG_TEXT);
         w.opt_float(ATTR_X, self.x)
             .opt_float(ATTR_Y, self.y)
             .opt_float(ATTR_DX, self.dx)
@@ -907,30 +985,44 @@ impl Text {
         }
         w.opt_text(ATTR_CLASS, self.class.as_ref())
             .opt_text(ATTR_STYLE, self.style.as_ref());
-        self.write_content(w);
+        self.emit_content(w);
     }
-    fn write_content(&self, w: TagWriter<'_>) {
+    #[allow(dead_code)]
+    pub(crate) fn write_svg_in_group_with_options(
+        &self,
+        out: &mut String,
+        emit_text_anchor: bool,
+        default_font: Option<&str>,
+        text_as_paths: bool,
+    ) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_in_group_with_options(
+            &mut sink,
+            emit_text_anchor,
+            default_font,
+            text_as_paths,
+        );
+    }
+    fn emit_content<S: TagSink>(&self, w: TagWriter<'_, S>) {
         if self.spans.is_empty() {
-            w.close_with_fn(|out| write_escaped_text(out, &self.text));
+            w.close_with_fn(|sink| sink.escaped_text(&self.text));
         } else {
-            w.close_with_fn(|out| {
+            w.close_with_fn(|sink| {
                 for span in &self.spans {
                     if span.text.is_empty() {
                         continue;
                     }
                     if !span.bold && !span.italic {
-                        write_escaped_text(out, &span.text);
+                        sink.escaped_text(&span.text);
                     } else {
-                        out.push_str("<tspan");
+                        let mut tw = TagWriter::open(sink, "tspan");
                         if span.bold {
-                            out.push_str(" font-weight=\"bold\"");
+                            tw.static_attr("font-weight", "bold");
                         }
                         if span.italic {
-                            out.push_str(" font-style=\"italic\"");
+                            tw.static_attr("font-style", "italic");
                         }
-                        out.push('>');
-                        write_escaped_text(out, &span.text);
-                        out.push_str("</tspan>");
+                        tw.close_with_fn(|sink| sink.escaped_text(&span.text));
                     }
                 }
             });

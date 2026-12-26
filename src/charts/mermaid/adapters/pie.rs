@@ -12,6 +12,7 @@
 
 //! Mermaid `pie` diagram adapter -> [`PieChart`](crate::PieChart).
 
+use super::super::super::canvas::Canvas;
 use super::super::super::color::Color;
 use super::super::super::common::Series;
 use super::super::super::error::{Error, Result};
@@ -99,7 +100,7 @@ pub(crate) fn render(
     show_data: bool,
     inline_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut title = inline_title
         .map(str::to_string)
         .or_else(|| fm_title.map(str::to_string));
@@ -221,7 +222,7 @@ pub(crate) fn render(
         pie.series.colors = extend_palette(&pie.series.colors, n);
     }
     let (w, h) = (pie.width, pie.height);
-    Ok((pie.svg()?, w, h))
+    Ok((pie.canvas()?, w, h))
 }
 
 #[cfg(test)]

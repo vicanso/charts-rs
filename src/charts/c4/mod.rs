@@ -30,6 +30,7 @@ pub(crate) use plantuml_c4::parse_plantuml_c4;
 pub(crate) use structurizr::parse_structurizr;
 
 use super::base::{ChartBase, DiagramState};
+use super::canvas::Canvas;
 use super::diagram::DiagramRenderContext;
 use super::diagram::c4::ParsedC4Diagram;
 use super::diagram::style::DiagramPalette;
@@ -261,7 +262,7 @@ impl_diagram_chart!(
 );
 
 impl C4Chart {
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         let parsed = parse_c4_auto(&self.source)?;
         let theme = self.active_theme();
         let bg_override = self

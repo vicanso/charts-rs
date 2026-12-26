@@ -1289,7 +1289,7 @@ fn draw_legend_box(
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     diagram: &ParsedC4Diagram,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if diagram.elements.is_empty() && diagram.boundaries.is_empty() {
         return Err(Error::Diagram {
             language: "c4",
@@ -1945,5 +1945,5 @@ pub(crate) fn render(
         ctx.close_group(&mut content_canvas, leg_group);
     }
 
-    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

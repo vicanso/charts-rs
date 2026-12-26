@@ -82,10 +82,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
 /// [`render_chart_from_json`]. Returns [`Error::Params`] listing all valid
 /// chart types when `chart_type` is unknown.
 pub fn render_chart_from_value(chart_type: &str, options: &serde_json::Value) -> Result<String> {
-    ChartEntry::from_value(chart_type, options)?
-        .render_sized()?
-        .payload
-        .into_svg()
+    ChartEntry::from_value(chart_type, options)?.svg()
 }
 
 /// Catalog entry describing a chart type for discovery tools such as MCP

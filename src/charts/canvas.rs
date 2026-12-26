@@ -11,18 +11,20 @@
 // limitations under the License.
 
 use super::color::Color;
-use super::component::{
-    ATTR_ALIGNMENT_BASELINE, ATTR_DOMINANT_BASELINE, ATTR_FILL, ATTR_FILL_OPACITY,
-    ATTR_FONT_FAMILY, ATTR_FONT_SIZE, ATTR_FONT_STYLE, ATTR_FONT_WEIGHT, ATTR_STROKE,
-    ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_TEXT_ANCHOR, Arrow, Axis, Bubble, Circle,
-    Component, Grid, LEGEND_WIDTH, Legend, LegendCategory, Line, Pie, Polygon, Polyline, RawPath,
-    Rect, Ribbon, Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
-    StraightLineFill, TAG_GROUP, TagWriter, Text, is_unit_stroke_width, write_fill_svg_defs,
-    write_group_open_svg, write_link_open_svg, write_svg_close,
-    write_svg_open_with_view_box_and_font,
-};
-
 use super::common::TextConfig;
+use super::component::{
+    ATTR_ALIGNMENT_BASELINE, ATTR_CLASS, ATTR_D, ATTR_DOMINANT_BASELINE, ATTR_FILL,
+    ATTR_FILL_OPACITY, ATTR_FONT_FAMILY, ATTR_FONT_SIZE, ATTR_FONT_STYLE, ATTR_FONT_WEIGHT,
+    ATTR_PATH_LENGTH, ATTR_STROKE, ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY, ATTR_STROKE_WIDTH,
+    ATTR_STYLE, ATTR_TEXT_ANCHOR, ATTR_TRANSFORM, Arrow, Axis, Bubble, Circle, Component, Grid,
+    LEGEND_WIDTH, Legend, LegendCategory, Line, Pie, Polygon, Polyline, RawPath, Rect, Ribbon,
+    Sector, Shape, SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill,
+    StringSink, TAG_GROUP, TAG_PATH, TagSink, TagWriter, Text, TreeSink, emit_fill_svg_defs,
+    emit_group_open, emit_link_open, fill_svg_attr, fill_svg_opacity, is_unit_stroke_width,
+    open_svg_elem,
+};
+use super::path::{PathBuilder, PathCmd};
+use super::sketch::{SketchItem, SketchLowerCtx, SketchPaintMode, SketchPath};
 use super::{measure_text_width_family, util::*};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -31,6 +33,21 @@ use std::rc::Rc;
 // The crate-level error/result types (defined in `error.rs`). Re-exported here
 // so the historical `canvas::Error` / `canvas::Result` paths keep working.
 pub use super::error::{Error, Result};
+
+/// Semantic chrome role recorded on internal chart/table canvases so `sketch`
+/// lowering does not rely on fragile pixel-size heuristics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChromeRole {
+    CanvasBackground,
+    TableRowBand,
+}
+
+/// Typed root SVG accessibility metadata (`accTitle` / `accDescr`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SvgAccessibility {
+    pub(crate) title: Option<String>,
+    pub(crate) desc: Option<String>,
+}
 
 #[derive(Clone)]
 /// A drawing surface: components are appended at absolute coordinates and
@@ -73,6 +90,19 @@ pub struct Canvas {
     // `ChartBase::fit_plot` so `MultiChart::align_plots` can query them without
     // a thread-local side channel.
     pub(crate) plot_edges: Rc<Cell<Option<(f32, f32)>>>,
+    /// Positioned child canvases embedded in this viewport (`MultiChart`).
+    pub(crate) sub_canvases: Vec<Canvas>,
+    /// Optional SVG `<title>` / `<desc>` accessibility metadata.
+    pub(crate) accessibility: Option<SvgAccessibility>,
+    /// Explicit chrome roles keyed by component slot index.
+    pub(crate) chrome_roles: Rc<RefCell<Vec<(u32, ChromeRole)>>>,
+    /// When true, background/band exemption follows `chrome_roles` instead of
+    /// pixel-size heuristics (external `Canvas::new` keeps heuristics).
+    pub(crate) explicit_chrome: bool,
+    /// Retain transparent paints/strokes so light and dark passes match 1:1.
+    pub(crate) retain_transparent: bool,
+    /// Suppresses root `<svg font-family>` hoisting (e.g. `MultiChart` root).
+    pub(crate) skip_root_font_hoist: bool,
 }
 
 /// A text written over the components of a canvas, and the font family it is
@@ -149,7 +179,82 @@ impl Canvas {
             texts: Rc::new(vec![]),
             style: None,
             plot_edges: Rc::new(Cell::new(None)),
+            sub_canvases: Vec::new(),
+            accessibility: None,
+            chrome_roles: Rc::new(RefCell::new(vec![])),
+            explicit_chrome: false,
+            retain_transparent: false,
+            skip_root_font_hoist: false,
         }
+    }
+    /// Appends a rectangle carrying an explicit chrome role at the recorded slot index.
+    pub(crate) fn chrome_rect(&mut self, role: ChromeRole, rect: Rect) -> Box {
+        let mut c = rect;
+        c.left += self.margin.left;
+        c.top += self.margin.top;
+        let b = Box {
+            left: c.left,
+            top: c.top,
+            right: c.left + c.width,
+            bottom: c.top + c.height,
+        };
+        let mut components = self.components.borrow_mut();
+        let idx = components.len() as u32;
+        components.push(Component::Rect(c));
+        self.chrome_roles.borrow_mut().push((idx, role));
+        b
+    }
+    /// Inserts a rectangle carrying an explicit chrome role at slot `0`, shifting recorded slots.
+    pub(crate) fn prepend_chrome_rect(&mut self, role: ChromeRole, rect: Rect) {
+        let mut components = self.components.borrow_mut();
+        components.insert(0, Component::Rect(rect));
+        let mut roles = self.chrome_roles.borrow_mut();
+        for (slot, _) in roles.iter_mut() {
+            *slot = slot.saturating_add(1);
+        }
+        roles.push((0, role));
+    }
+    /// Draws a canvas background rectangle unless transparent in single-pass mode.
+    pub(crate) fn background_rect(&mut self, color: Color, width: f32, height: f32) {
+        self.explicit_chrome = true;
+        if color.is_transparent() && !self.retain_transparent {
+            return;
+        }
+        self.chrome_rect(
+            ChromeRole::CanvasBackground,
+            Rect {
+                fill: Some(color.into()),
+                left: 0.0,
+                top: 0.0,
+                width,
+                height,
+                ..Default::default()
+            },
+        );
+    }
+    /// Returns the recorded chrome role for `slot`, if any.
+    #[allow(dead_code)]
+    pub(crate) fn role_of(&self, slot: usize) -> Option<ChromeRole> {
+        let slot_u32 = u32::try_from(slot).ok()?;
+        self.chrome_roles
+            .borrow()
+            .iter()
+            .find(|(s, _)| *s == slot_u32)
+            .map(|(_, role)| *role)
+    }
+    /// Attaches accessibility metadata (`title` / `desc`) onto this root canvas.
+    #[allow(dead_code)]
+    pub(crate) fn set_accessibility(&mut self, title: Option<&str>, desc: Option<&str>) {
+        let title = title.filter(|s| !s.is_empty()).map(str::to_owned);
+        let desc = desc.filter(|s| !s.is_empty()).map(str::to_owned);
+        if title.is_some() || desc.is_some() {
+            self.accessibility = Some(SvgAccessibility { title, desc });
+        }
+    }
+    /// Appends a positioned child canvas (`MultiChart`).
+    #[allow(dead_code)]
+    pub(crate) fn push_sub_canvas(&mut self, child: Canvas) {
+        self.sub_canvases.push(child);
     }
     /// Returns the horizontal plot edges recorded by `ChartBase::fit_plot`, if any.
     pub(crate) fn plot_edges(&self) -> Option<(f32, f32)> {
@@ -187,6 +292,12 @@ impl Canvas {
             texts: Rc::clone(&self.texts),
             style: self.style.clone(),
             plot_edges: Rc::clone(&self.plot_edges),
+            sub_canvases: Vec::new(),
+            accessibility: None,
+            chrome_roles: Rc::clone(&self.chrome_roles),
+            explicit_chrome: self.explicit_chrome,
+            retain_transparent: self.retain_transparent,
+            skip_root_font_hoist: false,
         }
     }
     /// Creates a child canvas.
@@ -211,6 +322,12 @@ impl Canvas {
             texts: Rc::clone(&self.texts),
             style: self.style.clone(),
             plot_edges: Rc::clone(&self.plot_edges),
+            sub_canvases: Vec::new(),
+            accessibility: None,
+            chrome_roles: Rc::clone(&self.chrome_roles),
+            explicit_chrome: self.explicit_chrome,
+            retain_transparent: self.retain_transparent,
+            skip_root_font_hoist: false,
         }
     }
     /// Appends arrow widget to canvas.
@@ -622,18 +739,70 @@ impl Canvas {
     }
     /// Like [`to_components`](Self::to_components), with every composite
     /// [`Component::Axis`], [`Component::Grid`], and [`Component::Legend`]
-    /// expanded in place via its `primitives()` method into basic
-    /// [`Component::Line`], [`Component::Rect`], [`Component::Circle`], and
-    /// [`Component::Text`] elements.
+    /// expanded in place into primitive components, `sketch` lowered to
+    /// [`Component::RawPath`] outlines when active, `text_as_paths` converted
+    /// to glyph outlines when enabled, `.ct-tip` CSS hover labels stripped,
+    /// and any [`Self::sub_canvases`] flattened into the root coordinate space.
     pub fn to_primitive_components(&self) -> Result<Vec<Component>> {
-        let components = self.to_components();
-        let mut out = Vec::with_capacity(components.len());
-        for component in components {
-            match component {
-                Component::Axis(axis) => out.extend(axis.primitives()?),
-                Component::Grid(grid) => out.extend(grid.primitives()),
-                Component::Legend(legend) => out.extend(legend.primitives()),
-                other => out.push(other),
+        let mut out = Vec::new();
+        let fallback_font = self.default_font_family.as_deref();
+        let (vb_w, vb_h) = self.view_box();
+
+        if let Some(cfg) = &self.sketch {
+            let components = self.components.borrow();
+            let mut items = Vec::new();
+            for (i, c) in components.iter().enumerate() {
+                super::sketch::lower_component(
+                    c,
+                    SketchLowerCtx {
+                        cfg,
+                        index: i,
+                        viewport: (vb_w, vb_h),
+                        chrome_role: self.role_of(i),
+                        explicit_chrome: self.explicit_chrome,
+                        retain_transparent: self.retain_transparent,
+                    },
+                    &mut items,
+                )?;
+            }
+            lower_sketch_items_to_primitives(items, &mut out)?;
+            for text in self.texts.iter() {
+                if let Some(t) = text.text(vb_w, vb_h) {
+                    out.push(Component::Text(super::sketch::text_with_sketch_font(
+                        &t, cfg,
+                    )));
+                }
+            }
+        } else {
+            for component in self.to_components() {
+                expand_component_primitives(component, &mut out)?;
+            }
+        }
+
+        // CSS `:hover`-only `.ct-tip` elements depend on `<style>` rules and
+        // would render visibly on standalone primitive renderers.
+        out.retain(|c| !is_hover_tip_component(c));
+
+        if self.text_as_paths {
+            convert_texts_to_raw_paths(&mut out, fallback_font);
+        }
+
+        for child in &self.sub_canvases {
+            let child_primitives = child.to_primitive_components()?;
+            let (cvw, cvh) = child.view_box();
+            let sx = if cvw > 0.0 && cvw.is_finite() {
+                child.width / cvw
+            } else {
+                1.0
+            };
+            let sy = if cvh > 0.0 && cvh.is_finite() {
+                child.height / cvh
+            } else {
+                1.0
+            };
+            for mut comp in child_primitives {
+                transform_primitive_component(&mut comp, child.x, child.y, sx, sy);
+                out.push(comp);
             }
         }
         Ok(out)
@@ -645,92 +814,185 @@ impl Canvas {
     }
     /// Generates the svg of canvas.
     pub fn svg(&self) -> Result<String> {
-        match &self.style {
-            Some(style) if !style.is_empty() => self.svg_with_style(style),
-            _ => self.svg_with_prefix(""),
-        }
+        let style = self.style.as_deref().filter(|s| !s.is_empty());
+        self.svg_with_optional_style(style)
     }
-    /// Writes the document once: the `<svg>` header, `prefix`, every
-    /// component, and the closing tag, without a final copy of the body.
-    fn svg_with_prefix(&self, prefix: &str) -> Result<String> {
+    /// Generates the svg of canvas with an embedded CSS style block prepended.
+    pub fn svg_with_style(&self, style: &str) -> Result<String> {
+        self.svg_with_optional_style((!style.is_empty()).then_some(style))
+    }
+
+    fn svg_with_optional_style(&self, style: Option<&str>) -> Result<String> {
+        if self.compact {
+            let mut root = self.to_element_tree_with_style(style)?;
+            super::compact::compact_element_tree(&mut root);
+            let mut out = String::with_capacity(estimate_svg_capacity(
+                &self.components.borrow(),
+                style.map_or(0, str::len),
+            ));
+            super::compact::serialize(&root, &mut out);
+            return Ok(out);
+        }
         let components = self.components.borrow();
-        let mut out = String::with_capacity(estimate_svg_capacity(&components, prefix.len()));
+        let cap = estimate_svg_capacity(&components, style.map_or(0, str::len));
+        drop(components);
+        let mut out = String::with_capacity(cap);
+        let mut sink = StringSink::new(&mut out);
+        self.emit_to_sink(&mut sink, style, !self.retain_transparent)?;
+        Ok(out)
+    }
+
+    /// Emits the canvas directly into a structured `compact::Element` tree.
+    pub(crate) fn to_element_tree_with_style(
+        &self,
+        extra_style: Option<&str>,
+    ) -> Result<super::compact::Element<'static>> {
+        let mut sink = TreeSink::new();
+        self.emit_to_sink(&mut sink, extra_style, !self.retain_transparent)?;
+        sink.finish().ok_or_else(|| Error::Params {
+            message: "empty SVG tree emitted from canvas".to_string(),
+        })
+    }
+
+    /// Single emission pipeline driving direct string streaming (`StringSink`)
+    /// and direct compact / adaptive element-tree construction (`TreeSink`).
+    pub(crate) fn emit_to_sink<S: TagSink>(
+        &self,
+        sink: &mut S,
+        extra_style: Option<&str>,
+        allow_grouping: bool,
+    ) -> Result<()> {
+        let components = self.components.borrow();
         let fallback_font = self.default_font_family.as_deref();
         let root_font = self.resolve_root_font(&components);
         let text_default_font = root_font.or(fallback_font);
-        write_svg_open_with_view_box_and_font(
-            &mut out,
+        let acc_title = self
+            .accessibility
+            .as_ref()
+            .and_then(|a| a.title.as_deref())
+            .filter(|s| !s.is_empty());
+        let acc_desc = self
+            .accessibility
+            .as_ref()
+            .and_then(|a| a.desc.as_deref())
+            .filter(|s| !s.is_empty());
+
+        open_svg_elem(
+            sink,
             self.width,
             self.height,
             self.x,
             self.y,
             self.view_box,
             root_font,
+            acc_title.is_some(),
+            acc_desc.is_some(),
         );
-        out.push_str(prefix);
+        if let Some(title) = acc_title {
+            sink.open_elem("title");
+            sink.static_attr("id", "mermaid-title");
+            sink.open_children();
+            sink.xml_escaped_full_text(title);
+            sink.close_container("title");
+        }
+        if let Some(desc) = acc_desc {
+            sink.open_elem("desc");
+            sink.static_attr("id", "mermaid-desc");
+            sink.open_children();
+            sink.xml_escaped_full_text(desc);
+            sink.close_container("desc");
+        }
+        let eff_style = extra_style.or_else(|| self.style.as_deref().filter(|s| !s.is_empty()));
+        if let Some(css) = eff_style
+            && !css.is_empty()
+        {
+            sink.open_elem(TAG_STYLE_ELEM);
+            sink.open_children();
+            sink.raw_text(css);
+            sink.close_container(TAG_STYLE_ELEM);
+        }
+
         let (vb_w, vb_h) = self.view_box.unwrap_or((self.width, self.height));
         let mut grad_seen = HashSet::new();
         if let Some(cfg) = &self.sketch {
+            let mut items = Vec::with_capacity(components.len().saturating_mul(2));
             for (i, c) in components.iter().enumerate() {
-                super::sketch::write_component_sketch(
+                items.clear();
+                super::sketch::lower_component(
                     c,
-                    &mut out,
-                    &mut grad_seen,
-                    cfg,
-                    i,
-                    (vb_w, vb_h),
-                    self.text_as_paths,
+                    SketchLowerCtx {
+                        cfg,
+                        index: i,
+                        viewport: (vb_w, vb_h),
+                        chrome_role: self.role_of(i),
+                        explicit_chrome: self.explicit_chrome,
+                        retain_transparent: self.retain_transparent,
+                    },
+                    &mut items,
                 )?;
+                for item in &items {
+                    emit_sketch_item(
+                        item,
+                        sink,
+                        &mut grad_seen,
+                        self.text_as_paths,
+                        self.retain_transparent,
+                    )?;
+                }
             }
-        } else if super::adaptive::in_dual_pass_mode() {
+        } else if !allow_grouping || self.retain_transparent {
             for c in components.iter() {
-                write_component_with_options(
+                emit_component_with_options(
                     c,
-                    &mut out,
+                    sink,
                     &mut grad_seen,
                     text_default_font,
                     self.text_as_paths,
+                    self.retain_transparent,
                 )?;
             }
         } else {
-            write_components_grouped(
+            emit_components_grouped(
                 &components,
-                &mut out,
+                sink,
                 &mut grad_seen,
                 root_font,
                 text_default_font,
                 self.text_as_paths,
+                self.retain_transparent,
             )?;
         }
+
+        for child in &self.sub_canvases {
+            if !self.compact && child.compact {
+                let mut el = child.to_element_tree_with_style(None)?;
+                super::compact::compact_element_tree(&mut el);
+                sink.attach_element(el);
+            } else {
+                child.emit_to_sink(sink, None, allow_grouping && !child.compact)?;
+            }
+        }
+
         // The texts over the chart come last, on top of everything else.
         for text in self.texts.iter() {
             if let Some(text) = text.text(vb_w, vb_h) {
                 match &self.sketch {
-                    Some(cfg) => super::sketch::write_overlay_text_sketch(
-                        &mut out,
-                        &text,
-                        cfg,
-                        self.text_as_paths,
-                    ),
-                    None => {
-                        text.write_svg_with_options(&mut out, text_default_font, self.text_as_paths)
-                    }
+                    Some(cfg) => super::sketch::text_with_sketch_font(&text, cfg)
+                        .emit_svg_with_options(sink, None, self.text_as_paths),
+                    None => text.emit_svg_with_options(sink, text_default_font, self.text_as_paths),
                 }
             }
         }
-        write_svg_close(&mut out);
-        if self.compact && !super::adaptive::in_dual_pass_mode() {
-            return Ok(super::compact::compact_svg(&out));
-        }
-        Ok(out)
-    }
-    /// Generates the svg of canvas with an embedded CSS style block prepended.
-    pub fn svg_with_style(&self, style: &str) -> Result<String> {
-        self.svg_with_prefix(&format!("<style>{style}</style>"))
+        sink.close_container(TAG_SVG_ELEM);
+        Ok(())
     }
 
     fn resolve_root_font<'a>(&'a self, components: &'a [Component]) -> Option<&'a str> {
-        if self.sketch.is_some() || self.text_as_paths {
+        if self.sketch.is_some()
+            || self.text_as_paths
+            || self.skip_root_font_hoist
+            || !self.sub_canvases.is_empty()
+        {
             return None;
         }
         if let Some(df) = self.default_font_family.as_deref() {
@@ -902,8 +1164,8 @@ impl<'a> TextGroupStyle<'a> {
             || self.alignment_baseline.is_some()
     }
 
-    fn open_group(&self, out: &mut String) {
-        let mut w = TagWriter::open(out, TAG_GROUP);
+    fn open_group(&self, sink: &mut impl TagSink) {
+        let mut w = TagWriter::open(sink, TAG_GROUP);
         w.opt_float(ATTR_FONT_SIZE, self.font_size);
         if let Some(v) = self.font_weight {
             w.text(ATTR_FONT_WEIGHT, v);
@@ -1007,13 +1269,14 @@ fn is_tip_text(c: &Component) -> Option<&Text> {
     }
 }
 
-fn write_components_grouped(
+fn emit_components_grouped(
     components: &[Component],
-    out: &mut String,
+    sink: &mut impl TagSink,
     grad_seen: &mut HashSet<String>,
     root_font: Option<&str>,
     text_default_font: Option<&str>,
     text_as_paths: bool,
+    retain_transparent: bool,
 ) -> Result<()> {
     let mut i = 0;
     let len = components.len();
@@ -1034,19 +1297,20 @@ fn write_components_grouped(
                     j += 2;
                 }
                 if j - i >= 4 {
-                    first_style.open_group(out);
+                    first_style.open_group(sink);
                     let mut k = i;
                     while k < j {
-                        write_component_with_options(
+                        emit_component_with_options(
                             &components[k],
-                            out,
+                            sink,
                             grad_seen,
                             text_default_font,
                             text_as_paths,
+                            retain_transparent,
                         )?;
                         if let Component::Text(tip) = &components[k + 1] {
-                            tip.write_svg_in_group_with_options(
-                                out,
+                            tip.emit_svg_in_group_with_options(
+                                sink,
                                 false,
                                 text_default_font,
                                 text_as_paths,
@@ -1054,7 +1318,7 @@ fn write_components_grouped(
                         }
                         k += 2;
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1077,9 +1341,9 @@ fn write_components_grouped(
                 }
                 if j - i >= 2 {
                     if let Some(fill) = &first.fill {
-                        write_fill_svg_defs(out, fill, Some(grad_seen));
+                        emit_fill_svg_defs(sink, fill, Some(grad_seen));
                     }
-                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    let mut w = TagWriter::open(sink, TAG_GROUP);
                     w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color)
                         .opt_stroke_width(first.stroke_width, false)
                         .opt_text(
@@ -1092,10 +1356,10 @@ fn write_components_grouped(
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Rect(r) = c {
-                            r.write_svg_in_group(out);
+                            r.emit_svg_in_group(sink);
                         }
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1116,18 +1380,18 @@ fn write_components_grouped(
                         j += 1;
                     }
                     if j - i >= 2 {
-                        first_style.open_group(out);
+                        first_style.open_group(sink);
                         for c in &components[i..j] {
                             if let Component::Text(t) = c {
-                                t.write_svg_in_group_with_options(
-                                    out,
+                                t.emit_svg_in_group_with_options(
+                                    sink,
                                     false,
                                     text_default_font,
                                     text_as_paths,
                                 );
                             }
                         }
-                        out.push_str("</g>");
+                        sink.close_container(TAG_GROUP);
                         i = j;
                         continue;
                     }
@@ -1144,7 +1408,7 @@ fn write_components_grouped(
                     j += 1;
                 }
                 if j - i >= 2 {
-                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    let mut w = TagWriter::open(sink, TAG_GROUP);
                     if first.stroke_color.is_some() {
                         w.stroke_width(first.stroke_width, false);
                     }
@@ -1173,10 +1437,10 @@ fn write_components_grouped(
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Circle(circle) = c {
-                            circle.write_svg_in_group(out);
+                            circle.emit_svg_in_group(sink);
                         }
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1195,17 +1459,17 @@ fn write_components_grouped(
                     j += 1;
                 }
                 if j - i >= 2 {
-                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    let mut w = TagWriter::open(sink, TAG_GROUP);
                     w.stroke_width(first.stroke_width, false)
                         .color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color)
                         .opt_text(ATTR_STROKE_DASH_ARRAY, first.stroke_dash_array.as_ref());
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Line(line) = c {
-                            line.write_bare(out);
+                            line.emit_bare(sink);
                         }
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1231,9 +1495,9 @@ fn write_components_grouped(
                 }
                 if j - i >= 2 {
                     if let Some(ref fill) = first.gradient {
-                        write_fill_svg_defs(out, fill, Some(grad_seen));
+                        emit_fill_svg_defs(sink, fill, Some(grad_seen));
                     }
-                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    let mut w = TagWriter::open(sink, TAG_GROUP);
                     w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color);
                     if let Some(ref fill) = first.gradient {
                         w.fill(fill, false);
@@ -1243,10 +1507,10 @@ fn write_components_grouped(
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Polygon(p) = c {
-                            p.write_svg_in_group(out);
+                            p.emit_svg_in_group(sink);
                         }
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1267,7 +1531,7 @@ fn write_components_grouped(
                     j += 1;
                 }
                 if j - i >= 2 {
-                    let mut w = TagWriter::open(out, TAG_GROUP);
+                    let mut w = TagWriter::open(sink, TAG_GROUP);
                     if !text_as_paths {
                         w.float(ATTR_FONT_SIZE, first.font_size);
                         if let Some(weight) = eff_normal(first.font_weight.as_ref()) {
@@ -1283,10 +1547,10 @@ fn write_components_grouped(
                     w.open_group();
                     for c in &components[i..j] {
                         if let Component::Legend(leg) = c {
-                            leg.write_svg_with_options(out, text_default_font, true, text_as_paths);
+                            leg.emit_svg_with_options(sink, text_default_font, true, text_as_paths);
                         }
                     }
-                    out.push_str("</g>");
+                    sink.close_container(TAG_GROUP);
                     i = j;
                     continue;
                 }
@@ -1294,65 +1558,588 @@ fn write_components_grouped(
             _ => {}
         }
 
-        write_component_with_options(
+        emit_component_with_options(
             &components[i],
-            out,
+            sink,
             grad_seen,
             text_default_font,
             text_as_paths,
+            retain_transparent,
         )?;
         i += 1;
     }
     Ok(())
 }
 
-/// Renders a single component into the shared output buffer. Shared by `svg`
-/// and `svg_with_style` so the per-variant dispatch lives in exactly one place;
-/// every component streams directly into `out`.
-fn write_component_with_options(
+static TAG_SVG_ELEM: &str = "svg";
+static TAG_STYLE_ELEM: &str = "style";
+
+fn emit_sketch_item(
+    item: &SketchItem,
+    sink: &mut impl TagSink,
+    grad_seen: &mut HashSet<String>,
+    text_as_paths: bool,
+    retain_transparent: bool,
+) -> Result<()> {
+    match item {
+        SketchItem::Passthrough(c) => {
+            emit_component_with_options(c, sink, grad_seen, None, text_as_paths, retain_transparent)
+        }
+        SketchItem::GroupOpen(g) => {
+            let mut w = TagWriter::open(sink, TAG_GROUP);
+            if g.fill_none {
+                w.static_attr(ATTR_FILL, "none");
+            }
+            if let Some((col, mode)) = g.stroke {
+                match mode {
+                    SketchPaintMode::CompactHex => {
+                        w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, Some(col));
+                    }
+                    SketchPaintMode::FullHex => {
+                        w.color_full_hex(ATTR_STROKE, ATTR_STROKE_OPACITY, None, Some(col));
+                    }
+                }
+            }
+            w.opt_float(ATTR_STROKE_WIDTH, g.stroke_width)
+                .opt_text(ATTR_STROKE_DASH_ARRAY, g.dash.as_ref());
+            if let Some(lc) = g.linecap {
+                w.static_attr("stroke-linecap", lc);
+            }
+            if let Some(lj) = g.linejoin {
+                w.static_attr("stroke-linejoin", lj);
+            }
+            w.opt_text(ATTR_CLASS, g.class.as_ref())
+                .opt_text(ATTR_STYLE, g.style.as_ref());
+            w.open_group();
+            Ok(())
+        }
+        SketchItem::GroupClose => {
+            sink.close_container(TAG_GROUP);
+            Ok(())
+        }
+        SketchItem::Path(p) => {
+            if let Some(Some((ref fill, _, true))) = p.fill {
+                emit_fill_svg_defs(sink, fill, Some(grad_seen));
+            }
+            let mut w = TagWriter::open(sink, TAG_PATH);
+            w.raw(ATTR_D, &p.d);
+            if p.stroke_width_first {
+                w.opt_float(ATTR_STROKE_WIDTH, p.stroke.as_ref().and_then(|s| s.width));
+                emit_sketch_path_fill(&mut w, p.fill.as_ref());
+                if let Some(ref st) = p.stroke {
+                    emit_sketch_stroke_attrs(&mut w, st, None, false);
+                }
+                w.close_with_title(&p.title);
+            } else {
+                w.opt_text(ATTR_TRANSFORM, p.transform.as_ref());
+                if let Some(fr) = p.fill_rule {
+                    w.static_attr("fill-rule", fr);
+                }
+                emit_sketch_path_fill(&mut w, p.fill.as_ref());
+                if let Some(ref st) = p.stroke {
+                    emit_sketch_stroke_attrs(&mut w, st, p.path_length, true);
+                } else {
+                    w.opt_float(ATTR_PATH_LENGTH, p.path_length);
+                }
+                w.opt_text(ATTR_CLASS, p.class.as_ref())
+                    .opt_text(ATTR_STYLE, p.style.as_ref())
+                    .dataset(&p.dataset);
+                w.close_with_title(&p.title);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn emit_sketch_path_fill(
+    w: &mut TagWriter<'_, impl TagSink>,
+    fill: Option<&Option<(super::common::Fill, SketchPaintMode, bool)>>,
+) {
+    match fill {
+        None => {}
+        Some(None) => {
+            w.static_attr(ATTR_FILL, "none");
+        }
+        Some(Some((fill, SketchPaintMode::FullHex, _))) => {
+            let f = fill_svg_attr(fill);
+            w.raw(ATTR_FILL, &f);
+            if f != "none" {
+                let op = fill_svg_opacity(fill);
+                if !op.is_empty() {
+                    w.raw(ATTR_FILL_OPACITY, &op);
+                }
+            }
+        }
+        Some(Some((fill, SketchPaintMode::CompactHex, _))) => {
+            w.fill(fill, false);
+        }
+    }
+}
+
+fn emit_sketch_stroke_attrs(
+    w: &mut TagWriter<'_, impl TagSink>,
+    st: &super::sketch::SketchStroke,
+    path_length: Option<f32>,
+    emit_width: bool,
+) {
+    if emit_width {
+        w.opt_float(ATTR_STROKE_WIDTH, st.width);
+    }
+    match st.mode {
+        SketchPaintMode::FullHex => {
+            w.color_full_hex(
+                ATTR_STROKE,
+                ATTR_STROKE_OPACITY,
+                st.opacity_override,
+                st.color,
+            );
+        }
+        SketchPaintMode::CompactHex => {
+            w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, st.color);
+        }
+    }
+    w.opt_text(ATTR_STROKE_DASH_ARRAY, st.dash.as_ref());
+    w.opt_float(ATTR_PATH_LENGTH, path_length);
+    if let Some(lc) = st.linecap {
+        w.static_attr("stroke-linecap", lc);
+    }
+    if let Some(lj) = st.linejoin {
+        w.static_attr("stroke-linejoin", lj);
+    }
+}
+
+fn expand_component_primitives(c: Component, out: &mut Vec<Component>) -> Result<()> {
+    match c {
+        Component::Axis(axis) => out.extend(axis.primitives()?),
+        Component::Grid(grid) => out.extend(grid.primitives()),
+        Component::Legend(legend) => out.extend(legend.primitives()),
+        other => out.push(other),
+    }
+    Ok(())
+}
+
+fn is_hover_tip_component(c: &Component) -> bool {
+    let Component::Text(t) = c else {
+        return false;
+    };
+    t.class
+        .as_deref()
+        .is_some_and(|cl| cl.split_whitespace().any(|tok| tok == "ct-tip"))
+}
+
+fn lower_sketch_items_to_primitives(
+    items: Vec<SketchItem>,
+    out: &mut Vec<Component>,
+) -> Result<()> {
+    struct ActiveGroup {
+        stroke: Option<Color>,
+        stroke_width: f32,
+        dash: Option<String>,
+        linecap: Option<&'static str>,
+        linejoin: Option<&'static str>,
+        emitted_wrapper: bool,
+    }
+    let mut stack: Vec<ActiveGroup> = Vec::new();
+    for item in items {
+        match item {
+            SketchItem::Passthrough(comp) => expand_component_primitives(comp, out)?,
+            SketchItem::GroupOpen(g) => {
+                let emitted_wrapper = g.class.is_some() || g.style.is_some();
+                if emitted_wrapper {
+                    out.push(Component::GroupOpen {
+                        class: g.class,
+                        style: g.style,
+                        title: None,
+                    });
+                }
+                stack.push(ActiveGroup {
+                    stroke: g.stroke.map(|(c, _)| c),
+                    stroke_width: g.stroke_width.unwrap_or(1.0),
+                    dash: g.dash,
+                    linecap: g.linecap,
+                    linejoin: g.linejoin,
+                    emitted_wrapper,
+                });
+            }
+            SketchItem::GroupClose => {
+                if let Some(top) = stack.pop()
+                    && top.emitted_wrapper
+                {
+                    out.push(Component::GroupClose);
+                }
+            }
+            SketchItem::Path(sp) => {
+                out.push(sketch_path_to_raw_path(
+                    sp,
+                    stack.last().map(|g| {
+                        (
+                            g.stroke,
+                            g.stroke_width,
+                            g.dash.as_deref(),
+                            g.linecap,
+                            g.linejoin,
+                        )
+                    }),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+type GroupStrokeTuple<'a> = (
+    Option<Color>,
+    f32,
+    Option<&'a str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+fn sketch_path_to_raw_path(
+    sp: SketchPath,
+    parent_stroke: Option<GroupStrokeTuple<'_>>,
+) -> Component {
+    let fill = match sp.fill {
+        Some(Some((super::common::Fill::Solid(c), _, _))) if !c.is_transparent() => Some(c),
+        Some(Some((super::common::Fill::LinearGradient { start_color, .. }, _, _))) => {
+            Some(start_color)
+        }
+        _ => None,
+    };
+    let (stroke, stroke_width, stroke_dash_array, stroke_linecap, stroke_linejoin) =
+        if let Some(st) = sp.stroke {
+            let mut col = st.color.filter(|c| !c.is_transparent());
+            if st.opacity_override == Some("0.55") {
+                col = col.map(|c| c.with_alpha((255.0 * 0.55_f32).round() as u8));
+            }
+            (
+                col,
+                st.width.unwrap_or(1.0),
+                st.dash,
+                st.linecap,
+                st.linejoin,
+            )
+        } else if let Some((col, sw, dash, lc, lj)) = parent_stroke {
+            (
+                col.filter(|c| !c.is_transparent()),
+                sw,
+                dash.map(str::to_owned),
+                lc,
+                lj,
+            )
+        } else {
+            (None, 0.0, None, None, None)
+        };
+    let offset = sp
+        .transform
+        .as_deref()
+        .and_then(parse_translate_offset)
+        .unwrap_or((0.0, 0.0));
+    Component::RawPath(RawPath {
+        d: sp.d,
+        fill,
+        stroke,
+        stroke_width,
+        stroke_dash_array,
+        stroke_linecap,
+        stroke_linejoin,
+        offset,
+        class: sp.class,
+        style: sp.style,
+        dataset: sp.dataset,
+        title: sp.title,
+    })
+}
+
+fn parse_translate_offset(tr: &str) -> Option<(f32, f32)> {
+    let inner = tr.trim().strip_prefix("translate(")?.strip_suffix(')')?;
+    let mut parts = inner.split([',', ' ']).filter(|s| !s.is_empty());
+    let x = parts.next()?.parse::<f32>().ok()?;
+    let y = parts
+        .next()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((x, y))
+}
+
+fn convert_texts_to_raw_paths(components: &mut Vec<Component>, default_font: Option<&str>) {
+    let old = std::mem::take(components);
+    components.reserve(old.len());
+    for comp in old {
+        match comp {
+            Component::Text(t) => {
+                if t.spans.is_empty() && t.text.is_empty() {
+                    continue;
+                }
+                let d = t.to_path_d(default_font, t.transform.as_deref());
+                if d.is_empty() {
+                    continue;
+                }
+                components.push(Component::RawPath(RawPath {
+                    d,
+                    fill: t.font_color,
+                    stroke: None,
+                    stroke_width: 0.0,
+                    stroke_dash_array: None,
+                    stroke_linecap: None,
+                    stroke_linejoin: None,
+                    offset: (0.0, 0.0),
+                    class: t.class,
+                    style: t.style,
+                    dataset: Vec::new(),
+                    title: None,
+                }));
+            }
+            other => components.push(other),
+        }
+    }
+}
+
+fn transform_primitive_component(c: &mut Component, dx: f32, dy: f32, sx: f32, sy: f32) {
+    if dx == 0.0 && dy == 0.0 && (sx - 1.0).abs() <= 1e-6 && (sy - 1.0).abs() <= 1e-6 {
+        return;
+    }
+    let scaled = (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6;
+    let avg_s = (sx + sy) * 0.5;
+    let map_pt = |p: &mut Point| {
+        p.x = p.x * sx + dx;
+        p.y = p.y * sy + dy;
+    };
+    match c {
+        Component::Line(l) => {
+            l.left = l.left * sx + dx;
+            l.right = l.right * sx + dx;
+            l.top = l.top * sy + dy;
+            l.bottom = l.bottom * sy + dy;
+            if scaled && l.stroke_width > 0.0 {
+                l.stroke_width *= avg_s;
+            }
+        }
+        Component::Rect(r) => {
+            r.left = r.left * sx + dx;
+            r.top = r.top * sy + dy;
+            r.width *= sx;
+            r.height *= sy;
+            r.rx = r.rx.map(|v| v * sx);
+            r.ry = r.ry.map(|v| v * sy);
+        }
+        Component::Circle(c) => {
+            c.cx = c.cx * sx + dx;
+            c.cy = c.cy * sy + dy;
+            c.r *= avg_s;
+            if scaled && c.stroke_width > 0.0 {
+                c.stroke_width *= avg_s;
+            }
+        }
+        Component::Polyline(p) => {
+            p.points.iter_mut().for_each(map_pt);
+            if scaled && p.stroke_width > 0.0 {
+                p.stroke_width *= avg_s;
+            }
+        }
+        Component::Polygon(p) => p.points.iter_mut().for_each(map_pt),
+        Component::SmoothLine(s) | Component::MonotoneSmoothLine(s) => {
+            s.points.iter_mut().for_each(map_pt);
+            if scaled && s.stroke_width > 0.0 {
+                s.stroke_width *= avg_s;
+            }
+        }
+        Component::SmoothLineFill(s) | Component::MonotoneSmoothLineFill(s) => {
+            s.points.iter_mut().for_each(map_pt);
+            s.bottom = s.bottom * sy + dy;
+        }
+        Component::SmoothBand(b) | Component::MonotoneSmoothBand(b) => {
+            b.top.iter_mut().for_each(map_pt);
+            b.bottom.iter_mut().for_each(map_pt);
+        }
+        Component::StraightLine(s) => {
+            s.points.iter_mut().for_each(map_pt);
+            if scaled && s.stroke_width > 0.0 {
+                s.stroke_width *= avg_s;
+            }
+        }
+        Component::StraightLineFill(s) => {
+            s.points.iter_mut().for_each(map_pt);
+            s.bottom = s.bottom * sy + dy;
+        }
+        Component::Arrow(a) => {
+            a.x = a.x * sx + dx;
+            a.y = a.y * sy + dy;
+            a.width *= avg_s;
+        }
+        Component::Bubble(b) => {
+            b.x = b.x * sx + dx;
+            b.y = b.y * sy + dy;
+            b.r *= avg_s;
+        }
+        Component::Shape(s) => {
+            for ring in &mut s.rings {
+                ring.iter_mut().for_each(map_pt);
+            }
+            if scaled && s.stroke_width > 0.0 {
+                s.stroke_width *= avg_s;
+            }
+        }
+        Component::Pie(p) => {
+            p.cx = p.cx * sx + dx;
+            p.cy = p.cy * sy + dy;
+            p.r *= avg_s;
+            p.ir *= avg_s;
+        }
+        Component::Sector(s) => {
+            s.cx = s.cx * sx + dx;
+            s.cy = s.cy * sy + dy;
+            s.r *= avg_s;
+            s.ir *= avg_s;
+        }
+        Component::Ribbon(r) => {
+            r.cx = r.cx * sx + dx;
+            r.cy = r.cy * sy + dy;
+            r.r *= avg_s;
+        }
+        Component::Text(t) => {
+            if scaled || t.transform.is_some() {
+                let mut prefix = format!("translate({},{})", format_float(dx), format_float(dy));
+                if scaled {
+                    prefix.push_str(&format!(
+                        " scale({},{})",
+                        format_float(sx),
+                        format_float(sy)
+                    ));
+                }
+                if let Some(prev) = t.transform.take() {
+                    t.transform = Some(format!("{prefix} {prev}"));
+                } else {
+                    t.transform = Some(prefix);
+                }
+            } else {
+                if let Some(x) = t.x.as_mut() {
+                    *x += dx;
+                } else {
+                    t.x = Some(dx);
+                }
+                if let Some(y) = t.y.as_mut() {
+                    *y += dy;
+                } else {
+                    t.y = Some(dy);
+                }
+            }
+        }
+        Component::RawPath(r) => {
+            if !scaled {
+                r.offset.0 += dx;
+                r.offset.1 += dy;
+            } else {
+                let cmds = super::sketch::parse_svg_path_cmds(&r.d);
+                let ox = r.offset.0 * sx + dx;
+                let oy = r.offset.1 * sy + dy;
+                let mut out_d = String::with_capacity(r.d.len());
+                let mut pb = PathBuilder::new(&mut out_d);
+                for cmd in cmds {
+                    match cmd {
+                        PathCmd::MoveTo(x, y) => pb.move_to(x * sx + ox, y * sy + oy),
+                        PathCmd::LineTo(x, y) => pb.line_to(x * sx + ox, y * sy + oy),
+                        PathCmd::CubicTo(x1, y1, x2, y2, x, y) => pb.cubic_to(
+                            x1 * sx + ox,
+                            y1 * sy + oy,
+                            x2 * sx + ox,
+                            y2 * sy + oy,
+                            x * sx + ox,
+                            y * sy + oy,
+                        ),
+                        PathCmd::QuadTo(x1, y1, x, y) => {
+                            pb.quad_to(x1 * sx + ox, y1 * sy + oy, x * sx + ox, y * sy + oy)
+                        }
+                        PathCmd::ArcTo {
+                            rx,
+                            ry,
+                            rot,
+                            large_arc,
+                            sweep,
+                            x,
+                            y,
+                        } => pb.arc_to(
+                            rx * sx,
+                            ry * sy,
+                            rot,
+                            u8::from(large_arc),
+                            u8::from(sweep),
+                            x * sx + ox,
+                            y * sy + oy,
+                        ),
+                        PathCmd::Close => pb.close(),
+                    }
+                }
+                r.d = out_d;
+                r.offset = (0.0, 0.0);
+                if r.stroke_width > 0.0 {
+                    r.stroke_width *= avg_s;
+                }
+            }
+        }
+        Component::Axis(_)
+        | Component::Grid(_)
+        | Component::Legend(_)
+        | Component::LinkOpen { .. }
+        | Component::LinkClose
+        | Component::GroupOpen { .. }
+        | Component::GroupClose => {}
+    }
+}
+
+/// Renders a single component into the shared output sink. Shared across plain
+/// SVG streaming and element-tree construction so per-variant dispatch lives in
+/// one place.
+fn emit_component_with_options(
     c: &Component,
-    out: &mut String,
+    sink: &mut impl TagSink,
     grad_seen: &mut HashSet<String>,
     default_font: Option<&str>,
     text_as_paths: bool,
+    retain_transparent: bool,
 ) -> Result<()> {
     match c {
-        Component::Line(c) => c.write_svg(out),
-        Component::Rect(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Arrow(c) => c.write_svg(out),
-        Component::Bubble(c) => c.write_svg(out),
-        Component::Polyline(c) => c.write_svg(out),
-        Component::Circle(c) => c.write_svg(out),
-        Component::Polygon(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Text(c) => c.write_svg_with_options(out, default_font, text_as_paths),
-        Component::SmoothLine(c) => c.write_svg(out),
-        Component::MonotoneSmoothLine(c) => c.write_svg_monotone(out),
-        Component::StraightLine(c) => c.write_svg(out),
-        Component::SmoothLineFill(c) => c.write_svg(out, Some(grad_seen)),
-        Component::MonotoneSmoothLineFill(c) => c.write_svg_monotone(out, Some(grad_seen)),
-        Component::SmoothBand(c) => c.write_svg(out),
-        Component::MonotoneSmoothBand(c) => c.write_svg_monotone(out),
-        Component::StraightLineFill(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Grid(c) => c.write_svg(out),
-        Component::Axis(c) => c.write_svg_with_options(out, default_font, text_as_paths)?,
-        Component::Legend(c) => c.write_svg_with_options(out, default_font, false, text_as_paths),
-        Component::Pie(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Sector(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Ribbon(c) => c.write_svg(out, Some(grad_seen)),
-        Component::Shape(c) => c.write_svg(out),
-        Component::RawPath(c) => c.write_svg(out),
+        Component::Line(c) => c.emit_svg(sink),
+        Component::Rect(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Arrow(c) => c.emit_svg(sink),
+        Component::Bubble(c) => c.emit_svg(sink),
+        Component::Polyline(c) => c.emit_svg(sink),
+        Component::Circle(c) => c.emit_svg(sink),
+        Component::Polygon(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Text(c) => c.emit_svg_with_options(sink, default_font, text_as_paths),
+        Component::SmoothLine(c) => c.emit_svg(sink),
+        Component::MonotoneSmoothLine(c) => c.emit_svg_monotone(sink),
+        Component::StraightLine(c) => c.emit_svg(sink),
+        Component::SmoothLineFill(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::MonotoneSmoothLineFill(c) => c.emit_svg_monotone(sink, Some(grad_seen)),
+        Component::SmoothBand(c) => c.emit_svg(sink),
+        Component::MonotoneSmoothBand(c) => c.emit_svg_monotone(sink),
+        Component::StraightLineFill(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Grid(c) => c.emit_svg(sink),
+        Component::Axis(c) => {
+            c.emit_svg_with_flags(sink, default_font, text_as_paths, retain_transparent)?
+        }
+        Component::Legend(c) => c.emit_svg_with_options(sink, default_font, false, text_as_paths),
+        Component::Pie(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Sector(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Ribbon(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Shape(c) => c.emit_svg(sink),
+        Component::RawPath(c) => c.emit_svg(sink),
         Component::LinkOpen {
             href,
             target,
             tooltip,
-        } => write_link_open_svg(out, href, target.as_deref(), tooltip.as_deref()),
-        Component::LinkClose => out.push_str("</a>"),
+        } => emit_link_open(sink, href, target.as_deref(), tooltip.as_deref()),
+        Component::LinkClose => sink.close_container("a"),
         Component::GroupOpen {
             class,
             style,
             title,
-        } => write_group_open_svg(out, class.as_deref(), style.as_deref(), title.as_deref()),
-        Component::GroupClose => out.push_str("</g>"),
+        } => emit_group_open(sink, class.as_deref(), style.as_deref(), title.as_deref()),
+        Component::GroupClose => sink.close_container(TAG_GROUP),
     }
     Ok(())
 }
@@ -1952,5 +2739,211 @@ mod tests {
         }
         assert!(checked >= 30, "{checked} fixtures checked");
         assert_eq!(log_n, log_checked, "every log-axis chart compared");
+    }
+
+    fn assert_elements_equal(
+        a: &crate::charts::compact::Element<'_>,
+        b: &crate::charts::compact::Element<'_>,
+        label: &str,
+    ) {
+        assert_eq!(a.name, b.name, "{label}: element tag mismatch");
+        assert_eq!(a.attrs, b.attrs, "{label}: attrs mismatch on <{}>", a.name);
+        assert_eq!(
+            a.children.len(),
+            b.children.len(),
+            "{label}: child count mismatch on <{}>",
+            a.name
+        );
+        for (idx, (ca, cb)) in a.children.iter().zip(b.children.iter()).enumerate() {
+            match (ca, cb) {
+                (
+                    crate::charts::compact::Node::Text(ta),
+                    crate::charts::compact::Node::Text(tb),
+                ) => {
+                    assert_eq!(ta, tb, "{label}: text child {idx} inside <{}>", a.name);
+                }
+                (
+                    crate::charts::compact::Node::Element(ea),
+                    crate::charts::compact::Node::Element(eb),
+                ) => assert_elements_equal(ea, eb, label),
+                _ => panic!("{label}: child {idx} kind mismatch inside <{}>", a.name),
+            }
+        }
+    }
+
+    #[test]
+    fn tree_sink_matches_compact_parse_and_direct_compact_matches_post_pass() {
+        use crate::{BarChart, LineChart, MultiChart};
+
+        #[cfg_attr(not(feature = "mermaid"), allow(unused_mut))]
+        let mut canvases: Vec<(&str, Canvas)> = vec![
+            (
+                "line_area_gradient",
+                LineChart::from_json(
+                    r##"{"title_text":"Area","series_smooth":true,"series_fill":true,"series_list":[{"name":"A","data":[3,5,2,6]},{"name":"B","data":[1,4,6,2]}],"x_axis_data":["a","b","c","d"]}"##,
+                )
+                .unwrap()
+                .canvas()
+                .unwrap(),
+            ),
+            (
+                "bar_tooltip_style",
+                BarChart::from_json(
+                    r##"{"title_text":"Bars","tooltip_show":true,"x_axis_data":["a","b","c"],"series_list":[{"name":"A","data":[3,5,2],"label_show":true}]}"##,
+                )
+                .unwrap()
+                .canvas()
+                .unwrap(),
+            ),
+            (
+                "bar_sketch",
+                BarChart::from_json(
+                    r##"{"sketch":true,"x_axis_data":["a","b","c"],"series_list":[{"name":"A","data":[3,5,2]}]}"##,
+                )
+                .unwrap()
+                .canvas()
+                .unwrap(),
+            ),
+            (
+                "multi_sub_canvases",
+                MultiChart::from_json(
+                    r##"{"columns":2,"child_charts":[{"type":"bar","series_list":[{"name":"A","data":[1,2]}],"x_axis_data":["a","b"]},{"type":"pie","series_list":[{"name":"X","data":[3]},{"name":"Y","data":[7]}]}]}"##,
+                )
+                .unwrap()
+                .canvas()
+                .unwrap(),
+            ),
+        ];
+
+        #[cfg(feature = "mermaid")]
+        {
+            canvases.push((
+                "mermaid_accessibility",
+                crate::MermaidChart::new(
+                    "flowchart LR\n  accTitle: Auth <Title> & 'Quote'\n  accDescr: Checks A < B & 'C'\n  A[Client] --> B[Server]",
+                )
+                .layout_canvas()
+                .unwrap()
+                .0,
+            ));
+            canvases.push((
+                "mermaid_animated_style",
+                crate::MermaidChart::from_json(
+                    r#"{"source":"flowchart LR\n  A-->B","animation":{"duration":400}}"#,
+                )
+                .unwrap()
+                .layout_canvas()
+                .unwrap()
+                .0,
+            ));
+        }
+
+        for (label, canvas) in canvases {
+            let mut direct_tree = canvas.to_element_tree_with_style(None).unwrap();
+            let plain_svg = canvas.svg().unwrap();
+            let parsed_tree = crate::charts::compact::parse(&plain_svg).unwrap();
+            assert_elements_equal(&direct_tree, &parsed_tree, label);
+
+            crate::charts::compact::compact_element_tree(&mut direct_tree);
+            let mut serialized_direct = String::new();
+            crate::charts::compact::serialize(&direct_tree, &mut serialized_direct);
+            let expected_compact = crate::compact_svg(&plain_svg);
+            assert_eq!(expected_compact, serialized_direct, "{label}: compact tree");
+
+            let mut compact_canvas = canvas.clone();
+            compact_canvas.compact = true;
+            assert_eq!(
+                expected_compact,
+                compact_canvas.svg().unwrap(),
+                "{label}: canvas.compact = true"
+            );
+        }
+    }
+
+    #[test]
+    fn to_primitive_components_handles_sketch_text_paths_tips_and_sub_canvases() {
+        use crate::{BarChart, Component, MultiChart};
+
+        // 1. Sketch mode lowers bars/grid/axes to hand-drawn RawPaths.
+        let sketch_canvas = BarChart::from_json(
+            r##"{"sketch":true,"x_axis_data":["Mon","Tue"],"series_list":[{"name":"S","data":[10,20]}]}"##,
+        )
+        .unwrap()
+        .canvas()
+        .unwrap();
+        let sketch_prims = sketch_canvas.to_primitive_components().unwrap();
+        assert!(
+            sketch_prims
+                .iter()
+                .any(|c| matches!(c, Component::RawPath(r) if r.d.contains(" C "))),
+            "sketch primitives should contain lowered cubic RawPaths"
+        );
+        assert!(
+            !sketch_prims.iter().any(|c| matches!(
+                c,
+                Component::Axis(_) | Component::Grid(_) | Component::Legend(_)
+            )),
+            "composites must be expanded in sketch primitives"
+        );
+        assert!(
+            !sketch_prims
+                .iter()
+                .any(|c| matches!(c, Component::Rect(r) if r.width < 100.0 && r.height < 200.0)),
+            "sketch data bars must be lowered rather than emitted as raw data Rects"
+        );
+
+        // 2. text_as_paths lowers every label into RawPath outlines with zero Text left.
+        let paths_canvas = BarChart::from_json(
+            r##"{"title_text":"Paths","text_as_paths":true,"x_axis_data":["A","B"],"series_list":[{"name":"S","data":[4,8]}]}"##,
+        )
+        .unwrap()
+        .canvas()
+        .unwrap();
+        let path_prims = paths_canvas.to_primitive_components().unwrap();
+        assert!(
+            !path_prims.iter().any(|c| matches!(c, Component::Text(_))),
+            "text_as_paths primitives must contain zero Component::Text"
+        );
+        assert!(
+            path_prims
+                .iter()
+                .any(|c| matches!(c, Component::RawPath(r) if !r.d.is_empty())),
+            "text_as_paths primitives must contain glyph outline RawPaths"
+        );
+
+        // 3. tooltip.show strips CSS `:hover`-only `.ct-tip` texts.
+        let tip_canvas = BarChart::from_json(
+            r##"{"tooltip_show":true,"x_axis_data":["A","B"],"series_list":[{"name":"S","data":[4,8]}]}"##,
+        )
+        .unwrap()
+        .canvas()
+        .unwrap();
+        assert!(tip_canvas.svg().unwrap().contains("ct-tip"));
+        let tip_prims = tip_canvas.to_primitive_components().unwrap();
+        assert!(
+            !tip_prims.iter().any(|c| matches!(
+                c,
+                Component::Text(t) if t.class.as_deref().is_some_and(|cl| cl.contains("ct-tip"))
+            )),
+            "standalone primitives must strip hover-only .ct-tip labels"
+        );
+
+        // 4. MultiChart flattens sub_canvases into translated root primitives.
+        let multi = MultiChart::from_json(
+            r##"{"columns":2,"child_charts":[{"type":"bar","series_list":[{"name":"A","data":[3,6]}],"x_axis_data":["x","y"]},{"type":"pie","series_list":[{"name":"P","data":[4]},{"name":"Q","data":[6]}]}]}"##,
+        )
+        .unwrap()
+        .canvas()
+        .unwrap();
+        let multi_prims = multi.to_primitive_components().unwrap();
+        assert!(
+            !multi_prims.iter().any(|c| matches!(
+                c,
+                Component::Axis(_) | Component::Grid(_) | Component::Legend(_)
+            )),
+            "MultiChart primitives must expand every child composite"
+        );
+        assert!(multi_prims.iter().any(|c| matches!(c, Component::Pie(_))));
+        assert!(multi_prims.iter().any(|c| matches!(c, Component::Rect(_))));
     }
 }

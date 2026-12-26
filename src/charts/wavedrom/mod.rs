@@ -63,7 +63,7 @@ impl_diagram_chart!(
 );
 
 impl WaveDromChart {
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         let spec = parser::parse_wavedrom(&self.source)?;
         let theme = self.active_theme();
         match spec {

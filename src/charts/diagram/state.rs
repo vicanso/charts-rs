@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, RawPath, Rect};
 use super::super::error::{Error, Result};
@@ -222,7 +223,7 @@ fn pick_outer_member_on_side(
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     st: &mut ParsedStateDiagram,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if st.nodes.is_empty() && st.subgraphs.is_empty() {
         return Err(Error::Params {
             message: "stateDiagram has no states".to_string(),
@@ -1032,6 +1033,5 @@ pub(crate) fn render(
         ctx.end_linked_item(&mut cc, item);
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

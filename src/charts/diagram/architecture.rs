@@ -1722,7 +1722,7 @@ pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     parsed: &ParsedArchitecture,
     options: &ArchitectureOptions,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let palette = ctx.palette;
     let font_family = ctx.font_family;
     let font_size = options.font_size.unwrap_or(12.0);
@@ -2163,6 +2163,5 @@ pub(crate) fn render(
         ctx.close_group(&mut cc, lbl_group);
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

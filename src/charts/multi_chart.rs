@@ -30,7 +30,6 @@ use super::base::{overlay_texts, reserved_margin};
 use super::canvas;
 use super::common::{AnimationConfig, SketchConfig, TextConfig};
 use super::component::Rect;
-use super::component::generate_svg;
 use super::entry::InheritedMultiOpts;
 use super::font::DEFAULT_FONT_FAMILY;
 use super::params::{
@@ -333,10 +332,11 @@ impl MultiChart {
     }
     fn layout_grid(
         &self,
-        arr: &mut Vec<String>,
+        canvases: &mut Vec<canvas::Canvas>,
         margin_left: f32,
         margin_top: f32,
         reserved: &Box,
+        retain_transparent: bool,
     ) -> canvas::Result<(f32, f32)> {
         struct GridItem {
             row: usize,
@@ -456,7 +456,7 @@ impl MultiChart {
         let mut max_bottom = 0.0_f32;
         for (idx, item) in self.charts.iter().enumerate() {
             let result = if let Some((px, py)) = item.position() {
-                item.render_placed(
+                item.layout_placed(
                     px,
                     py,
                     None,
@@ -464,12 +464,13 @@ impl MultiChart {
                     &self.sketch,
                     &self.animation,
                     self.text_as_paths,
+                    retain_transparent,
                 )?
             } else if let Some(ref p) = placements[idx] {
                 let cx = margin_left + p.col as f32 * (cell_w + cg);
                 let cy = row_ys[p.row];
                 let cw = cell_w * p.col_span as f32 + cg * (p.col_span - 1) as f32;
-                item.render_placed(
+                item.layout_placed(
                     cx,
                     cy,
                     Some(cw),
@@ -477,13 +478,14 @@ impl MultiChart {
                     &self.sketch,
                     &self.animation,
                     self.text_as_paths,
+                    retain_transparent,
                 )?
             } else {
                 continue;
             };
             max_bottom = max_bottom.max(result.bottom);
             max_right = max_right.max(result.right);
-            arr.push(result.svg);
+            canvases.push(result.canvas);
         }
 
         let total_w = self.width.unwrap_or_else(|| {
@@ -550,15 +552,23 @@ impl MultiChart {
             dark_mc.background_color = Some(Color::transparent());
         }
 
-        let (light_svg, dark_svg) =
-            super::adaptive::with_dual_pass_mode(|| -> canvas::Result<(String, String)> {
-                Ok((light_mc.svg()?, dark_mc.svg()?))
-            })?;
-        super::adaptive::merge_adaptive_svg(&light_svg, &dark_svg, compact)
+        let pre_light = super::limits::snapshot_counters();
+        let light_canvas = light_mc.layout_canvas_with(true)?;
+        let dark_canvas =
+            super::limits::with_mirrored_pass(pre_light, || dark_mc.layout_canvas_with(true))?;
+        super::adaptive::merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)
     }
 
-    /// Converts the chart to svg.
-    pub fn svg(&self) -> canvas::Result<String> {
+    /// Lays out all child charts and returns the root [`Canvas`](canvas::Canvas) scene.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.layout_canvas_with(false)
+    }
+
+    pub(crate) fn layout_canvas_with(
+        &self,
+        retain_transparent: bool,
+    ) -> canvas::Result<canvas::Canvas> {
         if let Some(width) = self.width
             && (!width.is_finite() || width <= 0.0)
         {
@@ -566,12 +576,7 @@ impl MultiChart {
                 message: "width must be a positive finite number".to_string(),
             });
         }
-        let has_dark = self.dark_theme.is_some()
-            || self.charts.iter().any(|ch| ch.frame().dark_theme.is_some());
-        if has_dark && !super::adaptive::in_dual_pass_mode() {
-            return self.svg_adaptive();
-        }
-        let mut arr = vec![];
+        let mut children = Vec::with_capacity(self.charts.len());
         let font_family = if self.font_family.is_empty() {
             DEFAULT_FONT_FAMILY
         } else {
@@ -584,7 +589,13 @@ impl MultiChart {
         let margin_left = self.margin.left + reserved.left;
 
         let (x, y) = if self.columns > 0 {
-            self.layout_grid(&mut arr, margin_left, margin_top, &reserved)?
+            self.layout_grid(
+                &mut children,
+                margin_left,
+                margin_top,
+                &reserved,
+                retain_transparent,
+            )?
         } else {
             let mut y = 0.0;
             let mut x = 0.0;
@@ -613,7 +624,7 @@ impl MultiChart {
                     let target_x = item.frame().x.max(margin_left);
                     (target_x, target_y, frame)
                 };
-                let result = item.render_placed(
+                let result = item.layout_placed(
                     target_x,
                     target_y,
                     None,
@@ -621,6 +632,7 @@ impl MultiChart {
                     &self.sketch,
                     &self.animation,
                     self.text_as_paths,
+                    retain_transparent,
                 )?;
                 if result.bottom > y {
                     y = result.bottom;
@@ -628,16 +640,23 @@ impl MultiChart {
                 if result.right > x {
                     x = result.right;
                 }
-                arr.push(result.svg);
+                children.push(result.canvas);
             }
             x += self.margin.right + reserved.right;
             y += self.margin.bottom + reserved.bottom;
             (x, y)
         };
 
+        let mut root = canvas::Canvas::new(x, y);
+        root.compact = self.compact;
+        root.text_as_paths = self.text_as_paths;
+        root.explicit_chrome = true;
+        root.retain_transparent = retain_transparent;
+        root.skip_root_font_hoist = true;
+
         if let Some(background_color) = self.background_color {
-            arr.insert(
-                0,
+            root.chrome_rect(
+                canvas::ChromeRole::CanvasBackground,
                 Rect {
                     fill: Some(background_color.into()),
                     left: 0.0,
@@ -645,9 +664,11 @@ impl MultiChart {
                     width: x,
                     height: y,
                     ..Default::default()
-                }
-                .svg(),
+                },
             );
+        }
+        for child in children {
+            root.push_sub_canvas(child);
         }
 
         // The texts go over the children, placed on the whole picture.
@@ -655,21 +676,25 @@ impl MultiChart {
             || get_theme(&get_default_theme_name()).sub_title.font.color,
             |t| t.sub_title.font.color,
         );
-        let mut text_buf = String::new();
-        for text in overlay_texts(&self.texts, font_family, color) {
-            if let Some(text) = text.text(x, y) {
-                text.write_svg_with_options(&mut text_buf, None, self.text_as_paths);
-            }
-        }
-        if !text_buf.is_empty() {
-            arr.push(text_buf);
-        }
+        root.set_texts(overlay_texts(&self.texts, font_family, color));
+        Ok(root)
+    }
 
-        let svg = generate_svg(x, y, 0.0, 0.0, arr.join(""));
-        if self.compact {
-            return Ok(super::compact::compact_svg(&svg));
+    /// Converts the chart to svg.
+    pub fn svg(&self) -> canvas::Result<String> {
+        if let Some(width) = self.width
+            && (!width.is_finite() || width <= 0.0)
+        {
+            return Err(canvas::Error::Params {
+                message: "width must be a positive finite number".to_string(),
+            });
         }
-        Ok(svg)
+        let has_dark = self.dark_theme.is_some()
+            || self.charts.iter().any(|ch| ch.frame().dark_theme.is_some());
+        if has_dark {
+            return self.svg_adaptive();
+        }
+        self.layout_canvas_with(false)?.svg()
     }
 }
 

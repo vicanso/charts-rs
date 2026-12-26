@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::super::canvas::Canvas;
 use super::super::super::error::{Error, Result};
 use super::super::super::limits::{
     charge_edges_diagram, charge_nodes_diagram, without_structural_charge,
@@ -137,7 +138,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut seen_nodes: HashSet<String> = HashSet::new();
     let mut entries = Vec::new();
     for sl in lines {
@@ -208,6 +209,6 @@ pub(crate) fn render(
     sankey.margin.top = sankey.margin.top.max(12.0);
     sankey.margin.bottom = sankey.margin.bottom.max(14.0);
     let (w, h) = (sankey.width, sankey.height);
-    let svg = without_structural_charge(|| sankey.svg())?;
-    Ok((svg, w, h))
+    let canvas = without_structural_charge(|| sankey.canvas())?;
+    Ok((canvas, w, h))
 }

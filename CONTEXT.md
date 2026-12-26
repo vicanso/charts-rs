@@ -34,6 +34,10 @@ _Avoid_: parser、adapter
 与具体图语言无关的某一图种（时序、类、ER、流程、状态、C4 等）的中间表示 + 布局 + 渲染。
 _Avoid_: Mermaid 引擎、renderer
 
+**场景（Scene）**：
+布局完成、尚未编码为具体输出格式的可视几何图元与嵌套视口树。
+_Avoid_: SVG 树、DOM、画布字符串
+
 **转译器（Transpiler）**：
 把一种源格式确定性转换为某种图语言文本的部分。
 _Avoid_: converter、adapter

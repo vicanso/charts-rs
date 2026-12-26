@@ -223,6 +223,11 @@ impl MermaidChart {
         dc
     }
 
+    /// Lays out the diagram as a typed `Canvas` and returns `(canvas, width, height)`.
+    pub(crate) fn layout_canvas(&self) -> Result<(Canvas, f32, f32)> {
+        self.render_single()
+    }
+
     /// Renders the diagram and returns `(svg, actual_width, actual_height)`.
     pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
         super::adaptive::render_diagram_svg(
@@ -235,7 +240,7 @@ impl MermaidChart {
         )
     }
 
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         if self.source.trim().is_empty() {
             return Err(Error::Mermaid {
                 line: None,
@@ -327,7 +332,7 @@ impl MermaidChart {
 
         let chart_ref = &effective_chart;
 
-        let (svg, w, h) = match prep.kind {
+        let (mut canvas, w, h) = match prep.kind {
             DiagramKind::Flowchart(dir) => flowchart::render(
                 chart_ref,
                 &effective_theme,
@@ -494,9 +499,8 @@ impl MermaidChart {
                 super::diagram::c4::render(&ctx, &parsed).map_err(retag_c4_err_as_mermaid)
             }
         }?;
-        let svg =
-            inject_svg_accessibility(svg, prep.acc_title.as_deref(), prep.acc_descr.as_deref());
-        Ok((svg, w, h))
+        canvas.set_accessibility(prep.acc_title.as_deref(), prep.acc_descr.as_deref());
+        Ok((canvas, w, h))
     }
 
     pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
@@ -781,68 +785,6 @@ pub(crate) fn maybe_open_link(
     super::diagram::maybe_open_link(canvas, chart.allow_links, link)
 }
 
-fn escape_xml_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn inject_svg_accessibility(
-    svg: String,
-    acc_title: Option<&str>,
-    acc_descr: Option<&str>,
-) -> String {
-    let title = acc_title.filter(|s| !s.is_empty());
-    let descr = acc_descr.filter(|s| !s.is_empty());
-    if title.is_none() && descr.is_none() {
-        return svg;
-    }
-    let Some(svg_start) = svg.find("<svg") else {
-        return svg;
-    };
-    let Some(rel_end) = svg[svg_start..].find('>') else {
-        return svg;
-    };
-    let tag_end = svg_start + rel_end;
-
-    let mut attrs = String::from(" role=\"img\"");
-    if title.is_some() {
-        attrs.push_str(" aria-labelledby=\"mermaid-title\"");
-    }
-    if descr.is_some() {
-        attrs.push_str(" aria-describedby=\"mermaid-desc\"");
-    }
-
-    let mut children = String::new();
-    if let Some(t) = title {
-        children.push_str("<title id=\"mermaid-title\">");
-        children.push_str(&escape_xml_text(t));
-        children.push_str("</title>");
-    }
-    if let Some(d) = descr {
-        children.push_str("<desc id=\"mermaid-desc\">");
-        children.push_str(&escape_xml_text(d));
-        children.push_str("</desc>");
-    }
-
-    let mut out = String::with_capacity(svg.len() + attrs.len() + children.len());
-    out.push_str(&svg[..tag_end]);
-    out.push_str(&attrs);
-    out.push('>');
-    out.push_str(&children);
-    out.push_str(&svg[tag_end + 1..]);
-    out
-}
-
 /// Validates a Mermaid diagram source string without returning the SVG output.
 ///
 /// Runs preprocessing, syntax parsing, and semantic checks (such as cycle
@@ -850,7 +792,7 @@ fn inject_svg_accessibility(
 /// diagram types, returning a line-numbered [`Error::Mermaid`] on failure.
 #[cfg_attr(docsrs, doc(cfg(feature = "mermaid")))]
 pub fn mermaid_validate(source: &str) -> Result<()> {
-    MermaidChart::new(source).render().map(|_| ())
+    MermaidChart::new(source).layout_canvas().map(|_| ())
 }
 
 /// Renders a Mermaid diagram source string directly to SVG using the default theme.

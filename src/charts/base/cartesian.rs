@@ -123,18 +123,8 @@ impl ChartBase {
     }
     /// Renders background for canvas.
     pub(crate) fn render_background(&self, c: Canvas) {
-        if self.background_color.is_transparent() && !crate::charts::adaptive::in_dual_pass_mode() {
-            return;
-        }
         let mut c1 = c;
-        c1.rect(Rect {
-            fill: Some(self.background_color.into()),
-            left: 0.0,
-            top: 0.0,
-            width: self.width,
-            height: self.height,
-            ..Default::default()
-        });
+        c1.background_rect(self.background_color, self.width, self.height);
     }
     /// Renders background, title and legend, returning the top offset
     /// for the plotting area: the greater of the title and legend heights
@@ -788,6 +778,8 @@ impl ChartBase {
         c.compact = self.compact;
         c.text_as_paths = self.text_as_paths;
         c.sketch = self.sketch.clone();
+        c.explicit_chrome = true;
+        c.retain_transparent = self.retain_transparent;
         if !self.font_family.is_empty() {
             c.default_font_family = Some(std::rc::Rc::from(self.font_family.as_str()));
         }

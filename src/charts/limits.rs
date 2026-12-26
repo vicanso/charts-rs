@@ -150,6 +150,59 @@ pub(crate) fn is_active() -> bool {
     ACTIVE_LIMITS.with(|cell| cell.borrow().is_some())
 }
 
+/// Returns the current `(nodes, edges, work)` snapshot if a guard is active,
+/// or `None` when no guard is installed.
+pub(crate) fn snapshot_counters() -> Option<(usize, usize, u64)> {
+    ACTIVE_LIMITS.with(|cell| cell.borrow().as_ref().map(|a| (a.nodes, a.edges, a.work)))
+}
+
+struct RestorePostLightGuard {
+    post_nodes: usize,
+    post_edges: usize,
+    post_work: u64,
+}
+
+impl Drop for RestorePostLightGuard {
+    fn drop(&mut self) {
+        ACTIVE_LIMITS.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.nodes = self.post_nodes;
+                active.edges = self.post_edges;
+                active.work = self.post_work;
+            }
+        });
+    }
+}
+
+/// Runs `f` (the dark pass of a `dark_theme` render) with `(nodes, edges, work)`
+/// rewound to `pre_light`, restoring the post-light counters on exit or unwind
+/// so adaptive dual-pass renders charge [`RenderLimits`] strictly `1x` and hit
+/// deterministic work-budget early-stops symmetrically.
+pub(crate) fn with_mirrored_pass<T>(
+    pre_light: Option<(usize, usize, u64)>,
+    f: impl FnOnce() -> T,
+) -> T {
+    let Some((pre_nodes, pre_edges, pre_work)) = pre_light else {
+        return f();
+    };
+    let post = ACTIVE_LIMITS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        slot.as_mut().map(|active| {
+            let guard = RestorePostLightGuard {
+                post_nodes: active.nodes,
+                post_edges: active.edges,
+                post_work: active.work,
+            };
+            active.nodes = pre_nodes;
+            active.edges = pre_edges;
+            active.work = pre_work;
+            guard
+        })
+    });
+    let _guard = post;
+    f()
+}
+
 /// Returns a clone of the active [`RenderLimits`], if any.
 #[allow(dead_code)]
 pub(crate) fn active_limits() -> Option<RenderLimits> {

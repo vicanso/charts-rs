@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text};
 use super::super::component::LegendCategory;
 use super::super::error::Result;
@@ -847,7 +848,7 @@ pub(crate) fn render(
     chart: &PlantUmlChart,
     theme_name: &str,
     prep: &Preprocessed,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let parsed = parse(&prep.lines)?;
     let _ = parsed.project_start;
 
@@ -908,6 +909,7 @@ pub(crate) fn render(
     gantt.margin = chart.base.margin;
     gantt.compact = chart.base.compact;
     gantt.text_as_paths = chart.base.text_as_paths;
+    gantt.retain_transparent = chart.base.retain_transparent;
     gantt.sketch = chart.base.sketch.clone();
     gantt.animation = chart.base.animation.clone();
     gantt.explicit_animation = chart.base.explicit_animation;
@@ -970,5 +972,5 @@ pub(crate) fn render(
         gantt.legend.category = LegendCategory::RoundRect;
     }
     let (w, h) = (gantt.width, gantt.height);
-    Ok((gantt.svg()?, w, h))
+    Ok((gantt.canvas()?, w, h))
 }

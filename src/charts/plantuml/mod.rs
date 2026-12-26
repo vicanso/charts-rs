@@ -25,6 +25,7 @@ mod state;
 use std::sync::Arc;
 
 use super::base::{ChartBase, DiagramState, check_theme_name};
+use super::canvas::Canvas;
 use super::color::{Color, ensure_readable_text};
 use super::common::SketchConfig;
 use super::diagram::{DiagramRenderContext, style};
@@ -129,7 +130,7 @@ impl PlantUmlChart {
         (Arc::new(resolved), palette)
     }
 
-    fn render_single(&self) -> Result<(String, f32, f32)> {
+    fn render_single(&self) -> Result<(Canvas, f32, f32)> {
         if self.source.trim().is_empty() {
             return Err(diagram_err(
                 None,
@@ -287,7 +288,7 @@ fn render_preprocessed(
     chart: &PlantUmlChart,
     theme_name: &str,
     prep: &Preprocessed,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     match prep.kind {
         PlantUmlKind::Sequence => sequence::render(chart, theme_name, prep),
         PlantUmlKind::Class => class::render(chart, theme_name, prep),

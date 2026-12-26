@@ -153,7 +153,7 @@ pub(crate) fn render(
     grid: &DiagramGrid,
     scene: &Scene,
     theme: &Theme,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if !chart.base.width.is_finite()
         || !chart.base.height.is_finite()
         || chart.base.width < 0.0
@@ -270,16 +270,7 @@ pub(crate) fn render(
     } else {
         theme.background_color
     };
-    if !canvas_bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
-        canvas.rect(Rect {
-            fill: Some(Fill::Solid(canvas_bg)),
-            left: 0.0,
-            top: 0.0,
-            width: content_w,
-            height: content_h,
-            ..Default::default()
-        });
-    }
+    canvas.background_rect(canvas_bg, content_w, content_h);
 
     if header_h > 0.0 {
         draw_diagram_header(
@@ -426,7 +417,7 @@ pub(crate) fn render(
         }
     }
 
-    Ok((canvas.svg()?, out_w, out_h))
+    Ok((canvas, out_w, out_h))
 }
 
 #[derive(Clone, Copy)]

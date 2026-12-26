@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, RawPath, Rect};
 use super::super::error::{Error, Result};
@@ -165,7 +166,7 @@ fn build_bang_path(cx: f32, cy: f32, w: f32, h: f32) -> String {
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     mm: &ParsedMindmap,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if mm.nodes.is_empty() {
         return Err(Error::Params {
             message: "mindmap has no nodes".to_string(),
@@ -632,6 +633,5 @@ pub(crate) fn render(
         ctx.close_group(&mut cc, node_group);
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

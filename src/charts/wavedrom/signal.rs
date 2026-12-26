@@ -117,7 +117,7 @@ pub(crate) fn render(
     chart: &WaveDromChart,
     diagram: &SignalDiagram,
     theme: &Theme,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let bg_override = chart
         .has_custom_background()
         .then_some(chart.base.background_color);
@@ -220,16 +220,7 @@ pub(crate) fn render(
     if let Some(a) = anim {
         canvas = canvas.with_style(&a.diagram_fade_css());
     }
-    if !palette.bg.is_transparent() || crate::charts::adaptive::in_dual_pass_mode() {
-        canvas.rect(Rect {
-            fill: Some(Fill::Solid(palette.bg)),
-            left: 0.0,
-            top: 0.0,
-            width: content_w,
-            height: content_h,
-            ..Default::default()
-        });
-    }
+    canvas.background_rect(palette.bg, content_w, content_h);
     if chart_header_h > 0.0 {
         draw_diagram_header(
             &mut canvas,
@@ -384,8 +375,7 @@ pub(crate) fn render(
         }
     }
 
-    let svg = canvas.svg()?;
-    Ok((svg, out_w, out_h))
+    Ok((canvas, out_w, out_h))
 }
 
 fn wave_token_char(tok: WaveToken) -> char {

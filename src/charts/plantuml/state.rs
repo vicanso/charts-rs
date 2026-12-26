@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::diagram::layout::{LayoutDirection, NoteSide};
 use super::super::diagram::state as diag_state;
@@ -899,7 +900,7 @@ pub(crate) fn render(
     chart: &PlantUmlChart,
     theme_name: &str,
     prep: &Preprocessed,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut st = parse(&prep.lines, prep.skinparam.direction)?;
     if st.title.is_none() {
         st.title = prep.title.clone();

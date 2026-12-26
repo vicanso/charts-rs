@@ -448,18 +448,20 @@ struct SvgOutlineBuilder<'a> {
     origin_x: f32,
     baseline_y: f32,
     scale: f32,
+    transform: Option<[f32; 6]>,
     pending_sep: bool,
 }
 
 impl SvgOutlineBuilder<'_> {
     #[inline]
-    fn tx(&self, gx: f32) -> f32 {
-        self.origin_x + gx * self.scale
-    }
-
-    #[inline]
-    fn ty(&self, gy: f32) -> f32 {
-        self.baseline_y - gy * self.scale
+    fn map_point(&self, gx: f32, gy: f32) -> (f32, f32) {
+        let px = self.origin_x + gx * self.scale;
+        let py = self.baseline_y - gy * self.scale;
+        if let Some([a, b, c, d, e, f]) = self.transform {
+            (a * px + c * py + e, b * px + d * py + f)
+        } else {
+            (px, py)
+        }
     }
 
     #[inline]
@@ -467,9 +469,10 @@ impl SvgOutlineBuilder<'_> {
         if self.pending_sep {
             self.out.push(' ');
         }
-        push_path_num(self.out, self.tx(gx));
+        let (x, y) = self.map_point(gx, gy);
+        push_path_num(self.out, x);
         self.out.push(' ');
-        push_path_num(self.out, self.ty(gy));
+        push_path_num(self.out, y);
         self.pending_sep = true;
     }
 }
@@ -531,10 +534,79 @@ pub(crate) struct TextPathSpec<'a> {
     pub(crate) runs: &'a [TextPathRun<'a>],
 }
 
+/// Parses simple SVG transform lists (`translate`, `rotate`, `scale`) into a
+/// column-major 2x3 affine matrix `[a, b, c, d, e, f]`.
+fn parse_svg_transform(raw: &str) -> Option<[f32; 6]> {
+    #[inline]
+    fn mul(m1: [f32; 6], m2: [f32; 6]) -> [f32; 6] {
+        [
+            m1[0] * m2[0] + m1[2] * m2[1],
+            m1[1] * m2[0] + m1[3] * m2[1],
+            m1[0] * m2[2] + m1[2] * m2[3],
+            m1[1] * m2[2] + m1[3] * m2[3],
+            m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+            m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+        ]
+    }
+    let mut acc = [1.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut rest = raw.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut any = false;
+    while !rest.is_empty() {
+        let open = rest.find('(')?;
+        let close = rest[open..].find(')')? + open;
+        let name = rest[..open].trim();
+        let args: Vec<f32> = rest[open + 1..close]
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<f32>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let mat = match name {
+            "translate" => {
+                let tx = *args.first()?;
+                let ty = args.get(1).copied().unwrap_or(0.0);
+                [1.0, 0.0, 0.0, 1.0, tx, ty]
+            }
+            "rotate" => {
+                let rad = (*args.first()?).to_radians();
+                let (s, c) = (rad.sin(), rad.cos());
+                if args.len() >= 3 {
+                    let (cx, cy) = (args[1], args[2]);
+                    let r = [c, s, -s, c, 0.0, 0.0];
+                    mul(
+                        [1.0, 0.0, 0.0, 1.0, cx, cy],
+                        mul(r, [1.0, 0.0, 0.0, 1.0, -cx, -cy]),
+                    )
+                } else {
+                    [c, s, -s, c, 0.0, 0.0]
+                }
+            }
+            "scale" => {
+                let sx = *args.first()?;
+                let sy = args.get(1).copied().unwrap_or(sx);
+                [sx, 0.0, 0.0, sy, 0.0, 0.0]
+            }
+            _ => return None,
+        };
+        acc = mul(acc, mat);
+        any = true;
+        rest = rest[close + 1..].trim_start();
+    }
+    any.then_some(acc)
+}
+
 /// Converts a text element specification into merged SVG `<path d="...">` data
 /// matching `usvg 0.50` baseline alignment, pair kerning, `text-anchor`,
-/// bold/italic selection, multi-line stepping, and registered CJK glyph fallback.
-pub(crate) fn text_to_svg_path(spec: &TextPathSpec<'_>) -> String {
+/// bold/italic selection, multi-line stepping, and registered CJK glyph fallback,
+/// optionally baking an SVG `transform` attribute directly into emitted
+/// outline coordinates.
+pub(crate) fn text_to_svg_path_transformed(
+    spec: &TextPathSpec<'_>,
+    transform: Option<&str>,
+) -> String {
+    let parsed_transform = transform.and_then(parse_svg_transform);
     let font_size = spec.font_size.unwrap_or(14.0);
     if !font_size.is_finite() || font_size <= 0.0 {
         return String::new();
@@ -685,6 +757,7 @@ pub(crate) fn text_to_svg_path(spec: &TextPathSpec<'_>) -> String {
                     origin_x: pen_x,
                     baseline_y,
                     scale,
+                    transform: parsed_transform,
                     pending_sep: false,
                 };
                 let _ = face.outline_glyph(g.gid, &mut builder);

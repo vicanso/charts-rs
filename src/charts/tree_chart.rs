@@ -361,7 +361,7 @@ impl TreeChart {
             |c| &c.base,
             |c| &mut c.base,
             |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            |c| c.canvas()?.svg(),
+            Self::canvas,
         )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)

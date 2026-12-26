@@ -679,10 +679,6 @@ impl TableChart {
             let (c, height) = self.layout()?;
             return Ok((c.svg()?, height));
         };
-        if super::adaptive::in_dual_pass_mode() {
-            let (c, height) = self.layout()?;
-            return Ok((c.svg()?, height));
-        }
 
         let light_theme = self
             .applied_theme
@@ -694,21 +690,18 @@ impl TableChart {
         let mut light_chart = self.clone();
         light_chart.dark_theme = None;
         light_chart.compact = false;
+        light_chart.retain_transparent = true;
 
         let mut dark_chart = self.to_dark_pass(dark_theme);
         dark_chart.dark_theme = None;
         dark_chart.compact = false;
+        dark_chart.retain_transparent = true;
 
-        let (light_svg, height, dark_svg) =
-            super::adaptive::with_dual_pass_mode(|| -> canvas::Result<(String, f32, String)> {
-                let (lc, lh) = light_chart.layout()?;
-                let l_svg = lc.svg()?;
-                let (dc, _dh) = dark_chart.layout()?;
-                let d_svg = dc.svg()?;
-                Ok((l_svg, lh, d_svg))
-            })?;
+        let pre_light = super::limits::snapshot_counters();
+        let (lc, height) = light_chart.layout()?;
+        let (dc, _dh) = super::limits::with_mirrored_pass(pre_light, || dark_chart.layout())?;
 
-        let merged = super::adaptive::merge_adaptive_svg(&light_svg, &dark_svg, compact)?;
+        let merged = super::adaptive::merge_adaptive_canvases(&lc, &dc, compact)?;
         Ok((merged, height))
     }
 
@@ -748,14 +741,17 @@ impl TableChart {
             if !self.sub_title.text.is_empty() {
                 title_height += self.sub_title.height;
             }
-            c.rect(Rect {
-                fill: Some(self.background_color.into()),
-                left: 0.0,
-                top: 0.0,
-                width: c.width(),
-                height: title_height,
-                ..Default::default()
-            });
+            c.chrome_rect(
+                super::canvas::ChromeRole::CanvasBackground,
+                Rect {
+                    fill: Some(self.background_color.into()),
+                    left: 0.0,
+                    top: 0.0,
+                    width: c.width(),
+                    height: title_height,
+                    ..Default::default()
+                },
+            );
         }
 
         let title_height = self.render_title(c.child(Box::default()));
@@ -873,16 +869,19 @@ impl TableChart {
             let anim_class = self.animation.as_ref().map(|_| "table-anim".to_string());
             let anim_style = self.animation.as_ref().map(|a| a.delay_style(i));
 
-            c.rect(Rect {
-                fill: Some(bg_color.into()),
-                top,
-                width: c.width(),
-                height: row_height,
-                class: anim_class.clone(),
-                style: anim_style.clone(),
-                ..Default::default()
-            });
-            if !self.border_color.is_transparent() || super::adaptive::in_dual_pass_mode() {
+            c.chrome_rect(
+                super::canvas::ChromeRole::TableRowBand,
+                Rect {
+                    fill: Some(bg_color.into()),
+                    top,
+                    width: c.width(),
+                    height: row_height,
+                    class: anim_class.clone(),
+                    style: anim_style.clone(),
+                    ..Default::default()
+                },
+            );
+            if !self.border_color.is_transparent() || c.retain_transparent {
                 c.line(Line {
                     color: Some(self.border_color),
                     stroke_width: self.border_width.unwrap_or(1.0),
@@ -1002,16 +1001,16 @@ impl TableChart {
         // The reserved room is in the background of the table, below
         // everything else: the rows have only filled what is theirs.
         if reserved != Box::default() {
-            c.components.borrow_mut().insert(
-                0,
-                Component::Rect(Rect {
+            c.prepend_chrome_rect(
+                super::canvas::ChromeRole::CanvasBackground,
+                Rect {
                     fill: Some(self.background_color.into()),
                     left: 0.0,
                     top: 0.0,
                     width: self.width,
                     height,
                     ..Default::default()
-                }),
+                },
             );
         }
 
@@ -1231,5 +1230,40 @@ mod tests {
         table_chart.spans = vec![150.0, 0.4];
         table_chart.text_aligns = vec![Align::Left, Align::Center, Align::Center];
         assert_snapshot!("table_chart/basic_grafana.svg", table_chart.svg().unwrap());
+    }
+
+    #[test]
+    fn sketch_preserves_tall_row_bands_via_chrome_role() {
+        let mut table = TableChart::new(vec![
+            vec!["Item".to_string(), "Status".to_string()],
+            vec!["Tall Row One".to_string(), "OK".to_string()],
+            vec!["Tall Row Two".to_string(), "WARN".to_string()],
+        ]);
+        table.body.row_height = 64.0;
+        table.sketch = Some(crate::SketchConfig::default());
+
+        let (canvas, _height) = table.layout().unwrap();
+        assert!(canvas.explicit_chrome);
+        let row_band_rects = canvas
+            .components
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| canvas.role_of(*i) == Some(super::canvas::ChromeRole::TableRowBand))
+            .count();
+        // Header + 2 tall body bands (> 45px) each carry `ChromeRole::TableRowBand`.
+        assert_eq!(3, row_band_rects);
+
+        let svg = table.svg().unwrap();
+        // Header + 2 tall body bands (> 45px) must stay crisp `<rect` chrome,
+        // never perturbed into wobbly `<path>` elements.
+        assert!(
+            svg.matches("<rect").count() >= 3,
+            "expected crisp chrome <rect> bands in sketch table SVG:\n{svg}"
+        );
+        assert!(
+            !svg.contains(" Z\" fill=\"#FAF9F9\""),
+            "tall row band was mistakenly sketched into a path:\n{svg}"
+        );
     }
 }

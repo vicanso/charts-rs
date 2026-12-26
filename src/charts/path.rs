@@ -29,11 +29,128 @@ pub(crate) struct PathBuilder<'a> {
 }
 
 #[inline]
-fn to_tenths(v: f32) -> i64 {
+pub(crate) fn to_tenths(v: f32) -> i64 {
     if !v.is_finite() {
         return 0;
     }
     (v.clamp(-1e14, 1e14) as f64 * 10.0).round_ties_even() as i64
+}
+
+#[inline]
+pub(crate) fn tenths_to_f32(t: i64) -> f32 {
+    ((t as f64) / 10.0) as f32
+}
+
+/// Typed path command in absolute canvas coordinates (0.1 px quantized when
+/// produced through [`PathCmdBuf`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PathCmd {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    ArcTo {
+        rx: f32,
+        ry: f32,
+        rot: f32,
+        large_arc: bool,
+        sweep: bool,
+        x: f32,
+        y: f32,
+    },
+    Close,
+}
+
+/// Shared sink implemented by both [`PathBuilder`] (streaming SVG `d`) and
+/// [`PathCmdBuf`] (collecting typed [`PathCmd`] segments without string
+/// serialization).
+pub(crate) trait PathSink {
+    fn move_to(&mut self, x: f32, y: f32);
+    fn line_to(&mut self, x: f32, y: f32);
+    fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32);
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32);
+    #[allow(clippy::too_many_arguments)]
+    fn arc_to(&mut self, rx: f32, ry: f32, rot: f32, large: u8, sweep: u8, x: f32, y: f32);
+    fn close(&mut self);
+}
+
+/// Collects typed [`PathCmd`] segments using the exact same `0.1 px` tenths
+/// quantization rules as [`PathBuilder`].
+#[derive(Default)]
+pub(crate) struct PathCmdBuf {
+    pub(crate) cmds: Vec<PathCmd>,
+}
+
+impl PathCmdBuf {
+    pub(crate) fn with_capacity(cap: usize) -> Self {
+        Self {
+            cmds: Vec::with_capacity(cap),
+        }
+    }
+}
+
+impl PathSink for PathCmdBuf {
+    #[inline]
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.cmds.push(PathCmd::MoveTo(
+            tenths_to_f32(to_tenths(x)),
+            tenths_to_f32(to_tenths(y)),
+        ));
+    }
+
+    #[inline]
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.cmds.push(PathCmd::LineTo(
+            tenths_to_f32(to_tenths(x)),
+            tenths_to_f32(to_tenths(y)),
+        ));
+    }
+
+    #[inline]
+    fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.cmds.push(PathCmd::CubicTo(
+            tenths_to_f32(to_tenths(x1)),
+            tenths_to_f32(to_tenths(y1)),
+            tenths_to_f32(to_tenths(x2)),
+            tenths_to_f32(to_tenths(y2)),
+            tenths_to_f32(to_tenths(x)),
+            tenths_to_f32(to_tenths(y)),
+        ));
+    }
+
+    #[inline]
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.cmds.push(PathCmd::QuadTo(
+            tenths_to_f32(to_tenths(x1)),
+            tenths_to_f32(to_tenths(y1)),
+            tenths_to_f32(to_tenths(x)),
+            tenths_to_f32(to_tenths(y)),
+        ));
+    }
+
+    #[inline]
+    fn arc_to(&mut self, rx: f32, ry: f32, rot: f32, large: u8, sweep: u8, x: f32, y: f32) {
+        let rx_t = to_tenths(rx);
+        let ry_t = to_tenths(ry);
+        if rx_t == 0 && ry_t == 0 {
+            self.line_to(x, y);
+            return;
+        }
+        self.cmds.push(PathCmd::ArcTo {
+            rx: tenths_to_f32(rx_t),
+            ry: tenths_to_f32(ry_t),
+            rot: tenths_to_f32(to_tenths(rot)),
+            large_arc: large != 0,
+            sweep: sweep != 0,
+            x: tenths_to_f32(to_tenths(x)),
+            y: tenths_to_f32(to_tenths(y)),
+        });
+    }
+
+    #[inline]
+    fn close(&mut self) {
+        self.cmds.push(PathCmd::Close);
+    }
 }
 
 #[inline]
@@ -359,6 +476,38 @@ impl<'a> PathBuilder<'a> {
     }
 }
 
+impl PathSink for PathBuilder<'_> {
+    #[inline]
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.move_to(x, y);
+    }
+
+    #[inline]
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.line_to(x, y);
+    }
+
+    #[inline]
+    fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.cubic_to(x1, y1, x2, y2, x, y);
+    }
+
+    #[inline]
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.quad_to(x1, y1, x, y);
+    }
+
+    #[inline]
+    fn arc_to(&mut self, rx: f32, ry: f32, rot: f32, large: u8, sweep: u8, x: f32, y: f32) {
+        self.arc_to(rx, ry, rot, large, sweep, x, y);
+    }
+
+    #[inline]
+    fn close(&mut self) {
+        self.close();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 /// A quadratic Bézier segment from `(x1, y1)` to `(x2, y2)` with a computed
 /// control point.
@@ -517,6 +666,7 @@ impl SmoothCurve {
 
     /// Writes smooth path data with vertical overshoot clamping when `points`
     /// form an open x-monotonic sequence (both increasing and decreasing x).
+    #[cfg(test)]
     pub(crate) fn write_monotone_points(
         points: &[Point],
         close: bool,
@@ -525,14 +675,14 @@ impl SmoothCurve {
         Self::write_points_with(points, close, true, out)
     }
 
-    /// Writes smooth path data directly into a `PathBuilder`.
+    /// Writes smooth path data directly into a [`PathSink`].
     pub(crate) fn write_points_into(
         points: &[Point],
         close: bool,
         monotone_y: bool,
-        pb: &mut PathBuilder<'_>,
+        sink: &mut impl PathSink,
     ) {
-        Self::write_points_pb(points, close, monotone_y, false, pb);
+        Self::write_points_pb(points, close, monotone_y, false, sink);
     }
 
     /// Writes smooth path data starting with a line-to instead of a move-to,
@@ -540,9 +690,16 @@ impl SmoothCurve {
     pub(crate) fn write_points_joined_into(
         points: &[Point],
         monotone_y: bool,
-        pb: &mut PathBuilder<'_>,
+        sink: &mut impl PathSink,
     ) {
-        Self::write_points_pb(points, false, monotone_y, true, pb);
+        Self::write_points_pb(points, false, monotone_y, true, sink);
+    }
+
+    /// Collects typed [`PathCmd`] segments for smooth curves.
+    pub(crate) fn to_path_cmds(points: &[Point], close: bool, monotone_y: bool) -> Vec<PathCmd> {
+        let mut buf = PathCmdBuf::with_capacity(points.len() + 1);
+        Self::write_points_into(points, close, monotone_y, &mut buf);
+        buf.cmds
     }
 
     fn write_points_with(
@@ -565,7 +722,7 @@ impl SmoothCurve {
         close: bool,
         monotone_y: bool,
         join_with_line: bool,
-        pb: &mut PathBuilder<'_>,
+        pb: &mut impl PathSink,
     ) {
         let count = points.len();
         if count == 0 {

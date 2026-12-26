@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::diagram::block as diag_block;
 pub(crate) use super::super::diagram::block::{
     ArrowDirs, BlockEdge, BlockOptions, CompositeScope, LeafBlock, LeafKind, ParsedBlockDiagram,
@@ -1151,7 +1152,7 @@ pub(crate) fn render(
     fm_title: Option<&str>,
     init_cfg: &MermaidInitConfig,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut parsed = parse_block_diagram(lines)?;
     if parsed.title.is_none() {
         parsed.title = fm_title.map(str::to_string);

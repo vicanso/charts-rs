@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::canvas::Canvas;
 use super::super::color::{Color, contrast_ratio, mix_color, parse_css_color};
 use super::super::diagram::DiagramRenderContext;
 use super::super::diagram::draw::EdgeMarker;
@@ -643,7 +644,7 @@ pub(crate) fn render(
     chart: &DbmlChart,
     doc: &DbmlDocument,
     theme: &Theme,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let bg_override = chart
         .has_custom_background()
         .then_some(chart.base.background_color);

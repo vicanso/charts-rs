@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::diagram::flowchart as diag_fc;
 pub(crate) use super::super::diagram::flowchart::{
     Endpoint, FcEdge, FcNode, FcSubgraph, FlowchartOptions, ParsedFlowchart,
@@ -1138,7 +1139,7 @@ pub(crate) fn render(
     direction: Direction,
     init_cfg: &MermaidInitConfig,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut fc = parse_flowchart(direction, lines)?;
     if fc.nodes.is_empty() && fc.subgraphs.is_empty() {
         return Err(Error::Mermaid {

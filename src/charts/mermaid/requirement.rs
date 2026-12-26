@@ -12,6 +12,7 @@
 
 //! Mermaid `requirementDiagram` parser lowering into [`diagram::class`].
 
+use super::super::canvas::Canvas;
 use super::super::diagram::class::{
     self as diag_class, ClassMember, ClassNode, ClassRelation, ParsedClassDiagram,
 };
@@ -508,7 +509,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut cd = parse_requirement_diagram(lines)?;
     if cd.nodes.is_empty() {
         return Err(Error::Mermaid {
@@ -554,7 +555,8 @@ requirementDiagram
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 100.0 && h > 100.0);
         assert!(svg.contains("«Requirement»"));
         assert!(svg.contains("«Functional Requirement»"));
@@ -585,7 +587,8 @@ requirementDiagram
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, _, _) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, _, _) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.contains("API - V1"));
         assert!(svg.contains("Latency - P99"));
         assert!(svg.contains("«traces»"));
@@ -595,7 +598,9 @@ requirementDiagram
     fn rejects_empty_or_unclosed_requirement_diagram_with_mermaid_error() {
         let empty = preprocess("requirementDiagram").unwrap();
         let chart = MermaidChart::new("requirementDiagram");
-        let err = render(&chart, "light", None, &empty.lines).unwrap_err();
+        let err = render(&chart, "light", None, &empty.lines)
+            .map(|_| ())
+            .unwrap_err();
         assert_eq!("mermaid", err.code());
 
         let unclosed = preprocess("requirementDiagram\n  requirement R1 {\n    id: 1").unwrap();

@@ -14,9 +14,10 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Circle, Line, Rect, Text};
-use super::super::diagram::{close_diagram_group, finish_diagram_svg, open_diagram_group};
+use super::super::diagram::{close_diagram_group, finish_diagram_canvas, open_diagram_group};
 use super::super::error::{Error, Result};
 use super::super::limits::charge_nodes_diagram;
 use super::super::util::format_float;
@@ -372,7 +373,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let q = parse_quadrant(lines)?;
     let (theme, palette) = chart.resolve_theme_and_palette(theme_name);
     let font_family = chart.resolved_font_family(&theme);
@@ -397,16 +398,7 @@ pub(crate) fn render(
     };
 
     let (mut canvas, out_w, out_h) = super::create_scaled_canvas(chart, content_w, content_h);
-    if !palette.bg.is_transparent() || super::super::adaptive::in_dual_pass_mode() {
-        canvas.rect(Rect {
-            fill: Some(palette.bg.into()),
-            left: 0.0,
-            top: 0.0,
-            width: content_w,
-            height: content_h,
-            ..Default::default()
-        });
-    }
+    canvas.background_rect(palette.bg, content_w, content_h);
     super::draw_header(&mut canvas, chart, title_text.as_deref(), &theme, content_w);
 
     let ox = chart.base.margin.left;
@@ -793,8 +785,7 @@ pub(crate) fn render(
         close_diagram_group(&mut cc, pt_group);
     }
 
-    let svg = finish_diagram_svg(&chart.base, &canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((finish_diagram_canvas(&chart.base, canvas), out_w, out_h))
 }
 
 #[cfg(test)]
@@ -819,7 +810,8 @@ quadrantChart
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w > 400.0 && h > 300.0);
         assert!(svg.contains("Campaign Priority Matrix"));
         assert!(svg.contains("Expand Now"));

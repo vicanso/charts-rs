@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::super::canvas::Canvas;
 use super::super::super::error::{Error, Result};
 use super::super::super::limits::{
     charge_edges_diagram, charge_nodes_diagram, check_nesting_diagram, without_structural_charge,
@@ -271,7 +272,7 @@ pub(crate) fn render(
     theme_name: &str,
     fm_title: Option<&str>,
     lines: &[SourceLine],
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let parsed = parse_treemap(lines)?;
     let series_data: Vec<SunburstData> = parsed
         .roots
@@ -311,8 +312,8 @@ pub(crate) fn render(
         480.0,
     );
     let (w, h) = (treemap.width, treemap.height);
-    let svg = without_structural_charge(|| treemap.svg())?;
-    Ok((svg, w, h))
+    let canvas = without_structural_charge(|| treemap.canvas())?;
+    Ok((canvas, w, h))
 }
 
 #[cfg(test)]
@@ -335,7 +336,8 @@ treemap-beta
 "#;
         let prep = preprocess(src).unwrap();
         let chart = MermaidChart::new(src);
-        let (svg, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let (canvas, w, h) = render(&chart, "light", prep.title.as_deref(), &prep.lines).unwrap();
+        let svg = canvas.svg().unwrap();
         assert!(svg.starts_with("<svg") && w >= 600.0 && h >= 400.0);
         assert!(svg.contains("Budget Allocation 2025"));
         assert!(svg.contains("Core Infra"));

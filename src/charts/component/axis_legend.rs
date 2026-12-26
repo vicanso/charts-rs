@@ -103,8 +103,8 @@ impl Grid {
         }
         points
     }
-    /// Streams the grid SVG fragment directly into `out`.
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    /// Streams the grid SVG fragment directly into `sink`.
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         if (self.verticals == 0 && self.horizontals == 0) || self.stroke_width <= 0.0 {
             return;
         }
@@ -116,7 +116,7 @@ impl Grid {
             return;
         }
         // Emit all grid lines as a single merged path with shortest relative commands.
-        let mut w = TagWriter::open(out, TAG_PATH);
+        let mut w = TagWriter::open(sink, TAG_PATH);
         w.attr_raw_fn(ATTR_D, |out| {
             let mut pb = PathBuilder::new(out);
             if has_verticals {
@@ -147,6 +147,11 @@ impl Grid {
                 self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
             );
         w.close();
+    }
+    /// Streams the grid SVG fragment directly into `out`.
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
@@ -304,9 +309,12 @@ impl Axis {
             .map(Component::Text);
         Ok(lines.chain(texts).collect())
     }
-    /// Computes the geometry and label elements of this axis so both standard SVG
-    /// rendering and sketch rendering share identical layout and label placement.
     pub(crate) fn build_parts(&self) -> Result<AxisParts> {
+        self.build_parts_with(false)
+    }
+    /// Computes the geometry and label elements of this axis so standard SVG,
+    /// adaptive lockstep pairing, and sketch lowering share identical layout.
+    pub(crate) fn build_parts_with(&self, retain_transparent: bool) -> Result<AxisParts> {
         let left = self.left;
         let top = self.top;
         let width = self.width;
@@ -316,7 +324,7 @@ impl Axis {
         let is_transparent = self
             .stroke_color
             .is_some_and(|color| color.is_transparent())
-            && !crate::charts::adaptive::in_dual_pass_mode();
+            && !retain_transparent;
 
         let mut line_segments = vec![];
         if !is_transparent {
@@ -632,19 +640,30 @@ impl Axis {
     ) -> Result<()> {
         self.write_svg_with_options(out, default_font, false)
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_with_options(
         &self,
         out: &mut String,
         default_font: Option<&str>,
         text_as_paths: bool,
     ) -> Result<()> {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_with_flags(&mut sink, default_font, text_as_paths, false)
+    }
+    pub(crate) fn emit_svg_with_flags(
+        &self,
+        sink: &mut impl TagSink,
+        default_font: Option<&str>,
+        text_as_paths: bool,
+        retain_transparent: bool,
+    ) -> Result<()> {
         let AxisParts {
             is_transparent: _,
             segments: line_segments,
             texts,
-        } = self.build_parts()?;
+        } = self.build_parts_with(retain_transparent)?;
         if !line_segments.is_empty() {
-            let mut w = TagWriter::open(out, TAG_PATH);
+            let mut w = TagWriter::open(sink, TAG_PATH);
             w.attr_raw_fn(ATTR_D, |out| {
                 let mut pb = PathBuilder::new(out);
                 for (left, top, right, bottom) in &line_segments {
@@ -661,28 +680,28 @@ impl Axis {
             .collect();
         if text_as_paths {
             let first = non_empty.first().copied();
-            if !crate::charts::adaptive::in_dual_pass_mode()
+            if !retain_transparent
                 && non_empty.len() >= 2
                 && let Some(first) = first
                 && first.font_color.is_some()
                 && non_empty.iter().all(|t| t.font_color == first.font_color)
             {
-                let mut w = TagWriter::open(out, TAG_GROUP);
+                let mut w = TagWriter::open(sink, TAG_GROUP);
                 w.color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
-                w.close_with_fn(|out| {
+                w.close_with_fn(|sink| {
                     for t in &non_empty {
-                        t.write_svg_as_paths(out, default_font, false);
+                        t.emit_svg_as_paths(sink, default_font, false);
                     }
                 });
             } else {
                 for t in &non_empty {
-                    t.write_svg_as_paths(out, default_font, true);
+                    t.emit_svg_as_paths(sink, default_font, true);
                 }
             }
             return Ok(());
         }
         if non_empty.len() == 1 {
-            non_empty[0].write_svg_with_font(out, default_font);
+            non_empty[0].emit_svg_with_options(sink, default_font, false);
         } else if non_empty.len() >= 2 {
             let first = non_empty[0];
             let all_same_anchor = non_empty.iter().all(|t| t.text_anchor == first.text_anchor);
@@ -704,20 +723,20 @@ impl Axis {
                 || group_font_family.is_some()
                 || group_anchor.is_some();
             if has_group_attr {
-                let mut w = TagWriter::open(out, TAG_GROUP);
+                let mut w = TagWriter::open(sink, TAG_GROUP);
                 w.opt_float(ATTR_FONT_SIZE, first.font_size)
                     .opt_text(ATTR_FONT_WEIGHT, group_font_weight)
                     .opt_text(ATTR_TEXT_ANCHOR, group_anchor)
                     .opt_text(ATTR_FONT_FAMILY, group_font_family)
                     .color(ATTR_FILL, ATTR_FILL_OPACITY, first.font_color);
-                w.close_with_fn(|out| {
+                w.close_with_fn(|sink| {
                     for t in &non_empty {
-                        t.write_svg_in_group_opts(out, !all_same_anchor);
+                        t.emit_svg_in_group_with_options(sink, !all_same_anchor, None, false);
                     }
                 });
             } else {
                 for t in &non_empty {
-                    t.write_svg_with_font(out, default_font);
+                    t.emit_svg_with_options(sink, default_font, false);
                 }
             }
         }
@@ -919,9 +938,20 @@ impl Legend {
     ) {
         self.write_svg_with_options(out, default_font, in_text_group, false);
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_with_options(
         &self,
         out: &mut String,
+        default_font: Option<&str>,
+        in_text_group: bool,
+        text_as_paths: bool,
+    ) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg_with_options(&mut sink, default_font, in_text_group, text_as_paths);
+    }
+    pub(crate) fn emit_svg_with_options(
+        &self,
+        sink: &mut impl TagSink,
         default_font: Option<&str>,
         in_text_group: bool,
         text_as_paths: bool,
@@ -939,7 +969,7 @@ impl Legend {
                     height,
                     ..Default::default()
                 }
-                .write_svg(out, None);
+                .emit_svg(sink, None);
             }
             LegendCategory::RoundRect => {
                 let height = 10.0_f32;
@@ -954,7 +984,7 @@ impl Legend {
                     ry: Some(2.0),
                     ..Default::default()
                 }
-                .write_svg(out, None);
+                .emit_svg(sink, None);
             }
             LegendCategory::Circle => {
                 Circle {
@@ -966,13 +996,13 @@ impl Legend {
                     r: 5.5,
                     ..Default::default()
                 }
-                .write_svg(out);
+                .emit_svg(sink);
             }
             _ => {
-                let mut w = TagWriter::open(out, TAG_GROUP);
+                let mut w = TagWriter::open(sink, TAG_GROUP);
                 w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.stroke_color)
                     .stroke_width(stroke_width, false);
-                w.close_with_fn(|out| {
+                w.close_with_fn(|sink| {
                     Line {
                         left: self.left,
                         top: self.top + LEGEND_HEIGHT / 2.0,
@@ -980,8 +1010,8 @@ impl Legend {
                         bottom: self.top + LEGEND_HEIGHT / 2.0,
                         ..Default::default()
                     }
-                    .write_bare(out);
-                    let mut cw = TagWriter::open(out, TAG_CIRCLE);
+                    .emit_bare(sink);
+                    let mut cw = TagWriter::open(sink, TAG_CIRCLE);
                     cw.float(ATTR_CX, self.left + LEGEND_WIDTH / 2.0)
                         .float(ATTR_CY, self.top + LEGEND_HEIGHT / 2.0)
                         .float(ATTR_R, 5.5);
@@ -999,7 +1029,7 @@ impl Legend {
                             );
                         }
                         None => {
-                            cw.raw(ATTR_FILL, "none");
+                            cw.static_attr(ATTR_FILL, "none");
                         }
                     }
                     cw.close();
@@ -1018,10 +1048,10 @@ impl Legend {
                     y: Some(self.top + self.font_size),
                     ..Default::default()
                 };
-                label.write_svg_as_paths(out, default_font, !in_text_group);
+                label.emit_svg_as_paths(sink, default_font, !in_text_group);
                 return;
             }
-            let mut w = TagWriter::open(out, TAG_TEXT);
+            let mut w = TagWriter::open(sink, TAG_TEXT);
             if in_text_group {
                 w.float(ATTR_X, self.left + LEGEND_WIDTH + LEGEND_TEXT_MARGIN)
                     .float(ATTR_Y, self.top + self.font_size);
@@ -1041,7 +1071,7 @@ impl Legend {
                     )
                     .color(ATTR_FILL, ATTR_FILL_OPACITY, self.font_color);
             }
-            w.close_with_fn(|out| write_escaped_text(out, &self.text));
+            w.close_with_fn(|sink| sink.escaped_text(&self.text));
         }
     }
     /// Renders the component to an SVG fragment.

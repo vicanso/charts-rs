@@ -372,7 +372,7 @@ pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     seq: &ParsedSequence,
     options: &SequenceOptions,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if seq.participants.is_empty() {
         return Err(Error::Params {
             message: "sequenceDiagram has no participants or messages".to_string(),
@@ -1477,5 +1477,5 @@ pub(crate) fn render(
         }
     }
 
-    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

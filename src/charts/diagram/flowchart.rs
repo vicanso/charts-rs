@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::component::{RawPath, Rect};
 use super::super::error::{Error, Result};
 use super::super::util::{Box as MarginBox, Point};
@@ -186,7 +187,7 @@ pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     fc: &mut ParsedFlowchart,
     options: &FlowchartOptions,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if fc.nodes.is_empty() && fc.subgraphs.is_empty() {
         return Err(Error::Params {
             message: "flowchart has no nodes".to_string(),
@@ -688,5 +689,5 @@ pub(crate) fn render(
         ctx.end_linked_item(&mut content_canvas, item);
     }
 
-    Ok((ctx.finish_svg(&canvas)?, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

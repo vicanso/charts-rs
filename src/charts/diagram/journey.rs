@@ -244,7 +244,7 @@ fn layout_actor_legend(
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     ir: &ParsedJourney,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let title_text = ctx.resolve_title(ir.title.as_deref());
     let header_h = ctx.compute_header_height(title_text.as_deref());
 
@@ -604,6 +604,5 @@ pub(crate) fn render(
         sec_x += sec_w + SECTION_GAP;
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

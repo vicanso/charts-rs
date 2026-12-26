@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::component::{Line, RawPath, Rect};
 use super::super::error::{Error, Result};
@@ -122,7 +123,7 @@ fn measure_str_w(font_family: &str, font_size: f32, s: &str) -> f32 {
 pub(crate) fn render(
     ctx: &DiagramRenderContext<'_>,
     er: &ParsedErDiagram,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     if er.entities.is_empty() {
         return Err(Error::Params {
             message: "erDiagram has no entities".to_string(),
@@ -659,6 +660,5 @@ pub(crate) fn render(
         ctx.close_group(&mut cc, ent_group);
     }
 
-    let svg = ctx.finish_svg(&canvas)?;
-    Ok((svg, out_w, out_h))
+    Ok((ctx.finish_canvas(canvas), out_w, out_h))
 }

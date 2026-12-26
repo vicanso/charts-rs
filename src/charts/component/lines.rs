@@ -20,21 +20,21 @@ use crate::charts::util::*;
 
 /// Opens the `<g>` that carries the paint shared by every symbol of a line,
 /// so the per-point shapes only carry their geometry.
-fn open_symbol_fill_group(out: &mut String, fill: Option<Color>) {
-    let mut w = TagWriter::open(out, TAG_GROUP);
+fn open_symbol_fill_group(sink: &mut impl TagSink, fill: Option<Color>) {
+    let mut w = TagWriter::open(sink, TAG_GROUP);
     match fill {
         Some(color) => {
             w.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(color));
         }
         None => {
-            w.raw(ATTR_FILL, "none");
+            w.static_attr(ATTR_FILL, "none");
         }
     }
-    w.out.push('>');
+    w.open_group();
 }
 
 fn write_circle_symbols(
-    out: &mut String,
+    sink: &mut impl TagSink,
     points: &[Point],
     r: f32,
     fill: Option<Color>,
@@ -44,20 +44,20 @@ fn write_circle_symbols(
         return;
     }
     if !in_outer {
-        open_symbol_fill_group(out, fill);
+        open_symbol_fill_group(sink, fill);
     }
     for p in points {
-        let mut w = TagWriter::open(out, TAG_CIRCLE);
+        let mut w = TagWriter::open(sink, TAG_CIRCLE);
         w.float(ATTR_CX, p.x).float(ATTR_CY, p.y).float(ATTR_R, r);
         w.close();
     }
     if !in_outer {
-        out.push_str("</g>");
+        sink.close_container(TAG_GROUP);
     }
 }
 
 fn write_rect_symbols(
-    out: &mut String,
+    sink: &mut impl TagSink,
     points: &[Point],
     r: f32,
     fill: Option<Color>,
@@ -67,11 +67,11 @@ fn write_rect_symbols(
         return;
     }
     if !in_outer {
-        open_symbol_fill_group(out, fill);
+        open_symbol_fill_group(sink, fill);
     }
     let size = r * 2.0;
     for p in points {
-        let mut w = TagWriter::open(out, TAG_RECT);
+        let mut w = TagWriter::open(sink, TAG_RECT);
         let x = p.x - r;
         let y = p.y - r;
         if !is_zero_coord(x) {
@@ -84,12 +84,12 @@ fn write_rect_symbols(
         w.close();
     }
     if !in_outer {
-        out.push_str("</g>");
+        sink.close_container(TAG_GROUP);
     }
 }
 
 fn write_triangle_symbols(
-    out: &mut String,
+    sink: &mut impl TagSink,
     points: &[Point],
     r: f32,
     fill: Option<Color>,
@@ -99,7 +99,7 @@ fn write_triangle_symbols(
         return;
     }
     if !in_outer {
-        open_symbol_fill_group(out, fill);
+        open_symbol_fill_group(sink, fill);
     }
     let dx = r * 0.866;
     let dy = r * 0.5;
@@ -115,17 +115,17 @@ fn write_triangle_symbols(
                 y: p.y + dy,
             },
         ];
-        let mut w = TagWriter::open(out, TAG_POLYGON);
+        let mut w = TagWriter::open(sink, TAG_POLYGON);
         w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &pts));
         w.close();
     }
     if !in_outer {
-        out.push_str("</g>");
+        sink.close_container(TAG_GROUP);
     }
 }
 
 fn write_diamond_symbols(
-    out: &mut String,
+    sink: &mut impl TagSink,
     points: &[Point],
     r: f32,
     fill: Option<Color>,
@@ -135,7 +135,7 @@ fn write_diamond_symbols(
         return;
     }
     if !in_outer {
-        open_symbol_fill_group(out, fill);
+        open_symbol_fill_group(sink, fill);
     }
     for p in points {
         let pts = [
@@ -144,12 +144,12 @@ fn write_diamond_symbols(
             Point { x: p.x, y: p.y + r },
             Point { x: p.x - r, y: p.y },
         ];
-        let mut w = TagWriter::open(out, TAG_POLYGON);
+        let mut w = TagWriter::open(sink, TAG_POLYGON);
         w.attr_raw_fn(ATTR_POINTS, |out| write_point_list(out, &pts));
         w.close();
     }
     if !in_outer {
-        out.push_str("</g>");
+        sink.close_container(TAG_GROUP);
     }
 }
 
@@ -192,42 +192,30 @@ pub(super) struct BaseLine<'a> {
     pub path_length: Option<f32>,
 }
 
-/// Compact straight path data via `PathBuilder`. `close` appends `z`.
-pub(crate) fn write_straight_path_into(pb: &mut PathBuilder<'_>, points: &[Point], close: bool) {
+/// Compact straight path data via `PathSink`. `close` appends `z`.
+pub(crate) fn write_straight_path_into(sink: &mut impl PathSink, points: &[Point], close: bool) {
     for (index, p) in points.iter().enumerate() {
         if index == 0 {
-            pb.move_to(p.x, p.y);
+            sink.move_to(p.x, p.y);
         } else {
-            pb.line_to(p.x, p.y);
+            sink.line_to(p.x, p.y);
         }
     }
     if close && !points.is_empty() {
-        pb.close();
+        sink.close();
     }
 }
 
 /// Straight `M x y ...` path data. `close` appends `z`.
+#[allow(dead_code)]
 pub(crate) fn write_straight_path(out: &mut String, points: &[Point], close: bool) {
     let mut pb = PathBuilder::new(out);
     write_straight_path_into(&mut pb, points, close);
 }
 
-/// One attribute, skipped when `value` is empty (same rule as `SVGTag`).
-fn push_attr(out: &mut String, key: &str, value: &str) {
-    if key.is_empty() || value.is_empty() {
-        return;
-    }
-    out.push(' ');
-    out.push_str(key);
-    out.push_str("=\"");
-    let _ = push_escaped_attr(out, value);
-    out.push('"');
-}
-
 impl<'a> BaseLine<'a> {
-    /// Streams the line (and its symbols) into `out`. The path `d` is written
-    /// straight into the buffer: it is the largest piece of a line chart.
-    pub(super) fn write_svg(&self, out: &mut String) {
+    /// Streams the line (and its symbols) into `sink`.
+    pub(super) fn emit_svg(&self, sink: &mut impl TagSink) {
         if self.points.is_empty() || self.stroke_width <= 0.0 {
             return;
         }
@@ -252,23 +240,22 @@ impl<'a> BaseLine<'a> {
         let class_on_group = draw_symbol && !is_line_draw;
 
         if draw_symbol {
-            let mut gw = TagWriter::open(out, TAG_GROUP);
+            let mut gw = TagWriter::open(sink, TAG_GROUP);
             if group_has_sw {
                 gw.stroke_width(self.stroke_width, false);
             }
             gw.color(ATTR_STROKE, ATTR_STROKE_OPACITY, self.color);
             if outer_has_fill_none {
-                gw.raw(ATTR_FILL, "none");
+                gw.static_attr(ATTR_FILL, "none");
             }
             if class_on_group {
                 gw.opt_text(ATTR_CLASS, self.class.as_ref())
                     .opt_text(ATTR_STYLE, self.style.as_ref());
             }
-            out.push('>');
+            gw.open_group();
         }
-        out.push_str("<path");
-        out.push_str(" d=\"");
-        {
+        let mut pw = TagWriter::open(sink, TAG_PATH);
+        pw.attr_raw_fn(ATTR_D, |out| {
             let mut pb = PathBuilder::new(out);
             if self.is_smooth {
                 // Smooth curves ignore `close`; only straight lines honour it.
@@ -278,87 +265,48 @@ impl<'a> BaseLine<'a> {
             } else {
                 write_straight_path_into(&mut pb, self.points, self.close);
             }
-        }
-        out.push('"');
+        });
         if (!draw_symbol || !group_has_sw) && !is_unit_stroke_width(self.stroke_width) {
-            out.push(' ');
-            out.push_str(ATTR_STROKE_WIDTH);
-            out.push_str("=\"");
-            write_float(out, self.stroke_width);
-            out.push('"');
+            pw.float(ATTR_STROKE_WIDTH, self.stroke_width);
         }
         if let Some(fill) = self.fill {
-            let (hex, hex_len) = fill.hex_compact_bytes();
-            push_attr(
-                out,
-                ATTR_FILL,
-                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
-            );
-            let mut op_buf = [0u8; 4];
-            push_attr(
-                out,
-                ATTR_FILL_OPACITY,
-                Color::alpha_opacity_str(fill.a, &mut op_buf),
-            );
+            pw.color(ATTR_FILL, ATTR_FILL_OPACITY, Some(fill));
         } else if !outer_has_fill_none {
-            out.push_str(" fill=\"none\"");
+            pw.static_attr(ATTR_FILL, "none");
         }
         if !draw_symbol && let Some(color) = self.color {
-            let (hex, hex_len) = color.hex_compact_bytes();
-            push_attr(
-                out,
-                ATTR_STROKE,
-                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
-            );
-            let mut op_buf = [0u8; 4];
-            push_attr(
-                out,
-                ATTR_STROKE_OPACITY,
-                Color::alpha_opacity_str(color.a, &mut op_buf),
-            );
+            pw.color(ATTR_STROKE, ATTR_STROKE_OPACITY, Some(color));
         }
-        if let Some(dash) = &self.stroke_dash_array {
-            push_attr(out, ATTR_STROKE_DASH_ARRAY, dash);
-        }
-        if let Some(pl) = self.path_length {
-            out.push(' ');
-            out.push_str(ATTR_PATH_LENGTH);
-            out.push_str("=\"");
-            write_float(out, pl);
-            out.push('"');
-        }
+        pw.opt_text(ATTR_STROKE_DASH_ARRAY, self.stroke_dash_array.as_ref())
+            .opt_float(ATTR_PATH_LENGTH, self.path_length);
         if !class_on_group {
-            if let Some(class) = &self.class {
-                push_attr(out, ATTR_CLASS, class);
-            }
-            if let Some(style) = &self.style {
-                push_attr(out, ATTR_STYLE, style);
-            }
+            pw.opt_text(ATTR_CLASS, self.class.as_ref())
+                .opt_text(ATTR_STYLE, self.style.as_ref());
         }
-        out.push_str("/>");
+        pw.close();
         if draw_symbol {
             match &self.symbol {
                 Some(Symbol::Circle(r, fill)) => {
-                    write_circle_symbols(out, self.points, *r, *fill, outer_has_fill_none)
+                    write_circle_symbols(sink, self.points, *r, *fill, outer_has_fill_none)
                 }
                 Some(Symbol::Rect(r, fill)) => {
-                    write_rect_symbols(out, self.points, *r, *fill, outer_has_fill_none)
+                    write_rect_symbols(sink, self.points, *r, *fill, outer_has_fill_none)
                 }
                 Some(Symbol::Triangle(r, fill)) => {
-                    write_triangle_symbols(out, self.points, *r, *fill, outer_has_fill_none)
+                    write_triangle_symbols(sink, self.points, *r, *fill, outer_has_fill_none)
                 }
                 Some(Symbol::Diamond(r, fill)) => {
-                    write_diamond_symbols(out, self.points, *r, *fill, outer_has_fill_none)
+                    write_diamond_symbols(sink, self.points, *r, *fill, outer_has_fill_none)
                 }
                 _ => {}
             }
-            out.push_str("</g>");
+            sink.close_container(TAG_GROUP);
         }
     }
 }
 
+/// A smooth curve through points.
 #[derive(Clone, PartialEq, Debug)]
-/// A smooth curve through a list of points.
 pub struct SmoothLine {
     /// Stroke color.
     pub color: Option<Color>,
@@ -400,13 +348,23 @@ impl SmoothLine {
         self.write_svg(&mut out);
         out
     }
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
+        self.emit_svg_with(sink, false);
+    }
+    pub(crate) fn emit_svg_monotone(&self, sink: &mut impl TagSink) {
+        self.emit_svg_with(sink, true);
+    }
+    #[allow(dead_code)]
     pub(crate) fn write_svg(&self, out: &mut String) {
-        self.write_svg_with(out, false);
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
+    #[allow(dead_code)]
     pub(crate) fn write_svg_monotone(&self, out: &mut String) {
-        self.write_svg_with(out, true);
+        let mut sink = StringSink::new(out);
+        self.emit_svg_monotone(&mut sink);
     }
-    fn write_svg_with(&self, out: &mut String, monotone_y: bool) {
+    fn emit_svg_with(&self, sink: &mut impl TagSink, monotone_y: bool) {
         BaseLine {
             color: self.color,
             fill: None,
@@ -422,8 +380,22 @@ impl SmoothLine {
             style: self.style.clone(),
             path_length: self.path_length,
         }
-        .write_svg(out);
+        .emit_svg(sink);
     }
+}
+
+/// A filled `<path>`, with gradient defs (if any) written just before it.
+fn emit_fill_path(
+    sink: &mut impl TagSink,
+    fill: &Fill,
+    grad_seen: Option<&mut HashSet<String>>,
+    write_d: impl FnOnce(&mut String),
+) {
+    emit_fill_svg_defs(sink, fill, grad_seen);
+    let mut w = TagWriter::open(sink, TAG_PATH);
+    w.attr_raw_fn(ATTR_D, write_d);
+    w.fill(fill, false);
+    w.close();
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -447,20 +419,6 @@ impl Default for SmoothLineFill {
     }
 }
 
-/// A filled `<path>`, with gradient defs (if any) written just before it.
-fn write_fill_path(
-    out: &mut String,
-    fill: &Fill,
-    grad_seen: Option<&mut HashSet<String>>,
-    write_d: impl FnOnce(&mut String),
-) {
-    write_fill_svg_defs(out, fill, grad_seen);
-    let mut w = TagWriter::open(out, TAG_PATH);
-    w.attr_raw_fn(ATTR_D, write_d);
-    w.fill(fill, false);
-    w.close();
-}
-
 impl SmoothLineFill {
     /// Renders the component to an SVG fragment.
     pub fn svg(&self) -> String {
@@ -468,33 +426,47 @@ impl SmoothLineFill {
         self.write_svg(&mut out, None);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
-        self.write_svg_with(out, grad_seen, false);
-    }
-    pub(crate) fn write_svg_monotone(
+    pub(crate) fn emit_svg(
         &self,
-        out: &mut String,
+        sink: &mut impl TagSink,
         grad_seen: Option<&mut HashSet<String>>,
     ) {
-        self.write_svg_with(out, grad_seen, true);
+        self.emit_svg_with(sink, grad_seen, false);
     }
-    fn write_svg_with(
+    pub(crate) fn emit_svg_monotone(
         &self,
-        out: &mut String,
+        sink: &mut impl TagSink,
+        grad_seen: Option<&mut HashSet<String>>,
+    ) {
+        self.emit_svg_with(sink, grad_seen, true);
+    }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink, grad_seen);
+    }
+    pub(crate) fn emit_path(&self, monotone_y: bool, sink: &mut impl PathSink) {
+        if self.points.is_empty() {
+            return;
+        }
+        let last = self.points[self.points.len() - 1];
+        let first = self.points[0];
+        SmoothCurve::write_points_into(&self.points, false, monotone_y, sink);
+        sink.line_to(last.x, self.bottom);
+        sink.line_to(first.x, self.bottom);
+        sink.close();
+    }
+    fn emit_svg_with(
+        &self,
+        sink: &mut impl TagSink,
         grad_seen: Option<&mut HashSet<String>>,
         monotone_y: bool,
     ) {
         if self.points.is_empty() || self.fill.is_transparent() {
             return;
         }
-        let last = self.points[self.points.len() - 1];
-        let first = self.points[0];
-        write_fill_path(out, &self.fill, grad_seen, |out| {
+        emit_fill_path(sink, &self.fill, grad_seen, |out| {
             let mut pb = PathBuilder::new(out);
-            SmoothCurve::write_points_into(&self.points, false, monotone_y, &mut pb);
-            pb.line_to(last.x, self.bottom);
-            pb.line_to(first.x, self.bottom);
-            pb.close();
+            self.emit_path(monotone_y, &mut pb);
         });
     }
 }
@@ -526,29 +498,45 @@ impl SmoothBand {
         self.write_svg(&mut out);
         out
     }
+    #[cfg(test)]
     pub(crate) fn svg_monotone(&self) -> String {
         let mut out = String::new();
         self.write_svg_monotone(&mut out);
         out
     }
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
+        self.emit_svg_with(sink, false);
+    }
+    pub(crate) fn emit_svg_monotone(&self, sink: &mut impl TagSink) {
+        self.emit_svg_with(sink, true);
+    }
     pub(crate) fn write_svg(&self, out: &mut String) {
-        self.write_svg_with(out, false);
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
+    #[cfg(test)]
     pub(crate) fn write_svg_monotone(&self, out: &mut String) {
-        self.write_svg_with(out, true);
+        let mut sink = StringSink::new(out);
+        self.emit_svg_monotone(&mut sink);
     }
-    fn write_svg_with(&self, out: &mut String, monotone_y: bool) {
+    pub(crate) fn emit_path(&self, monotone_y: bool, sink: &mut impl PathSink) {
         if self.top.len() < 2 || self.bottom.len() < 2 {
             return;
         }
         let mut bottom = self.bottom.clone();
         bottom.reverse();
-        let mut w = TagWriter::open(out, TAG_PATH);
+        SmoothCurve::write_points_into(&self.top, false, monotone_y, sink);
+        SmoothCurve::write_points_joined_into(&bottom, monotone_y, sink);
+        sink.close();
+    }
+    fn emit_svg_with(&self, sink: &mut impl TagSink, monotone_y: bool) {
+        if self.top.len() < 2 || self.bottom.len() < 2 {
+            return;
+        }
+        let mut w = TagWriter::open(sink, TAG_PATH);
         w.attr_raw_fn(ATTR_D, |out| {
             let mut pb = PathBuilder::new(out);
-            SmoothCurve::write_points_into(&self.top, false, monotone_y, &mut pb);
-            SmoothCurve::write_points_joined_into(&bottom, monotone_y, &mut pb);
-            pb.close();
+            self.emit_path(monotone_y, &mut pb);
         });
         w.color(ATTR_FILL, ATTR_FILL_OPACITY, self.fill)
             .opt_text(ATTR_CLASS, self.class.as_ref())
@@ -611,7 +599,7 @@ impl StraightLine {
         self.write_svg(&mut out);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String) {
+    pub(crate) fn emit_svg(&self, sink: &mut impl TagSink) {
         BaseLine {
             color: self.color,
             fill: self.fill,
@@ -627,7 +615,12 @@ impl StraightLine {
             style: self.style.clone(),
             path_length: self.path_length,
         }
-        .write_svg(out);
+        .emit_svg(sink);
+    }
+    #[allow(dead_code)]
+    pub(crate) fn write_svg(&self, out: &mut String) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink);
     }
 }
 
@@ -651,18 +644,26 @@ impl StraightLineFill {
         self.write_svg(&mut out, None);
         out
     }
-    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+    pub(crate) fn emit_svg(
+        &self,
+        sink: &mut impl TagSink,
+        grad_seen: Option<&mut HashSet<String>>,
+    ) {
         if self.points.is_empty() || self.fill.is_transparent() {
             return;
         }
         let last = self.points[self.points.len() - 1];
         let first = self.points[0];
-        write_fill_path(out, &self.fill, grad_seen, |out| {
+        emit_fill_path(sink, &self.fill, grad_seen, |out| {
             let mut pb = PathBuilder::new(out);
             write_straight_path_into(&mut pb, &self.points, false);
             pb.line_to(last.x, self.bottom);
             pb.line_to(first.x, self.bottom);
             pb.close();
         });
+    }
+    pub(crate) fn write_svg(&self, out: &mut String, grad_seen: Option<&mut HashSet<String>>) {
+        let mut sink = StringSink::new(out);
+        self.emit_svg(&mut sink, grad_seen);
     }
 }

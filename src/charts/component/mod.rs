@@ -24,12 +24,13 @@ pub(crate) use axis_legend::{
     AxisParts, LEGEND_MARGIN, LEGEND_TEXT_MARGIN, LEGEND_WIDTH, measure_legend_widths,
     wrap_legends_to_rows,
 };
+pub(crate) use lines::step_points;
 pub use lines::{SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill};
-pub(crate) use lines::{step_points, write_straight_path};
 pub use polar::{Pie, Ribbon, Sector};
 pub use shapes::{
     Arrow, Bubble, Circle, Line, Polygon, Polyline, RawPath, Rect, Shape, Text, TextSpan,
 };
+pub use svg::svg_with_accessibility;
 #[cfg(test)]
 pub(crate) use svg::write_svg_open_with_view_box;
 #[allow(unused_imports)]
@@ -39,13 +40,13 @@ pub(crate) use svg::{
     ATTR_FONT_SIZE, ATTR_FONT_STYLE, ATTR_FONT_WEIGHT, ATTR_HEIGHT, ATTR_PATH_LENGTH, ATTR_POINTS,
     ATTR_R, ATTR_RX, ATTR_RY, ATTR_STROKE, ATTR_STROKE_DASH_ARRAY, ATTR_STROKE_OPACITY,
     ATTR_STROKE_WIDTH, ATTR_STYLE, ATTR_TEXT_ANCHOR, ATTR_TRANSFORM, ATTR_WIDTH, ATTR_X, ATTR_X1,
-    ATTR_X2, ATTR_Y, ATTR_Y1, ATTR_Y2, TAG_CIRCLE, TAG_GROUP, TAG_LINE, TAG_PATH, TAG_POLYGON,
-    TAG_POLYLINE, TAG_RECT, TAG_TEXT, TOOLTIP_STYLE, TagWriter, convert_opacity, encode_text,
+    ATTR_X2, ATTR_Y, ATTR_Y1, ATTR_Y2, StringSink, TAG_CIRCLE, TAG_GROUP, TAG_LINE, TAG_PATH,
+    TAG_POLYGON, TAG_POLYLINE, TAG_RECT, TAG_TEXT, TOOLTIP_STYLE, TagSink, TagWriter, TreeSink,
+    convert_opacity, emit_fill_svg_defs, emit_group_open, emit_link_open, encode_text,
     fill_svg_attr, fill_svg_defs, fill_svg_opacity, is_unit_stroke_width, is_zero_coord,
-    write_escaped_text, write_fill_svg_defs, write_group_open_svg, write_link_open_svg,
-    write_svg_close, write_svg_open, write_svg_open_with_view_box_and_font,
+    open_svg_elem, write_escaped_text, write_fill_svg_defs, write_group_open_svg,
+    write_link_open_svg,
 };
-pub use svg::{generate_svg, svg_with_accessibility};
 
 /// One thing drawn on a [`Canvas`](crate::Canvas). A chart is a list of
 /// these, which the canvas serialises to SVG.

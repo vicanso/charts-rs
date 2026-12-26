@@ -491,8 +491,7 @@ fn render_block(
     }
 
     let svg = ChartEntry::from_value_checked(&chart_type, &value, true)
-        .and_then(|entry| entry.render_sized())
-        .and_then(|rendered| rendered.payload.into_svg())
+        .and_then(|entry| entry.svg())
         .and_then(|svg| {
             if options.limits.is_some() {
                 super::limits::check_svg_bytes(&svg)?;

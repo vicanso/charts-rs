@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use super::super::canvas::Canvas;
 use super::super::color::Color;
 use super::super::diagram::mindmap as diag_mindmap;
 use super::super::diagram::mindmap::{MindNode, MindShape, ParsedMindmap};
@@ -271,7 +272,7 @@ pub(crate) fn render(
     chart: &PlantUmlChart,
     theme_name: &str,
     prep: &Preprocessed,
-) -> Result<(String, f32, f32)> {
+) -> Result<(Canvas, f32, f32)> {
     let mut mm = parse(&prep.lines)?;
     if mm.title.is_none() {
         mm.title = prep.title.clone();

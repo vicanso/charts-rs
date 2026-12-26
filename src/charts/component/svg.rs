@@ -10,11 +10,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 
 use crate::charts::color::*;
 use crate::charts::common::*;
+use crate::charts::compact::{Element, Node, serialize as serialize_element};
 use crate::charts::util::*;
 
 pub(crate) static TAG_LINE: &str = "line";
@@ -25,6 +27,269 @@ pub(crate) static TAG_POLYGON: &str = "polygon";
 pub(crate) static TAG_TEXT: &str = "text";
 pub(crate) static TAG_PATH: &str = "path";
 pub(crate) static TAG_GROUP: &str = "g";
+
+/// Streaming / structured element sink shared by direct plain-SVG emission
+/// ([`StringSink`]) and structured element-tree construction ([`TreeSink`]).
+pub(crate) trait TagSink {
+    fn open_elem(&mut self, tag: &'static str);
+    fn raw_attr(&mut self, key: &'static str, val: &str);
+    fn static_attr(&mut self, key: &'static str, val: &'static str);
+    fn text_attr(&mut self, key: &'static str, val: &str);
+    fn dynamic_text_attr(&mut self, prefix: &'static str, key: &str, val: &str);
+    fn attr_with(&mut self, key: &'static str, f: impl FnOnce(&mut String));
+    fn open_children(&mut self);
+    fn close_empty(&mut self);
+    fn close_container(&mut self, tag: &'static str);
+    fn escaped_text(&mut self, raw: &str);
+    fn raw_text(&mut self, raw: &str);
+    fn xml_escaped_attr_text(&mut self, raw: &str);
+    fn xml_escaped_full_text(&mut self, raw: &str);
+    fn attach_element(&mut self, el: Element<'static>);
+}
+
+/// Streams SVG tags directly into a `String` without intermediate DOM nodes.
+pub(crate) struct StringSink<'a> {
+    pub(crate) out: &'a mut String,
+}
+
+impl<'a> StringSink<'a> {
+    #[inline]
+    pub(crate) fn new(out: &'a mut String) -> Self {
+        Self { out }
+    }
+}
+
+impl TagSink for StringSink<'_> {
+    #[inline]
+    fn open_elem(&mut self, tag: &'static str) {
+        self.out.push('<');
+        self.out.push_str(tag);
+    }
+    #[inline]
+    fn raw_attr(&mut self, key: &'static str, val: &str) {
+        if !val.is_empty() {
+            self.out.push(' ');
+            self.out.push_str(key);
+            self.out.push_str("=\"");
+            self.out.push_str(val);
+            self.out.push('"');
+        }
+    }
+    #[inline]
+    fn static_attr(&mut self, key: &'static str, val: &'static str) {
+        self.raw_attr(key, val);
+    }
+    #[inline]
+    fn text_attr(&mut self, key: &'static str, val: &str) {
+        if !val.is_empty() {
+            self.out.push(' ');
+            self.out.push_str(key);
+            self.out.push_str("=\"");
+            let _ = push_escaped_attr(self.out, val);
+            self.out.push('"');
+        }
+    }
+    #[inline]
+    fn dynamic_text_attr(&mut self, prefix: &'static str, key: &str, val: &str) {
+        self.out.push(' ');
+        self.out.push_str(prefix);
+        self.out.push_str(key);
+        self.out.push_str("=\"");
+        let _ = push_escaped_attr(self.out, val);
+        self.out.push('"');
+    }
+    #[inline]
+    fn attr_with(&mut self, key: &'static str, f: impl FnOnce(&mut String)) {
+        self.out.push(' ');
+        self.out.push_str(key);
+        self.out.push_str("=\"");
+        f(self.out);
+        self.out.push('"');
+    }
+    #[inline]
+    fn open_children(&mut self) {
+        self.out.push('>');
+    }
+    #[inline]
+    fn close_empty(&mut self) {
+        self.out.push_str("/>");
+    }
+    #[inline]
+    fn close_container(&mut self, tag: &'static str) {
+        self.out.push_str("</");
+        self.out.push_str(tag);
+        self.out.push('>');
+    }
+    #[inline]
+    fn escaped_text(&mut self, raw: &str) {
+        write_escaped_text(self.out, raw);
+    }
+    #[inline]
+    fn raw_text(&mut self, raw: &str) {
+        self.out.push_str(raw);
+    }
+    #[inline]
+    fn xml_escaped_attr_text(&mut self, raw: &str) {
+        let _ = push_escaped_attr(self.out, raw);
+    }
+    #[inline]
+    fn xml_escaped_full_text(&mut self, raw: &str) {
+        write_escaped_full_xml(self.out, raw);
+    }
+    #[inline]
+    fn attach_element(&mut self, el: Element<'static>) {
+        serialize_element(&el, self.out);
+    }
+}
+
+struct TreeFrame {
+    name: &'static str,
+    attrs: Vec<(Cow<'static, str>, Cow<'static, str>)>,
+    children: Vec<Node<'static>>,
+    pending_text: String,
+}
+
+impl TreeFrame {
+    fn flush_text(&mut self) {
+        if !self.pending_text.is_empty() {
+            let trimmed = self.pending_text.trim();
+            if !trimmed.is_empty() {
+                self.children
+                    .push(Node::Text(Cow::Owned(trimmed.to_owned())));
+            }
+            self.pending_text.clear();
+        }
+    }
+}
+
+/// Builds a `compact::Element<'static>` tree directly from `TagSink` calls.
+pub(crate) struct TreeSink {
+    stack: Vec<TreeFrame>,
+    root: Option<Element<'static>>,
+    scratch: String,
+}
+
+impl TreeSink {
+    pub(crate) fn new() -> Self {
+        Self {
+            stack: Vec::with_capacity(16),
+            root: None,
+            scratch: String::with_capacity(128),
+        }
+    }
+    pub(crate) fn finish(self) -> Option<Element<'static>> {
+        self.root
+    }
+}
+
+impl TagSink for TreeSink {
+    fn open_elem(&mut self, tag: &'static str) {
+        if let Some(parent) = self.stack.last_mut() {
+            parent.flush_text();
+        }
+        self.stack.push(TreeFrame {
+            name: tag,
+            attrs: Vec::new(),
+            children: Vec::new(),
+            pending_text: String::new(),
+        });
+    }
+    fn raw_attr(&mut self, key: &'static str, val: &str) {
+        if !val.is_empty()
+            && let Some(cur) = self.stack.last_mut()
+        {
+            cur.attrs
+                .push((Cow::Borrowed(key), Cow::Owned(val.to_owned())));
+        }
+    }
+    fn static_attr(&mut self, key: &'static str, val: &'static str) {
+        if !val.is_empty()
+            && let Some(cur) = self.stack.last_mut()
+        {
+            cur.attrs.push((Cow::Borrowed(key), Cow::Borrowed(val)));
+        }
+    }
+    fn text_attr(&mut self, key: &'static str, val: &str) {
+        if !val.is_empty()
+            && let Some(cur) = self.stack.last_mut()
+        {
+            let v = if val.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"')) {
+                self.scratch.clear();
+                let _ = push_escaped_attr(&mut self.scratch, val);
+                Cow::Owned(self.scratch.clone())
+            } else {
+                Cow::Owned(val.to_owned())
+            };
+            cur.attrs.push((Cow::Borrowed(key), v));
+        }
+    }
+    fn dynamic_text_attr(&mut self, prefix: &'static str, key: &str, val: &str) {
+        if let Some(cur) = self.stack.last_mut() {
+            self.scratch.clear();
+            let _ = push_escaped_attr(&mut self.scratch, val);
+            let mut full_key = String::with_capacity(prefix.len() + key.len());
+            full_key.push_str(prefix);
+            full_key.push_str(key);
+            cur.attrs
+                .push((Cow::Owned(full_key), Cow::Owned(self.scratch.clone())));
+        }
+    }
+    fn attr_with(&mut self, key: &'static str, f: impl FnOnce(&mut String)) {
+        if let Some(cur) = self.stack.last_mut() {
+            self.scratch.clear();
+            f(&mut self.scratch);
+            cur.attrs
+                .push((Cow::Borrowed(key), Cow::Owned(self.scratch.clone())));
+        }
+    }
+    #[inline]
+    fn open_children(&mut self) {}
+    fn close_empty(&mut self) {
+        self.close_container("");
+    }
+    fn close_container(&mut self, _tag: &'static str) {
+        let Some(mut frame) = self.stack.pop() else {
+            return;
+        };
+        frame.flush_text();
+        let el = Element {
+            name: Cow::Borrowed(frame.name),
+            attrs: frame.attrs,
+            children: frame.children,
+        };
+        if let Some(parent) = self.stack.last_mut() {
+            parent.children.push(Node::Element(el));
+        } else {
+            self.root = Some(el);
+        }
+    }
+    fn escaped_text(&mut self, raw: &str) {
+        if let Some(cur) = self.stack.last_mut() {
+            write_escaped_text(&mut cur.pending_text, raw);
+        }
+    }
+    fn raw_text(&mut self, raw: &str) {
+        if let Some(cur) = self.stack.last_mut() {
+            cur.pending_text.push_str(raw);
+        }
+    }
+    fn xml_escaped_attr_text(&mut self, raw: &str) {
+        if let Some(cur) = self.stack.last_mut() {
+            let _ = push_escaped_attr(&mut cur.pending_text, raw);
+        }
+    }
+    fn xml_escaped_full_text(&mut self, raw: &str) {
+        if let Some(cur) = self.stack.last_mut() {
+            write_escaped_full_xml(&mut cur.pending_text, raw);
+        }
+    }
+    fn attach_element(&mut self, el: Element<'static>) {
+        if let Some(parent) = self.stack.last_mut() {
+            parent.flush_text();
+            parent.children.push(Node::Element(el));
+        }
+    }
+}
 
 pub(crate) static ATTR_HEIGHT: &str = "height";
 pub(crate) static ATTR_WIDTH: &str = "width";
@@ -199,22 +464,9 @@ fn compact_2dec_str(value: f32, buf: &mut [u8; 8]) -> Option<&str> {
     None
 }
 
-fn push_compact_2dec_attr(out: &mut String, key: &str, value: f32) {
-    out.push(' ');
-    out.push_str(key);
-    out.push_str("=\"");
-    let mut buf = [0u8; 8];
-    if let Some(s) = compact_2dec_str(value, &mut buf) {
-        out.push_str(s);
-    } else {
-        write_compact_2dec(out, value);
-    }
-    out.push('"');
-}
-
-/// Writes the `<defs>` block for a gradient fill straight into `out`.
-pub(crate) fn write_fill_svg_defs(
-    out: &mut String,
+/// Writes the `<defs>` block for a gradient fill straight into any [`TagSink`].
+pub(crate) fn emit_fill_svg_defs(
+    sink: &mut impl TagSink,
     fill: &Fill,
     grad_seen: Option<&mut HashSet<String>>,
 ) {
@@ -228,9 +480,7 @@ pub(crate) fn write_fill_svg_defs(
     };
     let mut id_buf = [0u8; 40];
     let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
-    if !crate::charts::adaptive::in_dual_pass_mode()
-        && let Some(seen) = grad_seen
-    {
+    if let Some(seen) = grad_seen {
         if seen.contains(id) {
             return;
         }
@@ -241,56 +491,69 @@ pub(crate) fn write_fill_svg_defs(
     let y1 = 0.5 - 0.5 * angle_rad.cos();
     let x2 = 0.5 + 0.5 * angle_rad.sin();
     let y2 = 0.5 + 0.5 * angle_rad.cos();
-    out.push_str("<defs><linearGradient id=\"");
-    out.push_str(id);
-    out.push('"');
-    let mut b1 = [0u8; 8];
-    if compact_2dec_str(x1, &mut b1) != Some("0") {
-        push_compact_2dec_attr(out, "x1", x1);
+
+    TagWriter::open(sink, "defs").open_group();
+    {
+        let mut grad = TagWriter::open(sink, "linearGradient");
+        grad.raw("id", id);
+        let mut b1 = [0u8; 8];
+        for (key, val, default_s) in [
+            ("x1", x1, "0"),
+            ("y1", y1, "0"),
+            ("x2", x2, "1"),
+            ("y2", y2, "0"),
+        ] {
+            if compact_2dec_str(val, &mut b1) != Some(default_s) {
+                grad.attr_raw_fn(key, |out| {
+                    let mut buf = [0u8; 8];
+                    if let Some(s) = compact_2dec_str(val, &mut buf) {
+                        out.push_str(s);
+                    } else {
+                        write_compact_2dec(out, val);
+                    }
+                });
+            }
+        }
+        grad.open_group();
+        for (offset, color) in [("0", start_color), ("1", end_color)] {
+            let mut stop = TagWriter::open(sink, "stop");
+            stop.static_attr("offset", offset);
+            let (hex, hex_len) = color.hex_compact_bytes();
+            stop.raw(
+                "stop-color",
+                std::str::from_utf8(&hex[..hex_len]).unwrap_or(""),
+            );
+            let mut op_buf = [0u8; 4];
+            let op = Color::alpha_opacity_str(color.a, &mut op_buf);
+            if !op.is_empty() {
+                stop.raw("stop-opacity", op);
+            }
+            stop.close();
+        }
+        sink.close_container("linearGradient");
     }
-    if compact_2dec_str(y1, &mut b1) != Some("0") {
-        push_compact_2dec_attr(out, "y1", y1);
-    }
-    if compact_2dec_str(x2, &mut b1) != Some("1") {
-        push_compact_2dec_attr(out, "x2", x2);
-    }
-    if compact_2dec_str(y2, &mut b1) != Some("0") {
-        push_compact_2dec_attr(out, "y2", y2);
-    }
-    out.push_str("><stop offset=\"0\" stop-color=\"");
-    let (start_hex, start_len) = start_color.hex_compact_bytes();
-    out.push_str(std::str::from_utf8(&start_hex[..start_len]).unwrap_or(""));
-    out.push('"');
-    let mut op_buf = [0u8; 4];
-    let start_op = Color::alpha_opacity_str(start_color.a, &mut op_buf);
-    if !start_op.is_empty() {
-        out.push_str(" stop-opacity=\"");
-        out.push_str(start_op);
-        out.push('"');
-    }
-    out.push_str("/><stop offset=\"1\" stop-color=\"");
-    let (end_hex, end_len) = end_color.hex_compact_bytes();
-    out.push_str(std::str::from_utf8(&end_hex[..end_len]).unwrap_or(""));
-    out.push('"');
-    let end_op = Color::alpha_opacity_str(end_color.a, &mut op_buf);
-    if !end_op.is_empty() {
-        out.push_str(" stop-opacity=\"");
-        out.push_str(end_op);
-        out.push('"');
-    }
-    out.push_str("/></linearGradient></defs>");
+    sink.close_container("defs");
 }
 
-/// Renders the `<defs>` block for a gradient fill. When a render-scoped
-/// `grad_seen` set is provided, a gradient id that was already emitted in this
-/// document is skipped — identical gradients share one definition instead of
-/// repeating an (invalid) duplicate id per shape.
+/// Writes the `<defs>` block for a gradient fill straight into `out`.
+pub(crate) fn write_fill_svg_defs(
+    out: &mut String,
+    fill: &Fill,
+    grad_seen: Option<&mut HashSet<String>>,
+) {
+    let mut sink = StringSink::new(out);
+    emit_fill_svg_defs(&mut sink, fill, grad_seen);
+}
+
+/// Renders the `<defs>` block for a gradient fill.
+#[allow(dead_code)]
 pub(crate) fn fill_svg_defs(fill: &Fill, grad_seen: Option<&mut HashSet<String>>) -> String {
     let mut out = String::new();
     write_fill_svg_defs(&mut out, fill, grad_seen);
     out
 }
 
+#[allow(dead_code)]
 pub(crate) fn fill_svg_attr(fill: &Fill) -> String {
     match fill {
         Fill::Solid(c) => {
@@ -330,16 +593,57 @@ pub(crate) fn fill_svg_opacity(fill: &Fill) -> String {
 pub(crate) const TOOLTIP_STYLE: &str =
     ".ct-tip{opacity:0;pointer-events:none} .ct-trigger:hover+.ct-tip{opacity:1}";
 
-pub fn generate_svg(width: f32, height: f32, x: f32, y: f32, data: String) -> String {
-    let mut out = String::with_capacity(data.len() + 160);
-    write_svg_open(&mut out, width, height, x, y);
-    out.push_str(&data);
-    write_svg_close(&mut out);
-    out
+/// Emits the opening `<svg …>` tag with optional `viewBox`, root `font-family`,
+/// and accessibility attributes into any [`TagSink`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_svg_elem(
+    sink: &mut impl TagSink,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+    view_box: Option<(f32, f32)>,
+    font_family: Option<&str>,
+    has_acc_title: bool,
+    has_acc_desc: bool,
+) {
+    let (vb_w, vb_h) = view_box.unwrap_or((width, height));
+    let mut w = TagWriter::open(sink, "svg");
+    w.float(ATTR_WIDTH, width)
+        .float(ATTR_HEIGHT, height)
+        .attr_raw_fn("viewBox", |out| {
+            out.push_str("0 0 ");
+            write_float(out, vb_w);
+            out.push(' ');
+            write_float(out, vb_h);
+        })
+        .static_attr("xmlns", "http://www.w3.org/2000/svg");
+    if x != 0.0 {
+        w.float(ATTR_X, x);
+    }
+    if y != 0.0 {
+        w.float(ATTR_Y, y);
+    }
+    if let Some(font) = font_family
+        && !font.is_empty()
+    {
+        w.text(ATTR_FONT_FAMILY, font);
+    }
+    if has_acc_title || has_acc_desc {
+        w.static_attr("role", "img");
+        if has_acc_title {
+            w.static_attr("aria-labelledby", "mermaid-title");
+        }
+        if has_acc_desc {
+            w.static_attr("aria-describedby", "mermaid-desc");
+        }
+    }
+    w.open_group();
 }
 
-/// Writes the opening `<svg …>` tag with an optional logical `viewBox` size
+/// Writes the `<svg …>` tag with an optional logical `viewBox` size
 /// and optional root `font-family`.
+#[cfg(test)]
 pub(crate) fn write_svg_open_with_view_box_and_font(
     out: &mut String,
     width: f32,
@@ -349,34 +653,18 @@ pub(crate) fn write_svg_open_with_view_box_and_font(
     view_box: Option<(f32, f32)>,
     font_family: Option<&str>,
 ) {
-    let (vb_w, vb_h) = view_box.unwrap_or((width, height));
-    out.push_str("<svg width=\"");
-    write_float(out, width);
-    out.push_str("\" height=\"");
-    write_float(out, height);
-    out.push_str("\" viewBox=\"0 0 ");
-    write_float(out, vb_w);
-    out.push(' ');
-    write_float(out, vb_h);
-    out.push_str("\" xmlns=\"http://www.w3.org/2000/svg\"");
-    if x != 0.0 {
-        out.push_str(" x=\"");
-        write_float(out, x);
-        out.push('"');
-    }
-    if y != 0.0 {
-        out.push_str(" y=\"");
-        write_float(out, y);
-        out.push('"');
-    }
-    if let Some(font) = font_family
-        && !font.is_empty()
-    {
-        out.push_str(" font-family=\"");
-        let _ = push_escaped_attr(out, font);
-        out.push('"');
-    }
-    out.push('>');
+    let mut sink = StringSink::new(out);
+    open_svg_elem(
+        &mut sink,
+        width,
+        height,
+        x,
+        y,
+        view_box,
+        font_family,
+        false,
+        false,
+    );
 }
 
 /// Writes the opening `<svg …>` tag with an optional logical `viewBox` size
@@ -391,17 +679,6 @@ pub(crate) fn write_svg_open_with_view_box(
     view_box: Option<(f32, f32)>,
 ) {
     write_svg_open_with_view_box_and_font(out, width, height, x, y, view_box, None);
-}
-
-/// Writes the opening `<svg …>` tag so a chart can stream its components
-/// right behind it.
-pub(crate) fn write_svg_open(out: &mut String, width: f32, height: f32, x: f32, y: f32) {
-    write_svg_open_with_view_box_and_font(out, width, height, x, y, None, None);
-}
-
-/// Writes the closing `</svg>` tag.
-pub(crate) fn write_svg_close(out: &mut String) {
-    out.push_str("</svg>");
 }
 
 /// Adds accessibility metadata to an SVG produced by a chart's `svg()`: sets
@@ -489,6 +766,26 @@ pub(super) fn push_escaped_attr<W: fmt::Write>(out: &mut W, raw: &str) -> fmt::R
     }
 }
 
+fn write_escaped_full_xml(out: &mut String, raw: &str) {
+    if raw
+        .bytes()
+        .any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+    {
+        for c in raw.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                _ => out.push(c),
+            }
+        }
+    } else {
+        out.push_str(raw);
+    }
+}
+
 // A `data-*` key reaches the markup verbatim (only values are escaped), so a
 // key that would not form a valid attribute name is dropped instead.
 fn is_data_key(key: &str) -> bool {
@@ -498,29 +795,23 @@ fn is_data_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Streams one element straight into the output buffer: attributes are
-/// written as they are set (numbers without an intermediate string), so the
-/// hot shapes of a chart cost no per-attribute allocation.
-pub(crate) struct TagWriter<'a> {
-    pub(super) out: &'a mut String,
+/// Streams one element straight into any [`TagSink`]: attributes are written
+/// as they are set without intermediate per-attribute strings.
+pub(crate) struct TagWriter<'a, S: TagSink> {
+    pub(super) sink: &'a mut S,
     tag: &'static str,
 }
 
-impl<'a> TagWriter<'a> {
-    pub(crate) fn open(out: &'a mut String, tag: &'static str) -> Self {
-        out.push('<');
-        out.push_str(tag);
-        TagWriter { out, tag }
+impl<'a, S: TagSink> TagWriter<'a, S> {
+    pub(crate) fn open(sink: &'a mut S, tag: &'static str) -> Self {
+        sink.open_elem(tag);
+        TagWriter { sink, tag }
     }
-    pub(crate) fn float(&mut self, key: &str, value: f32) -> &mut Self {
-        self.out.push(' ');
-        self.out.push_str(key);
-        self.out.push_str("=\"");
-        write_float(self.out, value);
-        self.out.push('"');
+    pub(crate) fn float(&mut self, key: &'static str, value: f32) -> &mut Self {
+        self.sink.attr_with(key, |out| write_float(out, value));
         self
     }
-    pub(crate) fn opt_float(&mut self, key: &str, value: Option<f32>) -> &mut Self {
+    pub(crate) fn opt_float(&mut self, key: &'static str, value: Option<f32>) -> &mut Self {
         if let Some(value) = value {
             self.float(key, value);
         }
@@ -538,46 +829,39 @@ impl<'a> TagWriter<'a> {
         }
         self
     }
+    /// A static string value known to be safe markup.
+    pub(crate) fn static_attr(&mut self, key: &'static str, value: &'static str) -> &mut Self {
+        self.sink.static_attr(key, value);
+        self
+    }
     /// A value that is known to be safe markup (hex colors, keywords).
-    pub(crate) fn raw(&mut self, key: &str, value: &str) -> &mut Self {
-        if !value.is_empty() {
-            self.out.push(' ');
-            self.out.push_str(key);
-            self.out.push_str("=\"");
-            self.out.push_str(value);
-            self.out.push('"');
-        }
+    pub(crate) fn raw(&mut self, key: &'static str, value: &str) -> &mut Self {
+        self.sink.raw_attr(key, value);
         self
     }
     /// A free-form value, escaped for the attribute.
-    pub(crate) fn text(&mut self, key: &str, value: &str) -> &mut Self {
-        if !value.is_empty() {
-            self.out.push(' ');
-            self.out.push_str(key);
-            self.out.push_str("=\"");
-            let _ = push_escaped_attr(self.out, value);
-            self.out.push('"');
-        }
+    pub(crate) fn text(&mut self, key: &'static str, value: &str) -> &mut Self {
+        self.sink.text_attr(key, value);
         self
     }
-    pub(crate) fn opt_text(&mut self, key: &str, value: Option<&String>) -> &mut Self {
+    pub(crate) fn opt_text(&mut self, key: &'static str, value: Option<&String>) -> &mut Self {
         if let Some(value) = value {
             self.text(key, value);
         }
         self
     }
-    pub(crate) fn attr_raw_fn(&mut self, key: &str, f: impl FnOnce(&mut String)) -> &mut Self {
-        self.out.push(' ');
-        self.out.push_str(key);
-        self.out.push_str("=\"");
-        f(self.out);
-        self.out.push('"');
+    pub(crate) fn attr_raw_fn(
+        &mut self,
+        key: &'static str,
+        f: impl FnOnce(&mut String),
+    ) -> &mut Self {
+        self.sink.attr_with(key, f);
         self
     }
     pub(crate) fn color(
         &mut self,
-        key: &str,
-        opacity_key: &str,
+        key: &'static str,
+        opacity_key: &'static str,
         color: Option<Color>,
     ) -> &mut Self {
         if let Some(color) = color {
@@ -588,13 +872,32 @@ impl<'a> TagWriter<'a> {
         }
         self
     }
+    /// Like [`color`](Self::color), emitting full 6-digit `#RRGGBB` hex.
+    pub(crate) fn color_full_hex(
+        &mut self,
+        key: &'static str,
+        opacity_key: &'static str,
+        opacity_override: Option<&'static str>,
+        color: Option<Color>,
+    ) -> &mut Self {
+        if let Some(color) = color {
+            self.raw(key, &color.hex());
+            if let Some(op) = opacity_override {
+                self.static_attr(opacity_key, op);
+            } else {
+                let mut op_buf = [0u8; 4];
+                self.raw(opacity_key, Color::alpha_opacity_str(color.a, &mut op_buf));
+            }
+        }
+        self
+    }
     pub(crate) fn fill(&mut self, fill: &Fill, skip_zero_opacity: bool) -> &mut Self {
         match fill {
             Fill::Solid(c) => {
                 if c.is_transparent() {
-                    self.raw(ATTR_FILL, "none");
+                    self.static_attr(ATTR_FILL, "none");
                     if !skip_zero_opacity {
-                        self.raw(ATTR_FILL_OPACITY, "0");
+                        self.static_attr(ATTR_FILL_OPACITY, "0");
                     }
                 } else {
                     let (hex, hex_len) = c.hex_compact_bytes();
@@ -614,13 +917,13 @@ impl<'a> TagWriter<'a> {
                 end_color,
                 angle,
             } => {
-                let mut id_buf = [0u8; 40];
-                let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
-                self.out.push(' ');
-                self.out.push_str(ATTR_FILL);
-                self.out.push_str("=\"url(#");
-                self.out.push_str(id);
-                self.out.push_str(")\"");
+                self.attr_raw_fn(ATTR_FILL, |out| {
+                    let mut id_buf = [0u8; 40];
+                    let id = fill_grad_id_buf(start_color, end_color, *angle, &mut id_buf);
+                    out.push_str("url(#");
+                    out.push_str(id);
+                    out.push(')');
+                });
             }
         }
         self
@@ -630,64 +933,47 @@ impl<'a> TagWriter<'a> {
             if v.is_empty() || !is_data_key(k) {
                 continue;
             }
-            self.out.push_str(" data-");
-            self.out.push_str(k);
-            self.out.push_str("=\"");
-            let _ = push_escaped_attr(self.out, v);
-            self.out.push('"');
+            self.sink.dynamic_text_attr("data-", k, v);
         }
         self
     }
     /// Closes a childless element.
     pub(crate) fn close(self) {
-        self.out.push_str("/>");
+        self.sink.close_empty();
     }
     /// Finishes the opening tag `<g ...>` so child elements can be streamed
-    /// inside it and closed manually with `</g>`.
+    /// inside it and closed manually via `sink.close_container(tag)`.
     pub(crate) fn open_group(self) {
-        self.out.push('>');
+        self.sink.open_children();
     }
-    /// Closes the element around `data` (already escaped markup / text).
-    #[allow(dead_code)]
-    pub(crate) fn close_with(self, data: &str) {
-        self.out.push('>');
-        self.out.push_str(data);
-        self.out.push_str("</");
-        self.out.push_str(self.tag);
-        self.out.push('>');
-    }
-    /// Closes the element around content streamed directly into `self.out`.
-    pub(crate) fn close_with_fn(self, f: impl FnOnce(&mut String)) {
-        self.out.push('>');
-        f(self.out);
-        self.out.push_str("</");
-        self.out.push_str(self.tag);
-        self.out.push('>');
+    /// Closes the element around content streamed directly into `self.sink`.
+    pub(crate) fn close_with_fn(self, f: impl FnOnce(&mut S)) {
+        self.sink.open_children();
+        f(self.sink);
+        self.sink.close_container(self.tag);
     }
     /// Closes the element with an optional `<title>` child.
     pub(crate) fn close_with_title(self, title: &Option<String>) {
         if let Some(t) = title {
-            self.out.push_str("><title>");
-            write_escaped_text(self.out, t);
-            self.out.push_str("</title></");
-            self.out.push_str(self.tag);
-            self.out.push('>');
+            self.sink.open_children();
+            self.sink.open_elem("title");
+            self.sink.open_children();
+            self.sink.escaped_text(t);
+            self.sink.close_container("title");
+            self.sink.close_container(self.tag);
         } else {
             self.close();
         }
     }
 }
 
-// Crate-level result type (see `error.rs`).
-
-#[allow(dead_code)]
-pub(crate) fn write_group_open_svg(
-    out: &mut String,
+pub(crate) fn emit_group_open(
+    sink: &mut impl TagSink,
     class: Option<&str>,
     style: Option<&str>,
     title: Option<&str>,
 ) {
-    let mut w = TagWriter::open(out, TAG_GROUP);
+    let mut w = TagWriter::open(sink, TAG_GROUP);
     if let Some(c) = class.filter(|s| !s.is_empty()) {
         w.text(ATTR_CLASS, c);
     }
@@ -698,9 +984,47 @@ pub(crate) fn write_group_open_svg(
     if let Some(tip) = title
         && !tip.is_empty()
     {
-        out.push_str("<title>");
-        write_escaped_text(out, tip);
-        out.push_str("</title>");
+        sink.open_elem("title");
+        sink.open_children();
+        sink.escaped_text(tip);
+        sink.close_container("title");
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn write_group_open_svg(
+    out: &mut String,
+    class: Option<&str>,
+    style: Option<&str>,
+    title: Option<&str>,
+) {
+    let mut sink = StringSink::new(out);
+    emit_group_open(&mut sink, class, style, title);
+}
+
+pub(crate) fn emit_link_open(
+    sink: &mut impl TagSink,
+    href: &str,
+    target: Option<&str>,
+    tooltip: Option<&str>,
+) {
+    let mut w = TagWriter::open(sink, "a");
+    w.attr_raw_fn("href", |out| {
+        let _ = push_escaped_attr(out, href);
+    });
+    if let Some(t) = target {
+        w.attr_raw_fn("target", |out| {
+            let _ = push_escaped_attr(out, t);
+        });
+    }
+    w.open_group();
+    if let Some(tip) = tooltip
+        && !tip.is_empty()
+    {
+        sink.open_elem("title");
+        sink.open_children();
+        sink.xml_escaped_attr_text(tip);
+        sink.close_container("title");
     }
 }
 
@@ -711,22 +1035,8 @@ pub(crate) fn write_link_open_svg(
     target: Option<&str>,
     tooltip: Option<&str>,
 ) {
-    out.push_str("<a href=\"");
-    let _ = push_escaped_attr(out, href);
-    out.push('"');
-    if let Some(t) = target {
-        out.push_str(" target=\"");
-        let _ = push_escaped_attr(out, t);
-        out.push('"');
-    }
-    out.push('>');
-    if let Some(tip) = tooltip
-        && !tip.is_empty()
-    {
-        out.push_str("<title>");
-        let _ = push_escaped_attr(out, tip);
-        out.push_str("</title>");
-    }
+    let mut sink = StringSink::new(out);
+    emit_link_open(&mut sink, href, target, tooltip);
 }
 
 /// `x,y x,y` point list used by `<polyline>` and `<polygon>`.

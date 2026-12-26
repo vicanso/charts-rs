@@ -301,7 +301,7 @@ impl PolarBarChart {
             |c| &c.base,
             |c| &mut c.base,
             |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            |c| c.canvas()?.svg(),
+            Self::canvas,
         )
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
@@ -639,7 +639,7 @@ impl PolarBarChart {
             let (dx, dy) = tangent(start);
             let backdrop = if !self.background_color.is_transparent() {
                 Some(self.background_color.with_alpha(BACKDROP_ALPHA))
-            } else if super::adaptive::in_dual_pass_mode() {
+            } else if c.retain_transparent {
                 Some(Color::transparent())
             } else {
                 None
