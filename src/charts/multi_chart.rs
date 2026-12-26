@@ -651,6 +651,38 @@ impl super::adaptive::AdaptiveSceneHost for MultiChart {
         self.compact
     }
 
+    fn envelope_data_points(&self, _cap: usize) -> usize {
+        self.texts.len()
+    }
+
+    fn check_typed_envelope(&self, limits: &super::schema::RenderLimits) -> canvas::Result<()> {
+        if let Some(width) = self.width
+            && width > limits.max_canvas_side
+        {
+            return Err(super::limits::fail_typed_limit(
+                "max_canvas_side",
+                format!(
+                    "field `width` ({width}) exceeds max_canvas_side ({})",
+                    limits.max_canvas_side
+                ),
+            ));
+        }
+        let mut total_pts = self.texts.len();
+        for child in &self.charts {
+            total_pts = total_pts.saturating_add(child.check_and_count_typed_envelope(limits)?);
+            if total_pts > limits.max_data_points {
+                return Err(super::limits::fail_typed_limit(
+                    "max_data_points",
+                    format!(
+                        "total data points ({total_pts}) exceed max_data_points ({})",
+                        limits.max_data_points
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn validate_adaptive_compatibility(&self) -> canvas::Result<()> {
         let root_light = self.resolved_light_theme();
         if let Some(ref dt) = self.dark_theme {

@@ -24,8 +24,6 @@ use std::sync::Arc;
 
 use super::diag::Diag;
 use super::error_codes::ErrorCode;
-#[cfg(test)]
-use super::map_chart::MapRegion;
 use super::theme::{self, Theme};
 
 /// Largest accepted split / tick count.
@@ -383,10 +381,12 @@ pub(crate) trait RegistryLookup {
     ) -> Vec<super::map_chart::MapRegion>;
 }
 
-/// Default process-global registry adapter.
-pub(crate) struct GlobalRegistryLookup;
+/// Active registry lookup adapter delegating to [`crate::charts::env`] when an
+/// isolated [`ChartEnv`](crate::ChartEnv) scope is active, or the process-global
+/// registry otherwise.
+pub(crate) struct ActiveRegistryLookup;
 
-impl RegistryLookup for GlobalRegistryLookup {
+impl RegistryLookup for ActiveRegistryLookup {
     fn has_theme(&self, name: &str) -> bool {
         name.is_empty()
             || theme::list_themes().contains(&name)
@@ -424,83 +424,6 @@ impl RegistryLookup for GlobalRegistryLookup {
         name_property: &str,
     ) -> Vec<super::map_chart::MapRegion> {
         super::map_chart::resolve_geo_json(value, name_property)
-    }
-}
-
-/// Scoped in-memory registry for parallel unit tests (no global state mutation).
-#[cfg(test)]
-pub(crate) struct ScopedTestRegistry {
-    pub(crate) themes: std::collections::HashMap<String, Arc<Theme>>,
-    pub(crate) default_theme: String,
-    pub(crate) geo_maps: std::collections::HashMap<String, serde_json::Value>,
-}
-
-#[cfg(test)]
-impl ScopedTestRegistry {
-    pub(crate) fn new() -> Self {
-        let mut themes = std::collections::HashMap::new();
-        for &name in theme::list_themes() {
-            themes.insert(name.to_string(), theme::get_theme(name));
-        }
-        Self {
-            themes,
-            default_theme: theme::THEME_LIGHT.to_string(),
-            geo_maps: std::collections::HashMap::new(),
-        }
-    }
-}
-
-#[cfg(test)]
-impl RegistryLookup for ScopedTestRegistry {
-    fn has_theme(&self, name: &str) -> bool {
-        name.is_empty() || self.themes.contains_key(name)
-    }
-
-    fn theme_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.themes.keys().cloned().collect();
-        names.sort_unstable();
-        names
-    }
-
-    fn default_theme_name(&self) -> String {
-        self.default_theme.clone()
-    }
-
-    fn resolve_theme(&self, name: &str) -> Arc<Theme> {
-        let key = if name.is_empty() {
-            self.default_theme.as_str()
-        } else {
-            name
-        };
-        self.themes
-            .get(key)
-            .map(Arc::clone)
-            .unwrap_or_else(|| theme::get_theme(key))
-    }
-
-    fn has_geo_json(&self, name: &str) -> bool {
-        self.geo_maps.contains_key(name)
-    }
-
-    fn geo_json_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.geo_maps.keys().cloned().collect();
-        names.sort_unstable();
-        names
-    }
-
-    fn resolve_geo_json_value(
-        &self,
-        value: &serde_json::Value,
-        name_property: &str,
-    ) -> Vec<MapRegion> {
-        if let Some(name) = value.as_str() {
-            return self
-                .geo_maps
-                .get(name)
-                .map(|doc| super::map_chart::regions_from_value(doc, name_property))
-                .unwrap_or_default();
-        }
-        super::map_chart::regions_from_value(value, name_property)
     }
 }
 
@@ -699,7 +622,7 @@ pub(crate) fn decode_core<T: CoreChartCodec>(
 ) -> super::error::Result<T> {
     let mut base_target = BaseDecodeTarget::default();
     let mut chart = T::default();
-    let registry = GlobalRegistryLookup;
+    let registry = ActiveRegistryLookup;
     let mut ctx = EvalCtx::new(DecodeMode::FailFast, &registry);
     evaluate_chart_with_base(
         &mut base_target,
@@ -750,7 +673,7 @@ pub(crate) fn decode_core_chart<T: Default + 'static>(
 ) -> super::error::Result<T> {
     let mut base_target = BaseDecodeTarget::default();
     let mut chart = T::default();
-    let registry = GlobalRegistryLookup;
+    let registry = ActiveRegistryLookup;
     let mut ctx = EvalCtx::new(DecodeMode::FailFast, &registry);
     evaluate_chart_with_base(
         &mut base_target,
@@ -777,7 +700,7 @@ pub(crate) fn decode_standalone_chart<T: Default + 'static>(
     extra_metas: &[&'static ObjectMeta],
 ) -> super::error::Result<T> {
     let mut chart = T::default();
-    let registry = GlobalRegistryLookup;
+    let registry = ActiveRegistryLookup;
     let mut ctx = EvalCtx::new(DecodeMode::FailFast, &registry);
     evaluate_object_only(
         &mut chart,

@@ -80,6 +80,7 @@ mod dot;
 #[cfg(feature = "raster")]
 mod encoder;
 pub(crate) mod entry;
+mod env;
 mod error;
 mod error_codes;
 mod fingerprint;
@@ -180,6 +181,7 @@ pub use diagram_lang::{
 };
 #[cfg(feature = "dot")]
 pub use dot::{DotChart, dot_to_svg, dot_to_svg_with_theme, dot_validate};
+pub use env::ChartEnv;
 pub use font::{
     DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_font_buffers, add_font_files, add_fonts,
     get_font_families, measure_text_width_family,
@@ -269,6 +271,20 @@ pub trait Chart {
     fn from_json(json: &str) -> Result<Self>
     where
         Self: Sized;
+}
+
+/// Renders any typed [`Chart`] (or `dyn Chart`) to an SVG string while
+/// enforcing `limits` across all seven [`RenderLimits`] dimensions.
+pub fn render_chart_with_limits<C: Chart + ?Sized>(
+    chart: &C,
+    limits: &RenderLimits,
+) -> Result<String> {
+    let guard = limits::LimitsGuard::enter_typed(limits);
+    let svg = chart.svg()?;
+    if guard.should_check_typed_svg_bytes() {
+        limits::check_svg_bytes(&svg)?;
+    }
+    Ok(svg)
 }
 
 macro_rules! impl_chart {

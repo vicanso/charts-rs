@@ -89,7 +89,7 @@ impl DiagramLanguage {
         }
     }
 
-    fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> &'static str {
         self.spec().display_name
     }
 
@@ -506,7 +506,7 @@ pub fn validate_diagram_with_limits(
     } else if let Err(err) = check_empty_or_mismatch(language, source) {
         issues.push(issue_from_diagram_error(err));
     } else {
-        let _guard = super::limits::LimitsGuard::enter(limits);
+        let _guard = super::limits::LimitsGuard::enter_independent(limits);
         issues = validate_diagram_backend(language, source);
     }
 
@@ -553,6 +553,7 @@ pub fn render_diagram_with_limits(
     options: &DiagramRenderOptions,
     limits: &RenderLimits,
 ) -> Result<String> {
+    let _guard = super::limits::LimitsGuard::enter_independent(limits);
     render_diagram_inner(language, source, options, Some(limits), true)
 }
 

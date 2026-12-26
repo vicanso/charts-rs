@@ -10,14 +10,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Crate-internal thread-local resource limits and layout work budget guard
-//! (`R-30`, `R-31`).
+//! Crate-internal stack-based thread-local resource limits and layout work
+//! budget ledger (`R-30`, `R-31`).
 //!
-//! [`LimitsGuard`] installs an active [`RenderLimits`] and cumulative
-//! counters (`nodes`, `edges`, `work`) for the lifetime of a `*_with_limits`
-//! call on the current thread. Re-entrant calls (for example, [`crate::MultiChart`]
-//! children) increment the guard depth and share the same outer limits and
-//! counters, clearing cleanly on drop (including early error returns or unwind).
+//! [`LimitsGuard`] manages frames on `LEDGER_STACK` so callers track
+//! cumulative (`nodes`, `edges`, `work`) per scope, nest independent scopes
+//! safely, and unwind cleanly on early return or panic.
 
 use std::cell::RefCell;
 
@@ -26,7 +24,7 @@ use super::error::{Error, Result};
 use super::error_codes::FeatureTag;
 use super::schema::RenderLimits;
 
-struct ActiveLimits {
+struct LedgerFrame {
     limits: RenderLimits,
     nodes: usize,
     edges: usize,
@@ -34,52 +32,102 @@ struct ActiveLimits {
     guard_depth: usize,
     skip_structural_charge: usize,
     tripped_feature: Option<FeatureTag>,
+    typed_envelope_pending: bool,
+}
+
+impl LedgerFrame {
+    fn new(limits: &RenderLimits, typed_envelope_pending: bool) -> Self {
+        Self {
+            limits: limits.clone(),
+            nodes: 0,
+            edges: 0,
+            work: 0,
+            guard_depth: 1,
+            skip_structural_charge: 0,
+            tripped_feature: None,
+            typed_envelope_pending,
+        }
+    }
 }
 
 thread_local! {
-    static ACTIVE_LIMITS: RefCell<Option<ActiveLimits>> = const { RefCell::new(None) };
+    static LEDGER_STACK: RefCell<Vec<LedgerFrame>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Re-entrant RAII scope guard activating `RenderLimits` on the current thread.
+/// Stack-scoped RAII guard activating a [`RenderLimits`] ledger frame on the
+/// current thread.
 pub(crate) struct LimitsGuard {
-    _private: (),
+    frame_idx: usize,
+    check_typed_svg_bytes: bool,
 }
 
 impl LimitsGuard {
-    /// Activates `limits` on the current thread, or increments the nesting
-    /// depth of an existing outer guard so cumulative budgets are shared.
+    /// Joins an active top ledger frame if present, or pushes a fresh ledger
+    /// frame for `limits`.
     pub(crate) fn enter(limits: &RenderLimits) -> Self {
-        ACTIVE_LIMITS.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            match slot.as_mut() {
-                Some(active) => {
-                    active.guard_depth += 1;
-                }
-                None => {
-                    *slot = Some(ActiveLimits {
-                        limits: limits.clone(),
-                        nodes: 0,
-                        edges: 0,
-                        work: 0,
-                        guard_depth: 1,
-                        skip_structural_charge: 0,
-                        tripped_feature: None,
-                    });
-                }
+        let frame_idx = LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.last_mut() {
+                active.guard_depth += 1;
+                stack.len() - 1
+            } else {
+                stack.push(LedgerFrame::new(limits, false));
+                0
             }
         });
-        Self { _private: () }
+        Self {
+            frame_idx,
+            check_typed_svg_bytes: false,
+        }
+    }
+
+    /// Always pushes a fresh independent ledger frame on top of `LEDGER_STACK`
+    /// so explicit per-call or per-block limits override any outer frame.
+    pub(crate) fn enter_independent(limits: &RenderLimits) -> Self {
+        let frame_idx = LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            stack.push(LedgerFrame::new(limits, false));
+            stack.len() - 1
+        });
+        Self {
+            frame_idx,
+            check_typed_svg_bytes: false,
+        }
+    }
+
+    /// Always pushes a fresh ledger frame armed for a one-shot typed chart
+    /// envelope pre-check and SVG output size check.
+    pub(crate) fn enter_typed(limits: &RenderLimits) -> Self {
+        let frame_idx = LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            stack.push(LedgerFrame::new(limits, true));
+            stack.len() - 1
+        });
+        Self {
+            frame_idx,
+            check_typed_svg_bytes: true,
+        }
+    }
+
+    /// Whether this guard armed typed-chart post-render `max_svg_bytes` checking.
+    pub(crate) fn should_check_typed_svg_bytes(&self) -> bool {
+        self.check_typed_svg_bytes
     }
 }
 
 impl Drop for LimitsGuard {
     fn drop(&mut self) {
-        ACTIVE_LIMITS.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if let Some(active) = slot.as_mut() {
+        LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.get_mut(self.frame_idx) {
                 active.guard_depth = active.guard_depth.saturating_sub(1);
                 if active.guard_depth == 0 {
-                    *slot = None;
+                    debug_assert_eq!(self.frame_idx + 1, stack.len());
+                    if self.frame_idx + 1 == stack.len() {
+                        stack.pop();
+                    } else {
+                        stack.remove(self.frame_idx);
+                    }
                 }
             }
         });
@@ -87,14 +135,16 @@ impl Drop for LimitsGuard {
 }
 
 struct MeasurementRollback {
+    frame_idx: usize,
     saved_nodes: usize,
     saved_edges: usize,
 }
 
 impl Drop for MeasurementRollback {
     fn drop(&mut self) {
-        ACTIVE_LIMITS.with(|cell| {
-            if let Some(active) = cell.borrow_mut().as_mut() {
+        LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.get_mut(self.frame_idx) {
                 active.nodes = self.saved_nodes;
                 active.edges = self.saved_edges;
             }
@@ -104,27 +154,34 @@ impl Drop for MeasurementRollback {
 
 /// Runs `f` as a measurement pre-pass: structural limits still apply against
 /// current budgets, `work` remains permanently charged, and `nodes`/`edges`
-/// counters roll back on completion (or panic) so the subsequent render pass
-/// does not double-count the same elements.
+/// counters roll back on completion (or panic) so the subsequent pass does not
+/// double-count the same elements.
 pub(crate) fn with_measurement_pass<T>(f: impl FnOnce() -> T) -> T {
-    let saved = ACTIVE_LIMITS.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|active| (active.nodes, active.edges))
+    let saved = LEDGER_STACK.with(|cell| {
+        let stack = cell.borrow();
+        stack
+            .last()
+            .map(|active| (stack.len() - 1, active.nodes, active.edges))
     });
-    let _rollback = saved.map(|(saved_nodes, saved_edges)| MeasurementRollback {
-        saved_nodes,
-        saved_edges,
-    });
+    let _rollback = saved.map(
+        |(frame_idx, saved_nodes, saved_edges)| MeasurementRollback {
+            frame_idx,
+            saved_nodes,
+            saved_edges,
+        },
+    );
     f()
 }
 
-struct SkipStructuralGuard;
+struct SkipStructuralGuard {
+    frame_idx: usize,
+}
 
 impl Drop for SkipStructuralGuard {
     fn drop(&mut self) {
-        ACTIVE_LIMITS.with(|cell| {
-            if let Some(active) = cell.borrow_mut().as_mut() {
+        LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.get_mut(self.frame_idx) {
                 active.skip_structural_charge = active.skip_structural_charge.saturating_sub(1);
             }
         });
@@ -136,31 +193,31 @@ impl Drop for SkipStructuralGuard {
 /// nodes and edges before delegating to a core chart renderer).
 #[allow(dead_code)]
 pub(crate) fn without_structural_charge<T>(f: impl FnOnce() -> T) -> T {
-    let entered = ACTIVE_LIMITS.with(|cell| {
-        if let Some(active) = cell.borrow_mut().as_mut() {
+    let frame_idx = LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let idx = stack.len().saturating_sub(1);
+        stack.last_mut().map(|active| {
             active.skip_structural_charge += 1;
-            true
-        } else {
-            false
-        }
+            idx
+        })
     });
-    let _guard = entered.then_some(SkipStructuralGuard);
+    let _guard = frame_idx.map(|frame_idx| SkipStructuralGuard { frame_idx });
     f()
 }
 
-/// Returns `true` when a [`LimitsGuard`] is active on the current thread.
-#[allow(dead_code)]
+/// Returns `true` when a [`LimitsGuard`] frame is active on the current thread.
 pub(crate) fn is_active() -> bool {
-    ACTIVE_LIMITS.with(|cell| cell.borrow().is_some())
+    LEDGER_STACK.with(|cell| !cell.borrow().is_empty())
 }
 
 /// Returns the current `(nodes, edges, work)` snapshot if a guard is active,
 /// or `None` when no guard is installed.
 pub(crate) fn snapshot_counters() -> Option<(usize, usize, u64)> {
-    ACTIVE_LIMITS.with(|cell| cell.borrow().as_ref().map(|a| (a.nodes, a.edges, a.work)))
+    LEDGER_STACK.with(|cell| cell.borrow().last().map(|a| (a.nodes, a.edges, a.work)))
 }
 
 struct RestorePostLightGuard {
+    frame_idx: usize,
     post_nodes: usize,
     post_edges: usize,
     post_work: u64,
@@ -168,8 +225,9 @@ struct RestorePostLightGuard {
 
 impl Drop for RestorePostLightGuard {
     fn drop(&mut self) {
-        ACTIVE_LIMITS.with(|cell| {
-            if let Some(active) = cell.borrow_mut().as_mut() {
+        LEDGER_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if let Some(active) = stack.get_mut(self.frame_idx) {
                 active.nodes = self.post_nodes;
                 active.edges = self.post_edges;
                 active.work = self.post_work;
@@ -189,10 +247,12 @@ pub(crate) fn with_mirrored_pass<T>(
     let Some((pre_nodes, pre_edges, pre_work)) = pre_light else {
         return f();
     };
-    let post = ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        slot.as_mut().map(|active| {
+    let post = LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let frame_idx = stack.len().saturating_sub(1);
+        stack.last_mut().map(|active| {
             let guard = RestorePostLightGuard {
+                frame_idx,
                 post_nodes: active.nodes,
                 post_edges: active.edges,
                 post_work: active.work,
@@ -207,49 +267,67 @@ pub(crate) fn with_mirrored_pass<T>(
     f()
 }
 
-/// Returns a clone of the active [`RenderLimits`], if any.
-#[allow(dead_code)]
+/// Returns a clone of the active top [`RenderLimits`], if any.
 pub(crate) fn active_limits() -> Option<RenderLimits> {
-    ACTIVE_LIMITS.with(|cell| cell.borrow().as_ref().map(|a| a.limits.clone()))
+    LEDGER_STACK.with(|cell| cell.borrow().last().map(|a| a.limits.clone()))
 }
 
 /// Returns the current `(nodes, edges, work)` usage under an active guard, or
 /// `(0, 0, 0)` when no guard is active.
 pub(crate) fn current_usage() -> (usize, usize, u64) {
-    ACTIVE_LIMITS.with(|cell| {
+    LEDGER_STACK.with(|cell| {
         cell.borrow()
-            .as_ref()
+            .last()
             .map_or((0, 0, 0), |a| (a.nodes, a.edges, a.work))
     })
+}
+
+/// Consumes the pending one-shot typed-chart envelope check flag on the active
+/// top ledger frame, returning its [`RenderLimits`] only for the outermost
+/// typed host render invocation.
+pub(crate) fn take_typed_envelope_check() -> Option<RenderLimits> {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let active = stack.last_mut()?;
+        if active.typed_envelope_pending {
+            active.typed_envelope_pending = false;
+            Some(active.limits.clone())
+        } else {
+            None
+        }
+    })
+}
+
+/// Records the feature tag for a typed-chart limit violation on the active
+/// top ledger frame (if present) and constructs [`Error::LimitExceeded`].
+pub(crate) fn fail_typed_limit(limit: &'static str, message: String) -> Error {
+    LEDGER_STACK.with(|cell| {
+        if let Some(active) = cell.borrow_mut().last_mut() {
+            active.tripped_feature = limit_name_to_tag(limit);
+        }
+    });
+    Error::LimitExceeded { limit, message }
 }
 
 /// Returns `limits.max_nodes` when a guard is active, or `legacy` otherwise.
 #[allow(dead_code)]
 pub(crate) fn effective_max_nodes(legacy: usize) -> usize {
-    ACTIVE_LIMITS.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map_or(legacy, |a| a.limits.max_nodes)
-    })
+    LEDGER_STACK.with(|cell| cell.borrow().last().map_or(legacy, |a| a.limits.max_nodes))
 }
 
 /// Returns `limits.max_edges` when a guard is active, or `legacy` otherwise.
 #[allow(dead_code)]
 pub(crate) fn effective_max_edges(legacy: usize) -> usize {
-    ACTIVE_LIMITS.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map_or(legacy, |a| a.limits.max_edges)
-    })
+    LEDGER_STACK.with(|cell| cell.borrow().last().map_or(legacy, |a| a.limits.max_edges))
 }
 
 /// Returns `limits.max_nesting_depth` when a guard is active, or `legacy`
 /// otherwise.
 #[allow(dead_code)]
 pub(crate) fn effective_max_nesting(legacy: usize) -> usize {
-    ACTIVE_LIMITS.with(|cell| {
+    LEDGER_STACK.with(|cell| {
         cell.borrow()
-            .as_ref()
+            .last()
             .map_or(legacy, |a| a.limits.max_nesting_depth)
     })
 }
@@ -284,9 +362,9 @@ pub(crate) fn limit_name_to_tag(limit: &str) -> Option<FeatureTag> {
 /// Takes and clears the [`FeatureTag`] recorded by the most recent limit failure
 /// inside the active [`LimitsGuard`], if any.
 pub(crate) fn take_tripped_feature() -> Option<FeatureTag> {
-    ACTIVE_LIMITS.with(|cell| {
+    LEDGER_STACK.with(|cell| {
         cell.borrow_mut()
-            .as_mut()
+            .last_mut()
             .and_then(|active| active.tripped_feature.take())
     })
 }
@@ -330,8 +408,8 @@ impl LimitAccountant<'_> {
             Self::Validation { limits, usage, .. } => {
                 usage.0.saturating_add(extra) > limits.max_nodes
             }
-            Self::Runtime => ACTIVE_LIMITS.with(|cell| {
-                cell.borrow().as_ref().is_some_and(|active| {
+            Self::Runtime => LEDGER_STACK.with(|cell| {
+                cell.borrow().last().is_some_and(|active| {
                     active.skip_structural_charge == 0
                         && active.nodes.saturating_add(extra) > active.limits.max_nodes
                 })
@@ -471,9 +549,9 @@ impl LimitAccountant<'_> {
 /// Charges `count` nodes against `max_nodes` if a guard is active and
 /// structural charging is not suppressed.
 pub(crate) fn charge_nodes(count: usize) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         if active.skip_structural_charge > 0 {
@@ -496,9 +574,9 @@ pub(crate) fn charge_nodes(count: usize) -> Result<()> {
 /// Charges `count` edges against `max_edges` if a guard is active and
 /// structural charging is not suppressed.
 pub(crate) fn charge_edges(count: usize) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         if active.skip_structural_charge > 0 {
@@ -520,9 +598,9 @@ pub(crate) fn charge_edges(count: usize) -> Result<()> {
 
 /// Validates `depth <= max_nesting_depth` when a guard is active.
 pub(crate) fn check_nesting(depth: usize) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_nesting_depth;
@@ -546,9 +624,9 @@ pub(crate) fn charge_nodes_diagram(
     count: usize,
     label: &str,
 ) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         if active.skip_structural_charge > 0 {
@@ -582,9 +660,9 @@ pub(crate) fn charge_edges_diagram(
     count: usize,
     label: &str,
 ) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         if active.skip_structural_charge > 0 {
@@ -618,9 +696,9 @@ pub(crate) fn check_nesting_diagram(
     depth: usize,
     label: &str,
 ) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_nesting_depth;
@@ -645,9 +723,9 @@ pub(crate) fn check_nesting_diagram(
 /// the budget has not been exhausted; returns `false` on exhaustion.
 #[allow(dead_code)]
 pub(crate) fn charge_work(units: u64) -> bool {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return true;
         };
         let max = active.limits.max_layout_work;
@@ -666,9 +744,9 @@ pub(crate) fn charge_work(units: u64) -> bool {
 /// immediately with [`Error::LimitExceeded`] when the budget is exceeded.
 #[allow(dead_code)]
 pub(crate) fn charge_constructive_work(units: u64, context: &str) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_layout_work;
@@ -695,9 +773,9 @@ pub(crate) fn charge_constructive_work_diagram(
     units: u64,
     context: &str,
 ) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_layout_work;
@@ -722,9 +800,9 @@ pub(crate) fn charge_constructive_work_diagram(
 
 /// Checks `svg.len() <= max_svg_bytes` when a guard is active.
 pub(crate) fn check_svg_bytes(svg: &str) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_svg_bytes;
@@ -745,9 +823,9 @@ pub(crate) fn check_svg_bytes(svg: &str) -> Result<()> {
 /// Checks `svg.len() <= max_svg_bytes` for diagram entry points when a guard
 /// is active.
 pub(crate) fn check_svg_bytes_diagram(language: &'static str, svg: &str) -> Result<()> {
-    ACTIVE_LIMITS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let Some(active) = slot.as_mut() else {
+    LEDGER_STACK.with(|cell| {
+        let mut stack = cell.borrow_mut();
+        let Some(active) = stack.last_mut() else {
             return Ok(());
         };
         let max = active.limits.max_svg_bytes;

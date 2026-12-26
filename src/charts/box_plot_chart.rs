@@ -225,6 +225,19 @@ impl super::adaptive::CoreChartHost for BoxPlotChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        let boxes = self.box_series.iter().fold(0usize, |acc, s| {
+            acc.saturating_add(s.data.len().saturating_mul(5))
+        });
+        let violins = self.violin_series.iter().fold(0usize, |acc, v| {
+            acc.saturating_add(
+                v.data
+                    .iter()
+                    .fold(0usize, |b, cat| b.saturating_add(cat.len())),
+            )
+        });
+        boxes.saturating_add(violins)
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,

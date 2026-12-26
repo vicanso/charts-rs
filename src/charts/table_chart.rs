@@ -926,6 +926,26 @@ impl TableChart {
     }
 }
 
+impl TableChart {
+    pub(crate) fn typed_data_points(&self) -> usize {
+        let mut count = self
+            .base
+            .base_data_points()
+            .saturating_add(self.spans.len())
+            .saturating_add(self.text_aligns.len())
+            .saturating_add(self.cell_styles.len());
+        for row in &self.data {
+            count = count.saturating_add(row.len());
+        }
+        for spark in &self.sparklines {
+            count = count
+                .saturating_add(spark.values.len())
+                .saturating_add(spark.indexes.len());
+        }
+        count
+    }
+}
+
 impl super::adaptive::AdaptiveSceneHost for TableChart {
     type Meta = f32;
 
@@ -939,6 +959,25 @@ impl super::adaptive::AdaptiveSceneHost for TableChart {
 
     fn is_compact(&self) -> bool {
         self.compact
+    }
+
+    fn envelope_data_points(&self, _cap: usize) -> usize {
+        self.typed_data_points()
+    }
+
+    fn check_typed_envelope(&self, limits: &super::schema::RenderLimits) -> canvas::Result<()> {
+        self.base.check_typed_canvas_sides(limits)?;
+        let pts = self.typed_data_points();
+        if pts > limits.max_data_points {
+            return Err(super::limits::fail_typed_limit(
+                "max_data_points",
+                format!(
+                    "total data points ({pts}) exceed max_data_points ({})",
+                    limits.max_data_points
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn prepare_light_pass(&self) -> Self {

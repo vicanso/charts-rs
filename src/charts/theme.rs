@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Default canvas width.
@@ -1123,8 +1124,72 @@ fn build_shadcn_theme() -> Theme {
 }
 
 type Themes = HashMap<String, Arc<Theme>>;
+
+#[derive(Debug)]
+pub(crate) struct ThemeSlot {
+    themes: Themes,
+    digest: OnceLock<u64>,
+}
+
+impl Clone for ThemeSlot {
+    fn clone(&self) -> Self {
+        let digest = OnceLock::new();
+        if let Some(&v) = self.digest.get() {
+            let _ = digest.set(v);
+        }
+        Self {
+            themes: self.themes.clone(),
+            digest,
+        }
+    }
+}
+
+impl ThemeSlot {
+    fn from_themes(themes: Themes) -> Self {
+        Self {
+            themes,
+            digest: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn insert(&mut self, name: impl Into<String>, data: Theme) {
+        self.themes.insert(name.into(), Arc::new(data));
+        self.digest = OnceLock::new();
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Arc<Theme> {
+        if let Some(theme) = self.themes.get(name) {
+            Arc::clone(theme)
+        } else if let Some(light) = self.themes.get(THEME_LIGHT) {
+            Arc::clone(light)
+        } else {
+            Arc::clone(&LIGHT_THEME_ARC)
+        }
+    }
+
+    pub(crate) fn list_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.themes.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    }
+
+    pub(crate) fn digest(&self) -> u64 {
+        *self.digest.get_or_init(|| {
+            let mut entries: Vec<(&str, &Arc<Theme>)> =
+                self.themes.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            let mut w = super::fingerprint::DigestWriter::new();
+            for (name, theme) in entries {
+                w.write_str(name);
+                w.write_json(theme.as_ref());
+            }
+            w.finish()
+        })
+    }
+}
+
 static LIGHT_THEME_ARC: LazyLock<Arc<Theme>> = LazyLock::new(|| Arc::new(build_light_theme()));
-static THEME_MAP: LazyLock<ArcSwap<Themes>> = LazyLock::new(|| {
+static BUILTIN_THEME_SLOT: LazyLock<Arc<ThemeSlot>> = LazyLock::new(|| {
     let mut m = HashMap::new();
     m.insert("dark".to_string(), Arc::new(build_dark_theme()));
     m.insert("ant".to_string(), Arc::new(build_ant_theme()));
@@ -1136,53 +1201,63 @@ static THEME_MAP: LazyLock<ArcSwap<Themes>> = LazyLock::new(|| {
     m.insert("chalk".to_string(), Arc::new(build_chalk_theme()));
     m.insert("shadcn".to_string(), Arc::new(build_shadcn_theme()));
     m.insert("light".to_string(), Arc::clone(&LIGHT_THEME_ARC));
-    ArcSwap::from_pointee(m)
+    Arc::new(ThemeSlot::from_themes(m))
 });
+
+static GLOBAL_THEME_SLOT: LazyLock<ArcSwap<ThemeSlot>> =
+    LazyLock::new(|| ArcSwap::from_pointee((**BUILTIN_THEME_SLOT).clone()));
 
 static THEME_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) fn builtin_theme_slot() -> &'static Arc<ThemeSlot> {
+    &BUILTIN_THEME_SLOT
+}
+
+pub(crate) fn snapshot_global_theme_slot() -> Arc<ThemeSlot> {
+    let _ = &*GLOBAL_THEME_SLOT;
+    if global_theme_generation() == 0 {
+        return Arc::clone(builtin_theme_slot());
+    }
+    GLOBAL_THEME_SLOT.load_full()
+}
+
+pub(crate) fn insert_theme_cow(slot: &mut Arc<ThemeSlot>, name: impl Into<String>, data: Theme) {
+    Arc::make_mut(slot).insert(name, data);
+}
+
 /// Add theme of charts
 pub fn add_theme(name: &str, data: Theme) {
-    let data = Arc::new(data);
+    let name = name.to_string();
     // Added to the themes as they are when the new set is swapped in: one
     // added from another thread at the same time is kept, not written over.
-    THEME_MAP.rcu(|themes| {
-        let mut m: Themes = (**themes).clone();
-        m.insert(name.to_string(), data.clone());
-        m
+    GLOBAL_THEME_SLOT.rcu(|slot| {
+        let mut next = (**slot).clone();
+        next.insert(name.clone(), data.clone());
+        next
     });
     THEME_GENERATION.fetch_add(1, Ordering::Release);
 }
 
 #[inline]
-pub(crate) fn theme_generation() -> u64 {
+pub(crate) fn global_theme_generation() -> u64 {
     THEME_GENERATION.load(Ordering::Acquire)
 }
 
-pub(crate) fn theme_registry_digest() -> (u64, u64) {
-    let _ = &*THEME_MAP;
+pub(crate) fn global_theme_registry_digest() -> (u64, u64) {
+    let _ = &*GLOBAL_THEME_SLOT;
     // Read generation before snapshot so a concurrent write never tags stale
     // data with a newer generation.
-    let generation = theme_generation();
-    let themes = THEME_MAP.load();
-    let mut entries: Vec<(&str, &Arc<Theme>)> =
-        themes.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
-    let mut w = super::fingerprint::DigestWriter::new();
-    for (name, theme) in entries {
-        w.write_str(name);
-        w.write_json(theme.as_ref());
-    }
-    (generation, w.finish())
+    let generation = global_theme_generation();
+    let slot = GLOBAL_THEME_SLOT.load();
+    (generation, slot.digest())
 }
 
 /// Get the theme of charts
 pub fn get_theme(theme: &str) -> Arc<Theme> {
-    if let Some(theme) = THEME_MAP.load().get(theme) {
-        Arc::clone(theme)
-    } else {
-        Arc::clone(&LIGHT_THEME_ARC)
+    if let Some(resolved) = super::env::try_with_active_themes(|slot| slot.get(theme)) {
+        return resolved;
     }
+    GLOBAL_THEME_SLOT.load().get(theme)
 }
 
 /// Returns all built-in theme names in deterministic order.
@@ -1197,9 +1272,10 @@ pub fn list_themes() -> &'static [&'static str] {
 /// Returns all currently registered theme names (the 10 built-in themes plus
 /// any custom themes added via [`add_theme`]) in sorted order.
 pub fn list_registered_themes() -> Vec<String> {
-    let mut names: Vec<String> = THEME_MAP.load().keys().cloned().collect();
-    names.sort_unstable();
-    names
+    if let Some(names) = super::env::try_with_active_themes(|slot| slot.list_names()) {
+        return names;
+    }
+    GLOBAL_THEME_SLOT.load().list_names()
 }
 
 /// Historical alias for [`list_registered_themes`].
@@ -1213,7 +1289,7 @@ pub fn list_theme_name() -> Vec<String> {
 pub fn resolve_theme_value(value: &serde_json::Value) -> super::error::Result<Theme> {
     match value {
         serde_json::Value::Null | serde_json::Value::String(_) | serde_json::Value::Object(_) => {
-            let registry = super::codec::GlobalRegistryLookup;
+            let registry = super::codec::ActiveRegistryLookup;
             let mut ctx = super::codec::EvalCtx::new(super::codec::DecodeMode::FailFast, &registry);
             let resolved = super::codec::shared::resolve_theme_value_with_lookup(value, &mut ctx);
             ctx.take_first_error()?;
@@ -1258,7 +1334,7 @@ pub fn resolve_dark_theme_value(value: &serde_json::Value) -> super::error::Resu
                 }
             };
             let mut theme = (*get_theme(&base_name)).clone();
-            let registry = super::codec::GlobalRegistryLookup;
+            let registry = super::codec::ActiveRegistryLookup;
             let mut ctx = super::codec::EvalCtx::new(super::codec::DecodeMode::FailFast, &registry);
             super::codec::evaluate_object(
                 &super::codec::shared::DARK_THEME_OBJECT_SPEC,

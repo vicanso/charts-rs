@@ -77,7 +77,7 @@ impl PlantUmlChart {
         skin: &SkinParamConfig,
         fallback_sub_title: Option<&str>,
     ) -> DiagramRenderContext<'a> {
-        let orig_theme = self.resolved_light_theme();
+        let orig_theme = self.base.frame.init_theme();
         let bg_override = self
             .has_custom_background()
             .then_some(self.base.background_color)
@@ -157,7 +157,7 @@ impl PlantUmlChart {
             check_theme_name(&theme_name)?;
         }
 
-        let orig_theme = self.resolved_light_theme();
+        let orig_theme = self.base.frame.init_theme();
 
         let mut effective_chart = self.clone();
         if !self.has_custom_font_family()

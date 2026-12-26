@@ -172,6 +172,11 @@ impl super::adaptive::CoreChartHost for StatChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.items.iter().fold(0usize, |acc, item| {
+            acc.saturating_add(1).saturating_add(item.sparkline.len())
+        })
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,

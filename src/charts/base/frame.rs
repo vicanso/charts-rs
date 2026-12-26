@@ -61,8 +61,12 @@ pub(crate) enum ThemeBinding {
     /// Follows the global default theme (and allows Mermaid frontmatter/init overrides).
     #[default]
     Default,
-    /// Pinned named theme from the global registry (e.g. `"dark"`, `"shadcn"`).
-    Named(Arc<str>),
+    /// Pinned named theme snapshot (resolves dynamically from the active registry
+    /// by name while remembering the construction-time `init_theme` defaults).
+    Named {
+        name: Arc<str>,
+        init_theme: Arc<Theme>,
+    },
     /// Resolved or request-scoped theme instance.
     Inline(Arc<Theme>),
 }
@@ -72,8 +76,15 @@ impl ThemeBinding {
     pub(crate) fn active_theme(&self) -> Arc<Theme> {
         match self {
             Self::Inline(theme) => Arc::clone(theme),
-            Self::Named(name) if !name.is_empty() => get_theme(name),
-            Self::Default | Self::Named(_) => get_theme(&get_default_theme_name()),
+            Self::Named { name, .. } if !name.is_empty() => get_theme(name),
+            Self::Default | Self::Named { .. } => get_theme(&get_default_theme_name()),
+        }
+    }
+
+    pub(crate) fn init_theme(&self) -> Arc<Theme> {
+        match self {
+            Self::Named { init_theme, .. } => Arc::clone(init_theme),
+            Self::Default | Self::Inline(_) => self.active_theme(),
         }
     }
 
@@ -81,7 +92,7 @@ impl ThemeBinding {
     pub(crate) fn base_theme(&self, fallback_name: &str) -> Arc<Theme> {
         match self {
             Self::Inline(theme) => Arc::clone(theme),
-            Self::Default | Self::Named(_) => get_theme(fallback_name),
+            Self::Default | Self::Named { .. } => get_theme(fallback_name),
         }
     }
 
@@ -100,7 +111,7 @@ impl ThemeBinding {
     )]
     pub(crate) fn pinned_name(&self) -> Option<&str> {
         match self {
-            Self::Named(name) if !name.is_empty() => Some(name.as_ref()),
+            Self::Named { name, .. } if !name.is_empty() => Some(name.as_ref()),
             _ => None,
         }
     }
@@ -122,11 +133,14 @@ impl ThemeBinding {
         matches!(self, Self::Inline(_))
     }
 
-    pub(crate) fn bind_named(&mut self, name: &str) {
+    pub(crate) fn bind_named(&mut self, name: &str, init_theme: Arc<Theme>) {
         if name.is_empty() {
             *self = Self::Default;
         } else {
-            *self = Self::Named(Arc::from(name));
+            *self = Self::Named {
+                name: Arc::from(name),
+                init_theme,
+            };
         }
     }
 
@@ -157,12 +171,29 @@ impl FrameState {
         self.theme.active_theme()
     }
 
+    #[cfg_attr(
+        not(any(
+            feature = "mermaid",
+            feature = "dot",
+            feature = "dbml",
+            feature = "wavedrom",
+            feature = "svgbob",
+            feature = "plantuml",
+            feature = "c4",
+            feature = "d2"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn init_theme(&self) -> Arc<Theme> {
+        self.theme.init_theme()
+    }
+
     pub(crate) fn bind_inline_theme(&mut self, theme: Arc<Theme>) {
         self.theme.bind_inline(theme);
     }
 
-    pub(crate) fn bind_named_theme(&mut self, name: &str) {
-        self.theme.bind_named(name);
+    pub(crate) fn bind_named_theme(&mut self, name: &str, init_theme: Arc<Theme>) {
+        self.theme.bind_named(name, init_theme);
     }
 
     pub(crate) fn bind_default_theme(&mut self) {
@@ -295,11 +326,12 @@ impl ChartBase {
         allow(dead_code)
     )]
     pub(crate) fn init_diagram_theme(&mut self, theme: &str) {
+        let resolved = get_theme(theme);
         let mut y_axis_configs = vec![];
-        self.fill_theme(get_theme(theme), &mut y_axis_configs);
+        self.fill_theme(Arc::clone(&resolved), &mut y_axis_configs);
         self.width = 0.0;
         self.height = 0.0;
-        self.frame.bind_named_theme(theme);
+        self.frame.bind_named_theme(theme, resolved);
     }
 
     /// Initializes diagram defaults from a resolved theme instance and clears
@@ -384,7 +416,7 @@ impl ChartBase {
         if self.frame.has_explicit(ExplicitMask::BACKGROUND) {
             return true;
         }
-        let orig_theme = self.resolved_light_theme();
+        let orig_theme = self.frame.init_theme();
         self.background_color != orig_theme.background_color
     }
 
@@ -396,7 +428,7 @@ impl ChartBase {
         if self.frame.has_explicit(ExplicitMask::FONT_FAMILY) {
             return true;
         }
-        let orig_theme = self.resolved_light_theme();
+        let orig_theme = self.frame.init_theme();
         !self.font_family.is_empty() && self.font_family != orig_theme.font_family
     }
 
@@ -419,10 +451,15 @@ impl ChartBase {
         allow(dead_code)
     )]
     pub(crate) fn resolved_font_family(&self, theme: &Theme) -> String {
-        if !self.font_family.is_empty() {
+        let customized = self.frame.has_explicit(ExplicitMask::FONT_FAMILY)
+            || (!self.font_family.is_empty()
+                && self.font_family != self.frame.init_theme().font_family);
+        if customized && !self.font_family.is_empty() {
             self.font_family.clone()
         } else if !theme.font_family.is_empty() {
             theme.font_family.clone()
+        } else if !self.font_family.is_empty() {
+            self.font_family.clone()
         } else {
             crate::charts::font::DEFAULT_FONT_FAMILY.to_string()
         }
@@ -582,6 +619,55 @@ impl ChartBase {
             self.sub_title.font.color = dark.sub_title.font.color;
         }
         Self::apply_dark_texts_delta(&mut self.texts, light, dark);
+    }
+
+    /// Counts total configured data elements across `series_list`, `x_axis`, and `texts`.
+    pub(crate) fn base_data_points(&self) -> usize {
+        let mut count = self
+            .x_axis
+            .data
+            .len()
+            .saturating_add(self.x_axis.values.len())
+            .saturating_add(self.texts.len());
+        for s in &self.series_list {
+            count = count
+                .saturating_add(s.data.len())
+                .saturating_add(s.x_values.as_ref().map_or(0, Vec::len))
+                .saturating_add(
+                    s.band
+                        .as_ref()
+                        .map_or(0, |b| b.lower.len().saturating_add(b.upper.len())),
+                )
+                .saturating_add(
+                    s.error_bar
+                        .as_ref()
+                        .map_or(0, |b| b.lower.len().saturating_add(b.upper.len())),
+                )
+                .saturating_add(s.colors.as_ref().map_or(0, Vec::len))
+                .saturating_add(s.mark_lines.len())
+                .saturating_add(s.mark_points.len())
+                .saturating_add(s.mark_areas.len());
+        }
+        count
+    }
+
+    /// Checks `width` and `height` against `limits.max_canvas_side`.
+    pub(crate) fn check_typed_canvas_sides(
+        &self,
+        limits: &crate::charts::schema::RenderLimits,
+    ) -> crate::charts::error::Result<()> {
+        for (name, val) in [("width", self.width), ("height", self.height)] {
+            if val > limits.max_canvas_side {
+                return Err(crate::charts::limits::fail_typed_limit(
+                    "max_canvas_side",
+                    format!(
+                        "field `{name}` ({val}) exceeds max_canvas_side ({})",
+                        limits.max_canvas_side
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The alpha of the fill of an area: that of `series.fill_opacity`, or

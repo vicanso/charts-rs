@@ -264,6 +264,9 @@ impl super::adaptive::CoreChartHost for TreemapChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, cap: usize) -> usize {
+        super::sunburst_chart::count_sunburst_nodes(&self.series_data, cap)
+    }
 }
 
 impl TreemapChart {

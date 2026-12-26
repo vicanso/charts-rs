@@ -86,7 +86,7 @@ impl DiagramDecodeState {
     ) {
         match obj.get("theme") {
             Some(serde_json::Value::String(name)) if !name.is_empty() => {
-                self.base.frame.bind_named_theme(name);
+                self.base.frame.bind_named_theme(name, ctx.light_theme());
             }
             Some(serde_json::Value::Object(_)) => {
                 self.base.frame.bind_inline_theme(ctx.light_theme());
@@ -1051,7 +1051,7 @@ pub(crate) fn decode_diagram_value(
     feature = "d2"
 ))]
 macro_rules! impl_diagram_adaptive_host {
-    ($chart_ty:ident) => {
+    ($chart_ty:ident, $lang:expr) => {
         impl $crate::charts::adaptive::AdaptiveSceneHost for $chart_ty {
             type Meta = (f32, f32);
 
@@ -1065,6 +1065,73 @@ macro_rules! impl_diagram_adaptive_host {
 
             fn is_compact(&self) -> bool {
                 self.base.compact
+            }
+
+            fn diagram_language_slug(&self) -> Option<&'static str> {
+                Some($lang.as_str())
+            }
+
+            fn envelope_data_points(&self, _cap: usize) -> usize {
+                self.base.base_data_points()
+            }
+
+            fn check_typed_envelope(
+                &self,
+                limits: &$crate::charts::schema::RenderLimits,
+            ) -> $crate::charts::error::Result<()> {
+                let lang = $lang;
+                let (max_source, limit_field) = limits.effective_diagram_source_limit(lang);
+                if self.source.len() > max_source {
+                    return Err($crate::charts::diag::Diag::diagram_limit(
+                        lang.as_str(),
+                        limit_field,
+                        $crate::charts::error_codes::FeatureTag::LimitMaxSourceBytes,
+                        None,
+                        format!(
+                            "{} source ({} bytes) exceeds {limit_field} ({max_source})",
+                            lang.display_name(),
+                            self.source.len(),
+                        ),
+                    )
+                    .with_suggestion(format!(
+                        "reduce source size to <= {max_source} bytes or increase `RenderLimits::{limit_field}`"
+                    ))
+                    .into_tagged_error());
+                }
+                for (side, val) in [("width", self.base.width), ("height", self.base.height)] {
+                    if val > limits.max_canvas_side {
+                        return Err($crate::charts::diag::Diag::diagram_limit(
+                            lang.as_str(),
+                            "max_canvas_side",
+                            $crate::charts::error_codes::FeatureTag::LimitMaxCanvasSide,
+                            None,
+                            format!(
+                                "option `{side}` ({val}) exceeds max_canvas_side ({})",
+                                limits.max_canvas_side
+                            ),
+                        )
+                        .with_suggestion(format!(
+                            "set `{side}` <= {} or increase `RenderLimits::max_canvas_side`",
+                            limits.max_canvas_side
+                        ))
+                        .into_tagged_error());
+                    }
+                }
+                let pts = self.base.base_data_points();
+                if pts > limits.max_data_points {
+                    return Err($crate::charts::diag::Diag::diagram_limit(
+                        lang.as_str(),
+                        "max_data_points",
+                        $crate::charts::error_codes::FeatureTag::LimitMaxDataPoints,
+                        None,
+                        format!(
+                            "data points ({pts}) exceed max_data_points ({})",
+                            limits.max_data_points
+                        ),
+                    )
+                    .into_tagged_error());
+                }
+                Ok(())
             }
 
             fn prepare_light_pass(&self) -> Self {
@@ -1242,7 +1309,7 @@ macro_rules! impl_diagram_chart {
                 if merged.background_color.is_none() && self.base.has_custom_background() {
                     merged.background_color = Some(self.base.background_color);
                 }
-                let orig_theme = std::sync::Arc::clone(&theme);
+                let orig_theme = self.base.frame.init_theme();
                 Ok($crate::charts::diagram::DiagramChrome::resolve(
                     &self.base,
                     &orig_theme,
@@ -1269,7 +1336,7 @@ macro_rules! impl_diagram_chart {
                     .base
                     .has_custom_background()
                     .then_some(self.base.background_color);
-                let orig_theme = std::sync::Arc::clone(&theme);
+                let orig_theme = self.base.frame.init_theme();
                 Ok($crate::charts::diagram::DiagramRenderContext::from_resolved(
                     &self.base,
                     &orig_theme,
@@ -1290,7 +1357,7 @@ macro_rules! impl_diagram_chart {
             $chart_ty::new(source).svg()
         }
 
-        $crate::charts::diagram_frontend::impl_diagram_adaptive_host!($chart_ty);
+        $crate::charts::diagram_frontend::impl_diagram_adaptive_host!($chart_ty, $lang);
 
         /// Renders a diagram source string directly to SVG using the specified theme.
         #[cfg_attr(docsrs, doc(cfg(feature = $feature_name)))]

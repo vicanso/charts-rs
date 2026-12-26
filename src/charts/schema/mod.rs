@@ -33,6 +33,7 @@ pub use catalog::{
     list_chart_types, render_chart_from_json, render_chart_from_value,
 };
 pub use json_schema::{SchemaLevel, chart_json_schema, chart_json_schema_with};
+pub(crate) use limits::check_json_value_envelope;
 pub use limits::{
     RenderLimits, render_chart_from_json_with_limits, render_chart_from_value_with_limits,
     validate_chart_json_with_limits,

@@ -123,6 +123,11 @@ impl super::adaptive::CoreChartHost for TimelineChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.periods.iter().fold(0usize, |acc, p| {
+            acc.saturating_add(1).saturating_add(p.events.len())
+        })
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,

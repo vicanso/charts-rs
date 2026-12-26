@@ -247,14 +247,11 @@ pub fn convert_source(format: SourceFormat, input: &str) -> Result<ConvertedDiag
     })
 }
 
-/// Deterministically transpiles structured `input` from `format` into target
-/// diagram language source text while enforcing [`RenderLimits`](crate::RenderLimits).
-#[cfg_attr(docsrs, doc(cfg(feature = "sources")))]
-pub fn convert_source_with_limits(
+fn check_source_input_bytes(
     format: SourceFormat,
     input: &str,
     limits: &crate::RenderLimits,
-) -> Result<ConvertedDiagram> {
+) -> Result<()> {
     let is_json_format = matches!(
         format,
         SourceFormat::Json
@@ -300,8 +297,19 @@ pub fn convert_source_with_limits(
             ),
         ));
     }
+    Ok(())
+}
 
-    let _guard = crate::charts::limits::LimitsGuard::enter(limits);
+/// Deterministically transpiles structured `input` from `format` into target
+/// diagram language source text while enforcing [`RenderLimits`](crate::RenderLimits).
+#[cfg_attr(docsrs, doc(cfg(feature = "sources")))]
+pub fn convert_source_with_limits(
+    format: SourceFormat,
+    input: &str,
+    limits: &crate::RenderLimits,
+) -> Result<ConvertedDiagram> {
+    check_source_input_bytes(format, input, limits)?;
+    let _guard = crate::charts::limits::LimitsGuard::enter_independent(limits);
     convert_source(format, input)
 }
 
@@ -333,7 +341,9 @@ pub fn convert_and_render_source_with_limits(
     options: &crate::DiagramRenderOptions,
     limits: &crate::RenderLimits,
 ) -> Result<(ConvertedDiagram, String)> {
-    let converted = convert_source_with_limits(format, input, limits)?;
+    check_source_input_bytes(format, input, limits)?;
+    let _guard = crate::charts::limits::LimitsGuard::enter_independent(limits);
+    let converted = crate::charts::limits::with_measurement_pass(|| convert_source(format, input))?;
     let svg = crate::charts::diagram_lang::render_diagram_inner(
         converted.language,
         &converted.source,

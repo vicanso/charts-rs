@@ -107,6 +107,9 @@ impl super::adaptive::CoreChartHost for RadarChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.indicators.len()
+    }
 }
 
 /// A radar chart plotting each series against a ring of indicators.

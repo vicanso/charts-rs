@@ -724,6 +724,19 @@ impl ChildChart {
         self.base().resolved_light_theme()
     }
 
+    pub(crate) fn check_and_count_typed_envelope(
+        &self,
+        limits: &super::schema::RenderLimits,
+    ) -> Result<usize> {
+        for_each_leaf_chart!(self, c, {
+            super::adaptive::AdaptiveSceneHost::check_typed_envelope(c, limits)?;
+            Ok(super::adaptive::AdaptiveSceneHost::envelope_data_points(
+                c,
+                limits.max_data_points,
+            ))
+        })
+    }
+
     pub(crate) fn clear_adaptive_and_compact(&mut self) {
         let b = self.base_mut();
         b.dark_theme = None;
@@ -1551,7 +1564,7 @@ impl ChartEntry {
         diagram_mode: DiagramCheckMode,
     ) -> Result<CollectOutcome> {
         let entry = lookup_chart_entry(chart_type)?;
-        let registry = codec::GlobalRegistryLookup;
+        let registry = codec::ActiveRegistryLookup;
         let mut ctx = codec::EvalCtx::new(codec::DecodeMode::Collect, &registry);
         if chart_type == "multi" {
             let mut mc = MultiChart::new();

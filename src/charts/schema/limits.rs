@@ -302,6 +302,43 @@ pub(crate) fn serialized_json_len(value: &serde_json::Value) -> usize {
     writer.0
 }
 
+/// Checks JSON array element count and JSON nesting depth bounds against `limits`.
+pub(crate) fn check_json_value_envelope(
+    value: &serde_json::Value,
+    limits: &RenderLimits,
+) -> Result<()> {
+    let mut points = 0usize;
+    let mut depth_exceeded = false;
+    let max_json_depth = limits.max_nesting_depth.saturating_mul(2).saturating_add(8);
+    count_data_points(
+        value,
+        limits.max_data_points,
+        0,
+        max_json_depth,
+        &mut points,
+        &mut depth_exceeded,
+    );
+    if depth_exceeded {
+        return Err(crate::charts::limits::fail_typed_limit(
+            "max_nesting_depth",
+            format!(
+                "nesting depth exceeds max_nesting_depth ({})",
+                limits.max_nesting_depth
+            ),
+        ));
+    }
+    if points > limits.max_data_points {
+        return Err(crate::charts::limits::fail_typed_limit(
+            "max_data_points",
+            format!(
+                "total array elements exceed max_data_points ({})",
+                limits.max_data_points
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Like [`validate_chart_json`](super::validate_chart_json), plus [`RenderLimits`] enforcement
 /// (`max_canvas_side`, `max_data_points`, `max_nodes`, `max_edges`,
 /// `max_nesting_depth`, constructive `max_layout_work`, and `max_*_source`),
@@ -311,6 +348,7 @@ pub fn validate_chart_json_with_limits(
     options: &serde_json::Value,
     limits: &RenderLimits,
 ) -> Result<Vec<ValidationIssue>> {
+    let _guard = crate::charts::limits::LimitsGuard::enter_independent(limits);
     validate_chart_json_with_limits_and_mode(chart_type, options, limits, DiagramCheckMode::Full)
 }
 
@@ -398,7 +436,7 @@ pub fn render_chart_from_json_with_limits(
         }
         return Err(params(issue.message));
     }
-    let _guard = crate::charts::limits::LimitsGuard::enter(limits);
+    let _guard = crate::charts::limits::LimitsGuard::enter_independent(limits);
     let svg = render_chart_from_value(chart_type, &value)?;
     crate::charts::limits::check_svg_bytes(&svg)?;
     Ok(svg)
@@ -430,7 +468,7 @@ pub fn render_chart_from_value_with_limits(
             limits.max_json_bytes
         )));
     }
-    let _guard = crate::charts::limits::LimitsGuard::enter(limits);
+    let _guard = crate::charts::limits::LimitsGuard::enter_independent(limits);
     let svg = render_chart_from_value(chart_type, options)?;
     crate::charts::limits::check_svg_bytes(&svg)?;
     Ok(svg)

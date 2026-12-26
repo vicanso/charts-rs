@@ -87,6 +87,21 @@ pub(crate) fn lighten(c: Color, factor: f32) -> Color {
     }
 }
 
+/// Counts nodes iteratively across `roots`, stopping early once `cap` is
+/// exceeded so typed envelope checks remain bounded on deep/huge trees.
+pub(crate) fn count_sunburst_nodes(roots: &[SunburstData], cap: usize) -> usize {
+    let mut stack: Vec<&SunburstData> = roots.iter().collect();
+    let mut count = 0usize;
+    while let Some(node) = stack.pop() {
+        count = count.saturating_add(1);
+        if count > cap {
+            return count;
+        }
+        stack.extend(node.children.iter());
+    }
+    count
+}
+
 pub(crate) fn account_tree_limits(
     roots: &[SunburstData],
     acc: &mut LimitAccountant<'_>,
@@ -502,6 +517,9 @@ impl codec::CoreChartCodec for SunburstChart {
 impl super::adaptive::CoreChartHost for SunburstChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
+    }
+    fn extra_data_points(&self, cap: usize) -> usize {
+        count_sunburst_nodes(&self.series_data, cap).saturating_add(self.level_thickness.len())
     }
 }
 

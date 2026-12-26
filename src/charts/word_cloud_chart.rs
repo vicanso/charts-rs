@@ -172,6 +172,9 @@ impl super::adaptive::CoreChartHost for WordCloudChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.words.len().saturating_add(self.rotation_angles.len())
+    }
 }
 
 impl WordCloudChart {

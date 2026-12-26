@@ -289,6 +289,18 @@ pub(crate) trait AdaptiveSceneHost: Sized {
     /// Whether compact SVG output is enabled on the merged SVG.
     fn is_compact(&self) -> bool;
 
+    /// Canonical diagram language slug when this host wraps a diagram frontend.
+    fn diagram_language_slug(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Total configured data points counted against `max_data_points`.
+    fn envelope_data_points(&self, cap: usize) -> usize;
+
+    /// Enforces typed chart envelope bounds (`max_canvas_side`, `max_data_points`,
+    /// and diagram source size) prior to layout/rendering.
+    fn check_typed_envelope(&self, limits: &super::schema::RenderLimits) -> Result<()>;
+
     /// Validates theme geometry compatibility before executing both passes.
     fn validate_adaptive_compatibility(&self) -> Result<()> {
         if let Some(dark) = self.adaptive_dark_theme() {
@@ -308,12 +320,19 @@ pub(crate) trait AdaptiveSceneHost: Sized {
     fn render_scene(&self) -> Result<(Canvas, Self::Meta)>;
 }
 
-/// Shared host implementation for all 31 [`CoreChartCodec`] chart types.
+/// Shared host implementation for all 32 [`CoreChartCodec`] chart types.
 pub(crate) trait CoreChartHost:
     CoreChartCodec + Clone + std::ops::Deref<Target = ChartBase>
 {
     fn render_canvas(&self) -> Result<Canvas>;
     fn apply_extra_dark_delta(&mut self, _light: &Theme, _dark: &Arc<Theme>) {}
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        0
+    }
+    fn typed_data_points(&self, cap: usize) -> usize {
+        self.base_data_points()
+            .saturating_add(self.extra_data_points(cap))
+    }
 }
 
 impl<T: CoreChartHost> AdaptiveSceneHost for T {
@@ -329,6 +348,25 @@ impl<T: CoreChartHost> AdaptiveSceneHost for T {
 
     fn is_compact(&self) -> bool {
         self.compact
+    }
+
+    fn envelope_data_points(&self, cap: usize) -> usize {
+        self.typed_data_points(cap)
+    }
+
+    fn check_typed_envelope(&self, limits: &super::schema::RenderLimits) -> Result<()> {
+        (**self).check_typed_canvas_sides(limits)?;
+        let pts = self.typed_data_points(limits.max_data_points);
+        if pts > limits.max_data_points {
+            return Err(super::limits::fail_typed_limit(
+                "max_data_points",
+                format!(
+                    "total data points ({pts}) exceed max_data_points ({})",
+                    limits.max_data_points
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn prepare_light_pass(&self) -> Self {
@@ -365,20 +403,41 @@ impl<T: CoreChartHost> AdaptiveSceneHost for T {
 /// Renders `host` in a single pass when no dark theme is active, or via
 /// mirrored light/dark passes merged into `@media (prefers-color-scheme: dark)`.
 pub(crate) fn render_adaptive<H: AdaptiveSceneHost>(host: &H) -> Result<(String, H::Meta)> {
-    let dark = host.adaptive_dark_theme();
-    if dark.is_none() && !host.has_adaptive_children() {
-        let (canvas, meta) = host.render_scene()?;
-        return Ok((canvas.svg()?, meta));
+    let _env_guard = if !super::limits::is_active() {
+        super::env::active_default_limits().map(|lim| super::limits::LimitsGuard::enter_typed(&lim))
+    } else {
+        None
+    };
+    let check_post_svg = if let Some(ref lim) = super::limits::take_typed_envelope_check() {
+        host.check_typed_envelope(lim)?;
+        true
+    } else {
+        false
+    };
+    let (svg, meta) = {
+        let dark = host.adaptive_dark_theme();
+        if dark.is_none() && !host.has_adaptive_children() {
+            let (canvas, meta) = host.render_scene()?;
+            (canvas.svg()?, meta)
+        } else {
+            host.validate_adaptive_compatibility()?;
+            let light_pass = host.prepare_light_pass();
+            let dark_pass = host.apply_dark_pass(dark);
+            let pre_light = super::limits::snapshot_counters();
+            let (light_canvas, meta) = light_pass.render_scene()?;
+            let (dark_canvas, _) =
+                super::limits::with_mirrored_pass(pre_light, || dark_pass.render_scene())?;
+            let merged = merge_adaptive_canvases(&light_canvas, &dark_canvas, host.is_compact())?;
+            (merged, meta)
+        }
+    };
+    if check_post_svg {
+        match host.diagram_language_slug() {
+            Some(lang) => super::limits::check_svg_bytes_diagram(lang, &svg)?,
+            None => super::limits::check_svg_bytes(&svg)?,
+        }
     }
-    host.validate_adaptive_compatibility()?;
-    let light_pass = host.prepare_light_pass();
-    let dark_pass = host.apply_dark_pass(dark);
-    let pre_light = super::limits::snapshot_counters();
-    let (light_canvas, meta) = light_pass.render_scene()?;
-    let (dark_canvas, _) =
-        super::limits::with_mirrored_pass(pre_light, || dark_pass.render_scene())?;
-    let merged = merge_adaptive_canvases(&light_canvas, &dark_canvas, host.is_compact())?;
-    Ok((merged, meta))
+    Ok((svg, meta))
 }
 
 /// Convenience wrapper for [`render_adaptive`] discarding scene metadata.

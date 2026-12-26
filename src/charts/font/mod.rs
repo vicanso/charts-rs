@@ -16,6 +16,8 @@ use super::util::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+#[cfg(any(feature = "raster", feature = "pdf"))]
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use ttf_parser::{Face, GlyphId, Language, OutlineBuilder, PlatformId, name_id};
@@ -145,21 +147,16 @@ impl FontFace {
 
     #[inline(never)]
     fn non_ascii_glyph(&self, c: char) -> Glyph {
-        let generation = FONT_GENERATION.load(Ordering::Acquire);
         GLYPHS.with(|cell| {
             let mut cache = cell.borrow_mut();
-            if cache.0 != generation {
-                cache.1.clear();
-                cache.0 = generation;
-            }
-            if let Some(glyph) = cache.1.get(&(self.id, c)) {
+            if let Some(glyph) = cache.get(&(self.id, c)) {
                 return *glyph;
             }
             let glyph = self.read_glyph(c);
-            if cache.1.len() >= GLYPH_CACHE_LIMIT {
-                cache.1.clear();
+            if cache.len() >= GLYPH_CACHE_LIMIT {
+                cache.clear();
             }
-            cache.1.insert((self.id, c), glyph);
+            cache.insert((self.id, c), glyph);
             glyph
         })
     }
@@ -308,13 +305,12 @@ type FxBuildHasher = BuildHasherDefault<FxHasher>;
 // whatever is measured.
 const GLYPH_CACHE_LIMIT: usize = 16384;
 
-// The generation of the registry the glyphs were read at, and the non-ASCII
-// glyphs by font and character.
-type GlyphCache = (u64, HashMap<(u64, char), Glyph, FxBuildHasher>);
+// Non-ASCII glyphs keyed globally by immutable FontFace.id and character.
+type GlyphCache = HashMap<(u64, char), Glyph, FxBuildHasher>;
 
 thread_local! {
     // The non-ASCII glyphs a thread has read so far.
-    static GLYPHS: RefCell<GlyphCache> = RefCell::new((0, HashMap::default()));
+    static GLYPHS: RefCell<GlyphCache> = RefCell::new(HashMap::default());
 }
 
 /// The box around the outline of a glyph. The text of every chart was placed
@@ -469,6 +465,7 @@ impl OutlineBuilder for OutlineBox {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct FontRegistry {
     fonts: HashMap<String, Arc<FontFace>>,
     /// All registered font faces preserved in registration order for bold/italic
@@ -482,9 +479,250 @@ pub(super) struct FontRegistry {
     hashes: Vec<u64>,
 }
 
-// Bumped whenever the registry changes so the per-thread measurement caches
-// drop entries computed against the previous fonts.
-static FONT_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) const GLOBAL_FONT_REGISTRY_ID: u64 = 0;
+pub(crate) const BUILTIN_FONT_REGISTRY_ID: u64 = 1;
+static NEXT_FONT_REGISTRY_ID: AtomicU64 = AtomicU64::new(2);
+
+/// CoW-capable font registry bucket shared between [`ChartEnv`](crate::ChartEnv)
+/// and the process-global default registry, carrying lazy raster/PDF `fontdb`s
+/// that are invalidated (`None`) whenever fonts mutate.
+pub(crate) struct FontSlot {
+    pub(crate) registry_id: u64,
+    pub(crate) generation: AtomicU64,
+    pub(super) registry: ArcSwap<FontRegistry>,
+    write_lock: Mutex<()>,
+    #[cfg(feature = "raster")]
+    raster_fontdb: RwLock<Option<(u64, Arc<resvg::usvg::fontdb::Database>)>>,
+    #[cfg(feature = "pdf")]
+    pdf_fontdb: RwLock<Option<(u64, Arc<krilla_usvg::fontdb::Database>)>>,
+}
+
+impl std::fmt::Debug for FontSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FontSlot")
+            .field("registry_id", &self.registry_id)
+            .field("generation", &self.generation.load(Ordering::Relaxed))
+            .field("families", &self.registry.load().fonts.len())
+            .finish()
+    }
+}
+
+impl FontSlot {
+    fn new(registry_id: u64, registry: Arc<FontRegistry>) -> Self {
+        Self {
+            registry_id,
+            generation: AtomicU64::new(0),
+            registry: ArcSwap::new(registry),
+            write_lock: Mutex::new(()),
+            #[cfg(feature = "raster")]
+            raster_fontdb: RwLock::new(None),
+            #[cfg(feature = "pdf")]
+            pdf_fontdb: RwLock::new(None),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn cache_key(&self) -> (u64, u64) {
+        (self.registry_id, self.generation.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn list_families(&self) -> Vec<String> {
+        let reg = self.registry.load();
+        let mut families: Vec<String> = reg.fonts.keys().cloned().collect();
+        families.sort_unstable();
+        families
+    }
+
+    pub(crate) fn digest(&self) -> (u64, u64) {
+        // Read generation before snapshot so a concurrent write never tags stale
+        // data with a newer generation.
+        let generation = self.generation.load(Ordering::Acquire);
+        let reg = self.registry.load();
+        let mut entries: Vec<(&str, u32, u64)> = reg
+            .fonts
+            .iter()
+            .map(|(name, face)| (name.as_str(), face.index, face.data_hash))
+            .collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut w = super::fingerprint::DigestWriter::new();
+        for (name, index, data_hash) in entries {
+            w.write_str(name);
+            w.write_u32(index);
+            w.write_u64(data_hash);
+        }
+        (generation, w.finish())
+    }
+
+    #[cfg(feature = "raster")]
+    pub(crate) fn raster_fontdb(&self) -> Arc<resvg::usvg::fontdb::Database> {
+        let generation = self.generation.load(Ordering::Acquire);
+        if let Some(hit) = self
+            .raster_fontdb
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(g, _)| *g == generation)
+            .map(|(_, db)| Arc::clone(db))
+        {
+            return hit;
+        }
+        let gen_snap = self.generation.load(Ordering::Acquire);
+        let datas = {
+            let reg = self.registry.load();
+            ordered_fontdb_datas(&reg)
+        };
+        let db = super::encoder::build_fontdb(&datas);
+        let mut slot = self
+            .raster_fontdb
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.generation.load(Ordering::Acquire) == gen_snap {
+            *slot = Some((gen_snap, Arc::clone(&db)));
+        }
+        db
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn pdf_fontdb(&self) -> Arc<krilla_usvg::fontdb::Database> {
+        let generation = self.generation.load(Ordering::Acquire);
+        if let Some(hit) = self
+            .pdf_fontdb
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(g, _)| *g == generation)
+            .map(|(_, db)| Arc::clone(db))
+        {
+            return hit;
+        }
+        let gen_snap = self.generation.load(Ordering::Acquire);
+        let datas = {
+            let reg = self.registry.load();
+            ordered_fontdb_datas(&reg)
+        };
+        let db = super::pdf::build_fontdb(&datas);
+        let mut slot = self.pdf_fontdb.write().unwrap_or_else(|e| e.into_inner());
+        if self.generation.load(Ordering::Acquire) == gen_snap {
+            *slot = Some((gen_snap, Arc::clone(&db)));
+        }
+        db
+    }
+
+    #[cfg(any(feature = "raster", feature = "pdf"))]
+    fn invalidate_fontdbs(&self) {
+        #[cfg(feature = "raster")]
+        {
+            *self
+                .raster_fontdb
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        #[cfg(feature = "pdf")]
+        {
+            *self.pdf_fontdb.write().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    fn register_in_place(&self, inputs: Vec<FontBytes<'_>>) -> Result<bool> {
+        if inputs.is_empty() {
+            return Ok(false);
+        }
+        let snapshot = self.registry.load();
+        let parsed = parse_font_inputs(&snapshot, inputs)?;
+        if parsed.is_empty() {
+            return Ok(false);
+        }
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let current = self.registry.load();
+        let Some(next_reg) = merge_parsed_fonts(&current, parsed) else {
+            return Ok(false);
+        };
+        self.registry.store(next_reg);
+        self.generation.fetch_add(1, Ordering::Release);
+        #[cfg(any(feature = "raster", feature = "pdf"))]
+        self.invalidate_fontdbs();
+        Ok(true)
+    }
+
+    fn register_cow(slot: &mut Arc<FontSlot>, inputs: Vec<FontBytes<'_>>) -> Result<bool> {
+        if inputs.is_empty() {
+            return Ok(false);
+        }
+        if slot.registry_id >= 2 && Arc::strong_count(slot) == 1 {
+            return slot.register_in_place(inputs);
+        }
+        let current = slot.registry.load();
+        let parsed = parse_font_inputs(&current, inputs)?;
+        if parsed.is_empty() {
+            return Ok(false);
+        }
+        let Some(next_reg) = merge_parsed_fonts(&current, parsed) else {
+            return Ok(false);
+        };
+        let next_id = NEXT_FONT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed);
+        *slot = Arc::new(FontSlot::new(next_id, next_reg));
+        Ok(true)
+    }
+
+    pub(crate) fn register_cow_slices(slot: &mut Arc<FontSlot>, fonts: &[&[u8]]) -> Result<bool> {
+        let inputs = fonts.iter().map(|data| FontBytes::Borrowed(data)).collect();
+        Self::register_cow(slot, inputs)
+    }
+
+    pub(crate) fn register_cow_buffers(
+        slot: &mut Arc<FontSlot>,
+        fonts: impl IntoIterator<Item = Vec<u8>>,
+    ) -> Result<bool> {
+        let inputs = fonts.into_iter().map(FontBytes::Owned).collect();
+        Self::register_cow(slot, inputs)
+    }
+
+    pub(crate) fn snapshot_from_global() -> Result<Arc<FontSlot>> {
+        let global = global_font_slot()?;
+        let generation = global.generation.load(Ordering::Acquire);
+        let reg = global.registry.load_full();
+        let builtin = builtin_font_slot()?;
+        if generation == 0 || Arc::ptr_eq(&reg, &builtin.registry.load_full()) {
+            return Ok(Arc::clone(builtin));
+        }
+        let next_id = NEXT_FONT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed);
+        let cloned = FontSlot::new(next_id, reg);
+        #[cfg(feature = "raster")]
+        if let Some((g, db)) = global
+            .raster_fontdb
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *g == generation
+        {
+            *cloned
+                .raster_fontdb
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = Some((0, Arc::clone(db)));
+        }
+        #[cfg(feature = "pdf")]
+        if let Some((g, db)) = global
+            .pdf_fontdb
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *g == generation
+        {
+            *cloned.pdf_fontdb.write().unwrap_or_else(|e| e.into_inner()) =
+                Some((0, Arc::clone(db)));
+        }
+        Ok(Arc::new(cloned))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn font_data_weak(
+        &self,
+        family: &str,
+    ) -> Option<std::sync::Weak<dyn AsRef<[u8]> + Send + Sync>> {
+        let reg = self.registry.load();
+        reg.fonts.get(family).map(|f| Arc::downgrade(&f.data))
+    }
+}
 
 /// The glyph of a character in a symbol font, which has no table of Unicode
 /// characters: its glyphs are at U+F000 to U+F0FF, and it is written with
@@ -591,10 +829,10 @@ fn find_matching_data(
         })
 }
 
-pub(super) fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
-    static GLOBAL_FONTS: OnceLock<ArcSwap<FontRegistry>> = OnceLock::new();
-    if let Some(cell) = GLOBAL_FONTS.get() {
-        return Ok(cell);
+pub(crate) fn builtin_font_slot() -> Result<&'static Arc<FontSlot>> {
+    static BUILTIN_FONT_SLOT: OnceLock<Arc<FontSlot>> = OnceLock::new();
+    if let Some(slot) = BUILTIN_FONT_SLOT.get() {
+        return Ok(slot);
     }
     // Build outside the cell: std's `OnceLock` has no stable `get_or_try_init`,
     // so a font-parse failure is propagated here before anything is stored.
@@ -619,14 +857,23 @@ pub(super) fn global_fonts() -> Result<&'static ArcSwap<FontRegistry>> {
     };
     let mut fonts = HashMap::new();
     fonts.insert(DEFAULT_FONT_FAMILY.to_string(), font_arc);
-    let registry = FontRegistry {
+    let registry = Arc::new(FontRegistry {
         fonts,
         faces: vec![registered_default],
         datas: vec![data],
         hashes: vec![default_hash],
-    };
-    // A concurrent caller may have initialized first; keep whichever won.
-    Ok(GLOBAL_FONTS.get_or_init(|| ArcSwap::from_pointee(registry)))
+    });
+    Ok(BUILTIN_FONT_SLOT
+        .get_or_init(|| Arc::new(FontSlot::new(BUILTIN_FONT_REGISTRY_ID, registry))))
+}
+
+pub(super) fn global_font_slot() -> Result<&'static FontSlot> {
+    static GLOBAL_FONT_SLOT: OnceLock<FontSlot> = OnceLock::new();
+    if let Some(slot) = GLOBAL_FONT_SLOT.get() {
+        return Ok(slot);
+    }
+    let base_reg = builtin_font_slot()?.registry.load_full();
+    Ok(GLOBAL_FONT_SLOT.get_or_init(|| FontSlot::new(GLOBAL_FONT_REGISTRY_ID, base_reg)))
 }
 
 enum FontBytes<'a> {
@@ -657,13 +904,10 @@ struct ParsedFontInput {
     faces: Vec<(FaceNames, FontFace)>,
 }
 
-fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
-    if inputs.is_empty() {
-        return Ok(());
-    }
-    let cell = global_fonts()?;
-    let snapshot = cell.load();
-
+fn parse_font_inputs(
+    snapshot: &FontRegistry,
+    inputs: Vec<FontBytes<'_>>,
+) -> Result<Vec<ParsedFontInput>> {
     // Parse up front so errors surface before the registry is touched, and
     // reuse any already-registered identical bytes before copying `Borrowed`.
     let mut parsed: Vec<ParsedFontInput> = Vec::with_capacity(inputs.len());
@@ -698,17 +942,13 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         }
         parsed.push(ParsedFontInput { hash, data, faces });
     }
-    if parsed.is_empty() {
-        return Ok(());
-    }
+    Ok(parsed)
+}
 
-    // One call at a time from here on. The fonts of the rasterizer are built
-    // again from the registry as this call leaves it: were two calls to do
-    // that at once, the one that ends last could put an older set back.
-    static REGISTERING: Mutex<()> = Mutex::new(());
-    let _registering = REGISTERING.lock().unwrap_or_else(|e| e.into_inner());
-    let current = cell.load();
-
+fn merge_parsed_fonts(
+    current: &FontRegistry,
+    parsed: Vec<ParsedFontInput>,
+) -> Option<Arc<FontRegistry>> {
     // For each name the face of this call it stands for, and how much that
     // face is the one the name asks for: a family before an old alias, an
     // upright face before a slanted one, then the weight and the width.
@@ -799,7 +1039,7 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
                 || a.families != b.families
         });
     if !datas_changed && !fonts_changed && !faces_changed {
-        return Ok(());
+        return None;
     }
 
     // Prune superseded heap buffers so overwriting a font family does not leak
@@ -825,52 +1065,28 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
         }
     }
 
-    let next_registry = Arc::new(FontRegistry {
+    Some(Arc::new(FontRegistry {
         fonts,
         faces,
         datas,
         hashes,
-    });
-    #[cfg(any(feature = "raster", feature = "pdf"))]
-    let fontdb_datas = ordered_fontdb_datas(&next_registry);
-    cell.store(next_registry);
-    FONT_GENERATION.fetch_add(1, Ordering::Release);
-    #[cfg(any(feature = "raster", feature = "pdf"))]
-    {
-        #[cfg(feature = "raster")]
-        super::encoder::rebuild_fontdb(&fontdb_datas);
-        #[cfg(feature = "pdf")]
-        super::pdf::rebuild_fontdb(&fontdb_datas);
-    }
-    Ok(())
+    }))
+}
+
+fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
+    global_font_slot()?.register_in_place(inputs).map(|_| ())
 }
 
 #[inline]
-pub(crate) fn font_generation() -> u64 {
-    FONT_GENERATION.load(Ordering::Acquire)
+pub(crate) fn global_font_generation() -> u64 {
+    global_font_slot().map_or(0, |slot| slot.generation.load(Ordering::Acquire))
 }
 
-pub(crate) fn font_registry_digest() -> (u64, u64) {
-    let Ok(cell) = global_fonts() else {
-        return (font_generation(), 0);
+pub(crate) fn global_font_registry_digest() -> (u64, u64) {
+    let Ok(slot) = global_font_slot() else {
+        return (0, 0);
     };
-    // Read generation before snapshot so a concurrent write never tags stale
-    // data with a newer generation.
-    let generation = font_generation();
-    let reg = cell.load();
-    let mut entries: Vec<(&str, u32, u64)> = reg
-        .fonts
-        .iter()
-        .map(|(name, face)| (name.as_str(), face.index, face.data_hash))
-        .collect();
-    entries.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
-    let mut w = super::fingerprint::DigestWriter::new();
-    for (name, index, data_hash) in entries {
-        w.write_str(name);
-        w.write_u32(index);
-        w.write_u64(data_hash);
-    }
-    (generation, w.finish())
+    slot.digest()
 }
 
 /// Registers fonts (TTF/OTF data, or a collection of them: TTC); the family
@@ -937,20 +1153,36 @@ fn ordered_fontdb_datas(reg: &FontRegistry) -> Vec<FontData> {
     ordered
 }
 
-#[cfg(any(feature = "raster", feature = "pdf"))]
-pub(crate) fn registered_font_datas() -> Vec<FontData> {
-    global_fonts()
-        .map(|cell| ordered_fontdb_datas(&cell.load()))
-        .unwrap_or_default()
+pub(crate) fn with_active_font_slot<R>(f: impl FnOnce(&FontSlot) -> Result<R>) -> Result<R> {
+    if let Some(slot) = super::env::active_font_slot() {
+        return f(&slot);
+    }
+    f(global_font_slot()?)
 }
 
+pub(super) fn active_font_registry() -> Result<Arc<FontRegistry>> {
+    with_active_font_slot(|slot| Ok(slot.registry.load_full()))
+}
+
+#[cfg(feature = "raster")]
+pub(crate) fn active_raster_fontdb() -> Result<Arc<resvg::usvg::fontdb::Database>> {
+    with_active_font_slot(|slot| Ok(slot.raster_fontdb()))
+}
+
+#[cfg(feature = "pdf")]
+pub(crate) fn active_pdf_fontdb() -> Result<Arc<krilla_usvg::fontdb::Database>> {
+    with_active_font_slot(|slot| Ok(slot.pdf_fontdb()))
+}
+
+type LastFontCache = ((u64, u64), String, std::sync::Weak<FontFace>);
+
 thread_local! {
-    static LAST_FONT: RefCell<Option<(u64, String, std::sync::Weak<FontFace>)>> =
+    static LAST_FONT: RefCell<Option<LastFontCache>> =
         const { RefCell::new(None) };
 }
 
-fn load_font_from_registry(name: &str) -> Result<Arc<FontFace>> {
-    let registry = global_fonts()?.load();
+fn load_font_from_slot(slot: &FontSlot, name: &str) -> Result<Arc<FontFace>> {
+    let registry = slot.registry.load();
     if let Some(font) = registry
         .fonts
         .get(name)
@@ -967,20 +1199,26 @@ fn load_font_from_registry(name: &str) -> Result<Arc<FontFace>> {
 /// Gets the font of a family, or the default one when it is not registered.
 #[cfg(test)]
 fn get_font(name: &str) -> Result<Arc<FontFace>> {
-    let generation = FONT_GENERATION.load(Ordering::Acquire);
-    LAST_FONT.with(|cell| {
-        {
-            let slot = cell.borrow();
-            if let Some((cached_gen, cached_name, weak)) = slot.as_ref()
-                && *cached_gen == generation
+    with_active_font_slot(|slot| {
+        let key = slot.cache_key();
+        let cached = LAST_FONT.with(|cell| {
+            let entry = cell.borrow();
+            if let Some((cached_key, cached_name, weak)) = entry.as_ref()
+                && *cached_key == key
                 && cached_name == name
-                && let Some(font) = weak.upgrade()
             {
-                return Ok(font);
+                weak.upgrade()
+            } else {
+                None
             }
+        });
+        if let Some(font) = cached {
+            return Ok(font);
         }
-        let font = load_font_from_registry(name)?;
-        *cell.borrow_mut() = Some((generation, name.to_string(), Arc::downgrade(&font)));
+        let font = load_font_from_slot(slot, name)?;
+        LAST_FONT.with(|cell| {
+            *cell.borrow_mut() = Some((key, name.to_string(), Arc::downgrade(&font)));
+        });
         Ok(font)
     })
 }
@@ -989,30 +1227,35 @@ fn get_font(name: &str) -> Result<Arc<FontFace>> {
 /// hits while storing only a `Weak` pointer so idle threads never pin superseded
 /// font buffers.
 fn with_font<R>(name: &str, f: impl FnOnce(&FontFace) -> R) -> Result<R> {
-    let generation = FONT_GENERATION.load(Ordering::Acquire);
-    LAST_FONT.with(|cell| {
-        {
-            let slot = cell.borrow();
-            if let Some((cached_gen, cached_name, weak)) = slot.as_ref()
-                && *cached_gen == generation
+    with_active_font_slot(|slot| {
+        let key = slot.cache_key();
+        let cached = LAST_FONT.with(|cell| {
+            let entry = cell.borrow();
+            if let Some((cached_key, cached_name, weak)) = entry.as_ref()
+                && *cached_key == key
                 && cached_name == name
-                && let Some(font) = weak.upgrade()
             {
-                return Ok(f(&font));
+                weak.upgrade()
+            } else {
+                None
             }
-        }
-        let font = load_font_from_registry(name)?;
-        let result = f(&font);
-        *cell.borrow_mut() = Some((generation, name.to_string(), Arc::downgrade(&font)));
-        Ok(result)
+        });
+        let font = match cached {
+            Some(font) => font,
+            None => {
+                let font = load_font_from_slot(slot, name)?;
+                LAST_FONT.with(|cell| {
+                    *cell.borrow_mut() = Some((key, name.to_string(), Arc::downgrade(&font)));
+                });
+                font
+            }
+        };
+        Ok(f(&font))
     })
 }
 /// Gets all supported font family
 pub fn get_font_families() -> Result<Vec<String>> {
-    let registry = global_fonts()?.load();
-    let mut families: Vec<String> = registry.fonts.keys().cloned().collect();
-    families.sort_unstable();
-    Ok(families)
+    with_active_font_slot(|slot| Ok(slot.list_families()))
 }
 
 // What ends a line after the character before.
@@ -1197,6 +1440,7 @@ impl<T> CacheBucket<T> {
 const MEASURE_CACHE_LIMIT: usize = 4096;
 
 struct CachedMeasure {
+    font_key: (u64, u64),
     family: String,
     size_bits: u32,
     text: String,
@@ -1204,13 +1448,14 @@ struct CachedMeasure {
     bottom: f32,
 }
 
-// generation, entry count, hash → entries (compared on hit, so a lookup
-// borrows the caller's strings and allocates only on a miss).
-type MeasureCache = (u64, usize, FastU64Map<CacheBucket<CachedMeasure>>);
+// entry count, hash → entries keyed cleanly by `(registry_id, generation)`
+// without cross-registry thrashing or stale hits on shared family names.
+type MeasureCache = (usize, FastU64Map<CacheBucket<CachedMeasure>>);
 
 #[inline]
-fn hash_measure(family: &str, size_bits: u32, text: &str) -> u64 {
-    let mut h = fx_step(0, u64::from(size_bits));
+fn hash_measure(font_key: (u64, u64), family: &str, size_bits: u32, text: &str) -> u64 {
+    let mut h = fx_step(font_key.0, font_key.1);
+    h = fx_step(h, u64::from(size_bits));
     h = fx_bytes(h, family.as_bytes());
     h = fx_bytes(h, text.as_bytes());
     splitmix64(h)
@@ -1219,24 +1464,20 @@ fn hash_measure(family: &str, size_bits: u32, text: &str) -> u64 {
 /// Measures the display area of text of a specified font size and font family.
 pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) -> Result<Box> {
     thread_local! {
-        // The generation detects font registry changes that would invalidate
-        // cached widths.
         static MEASURE_CACHE: RefCell<MeasureCache> =
-            RefCell::new((0, 0, HashMap::default()));
+            RefCell::new((0, HashMap::default()));
     }
-    let generation = FONT_GENERATION.load(Ordering::Acquire);
+    let font_key = with_active_font_slot(|slot| Ok(slot.cache_key()))?;
     let size_bits = font_size.to_bits();
-    let hash = hash_measure(font_family, size_bits, text);
+    let hash = hash_measure(font_key, font_family, size_bits, text);
     if let Some(b) = MEASURE_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.0 != generation {
-            cache.1 = 0;
-            cache.2.clear();
-            cache.0 = generation;
-        }
-        cache.2.get(&hash).and_then(|bucket| {
+        let cache = c.borrow();
+        cache.1.get(&hash).and_then(|bucket| {
             bucket.find_map(|entry| {
-                (entry.size_bits == size_bits && entry.family == font_family && entry.text == text)
+                (entry.font_key == font_key
+                    && entry.size_bits == size_bits
+                    && entry.family == font_family
+                    && entry.text == text)
                     .then_some((entry.right, entry.bottom))
             })
         })
@@ -1248,21 +1489,23 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
         });
     }
     let b = with_font(font_family, |font| measure_text(font, font_size, text))?;
-    MEASURE_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.0 == generation {
-            if cache.1 >= MEASURE_CACHE_LIMIT {
-                cache.1 = 0;
-                cache.2.clear();
+    let key_after = with_active_font_slot(|slot| Ok(slot.cache_key()))?;
+    if key_after == font_key {
+        MEASURE_CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.0 >= MEASURE_CACHE_LIMIT {
+                cache.0 = 0;
+                cache.1.clear();
             }
             let item = CachedMeasure {
+                font_key,
                 family: font_family.to_string(),
                 size_bits,
                 text: text.to_string(),
                 right: b.right,
                 bottom: b.bottom,
             };
-            match cache.2.entry(hash) {
+            match cache.1.entry(hash) {
                 std::collections::hash_map::Entry::Vacant(e) => {
                     e.insert(CacheBucket::One(item));
                 }
@@ -1270,9 +1513,9 @@ pub fn measure_text_width_family(font_family: &str, font_size: f32, text: &str) 
                     e.get_mut().push(item);
                 }
             }
-            cache.1 += 1;
-        }
-    });
+            cache.0 += 1;
+        });
+    }
     Ok(b)
 }
 
@@ -1298,6 +1541,7 @@ pub(crate) fn measure_text_advance_family(
 
 /// One cached width of a joined axis-label row.
 struct LabelRowHit {
+    font_key: (u64, u64),
     check: u64,
     count: usize,
     bytes: usize,
@@ -1318,21 +1562,25 @@ pub(crate) fn measure_label_row_width(
         return Ok(0.0);
     }
     thread_local! {
-        static ROW_CACHE: RefCell<(u64, FastU64Map<CacheBucket<LabelRowHit>>)> =
+        static ROW_CACHE: RefCell<(usize, FastU64Map<CacheBucket<LabelRowHit>>)> =
             RefCell::new((0, HashMap::default()));
     }
-    let generation = FONT_GENERATION.load(Ordering::Acquire);
-    let (primary, check, count, bytes) =
-        label_row_fingerprint(font_family, font_size.to_bits(), formatter, labels);
+    let font_key = with_active_font_slot(|slot| Ok(slot.cache_key()))?;
+    let (primary, check, count, bytes) = label_row_fingerprint(
+        font_key,
+        font_family,
+        font_size.to_bits(),
+        formatter,
+        labels,
+    );
     if let Some(width) = ROW_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.0 != generation {
-            cache.1.clear();
-            cache.0 = generation;
-        }
+        let cache = c.borrow();
         cache.1.get(&primary).and_then(|bucket| {
             bucket.find_map(|hit| {
-                (hit.check == check && hit.count == count && hit.bytes == bytes)
+                (hit.font_key == font_key
+                    && hit.check == check
+                    && hit.count == count
+                    && hit.bytes == bytes)
                     .then_some(hit.width)
             })
         })
@@ -1349,29 +1597,32 @@ pub(crate) fn measure_label_row_width(
         }
         extent.width()
     })?;
-    ROW_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.0 != generation {
-            return;
-        }
-        if cache.1.len() >= MEASURE_CACHE_LIMIT {
-            cache.1.clear();
-        }
-        let hit = LabelRowHit {
-            check,
-            count,
-            bytes,
-            width,
-        };
-        match cache.1.entry(primary) {
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(CacheBucket::One(hit));
+    let key_after = with_active_font_slot(|slot| Ok(slot.cache_key()))?;
+    if key_after == font_key {
+        ROW_CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.0 >= MEASURE_CACHE_LIMIT {
+                cache.0 = 0;
+                cache.1.clear();
             }
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                e.get_mut().push(hit);
+            let hit = LabelRowHit {
+                font_key,
+                check,
+                count,
+                bytes,
+                width,
+            };
+            match cache.1.entry(primary) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(CacheBucket::One(hit));
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    e.get_mut().push(hit);
+                }
             }
-        }
-    });
+            cache.0 += 1;
+        });
+    }
     Ok(width)
 }
 
@@ -1423,12 +1674,14 @@ fn alt_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
 }
 
 fn label_row_fingerprint(
+    font_key: (u64, u64),
     family: &str,
     size_bits: u32,
     formatter: &str,
     labels: &[String],
 ) -> (u64, u64, usize, usize) {
-    let mut primary = fx_step(0, u64::from(size_bits));
+    let mut primary = fx_step(font_key.0, font_key.1);
+    primary = fx_step(primary, u64::from(size_bits));
     primary = fx_bytes(primary, family.as_bytes());
     primary = fx_bytes(primary, formatter.as_bytes());
 
@@ -1589,13 +1842,12 @@ pub fn text_wrap_fit(
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, Extent, FONT_GENERATION, GLYPH_CACHE_LIMIT, GLYPHS, Mutex, Ordering, get_font,
-        get_font_families, global_fonts, measure_label_row_width,
-        measure_text as measure_font_text, measure_text_width_family, text_ellipsis, text_wrap_fit,
+        Arc, Extent, FontBytes, FontSlot, GLYPH_CACHE_LIMIT, GLYPHS, Ordering,
+        active_font_registry, builtin_font_slot, get_font, get_font_families,
+        measure_label_row_width, measure_text as measure_font_text, measure_text_width_family,
+        text_ellipsis, text_wrap_fit, with_active_font_slot,
     };
-    use crate::{
-        DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_font_buffers, add_fonts, format_string,
-    };
+    use crate::{ChartEnv, DEFAULT_FONT_DATA, DEFAULT_FONT_FAMILY, add_fonts, format_string};
     use pretty_assertions::assert_eq;
 
     fn reference_text_ellipsis(
@@ -1694,7 +1946,7 @@ mod tests {
         for code in first..first + GLYPH_CACHE_LIMIT as u32 + 100 {
             font.glyph(char::from_u32(code).unwrap());
         }
-        let kept = GLYPHS.with(|cell| cell.borrow().1.len());
+        let kept = GLYPHS.with(|cell| cell.borrow().len());
         assert!(kept > 0 && kept <= GLYPH_CACHE_LIMIT, "{kept}");
         // What was dropped is read again, the same.
         let again = font.glyph('H');
@@ -1828,37 +2080,32 @@ mod tests {
 
     #[test]
     fn tls_font_slot_invalidates_after_add_fonts() {
-        let _test_guard = test_registry_lock();
-        // Warm TLS slot on an unregistered family (falls back to Roboto),
-        // then register it and verify the slot refreshes via FONT_GENERATION.
-        let before = get_font("Roboto").unwrap().id;
-        let miss = get_font("SlotTestFont").unwrap().id;
-        assert_eq!(before, miss);
+        let mut env = ChartEnv::new();
+        let font_bytes = renamed_roboto_with_weight("SlotTf", 400, 0x0505_0505_0505_0505);
 
-        // Clone embedded Roboto renaming "Roboto" -> "SlotTf" (6 chars), or
-        // test generation bump via add_fonts with DEFAULT_FONT_DATA.
-        let mut font_bytes = DEFAULT_FONT_DATA.to_vec();
-        let utf16_from: Vec<u8> = "Roboto".bytes().flat_map(|b| [0, b]).collect();
-        let utf16_to: Vec<u8> = "SlotTf".bytes().flat_map(|b| [0, b]).collect();
-        let mut idx = 0;
-        while idx + utf16_from.len() <= font_bytes.len() {
-            if font_bytes[idx..idx + utf16_from.len()] == utf16_from[..] {
-                font_bytes[idx..idx + utf16_to.len()].copy_from_slice(&utf16_to);
-                idx += utf16_from.len();
-            } else {
-                idx += 1;
-            }
-        }
-        let fallback_before = get_font("SlotTf").unwrap().id;
-        assert_eq!(before, fallback_before);
-        add_fonts(&[&font_bytes]).unwrap();
-        let registered = get_font("SlotTf").unwrap().id;
-        assert_ne!(fallback_before, registered);
-    }
+        env.scope(|| {
+            // Warm TLS slot on an unregistered family (falls back to Roboto),
+            // then register it and verify the slot refreshes via registry generation.
+            let before = get_font("Roboto").unwrap().id;
+            let miss = get_font("SlotTf").unwrap().id;
+            assert_eq!(before, miss);
+        });
 
-    fn test_registry_lock() -> std::sync::MutexGuard<'static, ()> {
-        static TEST_REGISTRY_LOCK: Mutex<()> = Mutex::new(());
-        TEST_REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        env.add_fonts(&[&font_bytes]).unwrap();
+        env.scope(|| {
+            let fallback_before = get_font("Roboto").unwrap().id;
+            let registered = get_font("SlotTf").unwrap().id;
+            assert_ne!(fallback_before, registered);
+        });
+
+        // Verify crate-root delegation with a unique non-conflicting family name.
+        let root_bytes = renamed_roboto_with_weight("RootTf", 400, 0x0606_0606_0606_0606);
+        add_fonts(&[&root_bytes]).unwrap();
+        assert_ne!(
+            get_font("Roboto").unwrap().id,
+            get_font("RootTf").unwrap().id
+        );
+        assert!(get_font_families().unwrap().contains(&"RootTf".to_string()));
     }
 
     // Mutates only the `modified` timestamp inside the `head` table so the
@@ -1881,102 +2128,120 @@ mod tests {
 
     #[test]
     fn add_font_buffers_moves_bytes_without_copying() {
-        let _test_guard = test_registry_lock();
+        let mut env = ChartEnv::new();
         let bytes = roboto_with_modified_tag(0x1111_2222_3333_4444);
         let expected_bytes = bytes.clone();
         let expected_ptr = bytes.as_ptr();
 
-        add_font_buffers([bytes]).unwrap();
+        env.add_font_buffers([bytes]).unwrap();
 
-        let registry = global_fonts().unwrap().load();
-        let stored = registry
-            .datas
-            .iter()
-            .find(|d| (***d).as_ref() == expected_bytes.as_slice())
-            .expect("owned buffer must be stored");
-        assert_eq!((**stored).as_ref().as_ptr(), expected_ptr);
-        let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
-        assert!(Arc::ptr_eq(&active.data, stored));
+        env.scope(|| {
+            let registry = active_font_registry().unwrap();
+            let stored = registry
+                .datas
+                .iter()
+                .find(|d| (***d).as_ref() == expected_bytes.as_slice())
+                .expect("owned buffer must be stored");
+            assert_eq!((**stored).as_ref().as_ptr(), expected_ptr);
+            let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+            assert!(Arc::ptr_eq(&active.data, stored));
+        });
     }
 
     #[test]
     fn register_fonts_deduplicates_identical_bytes() {
-        let _test_guard = test_registry_lock();
+        let mut env = ChartEnv::new();
         let bytes = roboto_with_modified_tag(0xAAAA_BBBB_CCCC_DDDD);
 
         // Passing duplicate slices within one call stores one copy.
-        add_fonts(&[&bytes, &bytes]).unwrap();
-        let reg1 = global_fonts().unwrap().load();
-        let matches1: Vec<_> = reg1
-            .datas
-            .iter()
-            .filter(|d| (***d).as_ref() == bytes.as_slice())
-            .collect();
-        assert_eq!(matches1.len(), 1);
-        let first_arc = matches1[0].clone();
-        let gen_after_first = FONT_GENERATION.load(Ordering::Acquire);
+        env.add_fonts(&[&bytes, &bytes]).unwrap();
+        let (first_arc, key_after_first) = env.scope(|| {
+            let reg1 = active_font_registry().unwrap();
+            let matches1: Vec<_> = reg1
+                .datas
+                .iter()
+                .filter(|d| (***d).as_ref() == bytes.as_slice())
+                .collect();
+            assert_eq!(matches1.len(), 1);
+            let key = with_active_font_slot(|slot| Ok(slot.cache_key())).unwrap();
+            (matches1[0].clone(), key)
+        });
 
         // Repeating the already-active bytes via `add_fonts` and
         // `add_font_buffers` is a complete no-op: count stays 1, Arc pointer
         // stays identical, and generation does not advance.
-        add_fonts(&[&bytes]).unwrap();
-        add_font_buffers([bytes.clone()]).unwrap();
+        env.add_fonts(&[&bytes]).unwrap();
+        env.add_font_buffers([bytes.clone()]).unwrap();
 
-        let reg2 = global_fonts().unwrap().load();
-        let matches2: Vec<_> = reg2
-            .datas
-            .iter()
-            .filter(|d| (***d).as_ref() == bytes.as_slice())
-            .collect();
-        assert_eq!(matches2.len(), 1);
-        assert!(Arc::ptr_eq(&first_arc, matches2[0]));
-        assert_eq!(FONT_GENERATION.load(Ordering::Acquire), gen_after_first);
+        env.scope(|| {
+            let reg2 = active_font_registry().unwrap();
+            let matches2: Vec<_> = reg2
+                .datas
+                .iter()
+                .filter(|d| (***d).as_ref() == bytes.as_slice())
+                .collect();
+            assert_eq!(matches2.len(), 1);
+            assert!(Arc::ptr_eq(&first_arc, matches2[0]));
+            let key2 = with_active_font_slot(|slot| Ok(slot.cache_key())).unwrap();
+            assert_eq!(key2, key_after_first);
+        });
 
         // Re-registering DEFAULT_FONT_DATA reuses the existing embedded slice
         // without adding a duplicate entry, while restoring `"Roboto"`'s
-        // active face and advancing FONT_GENERATION.
-        add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
-        let reg3 = global_fonts().unwrap().load();
-        assert_eq!(
-            reg3.datas
-                .iter()
-                .filter(|d| (***d).as_ref() == DEFAULT_FONT_DATA)
-                .count(),
-            1
-        );
-        let active_roboto = reg3.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
-        assert_eq!((*active_roboto.data).as_ref(), DEFAULT_FONT_DATA);
-        assert_eq!(FONT_GENERATION.load(Ordering::Acquire), gen_after_first + 1);
+        // active face and advancing the slot generation.
+        env.add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
+        env.scope(|| {
+            let reg3 = active_font_registry().unwrap();
+            assert_eq!(
+                reg3.datas
+                    .iter()
+                    .filter(|d| (***d).as_ref() == DEFAULT_FONT_DATA)
+                    .count(),
+                1
+            );
+            let active_roboto = reg3.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+            assert_eq!((*active_roboto.data).as_ref(), DEFAULT_FONT_DATA);
+            let key3 = with_active_font_slot(|slot| Ok(slot.cache_key())).unwrap();
+            assert_eq!(key3, (key_after_first.0, key_after_first.1 + 1));
+        });
     }
 
     #[test]
     fn concurrent_registrations_of_same_bytes_store_one_copy() {
-        let _test_guard = test_registry_lock();
-        let bytes = roboto_with_modified_tag(0x9999_8888_7777_6666);
+        let base_reg = builtin_font_slot().unwrap().registry.load_full();
+        let id = super::NEXT_FONT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed);
+        let slot = Arc::new(FontSlot::new(id, base_reg));
+        let bytes = renamed_roboto_with_weight("ConTst", 400, 0x9999_8888_7777_6666);
 
         std::thread::scope(|scope| {
             for i in 0..8 {
+                let slot = Arc::clone(&slot);
                 let bytes_ref = bytes.as_slice();
                 let owned = bytes.clone();
                 scope.spawn(move || {
-                    if i % 2 == 0 {
-                        add_fonts(&[bytes_ref]).unwrap();
+                    let inputs = if i % 2 == 0 {
+                        vec![FontBytes::Borrowed(bytes_ref)]
                     } else {
-                        add_font_buffers([owned]).unwrap();
-                    }
+                        vec![FontBytes::Owned(owned)]
+                    };
+                    slot.register_in_place(inputs).unwrap();
                 });
             }
         });
 
-        let registry = global_fonts().unwrap().load();
+        let registry = slot.registry.load();
         let matches: Vec<_> = registry
             .datas
             .iter()
             .filter(|d| (***d).as_ref() == bytes.as_slice())
             .collect();
         assert_eq!(matches.len(), 1);
-        let active = registry.fonts.get(DEFAULT_FONT_FAMILY).unwrap();
+        let active = registry.fonts.get("ConTst").unwrap();
         assert!(Arc::ptr_eq(&active.data, matches[0]));
+
+        // Non-conflicting crate-root delegation check with an isolated family.
+        add_fonts(&[&bytes]).unwrap();
+        assert!(get_font_families().unwrap().contains(&"ConTst".to_string()));
     }
 
     fn renamed_roboto_with_weight(target_name: &str, weight: u16, tag: u64) -> Vec<u8> {
@@ -2012,28 +2277,24 @@ mod tests {
 
     #[test]
     fn overwriting_family_releases_superseded_buffer_and_keeps_distinct_weights() {
-        let _test_guard = test_registry_lock();
+        let mut env = ChartEnv::new();
 
         // Register first Regular face for "GcTest".
         let v1 = renamed_roboto_with_weight("GcTest", 400, 0x0101_0101_0101_0101);
         let v1_copy = v1.clone();
-        add_font_buffers([v1]).unwrap();
-        let weak_v1 = {
-            let reg = global_fonts().unwrap().load();
-            let face = reg.fonts.get("GcTest").unwrap();
-            Arc::downgrade(&face.data)
-        };
+        env.add_font_buffers([v1]).unwrap();
+        let weak_v1 = env.debug_font_data_weak("GcTest").unwrap();
         assert!(weak_v1.upgrade().is_some());
-        measure_text_width_family("GcTest", 14.0, "Hi").unwrap();
+        env.measure_text_width_family("GcTest", 14.0, "Hi").unwrap();
         #[cfg(feature = "raster")]
-        super::super::encoder::svg_to_rgba(
+        env.svg_to_rgba(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><text x=\"2\" y=\"14\" font-family=\"GcTest\">Hi</text></svg>",
             None,
             None,
         )
         .unwrap();
         #[cfg(feature = "pdf")]
-        super::super::pdf::svg_to_pdf(
+        env.svg_to_pdf(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><text x=\"2\" y=\"14\" font-family=\"GcTest\">Hi</text></svg>",
         )
         .unwrap();
@@ -2041,10 +2302,10 @@ mod tests {
         // Register a distinct weight (Bold 700) for the same family: both buffers remain live.
         let bold = renamed_roboto_with_weight("GcTest", 700, 0x0202_0202_0202_0202);
         let bold_copy = bold.clone();
-        add_font_buffers([bold]).unwrap();
+        env.add_font_buffers([bold]).unwrap();
         assert!(weak_v1.upgrade().is_some());
-        {
-            let reg = global_fonts().unwrap().load();
+        env.scope(|| {
+            let reg = active_font_registry().unwrap();
             assert!(
                 reg.datas
                     .iter()
@@ -2055,14 +2316,15 @@ mod tests {
                     .iter()
                     .any(|d| (**d).as_ref() == bold_copy.as_slice())
             );
-        }
+        });
 
-        // Overwrite Regular 400 with v2: old Regular buffer is released, while Bold 700 stays.
+        // Overwrite Regular 400 with v2: old Regular buffer is released synchronously
+        // while Bold 700 stays.
         let v2 = renamed_roboto_with_weight("GcTest", 400, 0x0303_0303_0303_0303);
         let v2_copy = v2.clone();
-        add_font_buffers([v2]).unwrap();
-        {
-            let reg = global_fonts().unwrap().load();
+        env.add_font_buffers([v2]).unwrap();
+        env.scope(|| {
+            let reg = active_font_registry().unwrap();
             assert!(
                 reg.datas
                     .iter()
@@ -2078,16 +2340,10 @@ mod tests {
                     .iter()
                     .any(|d| (**d).as_ref() == v1_copy.as_slice())
             );
-        }
-
-        // Wait briefly for any concurrent unit test's in-flight ArcSwap/usvg snapshot to finish.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while weak_v1.upgrade().is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        });
         assert!(
             weak_v1.upgrade().is_none(),
-            "superseded Regular font buffer should be dropped"
+            "superseded Regular font buffer should be dropped synchronously"
         );
     }
 }

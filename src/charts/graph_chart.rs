@@ -196,6 +196,12 @@ impl super::adaptive::CoreChartHost for GraphChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.nodes
+            .len()
+            .saturating_add(self.links.len())
+            .saturating_add(self.categories.len())
+    }
 }
 
 impl GraphChart {

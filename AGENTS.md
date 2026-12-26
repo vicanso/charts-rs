@@ -80,6 +80,7 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/pdf.rs` | Pure-Rust vector PDF export via `krilla` + `krilla-svg` (`pdf` feature; `svg_to_pdf*`, `PdfOptions`, `DEFAULT_MAX_PDF_PAGE_SIZE`) |
 | `src/charts/adaptive.rs` | Dual-pass rendering and CSS `@media (prefers-color-scheme: dark)` extraction for adaptive light/dark SVGs (`dark_theme`) |
 | `src/charts/compact.rs` | Compact SVG post-processor (`compact_svg`) stripping defaults/whitespace and merging shared path attributes |
+| `src/charts/env.rs` | Isolated execution environment (`ChartEnv`) with copy-on-write font/theme/GeoJSON slots, lazy raster/PDF font databases, and optional default `RenderLimits` |
 | `src/charts/limits.rs` | Thread-local resource limit and layout work-budget guard (`LimitsGuard`, `RenderLimits`) |
 | `src/charts/error.rs` & `error_codes.rs` | Structured `Error` variants plus semver-governed `error_codes()` (`CodeInfo`) and `feature_tags()` (`FeatureTagInfo`) registries |
 | `src/charts/fingerprint.rs` | Deterministic `render_fingerprint()` combining crate version with font, theme, and GeoJSON registry digests |

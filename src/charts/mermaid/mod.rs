@@ -446,7 +446,7 @@ impl MermaidChart {
     }
 
     fn initial_theme(&self) -> Arc<Theme> {
-        self.base.resolved_light_theme()
+        self.base.frame.init_theme()
     }
 
     pub(crate) fn theme_var(&self, key: &str) -> Option<&str> {
@@ -581,7 +581,10 @@ impl MermaidChart {
     }
 }
 
-impl_diagram_adaptive_host!(MermaidChart);
+impl_diagram_adaptive_host!(
+    MermaidChart,
+    crate::charts::diagram_lang::DiagramLanguage::Mermaid
+);
 
 #[cfg(feature = "c4")]
 fn retag_c4_err_as_mermaid(err: Error) -> Error {

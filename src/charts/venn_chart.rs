@@ -553,6 +553,9 @@ impl super::adaptive::CoreChartHost for VennChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.data.len()
+    }
 }
 
 impl VennChart {

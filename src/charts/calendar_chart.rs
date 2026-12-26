@@ -282,6 +282,13 @@ impl super::adaptive::CoreChartHost for CalendarChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.data
+            .len()
+            .saturating_add(self.thresholds.len())
+            .saturating_add(self.colors.len())
+            .saturating_add(self.show_dow_labels.len())
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,

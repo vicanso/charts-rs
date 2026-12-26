@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::{DEFAULT_FONT_FAMILY, FontRegistry, global_fonts, symbol_glyph};
+use super::{DEFAULT_FONT_FAMILY, FontRegistry, symbol_glyph};
 use ttf_parser::{Face, GlyphId, OutlineBuilder, Tag};
 
 const VALUE_X_ADVANCE_BIT: u16 = 0x0004;
@@ -611,10 +611,9 @@ pub(crate) fn text_to_svg_path_transformed(
     if !font_size.is_finite() || font_size <= 0.0 {
         return String::new();
     }
-    let Ok(cell) = global_fonts() else {
+    let Ok(reg) = super::active_font_registry() else {
         return String::new();
     };
-    let reg = cell.load();
     if reg.faces.is_empty() {
         return String::new();
     }

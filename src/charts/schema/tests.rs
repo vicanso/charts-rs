@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use super::*;
 use crate::charts::codec::{
-    self, ChartId, DecodeMode, DefaultMeta, EvalCtx, FieldMeta, GlobalRegistryLookup, ObjectMeta,
-    ScopedTestRegistry, ValueShape,
+    self, ActiveRegistryLookup, ChartId, DecodeMode, DefaultMeta, EvalCtx, FieldMeta, ObjectMeta,
+    ValueShape,
 };
 use crate::charts::error::Error;
 
@@ -15,7 +15,7 @@ const CHILD_CHART_METAS: &[&ObjectMeta] = &[&codec::shared::CHILD_CHART_EXTRA_ME
 
 fn check(json: &str, metas: &[&ObjectMeta]) -> std::result::Result<(), String> {
     let value: serde_json::Value = serde_json::from_str(json).unwrap();
-    let registry = GlobalRegistryLookup;
+    let registry = ActiveRegistryLookup;
     let mut ctx = EvalCtx::new(DecodeMode::FailFast, &registry);
     codec::engine::validate_meta_only(&value, metas, &mut ctx);
     ctx.take_first_error().map_err(|e| e.to_string())
@@ -1475,61 +1475,73 @@ fn json_key_order_permutations_produce_identical_svg() {
 }
 
 #[test]
-fn scoped_test_registry_isolates_themes_and_geojson_without_global_mutation() {
-    let before_themes: Vec<&'static str> = crate::list_themes().to_vec();
+fn chart_env_isolates_themes_and_geojson_without_global_mutation() {
+    let before_themes = crate::list_registered_themes();
+    let before_geo = crate::list_geo_json();
 
-    let mut reg_a = ScopedTestRegistry::new();
-    let base = crate::get_theme(crate::THEME_LIGHT);
-    reg_a
-        .themes
-        .insert("scoped_alpha_theme".to_string(), base.clone());
-    reg_a.geo_maps.insert(
-        "scoped_island_a".to_string(),
-        json!({
-            "type": "FeatureCollection",
-            "features": [{
-                "type": "Feature",
-                "properties": {"name": "IsleA"},
-                "geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[1,1],[0,0]]]}
-            }]
-        }),
+    let mut env_a = crate::ChartEnv::new();
+    let base = env_a.get_theme(crate::THEME_LIGHT);
+    env_a.add_theme("scoped_alpha_theme", (*base).clone());
+    env_a
+        .register_geo_json(
+            "scoped_island_a",
+            json!({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {"name": "IsleA"},
+                    "geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[1,1],[0,0]]]}
+                }]
+            }),
+        )
+        .unwrap();
+
+    let mut env_b = crate::ChartEnv::new();
+    env_b.add_theme("scoped_beta_theme", (*base).clone());
+    env_b
+        .register_geo_json(
+            "scoped_island_b",
+            json!({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {"name": "IsleB"},
+                    "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,0]]]}
+                }]
+            }),
+        )
+        .unwrap();
+
+    let theme_a_doc = json!({
+        "theme": "scoped_alpha_theme",
+        "series_list": [{"name": "s", "data": [1, 2]}]
+    });
+    assert!(
+        env_a
+            .validate_chart_json("bar", &theme_a_doc)
+            .unwrap()
+            .is_empty()
     );
+    let issues_b = env_b.validate_chart_json("bar", &theme_a_doc).unwrap();
+    assert_eq!(issues_b.len(), 1);
+    assert_eq!(issues_b[0].code, "unknown_theme");
 
-    let mut reg_b = ScopedTestRegistry::new();
-    reg_b.themes.insert("scoped_beta_theme".to_string(), base);
-    reg_b.geo_maps.insert(
-        "scoped_island_b".to_string(),
-        json!({
-            "type": "FeatureCollection",
-            "features": [{
-                "type": "Feature",
-                "properties": {"name": "IsleB"},
-                "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,0]]]}
-            }]
-        }),
+    let map_a_doc = json!({
+        "geo_json": "scoped_island_a",
+        "data": [["IsleA", 10]]
+    });
+    assert!(
+        env_a
+            .validate_chart_json("map", &map_a_doc)
+            .unwrap()
+            .is_empty()
     );
+    let map_issues_b = env_b.validate_chart_json("map", &map_a_doc).unwrap();
+    assert_eq!(map_issues_b.len(), 1);
+    assert_eq!(map_issues_b[0].code, "unknown_map");
 
-    let theme_a_doc = json!({"theme": "scoped_alpha_theme"});
-    let mut ctx_a = EvalCtx::new(DecodeMode::Collect, &reg_a);
-    codec::engine::validate_meta_only(&theme_a_doc, BASE_METAS, &mut ctx_a);
-    assert!(ctx_a.diags.is_empty(), "{:?}", ctx_a.diags);
-
-    let mut ctx_b = EvalCtx::new(DecodeMode::Collect, &reg_b);
-    codec::engine::validate_meta_only(&theme_a_doc, BASE_METAS, &mut ctx_b);
-    assert_eq!(ctx_b.diags.len(), 1);
-    assert_eq!(ctx_b.diags[0].code.as_str(), "unknown_theme");
-
-    let map_a_doc = json!({"geo_json": "scoped_island_a"});
-    let mut mctx_a = EvalCtx::new(DecodeMode::Collect, &reg_a);
-    codec::engine::validate_meta_only(&map_a_doc, ChartId::Map.metas(), &mut mctx_a);
-    assert!(mctx_a.diags.is_empty(), "{:?}", mctx_a.diags);
-
-    let mut mctx_b = EvalCtx::new(DecodeMode::Collect, &reg_b);
-    codec::engine::validate_meta_only(&map_a_doc, ChartId::Map.metas(), &mut mctx_b);
-    assert_eq!(mctx_b.diags.len(), 1);
-    assert_eq!(mctx_b.diags[0].code.as_str(), "unknown_map");
-
-    assert_eq!(crate::list_themes(), before_themes.as_slice());
+    assert_eq!(crate::list_registered_themes(), before_themes);
+    assert_eq!(crate::list_geo_json(), before_geo);
 }
 
 #[test]

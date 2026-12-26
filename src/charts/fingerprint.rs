@@ -110,11 +110,7 @@ struct CachedFingerprint {
 
 static FINGERPRINT_CACHE: OnceLock<ArcSwap<CachedFingerprint>> = OnceLock::new();
 
-fn compute_fingerprint() -> CachedFingerprint {
-    let (font_gen, font_digest) = super::font::font_registry_digest();
-    let (theme_gen, theme_digest) = super::theme::theme_registry_digest();
-    let (geo_gen, geo_digest) = super::map_chart::geo_registry_digest();
-
+pub(crate) fn format_fingerprint(font_digest: u64, theme_digest: u64, geo_digest: u64) -> String {
     let version = env!("CARGO_PKG_VERSION");
     let mut w = DigestWriter::new();
     w.write_str(version);
@@ -122,12 +118,19 @@ fn compute_fingerprint() -> CachedFingerprint {
     w.write_u64(theme_digest);
     w.write_u64(geo_digest);
     let digest = w.finish();
+    format!("{version}-{digest:016x}")
+}
+
+fn compute_fingerprint() -> CachedFingerprint {
+    let (font_gen, font_digest) = super::font::global_font_registry_digest();
+    let (theme_gen, theme_digest) = super::theme::global_theme_registry_digest();
+    let (geo_gen, geo_digest) = super::map_chart::global_geo_registry_digest();
 
     CachedFingerprint {
         font_gen,
         theme_gen,
         geo_gen,
-        value: format!("{version}-{digest:016x}"),
+        value: format_fingerprint(font_digest, theme_digest, geo_digest),
     }
 }
 
@@ -142,11 +145,14 @@ fn compute_fingerprint() -> CachedFingerprint {
 /// invalidated when any registry mutates and is never embedded into rendered
 /// SVG strings.
 pub fn render_fingerprint() -> String {
+    if let Some(fp) = super::env::try_active_fingerprint() {
+        return fp;
+    }
     if let Some(cell) = FINGERPRINT_CACHE.get() {
         let cached = cell.load();
-        if cached.font_gen == super::font::font_generation()
-            && cached.theme_gen == super::theme::theme_generation()
-            && cached.geo_gen == super::map_chart::geo_generation()
+        if cached.font_gen == super::font::global_font_generation()
+            && cached.theme_gen == super::theme::global_theme_generation()
+            && cached.geo_gen == super::map_chart::global_geo_generation()
         {
             return cached.value.clone();
         }
@@ -160,9 +166,9 @@ pub fn render_fingerprint() -> String {
     let cell = FINGERPRINT_CACHE.get_or_init(|| ArcSwap::from_pointee(fresh));
     // Re-check once in case another thread initialized the cache with stale gens.
     let loaded = cell.load();
-    if loaded.font_gen == super::font::font_generation()
-        && loaded.theme_gen == super::theme::theme_generation()
-        && loaded.geo_gen == super::map_chart::geo_generation()
+    if loaded.font_gen == super::font::global_font_generation()
+        && loaded.theme_gen == super::theme::global_theme_generation()
+        && loaded.geo_gen == super::map_chart::global_geo_generation()
     {
         return loaded.value.clone();
     }

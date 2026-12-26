@@ -12,16 +12,13 @@
 
 use resvg::{tiny_skia, usvg};
 use std::sync::Arc;
-use std::sync::OnceLock;
 use usvg::fontdb;
 
 // Crate-level error/result (see `error.rs`); re-exported to keep
 // `encoder::Error` / `encoder::Result` paths working.
 pub use super::error::{Error, Result};
 
-static GLOBAL_FONT_DB: OnceLock<arc_swap::ArcSwap<fontdb::Database>> = OnceLock::new();
-
-fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {
+pub(crate) fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {
     let mut fontdb = fontdb::Database::new();
     for item in datas {
         // Shares the registry's bytes instead of copying them.
@@ -30,23 +27,8 @@ fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {
     Arc::new(fontdb)
 }
 
-/// Rebuilds the raster fontdb from the given font datas; called by the font
-/// registry whenever fonts are added, so late registrations still reach the
-/// rasterizer (the previous OnceLock design silently ignored them).
-pub(crate) fn rebuild_fontdb(datas: &[super::font::FontData]) {
-    let db = build_fontdb(datas);
-    let cell = GLOBAL_FONT_DB.get_or_init(|| arc_swap::ArcSwap::new(db.clone()));
-    cell.store(db);
-}
-
-fn get_fontdb() -> Arc<fontdb::Database> {
-    GLOBAL_FONT_DB
-        .get_or_init(|| arc_swap::ArcSwap::new(build_fontdb(&super::font::registered_font_datas())))
-        .load_full()
-}
-
 fn parse_tree(svg: &str) -> Result<usvg::Tree> {
-    let fontdb = get_fontdb();
+    let fontdb = super::font::active_raster_fontdb()?;
     usvg::Tree::from_str(
         svg,
         &usvg::Options {

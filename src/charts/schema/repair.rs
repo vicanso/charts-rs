@@ -13,7 +13,7 @@
 use super::catalog::chart_schema_meta;
 use super::limits::{RenderLimits, validate_chart_json_with_limits};
 use super::validate::{ValidationIssue, validate_chart_json};
-use crate::charts::codec::{GlobalRegistryLookup, MAX_VALIDATION_ISSUES, repair_chart};
+use crate::charts::codec::{ActiveRegistryLookup, MAX_VALIDATION_ISSUES, repair_chart};
 use crate::charts::error::Result;
 
 /// One deterministic, non-ambiguous fix applied by [`repair_chart_json`] or
@@ -139,8 +139,8 @@ pub fn repair_chart_json_with_options(
     limits: Option<&RenderLimits>,
 ) -> Result<RepairOutcome> {
     let meta = chart_schema_meta(chart_type)?;
-    let _guard = limits.map(crate::charts::limits::LimitsGuard::enter);
-    let registry = GlobalRegistryLookup;
+    let _guard = limits.map(crate::charts::limits::LimitsGuard::enter_independent);
+    let registry = ActiveRegistryLookup;
     let (repaired, fixes) = repair_chart(
         chart_type,
         meta.metas,

@@ -255,6 +255,12 @@ impl super::adaptive::CoreChartHost for GanttChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.tasks
+            .len()
+            .saturating_add(self.excluded_ranges.len())
+            .saturating_add(self.vertical_markers.len())
+    }
 }
 
 impl GanttChart {

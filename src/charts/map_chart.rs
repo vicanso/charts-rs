@@ -24,7 +24,7 @@ use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Latitude beyond which a Mercator map is cut off: the poles are
 /// infinitely far away on it.
@@ -282,18 +282,104 @@ impl RegisteredMap {
 
 type GeoJsonMap = HashMap<String, RegisteredMap>;
 
-static GEO_JSON_MAP: LazyLock<ArcSwap<GeoJsonMap>> =
-    LazyLock::new(|| ArcSwap::from_pointee(HashMap::new()));
+pub(crate) struct GeoSlot {
+    maps: GeoJsonMap,
+    digest: OnceLock<u64>,
+}
+
+impl std::fmt::Debug for GeoSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeoSlot")
+            .field("count", &self.maps.len())
+            .finish()
+    }
+}
+
+impl Clone for GeoSlot {
+    fn clone(&self) -> Self {
+        let digest = OnceLock::new();
+        if let Some(&v) = self.digest.get() {
+            let _ = digest.set(v);
+        }
+        Self {
+            maps: self.maps.clone(),
+            digest,
+        }
+    }
+}
+
+impl GeoSlot {
+    fn new(maps: GeoJsonMap) -> Self {
+        Self {
+            maps,
+            digest: OnceLock::new(),
+        }
+    }
+
+    fn insert(&mut self, name: impl Into<String>, entry: RegisteredMap) {
+        self.maps.insert(name.into(), entry);
+        self.digest = OnceLock::new();
+    }
+
+    pub(crate) fn list_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.maps.keys().cloned().collect();
+        names.sort_unstable();
+        names
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.maps.contains_key(name)
+    }
+
+    pub(crate) fn resolve(&self, value: &serde_json::Value, name_property: &str) -> Vec<MapRegion> {
+        if let Some(name) = value.as_str() {
+            return self
+                .maps
+                .get(name)
+                .map(|entry| entry.to_regions(name_property))
+                .unwrap_or_default();
+        }
+        regions_from_value(value, name_property)
+    }
+
+    pub(crate) fn digest(&self) -> u64 {
+        *self.digest.get_or_init(|| {
+            let mut entries: Vec<(&str, u64)> = self
+                .maps
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.hash))
+                .collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            let mut w = super::fingerprint::DigestWriter::new();
+            for (name, hash) in entries {
+                w.write_str(name);
+                w.write_u64(hash);
+            }
+            w.finish()
+        })
+    }
+}
+
+static BUILTIN_GEO_SLOT: LazyLock<Arc<GeoSlot>> =
+    LazyLock::new(|| Arc::new(GeoSlot::new(HashMap::new())));
+
+static GLOBAL_GEO_SLOT: LazyLock<ArcSwap<GeoSlot>> =
+    LazyLock::new(|| ArcSwap::from_pointee((**BUILTIN_GEO_SLOT).clone()));
 static GEO_JSON_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Registers a named GeoJSON document so [`MapChart`] and [`crate::LinesChart`] can
-/// reference it in JSON via `"geo_json": "<name>"`.
-///
-/// Useful in HTTP / MCP servers where preloaded maps (such as the files under
-/// `asset/geo/china/`) are kept on the server rather than sent in every tool
-/// call. Returns [`Error::Params`](crate::Error::Params) if `name` is empty or
-/// `geo_json` is not a JSON object.
-pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Result<()> {
+pub(crate) fn builtin_geo_slot() -> &'static Arc<GeoSlot> {
+    &BUILTIN_GEO_SLOT
+}
+
+pub(crate) fn snapshot_global_geo_slot() -> Arc<GeoSlot> {
+    let _ = &*GLOBAL_GEO_SLOT;
+    if global_geo_generation() == 0 {
+        return Arc::clone(builtin_geo_slot());
+    }
+    GLOBAL_GEO_SLOT.load_full()
+}
+
+fn parse_geo_json_entry(name: &str, geo_json: &serde_json::Value) -> canvas::Result<RegisteredMap> {
     if name.trim().is_empty() {
         return Err(canvas::Error::Params {
             message: "map name must not be empty".to_string(),
@@ -305,12 +391,34 @@ pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Res
         });
     }
     let mut w = super::fingerprint::DigestWriter::new();
-    w.write_json(&geo_json);
-    let entry = RegisteredMap::from_value(&geo_json, w.finish());
-    GEO_JSON_MAP.rcu(|maps| {
-        let mut m: GeoJsonMap = (**maps).clone();
-        m.insert(name.to_string(), entry.clone());
-        m
+    w.write_json(geo_json);
+    Ok(RegisteredMap::from_value(geo_json, w.finish()))
+}
+
+pub(crate) fn insert_geo_cow(
+    slot: &mut Arc<GeoSlot>,
+    name: &str,
+    geo_json: &serde_json::Value,
+) -> canvas::Result<()> {
+    let entry = parse_geo_json_entry(name, geo_json)?;
+    Arc::make_mut(slot).insert(name, entry);
+    Ok(())
+}
+
+/// Registers a named GeoJSON document so [`MapChart`] and [`crate::LinesChart`] can
+/// reference it in JSON via `"geo_json": "<name>"`.
+///
+/// Useful in HTTP / MCP servers where preloaded maps (such as the files under
+/// `asset/geo/china/`) are kept on the server rather than sent in every tool
+/// call. Returns [`Error::Params`](crate::Error::Params) if `name` is empty or
+/// `geo_json` is not a JSON object.
+pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Result<()> {
+    let entry = parse_geo_json_entry(name, &geo_json)?;
+    let name = name.to_string();
+    GLOBAL_GEO_SLOT.rcu(|slot| {
+        let mut next = (**slot).clone();
+        next.insert(name.clone(), entry.clone());
+        next
     });
     GEO_JSON_GENERATION.fetch_add(1, Ordering::Release);
     Ok(())
@@ -318,45 +426,40 @@ pub fn register_geo_json(name: &str, geo_json: serde_json::Value) -> canvas::Res
 
 /// Lists the registered GeoJSON map names in alphabetical order.
 pub fn list_geo_json() -> Vec<String> {
-    let mut names: Vec<String> = GEO_JSON_MAP.load().keys().cloned().collect();
-    names.sort_unstable();
-    names
+    if let Some(names) = super::env::try_with_active_geo(|slot| slot.list_names()) {
+        return names;
+    }
+    GLOBAL_GEO_SLOT.load().list_names()
 }
 
 pub(crate) fn has_geo_json(name: &str) -> bool {
-    GEO_JSON_MAP.load().contains_key(name)
+    if let Some(present) = super::env::try_with_active_geo(|slot| slot.contains(name)) {
+        return present;
+    }
+    GLOBAL_GEO_SLOT.load().contains(name)
 }
 
 #[inline]
-pub(crate) fn geo_generation() -> u64 {
+pub(crate) fn global_geo_generation() -> u64 {
     GEO_JSON_GENERATION.load(Ordering::Acquire)
 }
 
-pub(crate) fn geo_registry_digest() -> (u64, u64) {
-    let _ = &*GEO_JSON_MAP;
+pub(crate) fn global_geo_registry_digest() -> (u64, u64) {
+    let _ = &*GLOBAL_GEO_SLOT;
     // Read generation before snapshot so a concurrent write never tags stale
     // data with a newer generation.
-    let generation = geo_generation();
-    let maps = GEO_JSON_MAP.load();
-    let mut entries: Vec<(&str, u64)> = maps.iter().map(|(k, v)| (k.as_str(), v.hash)).collect();
-    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
-    let mut w = super::fingerprint::DigestWriter::new();
-    for (name, hash) in entries {
-        w.write_str(name);
-        w.write_u64(hash);
-    }
-    (generation, w.finish())
+    let generation = global_geo_generation();
+    let slot = GLOBAL_GEO_SLOT.load();
+    (generation, slot.digest())
 }
 
 pub(crate) fn resolve_geo_json(value: &serde_json::Value, name_property: &str) -> Vec<MapRegion> {
-    if let Some(name) = value.as_str() {
-        return GEO_JSON_MAP
-            .load()
-            .get(name)
-            .map(|entry| entry.to_regions(name_property))
-            .unwrap_or_default();
+    if let Some(regions) =
+        super::env::try_with_active_geo(|slot| slot.resolve(value, name_property))
+    {
+        return regions;
     }
-    regions_from_value(value, name_property)
+    GLOBAL_GEO_SLOT.load().resolve(value, name_property)
 }
 
 // ── MapChart ───────────────────────────────────────────────────────────────────
@@ -724,6 +827,15 @@ impl codec::CoreChartCodec for MapChart {
 impl super::adaptive::CoreChartHost for MapChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
+    }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.regions
+            .len()
+            .saturating_add(self.data.len())
+            .saturating_add(self.points.len())
+            .saturating_add(self.colors.len())
+            .saturating_add(self.thresholds.len())
+            .saturating_add(self.point_colors.len())
     }
     fn apply_extra_dark_delta(
         &mut self,

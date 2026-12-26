@@ -134,6 +134,14 @@ impl super::adaptive::CoreChartHost for BulletChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.bullets
+            .iter()
+            .fold(0usize, |acc, b| {
+                acc.saturating_add(1).saturating_add(b.ranges.len())
+            })
+            .saturating_add(self.range_colors.len())
+    }
 }
 
 /// The start, the end and the number of parts of a scale whose ticks are

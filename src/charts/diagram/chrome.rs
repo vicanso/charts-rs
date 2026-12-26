@@ -612,8 +612,13 @@ impl<'a> DiagramChrome<'a> {
 
         let flip_title = untouched_title && (theme_flipped || orig_flipped);
         let flip_sub = untouched_sub && (theme_flipped || orig_flipped);
+        let retheme_title =
+            untouched_title && !flip_title && theme.title.font.color != orig_theme.title.font.color;
+        let retheme_sub = untouched_sub
+            && !flip_sub
+            && theme.sub_title.font.color != orig_theme.sub_title.font.color;
 
-        let eff_base = if needs_sub || flip_title || flip_sub {
+        let eff_base = if needs_sub || flip_title || flip_sub || retheme_title || retheme_sub {
             let mut owned = base.clone();
             if needs_sub && let Some(sub) = overrides.sub_title {
                 owned.sub_title.text = sub;
@@ -628,6 +633,8 @@ impl<'a> DiagramChrome<'a> {
                 } else {
                     base.title.font.color
                 };
+            } else if retheme_title {
+                owned.title.font.color = Color::default();
             }
             if flip_sub {
                 owned.sub_title.font.color = if theme_flipped {
@@ -639,6 +646,8 @@ impl<'a> DiagramChrome<'a> {
                 } else {
                     base.sub_title.font.color
                 };
+            } else if retheme_sub {
+                owned.sub_title.font.color = Color::default();
             }
             Cow::Owned(owned)
         } else {

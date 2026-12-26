@@ -255,6 +255,14 @@ impl super::adaptive::CoreChartHost for HeatmapChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
+    fn extra_data_points(&self, _cap: usize) -> usize {
+        self.heatmap_series
+            .data
+            .len()
+            .saturating_add(self.heatmap_series.colors.len())
+            .saturating_add(self.heatmap_series.thresholds.len())
+            .saturating_add(self.y_axis_data.len())
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,

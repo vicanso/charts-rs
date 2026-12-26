@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Rect, Size};
@@ -25,30 +25,13 @@ pub use super::error::{Error, Result};
 
 // Separate from encoder.rs's usvg 0.50 fontdb while krilla-svg pins usvg 0.47;
 // still shares the registered font Arc<Vec<u8>> buffers zero-copy.
-static GLOBAL_PDF_FONT_DB: OnceLock<arc_swap::ArcSwap<fontdb::Database>> = OnceLock::new();
-
-fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {
+pub(crate) fn build_fontdb(datas: &[super::font::FontData]) -> Arc<fontdb::Database> {
     let mut fontdb = fontdb::Database::new();
     for item in datas {
         // Shares the registry's bytes instead of copying them.
         fontdb.load_font_source(fontdb::Source::Binary(item.clone()));
     }
     Arc::new(fontdb)
-}
-
-/// Rebuilds the PDF `fontdb` from the given font datas; called by the font
-/// registry whenever fonts are added, so late registrations still reach the
-/// vector PDF converter.
-pub(crate) fn rebuild_fontdb(datas: &[super::font::FontData]) {
-    let db = build_fontdb(datas);
-    let cell = GLOBAL_PDF_FONT_DB.get_or_init(|| arc_swap::ArcSwap::new(db.clone()));
-    cell.store(db);
-}
-
-fn get_fontdb() -> Arc<fontdb::Database> {
-    GLOBAL_PDF_FONT_DB
-        .get_or_init(|| arc_swap::ArcSwap::new(build_fontdb(&super::font::registered_font_datas())))
-        .load_full()
 }
 
 /// Default maximum PDF page width or height in points enforced by
@@ -150,7 +133,7 @@ fn validate_pdf_options(options: &PdfOptions) -> Result<()> {
 #[cfg_attr(docsrs, doc(cfg(feature = "pdf")))]
 pub fn svg_to_pdf_with(svg: &str, options: &PdfOptions) -> Result<Vec<u8>> {
     validate_pdf_options(options)?;
-    let fontdb = get_fontdb();
+    let fontdb = super::font::active_pdf_fontdb()?;
     let tree = usvg::Tree::from_str(
         svg,
         &usvg::Options {

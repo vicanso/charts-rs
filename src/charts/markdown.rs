@@ -429,15 +429,22 @@ fn render_block(
     }
 
     let value = Value::Object(opts);
-    // Enter a per-block guard only when `options.limits` is provided so an
-    // outer caller's `LimitsGuard` stays active when `options.limits` is `None`.
-    let _guard = options
+    // Enter a per-block independent ledger frame when `options.limits` is
+    // provided; when `None`, inherit any active outer frame or `ChartEnv` default.
+    let _block_guard = options
         .limits
         .as_ref()
-        .map(super::limits::LimitsGuard::enter);
+        .map(super::limits::LimitsGuard::enter_independent);
+    let inherited_limits = if options.limits.is_none() {
+        super::limits::active_limits()
+            .or_else(|| super::env::active_default_limits().map(|a| (*a).clone()))
+    } else {
+        None
+    };
+    let effective_limits = options.limits.as_ref().or(inherited_limits.as_ref());
 
-    let issues = match options.limits {
-        Some(ref limits) => validate_chart_json_with_limits_and_mode(
+    let issues = match effective_limits {
+        Some(limits) => validate_chart_json_with_limits_and_mode(
             &chart_type,
             &value,
             limits,
@@ -471,7 +478,7 @@ fn render_block(
             .collect());
     }
 
-    if let Some(ref limits) = options.limits {
+    if let Some(limits) = effective_limits {
         let json_len = serialized_json_len(&value);
         if json_len > limits.max_json_bytes {
             return Err(vec![MarkdownIssue {
@@ -487,7 +494,7 @@ fn render_block(
     let svg = ChartEntry::from_value_checked(&chart_type, &value, true)
         .and_then(|entry| entry.svg())
         .and_then(|svg| {
-            if options.limits.is_some() {
+            if effective_limits.is_some() {
                 super::limits::check_svg_bytes(&svg)?;
             }
             Ok(svg)
