@@ -285,6 +285,14 @@ fn push_relation(
     }
 }
 
+#[derive(Default)]
+struct RelMeta<'a> {
+    name: Option<&'a str>,
+    color: Option<&'a str>,
+    delete: Option<&'a str>,
+    update: Option<&'a str>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_relation(
     from: usize,
@@ -294,7 +302,7 @@ fn build_relation(
     from_nullable: bool,
     to_nullable: bool,
     op: DbmlRefOp,
-    rel_name: Option<&str>,
+    meta: RelMeta<'_>,
 ) -> ErRelation {
     let (eff_from, eff_to, left_marker, right_marker, cols_label) = match op {
         DbmlRefOp::OneToMany => (
@@ -322,12 +330,12 @@ fn build_relation(
         DbmlRefOp::OneToOne => (
             from,
             to,
-            if to_nullable && !from_nullable {
+            if to_nullable {
                 EdgeMarker::ErZeroOrOne
             } else {
                 EdgeMarker::ErOnlyOne
             },
-            if from_nullable && !to_nullable {
+            if from_nullable {
                 EdgeMarker::ErZeroOrOne
             } else {
                 EdgeMarker::ErOnlyOne
@@ -343,10 +351,25 @@ fn build_relation(
         ),
     };
 
-    let label = match rel_name {
+    let label = match meta.name {
         Some(name) if !name.trim().is_empty() => Some(format!("{name}: {cols_label}")),
         _ => Some(cols_label),
     };
+    let mut actions = Vec::new();
+    if let Some(d) = meta.delete.map(str::trim).filter(|s| !s.is_empty()) {
+        actions.push(format!("delete: {}", normalize_single_line(d)));
+    }
+    if let Some(u) = meta.update.map(str::trim).filter(|s| !s.is_empty()) {
+        actions.push(format!("update: {}", normalize_single_line(u)));
+    }
+    let explicit_tooltip = (!actions.is_empty()).then(|| {
+        let base = label.as_deref().unwrap_or("");
+        if base.is_empty() {
+            format!("[{}]", actions.join(", "))
+        } else {
+            format!("{base} [{}]", actions.join(", "))
+        }
+    });
 
     ErRelation {
         from: eff_from,
@@ -355,6 +378,8 @@ fn build_relation(
         right_marker,
         dashed: false,
         label,
+        stroke: meta.color.and_then(parse_css_color),
+        explicit_tooltip,
     }
 }
 
@@ -364,6 +389,7 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
     let doc = parse_dbml(source)?;
     let mut er = ParsedErDiagram::new();
     er.title = doc.project.as_ref().and_then(|p| p.name.clone());
+    er.literal_text = true;
 
     let resolver = TableResolver::from_tables(&doc.tables);
     let flags = collect_fk_and_index_flags(&doc, &resolver);
@@ -385,6 +411,9 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             let is_uk = flags.uk[tbl_idx].contains(&col.name);
             if is_pk {
                 badges.push("PK");
+            }
+            if col.increment {
+                badges.push("AI");
             }
             if is_fk {
                 badges.push("FK");
@@ -419,6 +448,14 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             .map(ErCardTint::HeaderColor)
             .unwrap_or_default();
 
+        let title_label = display_name.as_deref().unwrap_or(&full);
+        let explicit_tooltip = tbl
+            .note
+            .as_deref()
+            .map(normalize_single_line)
+            .filter(|n| !n.is_empty())
+            .map(|n| format!("{title_label}: {n}"));
+
         let ent_idx = er.entities.len();
         er.entity_map.insert(full.clone(), ent_idx);
         er.entities.push(ErEntity {
@@ -429,6 +466,7 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             group_tints: Vec::new(),
             card_tint,
             inline_style: StyleProps::default(),
+            explicit_tooltip,
         });
         table_entity_indices.push(ent_idx);
     }
@@ -475,6 +513,7 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             group_tints: Vec::new(),
             card_tint: ErCardTint::EnumCard,
             inline_style: StyleProps::default(),
+            explicit_tooltip: None,
         });
     }
 
@@ -508,6 +547,7 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             group_tints: Vec::new(),
             card_tint: ErCardTint::StickyNote,
             inline_style: StyleProps::default(),
+            explicit_tooltip: None,
         });
     }
 
@@ -536,7 +576,11 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
                     from_nullable,
                     to_nullable,
                     iref.op,
-                    None,
+                    RelMeta {
+                        delete: iref.delete.as_deref(),
+                        update: iref.update.as_deref(),
+                        ..Default::default()
+                    },
                 );
                 push_relation(&mut er, &mut seen_rels, rel);
             }
@@ -568,7 +612,12 @@ pub(crate) fn lower_dbml(source: &str) -> Result<ParsedErDiagram> {
             from_nullable,
             to_nullable,
             r.op,
-            r.name.as_deref(),
+            RelMeta {
+                name: r.name.as_deref(),
+                color: r.color.as_deref(),
+                delete: r.delete.as_deref(),
+                update: r.update.as_deref(),
+            },
         );
         push_relation(&mut er, &mut seen_rels, rel);
     }

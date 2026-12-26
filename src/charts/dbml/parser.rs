@@ -1533,7 +1533,7 @@ impl Parser {
                     "remove or rename the duplicate column",
                 ));
             }
-            limits::charge_edges_diagram("dbml", Some(col.line), 1, "DBML column or ref")?;
+            limits::charge_constructive_work_diagram("dbml", Some(col.line), 1, "DBML column")?;
             columns.push(col);
         }
 

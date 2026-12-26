@@ -1080,7 +1080,7 @@ fn validate_and_render_diagram_with_limits_across_all_eight_languages() {
         |l| l.max_nesting_depth = 2,
     );
 
-    // 4. DBML: max_nodes (Table+Enum+TableGroup), max_edges (columns+Refs), max_nesting_depth
+    // 4. DBML: max_nodes (Table+Enum+TableGroup+stub), max_edges (Refs only), max_nesting_depth
     assert_limit_boundary(
         DiagramLanguage::Dbml,
         "max_nodes",
@@ -1093,9 +1093,9 @@ fn validate_and_render_diagram_with_limits_across_all_eight_languages() {
         DiagramLanguage::Dbml,
         "max_edges",
         "limit.max_edges",
-        "Table a {\n  id int [pk]\n}\nTable b {\n  id int [pk]\n  a_id int\n}\nRef: b.a_id > a.id",
-        "Table a {\n  id int [pk]\n}\nTable b {\n  id int [pk]\n  a_id int\n  x int\n}\nRef: b.a_id > a.id",
-        |l| l.max_edges = 4,
+        "Table a {\n  id int [pk]\n}\nTable b {\n  id int [pk]\n  a_id int [ref: > a.id]\n  a2_id int\n}",
+        "Table a {\n  id int [pk]\n}\nTable b {\n  id int [pk]\n  a_id int [ref: > a.id]\n  a2_id int\n}\nRef: b.a2_id > a.id",
+        |l| l.max_edges = 1,
     );
     assert_limit_boundary(
         DiagramLanguage::Dbml,
@@ -2165,4 +2165,20 @@ fn plantuml_translucent_and_midtone_backgrounds_preserve_readable_contrast() {
             "`{label}` contrast {ratio:.2} < 3.5 against #828282 (fg={fg:?})"
         );
     }
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn er_custom_dark_fill_header_contrast_when_node_and_body_text_match() {
+    let svg = diagram_to_svg(
+        DiagramLanguage::Mermaid,
+        "erDiagram\n  USERS {\n    int id PK\n  }\n  style USERS fill:#111827\n",
+    )
+    .expect("erDiagram with dark fill should render");
+    let fg = extract_text_fill(&svg, "USERS");
+    let ratio = wcag_contrast(fg, Color::from("#111827"));
+    assert!(
+        fg.is_light() && ratio >= 3.5,
+        "expected readable light header text over #111827 fill, got {fg:?} (contrast={ratio:.2})"
+    );
 }

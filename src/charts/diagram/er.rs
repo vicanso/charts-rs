@@ -33,7 +33,7 @@ use super::style::{
     EDGE_STROKE_WIDTH, NODE_STROKE_WIDTH, StyleProps, ensure_readable_text, mix_color,
     resolve_style, split_inline_classes, unquote_text,
 };
-use super::text::{FormattedText, draw_multiline_text, format_and_measure};
+use super::text::{FormattedLine, FormattedText, draw_multiline_text, format_and_measure};
 use super::{DiagramRenderContext, FrameSpec, plain_formatted_text};
 
 #[derive(Clone, Debug)]
@@ -66,6 +66,7 @@ pub(crate) struct ErEntity {
     pub(crate) group_tints: Vec<usize>,
     pub(crate) card_tint: ErCardTint,
     pub(crate) inline_style: StyleProps,
+    pub(crate) explicit_tooltip: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +77,8 @@ pub(crate) struct ErRelation {
     pub(crate) right_marker: EdgeMarker,
     pub(crate) dashed: bool,
     pub(crate) label: Option<String>,
+    pub(crate) stroke: Option<Color>,
+    pub(crate) explicit_tooltip: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +91,7 @@ pub(crate) struct ParsedErDiagram {
     pub(crate) class_defs: HashMap<String, StyleProps>,
     #[cfg(feature = "dbml")]
     pub(crate) group_tints: Vec<Option<Color>>,
+    pub(crate) literal_text: bool,
 }
 
 impl ParsedErDiagram {
@@ -101,6 +105,7 @@ impl ParsedErDiagram {
             class_defs: HashMap::new(),
             #[cfg(feature = "dbml")]
             group_tints: Vec::new(),
+            literal_text: false,
         }
     }
 
@@ -121,6 +126,7 @@ impl ParsedErDiagram {
                 group_tints: Vec::new(),
                 card_tint: ErCardTint::None,
                 inline_style: StyleProps::default(),
+                explicit_tooltip: None,
             });
             new_idx
         };
@@ -145,6 +151,32 @@ fn measure_str_w(font_family: &str, font_size: f32, s: &str) -> f32 {
     measure_text_width_family(font_family, font_size, s)
         .map(|b| b.width())
         .unwrap_or_else(|_| s.chars().count() as f32 * font_size * 0.6)
+}
+
+fn measure_er_text(raw: &str, font_family: &str, font_size: f32, literal: bool) -> FormattedText {
+    if !literal {
+        return format_and_measure(raw, font_family, font_size);
+    }
+    let line_height = (font_size * 1.35).ceil();
+    if raw.is_empty() {
+        return FormattedText {
+            lines: Vec::new(),
+            width: 0.0,
+            height: 0.0,
+            line_height,
+        };
+    }
+    FormattedText {
+        lines: vec![FormattedLine {
+            text: raw.to_string(),
+            bold: false,
+            italic: false,
+            spans: Vec::new(),
+        }],
+        width: measure_str_w(font_family, font_size, raw),
+        height: line_height,
+        line_height,
+    }
 }
 
 pub(crate) fn render(
@@ -182,7 +214,7 @@ pub(crate) fn render(
 
     for ent in &er.entities {
         let display = ent.display_name.as_deref().unwrap_or(&ent.id);
-        let title_ft = format_and_measure(display, font_family, title_font_size);
+        let title_ft = measure_er_text(display, font_family, title_font_size, er.literal_text);
 
         if ent.attrs.is_empty() {
             let w = (title_ft.width + 32.0).max(98.0);
@@ -270,6 +302,31 @@ pub(crate) fn render(
         LayoutDirection::LeftRight | LayoutDirection::RightLeft
     );
     let has_self_loop = er.relations.iter().any(|r| r.from == r.to);
+    // Account for self-loop clearance (loop depth + label pill): bottom-mounted
+    // for LR/RL, right-mounted for TB/BT.
+    let self_loop_depth = |lbl: Option<&str>, k: usize| -> f32 {
+        let lbl_w = lbl
+            .map(|l| measure_er_text(l, font_family, edge_font_size, er.literal_text).width)
+            .unwrap_or(0.0);
+        44.0_f32.max(lbl_w * 0.5 + 26.0) + k as f32 * 36.0
+    };
+    let mut tb_self_loop_sep = 0.0_f32;
+    if !is_horizontal && has_self_loop {
+        let mut tb_self_loop_counts = vec![0usize; er.entities.len()];
+        for r in &er.relations {
+            if r.from == r.to {
+                let k = tb_self_loop_counts[r.from];
+                tb_self_loop_counts[r.from] += 1;
+                let lbl_w = r
+                    .label
+                    .as_deref()
+                    .map(|l| measure_er_text(l, font_family, edge_font_size, er.literal_text).width)
+                    .unwrap_or(0.0);
+                let depth = self_loop_depth(r.label.as_deref(), k);
+                tb_self_loop_sep = tb_self_loop_sep.max((depth + lbl_w * 0.5 + 20.0).max(64.0));
+            }
+        }
+    }
     let layout = sugiyama::layout(&LayeredGraph {
         direction: er.direction,
         routing: EdgeRouting::Orthogonal,
@@ -277,7 +334,7 @@ pub(crate) fn render(
         node_sep_extra: if is_horizontal {
             24.0
         } else if has_self_loop {
-            64.0
+            tb_self_loop_sep
         } else {
             0.0
         },
@@ -287,14 +344,6 @@ pub(crate) fn render(
         same_rank_groups: vec![],
     });
 
-    // Account for self-loop clearance (loop depth + label pill): bottom-mounted
-    // for LR/RL, right-mounted for TB/BT.
-    let self_loop_depth = |lbl: Option<&str>, k: usize| -> f32 {
-        let lbl_w = lbl
-            .map(|l| format_and_measure(l, font_family, edge_font_size).width)
-            .unwrap_or(0.0);
-        44.0_f32.max(lbl_w * 0.5 + 26.0) + k as f32 * 36.0
-    };
     let mut layout_w = layout.width;
     let mut layout_h = layout.height;
     let mut self_loop_total = vec![0usize; er.entities.len()];
@@ -311,7 +360,9 @@ pub(crate) fn render(
                 let lbl_w = r
                     .label
                     .as_deref()
-                    .map(|lbl| format_and_measure(lbl, font_family, edge_font_size).width)
+                    .map(|lbl| {
+                        measure_er_text(lbl, font_family, edge_font_size, er.literal_text).width
+                    })
                     .unwrap_or(0.0);
                 let depth = self_loop_depth(r.label.as_deref(), k);
                 let loop_right = p.cx + m.w * 0.5 + depth + lbl_w * 0.5 + 16.0;
@@ -374,25 +425,31 @@ pub(crate) fn render(
             .label
             .as_deref()
             .filter(|lbl| !lbl.is_empty())
-            .map(|lbl| format_and_measure(lbl, font_family, edge_font_size));
+            .map(|lbl| measure_er_text(lbl, font_family, edge_font_size, er.literal_text));
         let edge_tip = edge_ft
             .as_ref()
             .map(plain_formatted_text)
             .filter(|s| !s.is_empty());
 
+        let rel_stroke = r.stroke.unwrap_or(palette.edge_stroke);
         let (d, mid, start_dir, end_dir) = build_routed_path(&pts, EdgeRouting::Orthogonal);
         ctx.chrome.with_item(
             &mut cc,
             ItemInteraction {
                 step: Some(step),
-                fallback_tooltip: edge_tip.as_deref(),
+                explicit_tooltip: r.explicit_tooltip.as_deref(),
+                fallback_tooltip: r
+                    .explicit_tooltip
+                    .is_none()
+                    .then_some(edge_tip.as_deref())
+                    .flatten(),
                 ..Default::default()
             },
             |cc, _| {
                 cc.raw_path(RawPath {
                     d,
                     fill: None,
-                    stroke: Some(palette.edge_stroke),
+                    stroke: Some(rel_stroke),
                     stroke_width: EDGE_STROKE_WIDTH,
                     stroke_dash_array: r.dashed.then(|| "5,4".to_string()),
                     stroke_linecap: Some("round"),
@@ -404,7 +461,7 @@ pub(crate) fn render(
                     r.left_marker,
                     pts[0],
                     (-start_dir.0, -start_dir.1),
-                    palette.edge_stroke,
+                    rel_stroke,
                     palette.opaque_bg,
                     EDGE_STROKE_WIDTH,
                 );
@@ -413,7 +470,7 @@ pub(crate) fn render(
                     r.right_marker,
                     *pts.last().unwrap(),
                     end_dir,
-                    palette.edge_stroke,
+                    rel_stroke,
                     palette.opaque_bg,
                     EDGE_STROKE_WIDTH,
                 );
@@ -545,16 +602,19 @@ pub(crate) fn render(
             &mut cc,
             ItemInteraction {
                 step: Some(step),
+                explicit_tooltip: ent.explicit_tooltip.as_deref(),
                 fallback_tooltip: Some(ent_tip),
                 ..Default::default()
             },
             |cc, _| {
                 if ent.attrs.is_empty() {
                     let card_fill = eff_style.fill.unwrap_or(palette.node_fill);
-                    let card_text_color = eff_style.color.unwrap_or(if eff_style.fill.is_some() {
-                        palette.text_color
-                    } else {
-                        palette.node_text_color
+                    let card_text_color = eff_style.color.unwrap_or_else(|| {
+                        if eff_style.fill.is_some() {
+                            ensure_readable_text(card_fill, text_color)
+                        } else {
+                            palette.node_text_color
+                        }
                     });
                     cc.rect(Rect {
                         left: x,
@@ -586,12 +646,11 @@ pub(crate) fn render(
                 let header_fill = eff_style
                     .fill
                     .map_or(palette.header_fill, |f| mix_color(f, stroke, 0.16));
-                let header_text_color =
-                    if eff_style.color.is_none() && palette.node_text_color != palette.text_color {
-                        ensure_readable_text(header_fill, text_color)
-                    } else {
-                        text_color
-                    };
+                let header_text_color = if eff_style.color.is_none() {
+                    ensure_readable_text(header_fill, text_color)
+                } else {
+                    text_color
+                };
                 let zebra_fill = mix_color(
                     base_fill,
                     stroke,
@@ -668,7 +727,12 @@ pub(crate) fn render(
                         ..Default::default()
                     });
 
-                    let t_ft = format_and_measure(&attr.attr_type, font_family, attr_font_size);
+                    let t_ft = measure_er_text(
+                        &attr.attr_type,
+                        font_family,
+                        attr_font_size,
+                        er.literal_text,
+                    );
                     draw_multiline_text(
                         cc,
                         x_type,
@@ -680,7 +744,8 @@ pub(crate) fn render(
                         "start",
                         false,
                     );
-                    let n_ft = format_and_measure(&attr.name, font_family, attr_font_size);
+                    let n_ft =
+                        measure_er_text(&attr.name, font_family, attr_font_size, er.literal_text);
                     draw_multiline_text(
                         cc,
                         x_name,
@@ -693,7 +758,7 @@ pub(crate) fn render(
                         false,
                     );
                     if let Some(ref k) = attr.keys {
-                        let k_ft = format_and_measure(k, font_family, key_font_size);
+                        let k_ft = measure_er_text(k, font_family, key_font_size, er.literal_text);
                         let bw = k_ft.width + 10.0;
                         let bh = 16.0;
                         cc.rect(Rect {
@@ -720,7 +785,8 @@ pub(crate) fn render(
                         );
                     }
                     if let Some(ref comment) = attr.comment {
-                        let c_ft = format_and_measure(comment, font_family, attr_font_size);
+                        let c_ft =
+                            measure_er_text(comment, font_family, attr_font_size, er.literal_text);
                         draw_multiline_text(
                             cc,
                             x_comment,

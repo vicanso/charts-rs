@@ -1380,3 +1380,369 @@ fn dbml_validate_and_render_limits_parity_with_stub_tables() {
         assert_eq!(err.code(), "limit_exceeded", "max_nodes={max_nodes}: {err}");
     }
 }
+
+#[test]
+fn dbml_columns_do_not_charge_max_edges_only_refs_do() {
+    use charts_rs::validate_diagram_with_limits;
+
+    let mut ten_col_src = String::from("Table wide {\n  id int [pk]\n");
+    for i in 1..10 {
+        ten_col_src.push_str(&format!("  col_{i} varchar(64)\n"));
+    }
+    ten_col_src.push_str("}\n");
+
+    let mut limits = RenderLimits::default();
+    limits.max_edges = 2;
+
+    let val = validate_diagram_with_limits(DiagramLanguage::Dbml, &ten_col_src, &limits);
+    assert!(val.valid, "0-ref 10-col table rejected: {:?}", val.issues);
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        &ten_col_src,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .expect("0-ref 10-col table should pass max_edges=2");
+    assert_valid_svg(&svg);
+
+    let three_refs = "\
+Table a {
+  id int [pk]
+}
+Table b {
+  id int [pk]
+  a1 int [ref: > a.id]
+  a2 int
+  a3 int
+}
+Ref: b.a2 > a.id
+Ref: b.a3 > a.id
+";
+    let over_val = validate_diagram_with_limits(DiagramLanguage::Dbml, three_refs, &limits);
+    assert!(!over_val.valid);
+    assert!(
+        over_val
+            .issues
+            .iter()
+            .any(|i| i.code == "limit_exceeded" && i.feature == Some("limit.max_edges")),
+        "expected limit.max_edges, got: {:?}",
+        over_val.issues
+    );
+    let err = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        three_refs,
+        &DiagramRenderOptions::default(),
+        &limits,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "limit_exceeded");
+}
+
+#[test]
+fn dbml_one_to_one_both_nullable_renders_zero_or_one_on_both_ends() {
+    let dual_nullable = "\
+Table a {
+  id int [pk]
+  b_id int [null]
+}
+Table b {
+  id int [pk]
+  a_id int [null]
+}
+Ref: a.b_id - b.a_id
+";
+    let svg_nullable = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        dual_nullable,
+        &DiagramRenderOptions::default(),
+        &RenderLimits::default(),
+    )
+    .expect("dual-nullable 1:1 should render");
+    assert_valid_svg(&svg_nullable);
+    assert_eq!(
+        svg_nullable.matches("<circle ").count(),
+        2,
+        "dual-nullable 1:1 must render ErZeroOrOne circles on both ends:\n{svg_nullable}"
+    );
+    assert_eq!(
+        svg_nullable.matches("stroke-width=\"1.6\"").count(),
+        2,
+        "dual-nullable 1:1 must render an ErZeroOrOne bar on both ends:\n{svg_nullable}"
+    );
+
+    let both_required = "\
+Table a {
+  id int [pk]
+  b_id int [not null]
+}
+Table b {
+  id int [pk]
+  a_id int [not null]
+}
+Ref: a.b_id - b.a_id
+";
+    let svg_required = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        both_required,
+        &DiagramRenderOptions::default(),
+        &RenderLimits::default(),
+    )
+    .expect("non-nullable 1:1 should render");
+    assert_valid_svg(&svg_required);
+    assert_eq!(
+        svg_required.matches("<circle ").count(),
+        0,
+        "non-nullable 1:1 must render ErOnlyOne without circles"
+    );
+}
+
+#[test]
+fn dbml_lowers_increment_table_note_ref_color_and_referential_actions() {
+    let src = "\
+Table items {
+  id bigint [pk, increment]
+  parent_id bigint [null]
+  Note: 'Catalog items\\nprimary registry'
+}
+Ref fk_item_parent: items.parent_id > items.id [color: \"#ef4444\", delete: cascade, update: no action]
+";
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        src,
+        &DiagramRenderOptions::default(),
+        &RenderLimits::default(),
+    )
+    .expect("metadata DBML should render");
+    assert_valid_svg(&svg);
+    assert!(
+        svg.contains(">PK, AI</text>"),
+        "expected PK, AI badge in SVG:\n{svg}"
+    );
+    assert!(
+        svg.contains("<title>items: Catalog items primary registry</title>"),
+        "expected normalized table note tooltip in SVG:\n{svg}"
+    );
+    assert!(
+        svg.to_ascii_lowercase().contains("stroke=\"#ef4444\""),
+        "expected Ref color #EF4444 stroke in SVG:\n{svg}"
+    );
+    assert!(
+        svg.contains(
+            "<title>fk_item_parent: parent_id -&gt; id [delete: cascade, update: no action]</title>"
+        ),
+        "expected Ref delete/update tooltip in SVG:\n{svg}"
+    );
+}
+
+#[test]
+fn dbml_dark_headercolor_and_themes_maintain_header_contrast() {
+    fn parse_hex(hex: &str) -> (f64, f64, f64) {
+        let s = hex.trim_start_matches('#');
+        let (r, g, b) = if s.len() == 3 {
+            let expand = |i: usize| u8::from_str_radix(&s[i..=i], 16).unwrap() * 17;
+            (expand(0), expand(1), expand(2))
+        } else {
+            let byte = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap();
+            (byte(0), byte(2), byte(4))
+        };
+        let ch = |v: u8| {
+            let c = f64::from(v) / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        (ch(r), ch(g), ch(b))
+    }
+
+    fn contrast(a: &str, b: &str) -> f64 {
+        let lum = |h: &str| {
+            let (r, g, bl) = parse_hex(h);
+            0.2126 * r + 0.7152 * g + 0.0722 * bl
+        };
+        let l1 = lum(a);
+        let l2 = lum(b);
+        let (hi, lo) = if l1 > l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    let src = "\
+Table sec_audit [headercolor: #111827] {
+  id int [pk]
+  actor varchar(64) [not null]
+}
+";
+    for theme_name in ["light", "dark", "grafana", "chalk"] {
+        let mut opts = DiagramRenderOptions::default();
+        opts.theme = Some(theme_name.to_string());
+        let svg =
+            render_diagram_with_limits(DiagramLanguage::Dbml, src, &opts, &RenderLimits::default())
+                .expect("headercolor table should render");
+        assert_valid_svg(&svg);
+
+        // Locate `<g fill="#HEX">...sec_audit</text>` emitted by draw_card_header_band + title text.
+        let marker = ">sec_audit</text>";
+        let title_end = svg.find(marker).expect("header title missing");
+        let before = &svg[..title_end];
+        let hdr_start = before
+            .rfind("<g fill=\"")
+            .expect("header band <g fill= missing");
+        let hdr_fill_start = hdr_start + "<g fill=\"".len();
+        let hdr_fill_end = before[hdr_fill_start..].find('"').unwrap() + hdr_fill_start;
+        let hdr_fill = &before[hdr_fill_start..hdr_fill_end];
+
+        let text_tag_start = before.rfind("<text ").expect("header <text missing");
+        let fill_idx = before[text_tag_start..].find("fill=\"").unwrap() + text_tag_start + 6;
+        let fill_end = before[fill_idx..].find('"').unwrap() + fill_idx;
+        let txt_fill = &before[fill_idx..fill_end];
+
+        let ratio = contrast(hdr_fill, txt_fill);
+        assert!(
+            ratio >= 3.5,
+            "theme={theme_name}: header contrast {ratio:.2} < 3.5 (header={hdr_fill}, text={txt_fill})"
+        );
+    }
+}
+
+#[test]
+fn dbml_literal_text_preserves_html_and_escaped_newlines_on_single_rows() {
+    let src = r#"Table raw_tbl {
+  id int [pk]
+  html_col varchar(64) [default: '<p>hi</p>']
+  esc_col varchar(64) [default: 'a\\nb']
+  tag_col "vec<int>" [note: 'x<b>y</b>z']
+}
+"#;
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        src,
+        &DiagramRenderOptions::default(),
+        &RenderLimits::default(),
+    )
+    .expect("literal text DBML should render");
+    assert_valid_svg(&svg);
+    assert!(
+        svg.contains("default: '&lt;p&gt;hi&lt;/p&gt;'"),
+        "expected literal <p>hi</p> in SVG:\n{svg}"
+    );
+    assert!(
+        svg.contains("default: 'a\\nb'"),
+        "expected literal a\\nb on a single line in SVG:\n{svg}"
+    );
+    assert!(
+        svg.contains(">vec&lt;int&gt;</text>"),
+        "expected literal vec<int> in SVG:\n{svg}"
+    );
+    assert!(
+        svg.contains("x&lt;b&gt;y&lt;/b&gt;z"),
+        "expected literal x<b>y</b>z without HTML stripping in SVG:\n{svg}"
+    );
+    // Card height for 4 single-line rows must remain header(30) + 4 * row(24) = 126px.
+    assert!(
+        svg.contains("height=\"126\" rx=\"5\""),
+        "expected single-row card height 126px without newline overflow:\n{svg}"
+    );
+    assert!(
+        !svg.contains("<tspan"),
+        "expected single-line <text> without tspan splits"
+    );
+}
+
+#[test]
+fn dbml_multiple_tb_self_loops_clear_adjacent_same_rank_table_and_viewbox() {
+    fn attr(tag: &str, name: &str) -> Option<f32> {
+        let pat = format!("{name}=\"");
+        let start = tag.find(&pat)? + pat.len();
+        let end = tag[start..].find('"')? + start;
+        tag[start..end].parse::<f32>().ok()
+    }
+
+    let src = "\
+Table root {
+  id int [pk]
+}
+Table alpha {
+  id int [pk]
+  root_id int [ref: > root.id]
+  parent_category_id int [null, ref: > alpha.id]
+  fallback_category_id int [null, ref: > alpha.id]
+  primary_root_category_id int [null, ref: > alpha.id]
+}
+Table beta {
+  id int [pk]
+  root_id int [ref: > root.id]
+}
+";
+    let svg = render_diagram_with_limits(
+        DiagramLanguage::Dbml,
+        src,
+        &DiagramRenderOptions::default(),
+        &RenderLimits::default(),
+    )
+    .expect("multi-self-loop DBML should render");
+    assert_valid_svg(&svg);
+
+    let vb_start = svg.find("viewBox=\"").unwrap() + 9;
+    let vb_end = svg[vb_start..].find('"').unwrap() + vb_start;
+    let vb: Vec<f32> = svg[vb_start..vb_end]
+        .split_whitespace()
+        .map(|n| n.parse::<f32>().unwrap())
+        .collect();
+    let (vb_w, vb_h) = (vb[2], vb[3]);
+
+    let mut cards = Vec::new();
+    let mut pills = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = svg[pos..].find("<rect ") {
+        let start = pos + rel;
+        let end = svg[start..].find("/>").unwrap() + start + 2;
+        let tag = &svg[start..end];
+        pos = end;
+        if let (Some(x), Some(y), Some(w), Some(h)) = (
+            attr(tag, "x"),
+            attr(tag, "y"),
+            attr(tag, "width"),
+            attr(tag, "height"),
+        ) {
+            if tag.contains("rx=\"5\"") && tag.contains("fill=\"none\"") {
+                cards.push((x, y, w, h));
+            } else if tag.contains("rx=\"9\"") {
+                pills.push((x, y, w, h));
+            }
+        }
+    }
+    assert_eq!(cards.len(), 3, "expected 3 entity cards, got {cards:?}");
+    assert_eq!(
+        pills.len(),
+        5,
+        "expected 5 relation label pills, got {pills:?}"
+    );
+
+    let overlaps = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| -> bool {
+        a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
+    };
+
+    for (i, c1) in cards.iter().enumerate() {
+        assert!(
+            c1.0 >= 0.0 && c1.0 + c1.2 <= vb_w && c1.1 >= 0.0 && c1.1 + c1.3 <= vb_h,
+            "card {c1:?} outside viewBox {vb_w}x{vb_h}"
+        );
+        for c2 in &cards[i + 1..] {
+            assert!(!overlaps(*c1, *c2), "cards overlap: {c1:?} vs {c2:?}");
+        }
+    }
+
+    for &pill in &pills {
+        assert!(
+            pill.0 >= 0.0 && pill.0 + pill.2 <= vb_w && pill.1 >= 0.0 && pill.1 + pill.3 <= vb_h,
+            "pill {pill:?} clipped outside viewBox {vb_w}x{vb_h}"
+        );
+        for &card in &cards {
+            assert!(
+                !overlaps(pill, card),
+                "pill {pill:?} overlaps entity card {card:?}"
+            );
+        }
+    }
+}

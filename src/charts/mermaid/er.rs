@@ -346,6 +346,8 @@ fn parse_er_diagram(lines: &[SourceLine]) -> Result<ParsedErDiagram> {
                 right_marker: rel.right_marker,
                 dashed: rel.dashed,
                 label: rel.label,
+                stroke: None,
+                explicit_tooltip: None,
             });
             continue;
         }
