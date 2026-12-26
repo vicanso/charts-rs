@@ -964,12 +964,12 @@ impl Canvas {
         }
 
         for child in &self.sub_canvases {
-            if !self.compact && child.compact {
+            if !self.compact && child.compact && !self.retain_transparent {
                 let mut el = child.to_element_tree_with_style(None)?;
                 super::compact::compact_element_tree(&mut el);
                 sink.attach_element(el);
             } else {
-                child.emit_to_sink(sink, None, allow_grouping && !child.compact)?;
+                child.emit_to_sink(sink, None, allow_grouping)?;
             }
         }
 
@@ -1622,7 +1622,7 @@ fn emit_sketch_item(
                 emit_fill_svg_defs(sink, fill, Some(grad_seen));
             }
             let mut w = TagWriter::open(sink, TAG_PATH);
-            w.raw(ATTR_D, &p.d);
+            w.text(ATTR_D, &p.d);
             if p.stroke_width_first {
                 w.opt_float(ATTR_STROKE_WIDTH, p.stroke.as_ref().and_then(|s| s.width));
                 emit_sketch_path_fill(&mut w, p.fill.as_ref());
@@ -1701,10 +1701,10 @@ fn emit_sketch_stroke_attrs(
     w.opt_text(ATTR_STROKE_DASH_ARRAY, st.dash.as_ref());
     w.opt_float(ATTR_PATH_LENGTH, path_length);
     if let Some(lc) = st.linecap {
-        w.static_attr("stroke-linecap", lc);
+        w.text("stroke-linecap", lc);
     }
     if let Some(lj) = st.linejoin {
-        w.static_attr("stroke-linejoin", lj);
+        w.text("stroke-linejoin", lj);
     }
 }
 
@@ -2148,9 +2148,9 @@ fn emit_component_with_options(
 mod tests {
     use super::Canvas;
     use crate::{
-        Align, Axis, DEFAULT_FONT_FAMILY, Fill, Grid, Legend, LegendCategory, Line, Polyline, Rect,
-        SmoothLine, SmoothLineFill, StraightLine, StraightLineFill, Symbol, Text,
-        convert_to_points,
+        Align, Axis, Color, DEFAULT_FONT_FAMILY, Fill, Grid, Legend, LegendCategory, Line,
+        Polyline, RawPath, Rect, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill,
+        Symbol, Text, TextSpan, convert_to_points,
     };
     use pretty_assertions::assert_eq;
     #[test]
@@ -2813,6 +2813,37 @@ mod tests {
                 .canvas()
                 .unwrap(),
             ),
+            (
+                "rich_spans_and_gradient_rects",
+                {
+                    let mut c = Canvas::new(200.0, 80.0);
+                    let grad = Fill::LinearGradient {
+                        start_color: (255, 0, 0).into(),
+                        end_color: (0, 0, 255).into(),
+                        angle: 0.0,
+                    };
+                    c.rect(Rect {
+                        fill: Some(grad),
+                        left: 10.0,
+                        top: 10.0,
+                        width: 20.0,
+                        height: 20.0,
+                        ..Default::default()
+                    });
+                    c.rect(Rect {
+                        fill: Some(grad),
+                        left: 40.0,
+                        top: 10.0,
+                        width: 20.0,
+                        height: 20.0,
+                        ..Default::default()
+                    });
+                    for t in sample_rich_span_texts((0, 0, 0).into()) {
+                        c.text(t);
+                    }
+                    c
+                },
+            ),
         ];
 
         #[cfg(feature = "mermaid")]
@@ -2945,5 +2976,109 @@ mod tests {
         );
         assert!(multi_prims.iter().any(|c| matches!(c, Component::Pie(_))));
         assert!(multi_prims.iter().any(|c| matches!(c, Component::Rect(_))));
+    }
+
+    fn sample_rich_span_texts(col: Color) -> [Text; 2] {
+        [
+            Text {
+                x: Some(10.0),
+                y: Some(50.0),
+                font_color: Some(col),
+                spans: vec![
+                    TextSpan {
+                        text: "Hello ".to_string(),
+                        bold: false,
+                        italic: false,
+                    },
+                    TextSpan {
+                        text: "world".to_string(),
+                        bold: true,
+                        italic: false,
+                    },
+                    TextSpan {
+                        text: " now".to_string(),
+                        bold: false,
+                        italic: false,
+                    },
+                ],
+                ..Default::default()
+            },
+            Text {
+                x: Some(10.0),
+                y: Some(68.0),
+                font_color: Some(col),
+                spans: vec![
+                    TextSpan {
+                        text: "Hello".to_string(),
+                        bold: true,
+                        italic: false,
+                    },
+                    TextSpan {
+                        text: " ".to_string(),
+                        bold: false,
+                        italic: false,
+                    },
+                    TextSpan {
+                        text: "world".to_string(),
+                        bold: false,
+                        italic: true,
+                    },
+                ],
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn text_spans_and_raw_path_sketch_preserve_spaces_and_escape_quotes() {
+        use crate::SketchConfig;
+        use crate::charts::adaptive::merge_adaptive_canvases;
+
+        let build = |col: Color| {
+            let mut c = Canvas::new(200.0, 80.0);
+            c.retain_transparent = true;
+            for t in sample_rich_span_texts(col) {
+                c.text(t);
+            }
+            c
+        };
+
+        let light = build((0, 0, 0).into());
+        let dark = build((255, 255, 255).into());
+        for compact in [false, true] {
+            let svg = merge_adaptive_canvases(&light, &dark, compact).unwrap();
+            assert!(
+                svg.contains(r#">Hello <tspan font-weight="bold">world</tspan> now</text>"#),
+                "compact={compact}: {svg}"
+            );
+            assert!(
+                svg.contains(r#"><tspan font-weight="bold">Hello</tspan> <tspan font-style="italic">world</tspan></text>"#),
+                "compact={compact}: {svg}"
+            );
+        }
+
+        // Sketch roughness 0.0 also routes RawPath `d` through escaped emission.
+        let mut sc = Canvas::new(100.0, 50.0);
+        sc.sketch = Some(SketchConfig {
+            roughness: 0.0,
+            ..Default::default()
+        });
+        sc.raw_path(RawPath {
+            d: r#"M0 0" onclick="alert(1)"#.to_string(),
+            stroke: Some((0, 0, 0).into()),
+            stroke_width: 1.0,
+            ..Default::default()
+        });
+        let plain_sketch = sc.svg().unwrap();
+        assert!(
+            plain_sketch.contains(r#"d="M0 0&quot; onclick=&quot;alert(1)""#),
+            "{plain_sketch}"
+        );
+        sc.compact = true;
+        let compact_sketch = sc.svg().unwrap();
+        assert!(
+            compact_sketch.contains(r#"d="M0 0&quot; onclick=&quot;alert(1)""#),
+            "{compact_sketch}"
+        );
     }
 }

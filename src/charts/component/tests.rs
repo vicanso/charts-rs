@@ -1,7 +1,7 @@
 use super::{
-    Arrow, Axis, Bubble, Circle, Grid, Legend, LegendCategory, Line, Pie, Polygon, Polyline, Rect,
-    Ribbon, Sector, SmoothBand, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill, Text,
-    TextSpan, wrap_legends_to_rows, write_svg_open_with_view_box,
+    Arrow, Axis, Bubble, Circle, Grid, Legend, LegendCategory, Line, Pie, Polygon, Polyline,
+    RawPath, Rect, Ribbon, Sector, SmoothBand, SmoothLine, SmoothLineFill, StraightLine,
+    StraightLineFill, Text, TextSpan, TreeSink, wrap_legends_to_rows, write_svg_open_with_view_box,
 };
 use crate::{Align, Color, DEFAULT_FONT_FAMILY, Fill, Position, Symbol};
 use pretty_assertions::assert_eq;
@@ -1024,4 +1024,68 @@ fn primitives_edge_cases_and_text_span_export() {
     ] {
         assert!(hidden.primitives().is_empty());
     }
+}
+
+#[test]
+fn raw_path_escapes_unsafe_attributes_in_string_and_tree_sinks() {
+    let rp = RawPath {
+        d: r#"M0 0" onclick="alert(1)&<>"#.to_string(),
+        stroke: Some((0, 0, 0).into()),
+        stroke_width: 1.0,
+        stroke_linecap: Some(r#"round" data-x="1"#),
+        stroke_linejoin: Some(r#"bevel" data-y="2"#),
+        ..Default::default()
+    };
+
+    let mut streamed = String::new();
+    rp.write_svg(&mut streamed);
+    assert!(
+        streamed.contains(r#"d="M0 0&quot; onclick=&quot;alert(1)&amp;&lt;&gt;""#),
+        "{streamed}"
+    );
+    assert!(
+        streamed.contains(r#"stroke-linecap="round&quot; data-x=&quot;1""#),
+        "{streamed}"
+    );
+    assert!(
+        streamed.contains(r#"stroke-linejoin="bevel&quot; data-y=&quot;2""#),
+        "{streamed}"
+    );
+    assert!(!streamed.contains("\" onclick="), "{streamed}");
+    let parsed = crate::charts::compact::parse(&streamed).expect("valid escaped XML");
+    assert_eq!(
+        parsed.attr("d"),
+        Some(r#"M0 0&quot; onclick=&quot;alert(1)&amp;&lt;&gt;"#)
+    );
+    assert_eq!(
+        parsed.attr("stroke-linecap"),
+        Some(r#"round&quot; data-x=&quot;1"#)
+    );
+    assert_eq!(
+        parsed.attr("stroke-linejoin"),
+        Some(r#"bevel&quot; data-y=&quot;2"#)
+    );
+
+    let mut tree_sink = TreeSink::new();
+    rp.emit_svg(&mut tree_sink);
+    let el = tree_sink.finish().unwrap();
+    let mut tree_out = String::new();
+    crate::charts::compact::serialize(&el, &mut tree_out);
+    assert_eq!(streamed, tree_out);
+
+    // Safe paths keep the fast path cleanly.
+    let plain = RawPath {
+        d: "M0 0L10 10".to_string(),
+        stroke: Some((0, 0, 0).into()),
+        stroke_width: 2.0,
+        stroke_linecap: Some("round"),
+        stroke_linejoin: Some("round"),
+        ..Default::default()
+    };
+    let mut plain_out = String::new();
+    plain.write_svg(&mut plain_out);
+    assert_eq!(
+        r##"<path d="M0 0L10 10" fill="none" stroke-width="2" stroke="#000" stroke-linecap="round" stroke-linejoin="round"/>"##,
+        plain_out
+    );
 }

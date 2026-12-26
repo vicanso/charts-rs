@@ -883,6 +883,18 @@ pub(crate) fn merge_adaptive_canvases(
     inject_stylesheet(&mut light_root, css);
     if compact {
         compact::compact_element_tree(&mut light_root);
+    } else if light.sub_canvases.iter().any(|c| c.compact) {
+        let mut child_idx = 0usize;
+        for node in &mut light_root.children {
+            if let Node::Element(el) = node
+                && el.name.as_ref() == "svg"
+            {
+                if light.sub_canvases.get(child_idx).is_some_and(|c| c.compact) {
+                    compact::compact_element_tree(el);
+                }
+                child_idx += 1;
+            }
+        }
     }
 
     let mut out = String::with_capacity(2048);

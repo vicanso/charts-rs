@@ -15,7 +15,7 @@
 //! [`compact_svg`] rewrites a chart's SVG the way an optimizer such as svgo
 //! would, without changing what is drawn:
 //!
-//! - whitespace between elements and around text content is dropped;
+//! - whitespace between elements (outside `<text>` / `<tspan>`) is dropped;
 //! - `line`, `rect` (without corner radius), `polygon` and `polyline` become
 //!   paths, path data is written with relative coordinates, `h`/`v`
 //!   shorthands and minimal separators, and adjacent paths that share their
@@ -50,13 +50,13 @@ pub fn compact_svg(svg: &str) -> String {
 /// directly constructed [`Element`] tree without XML parsing overhead.
 pub(crate) fn compact_element_tree(root: &mut Element<'_>) {
     hoist_font_family(root);
-    compact_node(root, false, false, false);
+    compact_node(root, InheritedState::default());
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Node<'a> {
     Element(Element<'a>),
-    /// Raw markup between tags (already escaped and trimmed), kept verbatim.
+    /// Raw markup between tags (already escaped; whitespace outside `<text>`/`<tspan>` trimmed), kept verbatim.
     Text(Cow<'a, str>),
 }
 
@@ -111,12 +111,16 @@ pub(crate) fn parse(svg: &str) -> Option<Element<'_>> {
     while i < bytes.len() {
         if bytes[i] != b'<' {
             let end = svg[i..].find('<').map(|p| i + p).unwrap_or(bytes.len());
-            let trimmed = svg[i..end].trim();
-            if !trimmed.is_empty() {
+            let raw = &svg[i..end];
+            let preserve_ws = stack
+                .last()
+                .is_some_and(|el| matches!(el.name.as_ref(), "text" | "tspan"));
+            let text = if preserve_ws { raw } else { raw.trim() };
+            if !text.is_empty() {
                 stack
                     .last_mut()?
                     .children
-                    .push(Node::Text(Cow::Borrowed(trimmed)));
+                    .push(Node::Text(Cow::Borrowed(text)));
             }
             i = end;
             continue;
@@ -237,37 +241,45 @@ const INHERITABLE: &[&str] = &[
     "dominant-baseline",
 ];
 
-fn compact_node(
-    element: &mut Element<'_>,
-    inherited_stroke_width: bool,
-    inherited_text_anchor: bool,
-    inherited_dominant_baseline: bool,
-) {
+#[derive(Clone, Copy, Default)]
+struct InheritedState {
+    stroke_width: bool,
+    text_anchor: bool,
+    dominant_baseline: bool,
+    url_fill: bool,
+    url_stroke: bool,
+}
+
+fn uses_url_paint(own: Option<&str>, inherited: bool) -> bool {
+    match own {
+        Some(v) => v.contains("url(#"),
+        None => inherited,
+    }
+}
+
+fn compact_node(element: &mut Element<'_>, inherited: InheritedState) {
     // Children first (bottom-up), so groups see already-compacted shapes.
-    let child_stroke_width = inherited_stroke_width || element.attr("stroke-width").is_some();
-    let child_text_anchor = inherited_text_anchor || element.attr("text-anchor").is_some();
-    let child_dominant_baseline =
-        inherited_dominant_baseline || element.attr("dominant-baseline").is_some();
+    let child_state = InheritedState {
+        stroke_width: inherited.stroke_width || element.attr("stroke-width").is_some(),
+        text_anchor: inherited.text_anchor || element.attr("text-anchor").is_some(),
+        dominant_baseline: inherited.dominant_baseline
+            || element.attr("dominant-baseline").is_some(),
+        url_fill: uses_url_paint(element.attr("fill"), inherited.url_fill),
+        url_stroke: uses_url_paint(element.attr("stroke"), inherited.url_stroke),
+    };
     for child in element.children.iter_mut() {
         if let Node::Element(e) = child {
-            compact_node(
-                e,
-                child_stroke_width,
-                child_text_anchor,
-                child_dominant_baseline,
-            );
+            compact_node(e, child_state);
         }
     }
     collapse_groups(element);
     shape_to_path(element);
     hoist_to_group(element);
-    merge_paths(element);
-    tidy_attrs(
-        element,
-        inherited_stroke_width,
-        inherited_text_anchor,
-        inherited_dominant_baseline,
-    );
+    // Re-evaluate after `hoist_to_group`, which can hoist `fill`/`stroke="url(#...)"` onto `<g>`.
+    let merge_url_fill = uses_url_paint(element.attr("fill"), inherited.url_fill);
+    let merge_url_stroke = uses_url_paint(element.attr("stroke"), inherited.url_stroke);
+    merge_paths(element, merge_url_fill, merge_url_stroke);
+    tidy_attrs(element, inherited);
 }
 
 fn is_collapsible_empty_group(e: &Element<'_>) -> bool {
@@ -323,6 +335,7 @@ fn shape_to_path(element: &mut Element<'_>) {
                 take_number(attrs, "width"),
                 take_number(attrs, "height"),
             );
+            attrs.retain(|(k, _)| k.as_ref() != "rx" && k.as_ref() != "ry");
             Some(write_path(&[
                 Seg::M(x, y),
                 Seg::L(x + w, y),
@@ -508,10 +521,23 @@ fn hoist_font_family(root: &mut Element<'_>) {
     }
 }
 
+fn is_mergeable_path(
+    el: &Element<'_>,
+    inherited_url_fill: bool,
+    inherited_url_stroke: bool,
+) -> bool {
+    el.name.as_ref() == "path"
+        && el.children.is_empty()
+        && !el.attrs.iter().any(|(k, _)| k.starts_with("data-"))
+        && el.attr("pathLength").is_none()
+        && !uses_url_paint(el.attr("fill"), inherited_url_fill)
+        && !uses_url_paint(el.attr("stroke"), inherited_url_stroke)
+}
+
 /// Merges runs of adjacent childless `<path>` siblings that share every
-/// attribute but `d`. A path that carries `data-*` attributes stands for a
-/// piece of data and stays an element of its own.
-fn merge_paths(element: &mut Element<'_>) {
+/// attribute but `d`. Paths with `data-*`, `pathLength`, or `url(#...)`
+/// gradient paint (own or inherited) are never merged.
+fn merge_paths(element: &mut Element<'_>, inherited_url_fill: bool, inherited_url_stroke: bool) {
     if element.children.len() < 2 {
         return;
     }
@@ -521,11 +547,8 @@ fn merge_paths(element: &mut Element<'_>) {
         let merged_into_prev = if out_len > 0 {
             let (head, tail) = element.children.split_at_mut(i);
             if let (Node::Element(prev), Node::Element(cur)) = (&mut head[out_len - 1], &tail[0])
-                && cur.name.as_ref() == "path"
-                && prev.name.as_ref() == "path"
-                && cur.children.is_empty()
-                && prev.children.is_empty()
-                && !cur.attrs.iter().any(|(k, _)| k.starts_with("data-"))
+                && is_mergeable_path(prev, inherited_url_fill, inherited_url_stroke)
+                && is_mergeable_path(cur, inherited_url_fill, inherited_url_stroke)
                 && same_attrs_but_d(&cur.attrs, &prev.attrs)
                 && let Some(d_cur) = cur.attr("d")
                 && let Some((_, d_prev)) = prev.attrs.iter_mut().find(|(k, _)| k.as_ref() == "d")
@@ -559,21 +582,16 @@ fn same_attrs_but_d(
 }
 
 /// Drops defaults, shortens colors and numbers.
-fn tidy_attrs(
-    element: &mut Element<'_>,
-    inherited_stroke_width: bool,
-    inherited_text_anchor: bool,
-    inherited_dominant_baseline: bool,
-) {
+fn tidy_attrs(element: &mut Element<'_>, inherited: InheritedState) {
     let is_rect = element.name.as_ref() == "rect";
     element.attrs.retain(|(k, v)| {
         let k = k.as_ref();
         let v = v.as_ref();
         !matches!((k, v), ("fill-opacity", "1") | ("stroke-opacity", "1"))
             && !(is_rect && (k == "x" || k == "y") && v == "0")
-            && !(k == "stroke-width" && v == "1" && !inherited_stroke_width)
-            && !(k == "text-anchor" && v == "start" && !inherited_text_anchor)
-            && !(k == "dominant-baseline" && v == "auto" && !inherited_dominant_baseline)
+            && !(k == "stroke-width" && v == "1" && !inherited.stroke_width)
+            && !(k == "text-anchor" && v == "start" && !inherited.text_anchor)
+            && !(k == "dominant-baseline" && v == "auto" && !inherited.dominant_baseline)
     });
     let mut dec_buf = [0_u8; 40];
     for (k, v) in element.attrs.iter_mut() {
@@ -1310,7 +1328,7 @@ mod tests {
                 "<svg width=\"10\" height=\"10\" xmlns=\"http://www.w3.org/2000/svg\" font-family=\"Roboto\">",
                 "<path d=\"M0 0h10v10H0z\" fill=\"#FFF\"/>",
                 "<g stroke=\"#E0E6F2\"><path d=\"M1 2h8M1 4h8\"/></g>",
-                "<g fill=\"#464646\" font-size=\"14\"><text x=\"2\" y=\"3\">A</text><text x=\"2\" y=\"6\">B &amp; C</text></g>",
+                "<g fill=\"#464646\" font-size=\"14\"><text x=\"2\" y=\"3\">\nA\n</text><text x=\"2\" y=\"6\">\nB &amp; C\n</text></g>",
                 "<path d=\"M1 1h2v2z\" fill=\"#5470C6\" fill-opacity=\".45\" data-series=\"x\"/>",
                 "<circle cx=\"5\" cy=\"5\" r=\"2\" stroke=\"#000\" fill=\"#123456\"/>",
                 "</svg>"
@@ -1390,5 +1408,98 @@ mod tests {
         assert_eq!("M10 20l-10.5.5L0 0", write_path(&segs2));
         assert!(parse_path("M0 0 L1e3 5").is_none());
         assert!(parse_path("10 20").is_none());
+    }
+
+    #[test]
+    fn preserves_text_and_tspan_whitespace() {
+        let rich = concat!(
+            "<svg width=\"120\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">\n",
+            "  <g>\n",
+            "    <text x=\"4\" y=\"16\" font-family=\"Roboto\">Hello <tspan font-weight=\"bold\">world</tspan> now</text>\n",
+            "    <text x=\"4\" y=\"32\" font-family=\"Roboto\"><tspan font-weight=\"bold\">Hello</tspan> <tspan font-style=\"italic\">world</tspan></text>\n",
+            "    <text x=\"4\" y=\"40\" font-family=\"Roboto\"><tspan> A </tspan></text>\n",
+            "  </g>\n",
+            "</svg>"
+        );
+        let out = compact_svg(rich);
+        assert_eq!(
+            concat!(
+                "<svg width=\"120\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\" font-family=\"Roboto\">",
+                "<text x=\"4\" y=\"16\">Hello <tspan font-weight=\"bold\">world</tspan> now</text>",
+                "<text x=\"4\" y=\"32\"><tspan font-weight=\"bold\">Hello</tspan> <tspan font-style=\"italic\">world</tspan></text>",
+                "<text x=\"4\" y=\"40\"><tspan> A </tspan></text>",
+                "</svg>"
+            ),
+            out
+        );
+    }
+
+    #[test]
+    fn does_not_merge_gradient_or_path_length_paths_and_strips_zero_rect_radius() {
+        // Direct gradient-filled rects stay distinct <path> elements.
+        let direct_grad = concat!(
+            "<svg width=\"100\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>",
+            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"url(#g1)\"/>",
+            "<rect x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"url(#g1)\"/>",
+            "</svg>"
+        );
+        assert_eq!(2, compact_svg(direct_grad).matches("<path").count());
+
+        // Grouped / nested inherited gradient-filled rects stay distinct <path> elements.
+        let grouped_grad = concat!(
+            "<svg width=\"100\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>",
+            "<g fill=\"url(#g1)\"><g>",
+            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>",
+            "<rect x=\"20\" y=\"0\" width=\"10\" height=\"10\"/>",
+            "</g></g>",
+            "</svg>"
+        );
+        assert_eq!(2, compact_svg(grouped_grad).matches("<path").count());
+
+        // Gradient hoisted onto <g> by hoist_to_group also blocks merge_paths.
+        let hoisted_grad = concat!(
+            "<svg width=\"100\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>",
+            "<g>",
+            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"url(#g1)\"/>",
+            "<rect x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"url(#g1)\"/>",
+            "</g>",
+            "</svg>"
+        );
+        assert_eq!(2, compact_svg(hoisted_grad).matches("<path").count());
+
+        // Gradient strokes (own or inherited) and pathLength paths stay distinct.
+        let grad_stroke = concat!(
+            "<svg width=\"100\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>",
+            "<g stroke=\"url(#g1)\"><path d=\"M0 0L10 0\" fill=\"none\"/><path d=\"M0 5L10 5\" fill=\"none\"/></g>",
+            "</svg>"
+        );
+        assert_eq!(2, compact_svg(grad_stroke).matches("<path").count());
+
+        let path_len = concat!(
+            "<svg width=\"100\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<path d=\"M0 0L10 0\" stroke=\"#000\" pathLength=\"100\"/>",
+            "<path d=\"M0 5L10 5\" stroke=\"#000\" pathLength=\"100\"/>",
+            "</svg>"
+        );
+        assert_eq!(2, compact_svg(path_len).matches("<path").count());
+
+        // <rect rx="0"> / <rect ry="0"> strips rx/ry when converting to <path>.
+        let zero_radius = concat!(
+            "<svg width=\"40\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "<rect width=\"10\" height=\"10\" rx=\"0\"/>",
+            "<rect x=\"1\" y=\"2\" width=\"10\" height=\"10\" rx=\"0\" ry=\"0\"/>",
+            "</svg>"
+        );
+        let out = compact_svg(zero_radius);
+        assert!(!out.contains("rx="), "unexpected rx in {out}");
+        assert!(!out.contains("ry="), "unexpected ry in {out}");
+        assert_eq!(
+            "<svg width=\"40\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h10v10H0zM1 2h10v10H1z\"/></svg>",
+            out
+        );
     }
 }

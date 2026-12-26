@@ -737,6 +737,10 @@ impl ChildChart {
         })
     }
 
+    pub(crate) fn clear_dark_theme(&mut self) {
+        self.base_mut().dark_theme = None;
+    }
+
     pub(crate) fn clear_adaptive_and_compact(&mut self) {
         let b = self.base_mut();
         b.dark_theme = None;

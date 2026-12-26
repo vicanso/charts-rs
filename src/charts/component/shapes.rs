@@ -58,7 +58,7 @@ impl RawPath {
             return;
         }
         let mut w = TagWriter::open(sink, TAG_PATH);
-        w.raw(ATTR_D, &self.d);
+        w.text(ATTR_D, &self.d);
         if self.offset != (0.0, 0.0) {
             w.attr_raw_fn(ATTR_TRANSFORM, |out| {
                 out.push_str("translate(");
@@ -84,10 +84,10 @@ impl RawPath {
                     self.stroke_dash_array.as_ref().filter(|d| !d.is_empty()),
                 );
             if let Some(cap) = self.stroke_linecap {
-                w.raw("stroke-linecap", cap);
+                w.text("stroke-linecap", cap);
             }
             if let Some(join) = self.stroke_linejoin {
-                w.raw("stroke-linejoin", join);
+                w.text("stroke-linejoin", join);
             }
         }
         w.opt_text(ATTR_CLASS, self.class.as_ref())

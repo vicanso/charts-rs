@@ -183,3 +183,83 @@ fn compact_snapshots() {
     let (_, _, sankey) = cases().into_iter().find(|c| c.0 == "sankey").unwrap();
     common::assert_snapshot!("sankey_chart/compact.svg", sankey);
 }
+
+#[test]
+fn multichart_compact_preserves_child_grouping_and_gradient_rects_stay_separate() {
+    use charts_rs::{Canvas, Fill, Rect};
+
+    // MultiChart with compact: true on BOTH root and child keeps <g> paint/font grouping
+    // and matches compact_svg(&plain).
+    let plain_json = r#"{
+        "child_charts": [
+            {
+                "type": "bar",
+                "title_text": "Grouped Bars",
+                "x_axis_data": ["A", "B", "C"],
+                "series_list": [
+                    {"name": "S1", "data": [10, 20, 30]},
+                    {"name": "S2", "data": [15, 25, 35]}
+                ]
+            }
+        ]
+    }"#;
+    let compact_both_json = r#"{
+        "compact": true,
+        "child_charts": [
+            {
+                "type": "bar",
+                "compact": true,
+                "title_text": "Grouped Bars",
+                "x_axis_data": ["A", "B", "C"],
+                "series_list": [
+                    {"name": "S1", "data": [10, 20, 30]},
+                    {"name": "S2", "data": [15, 25, 35]}
+                ]
+            }
+        ]
+    }"#;
+    let plain_svg = MultiChart::from_json(plain_json).unwrap().svg().unwrap();
+    let compact_both_svg = MultiChart::from_json(compact_both_json)
+        .unwrap()
+        .svg()
+        .unwrap();
+    assert_eq!(compact_svg(&plain_svg), compact_both_svg);
+    let child_svg = compact_both_svg
+        .split("<svg ")
+        .nth(2)
+        .expect("expected child <svg>");
+    assert!(
+        child_svg.contains("<g "),
+        "expected preserved <g> paint/font grouping inside child:\n{child_svg}"
+    );
+
+    // Two gradient-filled rects grouped by Canvas are NOT merged into one <path>.
+    let mut grad_canvas = Canvas::new(100.0, 40.0);
+    let grad = Fill::LinearGradient {
+        start_color: (255, 0, 0).into(),
+        end_color: (0, 0, 255).into(),
+        angle: 0.0,
+    };
+    grad_canvas.rect(Rect {
+        fill: Some(grad),
+        left: 0.0,
+        top: 0.0,
+        width: 20.0,
+        height: 20.0,
+        ..Default::default()
+    });
+    grad_canvas.rect(Rect {
+        fill: Some(grad),
+        left: 30.0,
+        top: 0.0,
+        width: 20.0,
+        height: 20.0,
+        ..Default::default()
+    });
+    let plain_grad = grad_canvas.svg().unwrap();
+    assert_eq!(2, compact_svg(&plain_grad).matches("<path").count());
+    grad_canvas.compact = true;
+    let compact_grad = grad_canvas.svg().unwrap();
+    assert_eq!(2, compact_grad.matches("<path").count());
+    assert_eq!(compact_svg(&plain_grad), compact_grad);
+}

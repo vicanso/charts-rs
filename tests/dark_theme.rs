@@ -806,3 +806,115 @@ fn multichart_inherited_theme_and_root_dark_theme_compatibility() {
     assert_eq!(parent_issues[0].code, "unknown_theme");
     assert_eq!(parent_issues[0].path, "theme");
 }
+
+#[test]
+fn multichart_per_child_compact_under_dark_theme_compacts_only_marked_children() {
+    for (name, root_dark, child0_dark) in [
+        ("root_dark_theme", r#""dark_theme": "dark","#, ""),
+        ("child_only_dark_theme", "", r#""dark_theme": "dark","#),
+    ] {
+        let json = format!(
+            r##"{{
+                "theme": "light",
+                {root_dark}
+                "background_color": "#ffffff",
+                "compact": false,
+                "child_charts": [
+                    {{
+                        "type": "bar",
+                        {child0_dark}
+                        "compact": true,
+                        "title_text": "Compact Child",
+                        "x_axis_data": ["A", "B"],
+                        "series_list": [{{"name": "S1", "data": [10, 20]}}]
+                    }},
+                    {{
+                        "type": "bar",
+                        "compact": false,
+                        "title_text": "Plain Child",
+                        "x_axis_data": ["A", "B"],
+                        "series_list": [{{"name": "S2", "data": [15, 25]}}]
+                    }}
+                ]
+            }}"##
+        );
+        let svg = MultiChart::from_json(&json).unwrap().svg().unwrap();
+        assert_adaptive_svg(&svg, name);
+
+        let mut parts = svg.split("<svg ");
+        let _before = parts.next().unwrap();
+        let root_open = parts.next().unwrap();
+        let child0 = parts.next().expect("expected child 0 <svg>");
+        let child1 = parts.next().expect("expected child 1 <svg>");
+        assert!(parts.next().is_none(), "{name}: unexpected extra <svg>");
+
+        // Root itself is uncompacted (keeps its <rect> background, no font-family hoisted).
+        assert!(root_open.contains("<rect "), "{name}: {root_open}");
+        assert!(
+            !root_open[..root_open.find('>').unwrap()].contains("font-family="),
+            "{name}: {root_open}"
+        );
+
+        // Child 0 has compact: true -> its subtree IS compacted after adaptive alignment.
+        assert!(
+            !child0.contains("<rect "),
+            "{name}: child 0 should compact <rect> into <path>:\n{child0}"
+        );
+        assert!(
+            child0.contains("d=\"M0 0h600v400H0z\""),
+            "{name}: child 0 background should compact to <path>:\n{child0}"
+        );
+
+        // Child 1 has compact: false -> remains uncompacted.
+        assert!(
+            child1.contains("<rect "),
+            "{name}: child 1 should keep <rect> uncompacted:\n{child1}"
+        );
+        assert!(
+            !child1.contains("d=\"M0 0h600v400H0z\""),
+            "{name}: child 1 background should stay <rect>:\n{child1}"
+        );
+    }
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn mermaid_rich_text_preserves_inter_span_spaces_under_dark_theme_and_compact() {
+    use charts_rs::compact_svg;
+
+    for (src, expected) in [
+        (
+            "flowchart LR\n  A[\"`Hello **world** now`\"]",
+            r#"Hello <tspan font-weight="bold">world</tspan> now</text>"#,
+        ),
+        (
+            "flowchart LR\n  A[\"`**Hello** *world*`\"]",
+            r#"<tspan font-weight="bold">Hello</tspan> <tspan font-style="italic">world</tspan></text>"#,
+        ),
+    ] {
+        let plain = render_diagram(
+            DiagramLanguage::Mermaid,
+            src,
+            &DiagramRenderOptions::default(),
+        )
+        .unwrap();
+        assert!(plain.contains(expected), "plain:\n{plain}");
+        assert!(
+            compact_svg(&plain).contains(expected),
+            "compact_svg(plain):\n{}",
+            compact_svg(&plain)
+        );
+
+        for compact in [false, true] {
+            let mut opts = DiagramRenderOptions::default();
+            opts.dark_theme = Some("dark".to_string());
+            opts.compact = compact;
+            let svg = render_diagram(DiagramLanguage::Mermaid, src, &opts).unwrap();
+            assert_adaptive_svg(&svg, &format!("mermaid_rich_spans:compact={compact}"));
+            assert!(
+                svg.contains(expected),
+                "compact={compact} lost inter-span spaces:\n{svg}"
+            );
+        }
+    }
+}

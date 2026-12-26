@@ -152,12 +152,18 @@ struct TreeFrame {
 impl TreeFrame {
     fn flush_text(&mut self) {
         if !self.pending_text.is_empty() {
-            let trimmed = self.pending_text.trim();
-            if !trimmed.is_empty() {
-                self.children
-                    .push(Node::Text(Cow::Owned(trimmed.to_owned())));
+            if matches!(self.name, "text" | "tspan") {
+                self.children.push(Node::Text(Cow::Owned(std::mem::take(
+                    &mut self.pending_text,
+                ))));
+            } else {
+                let trimmed = self.pending_text.trim();
+                if !trimmed.is_empty() {
+                    self.children
+                        .push(Node::Text(Cow::Owned(trimmed.to_owned())));
+                }
+                self.pending_text.clear();
             }
-            self.pending_text.clear();
         }
     }
 }

@@ -701,7 +701,7 @@ impl super::adaptive::AdaptiveSceneHost for MultiChart {
         light_mc.dark_theme = None;
         light_mc.frame.retain_transparent = true;
         for ch in &mut light_mc.charts {
-            ch.clear_adaptive_and_compact();
+            ch.clear_dark_theme();
         }
         let dark_fills_bg = self.dark_theme.is_some()
             && !self.frame.has_explicit(ExplicitMask::BACKGROUND)
