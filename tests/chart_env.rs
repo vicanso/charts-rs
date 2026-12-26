@@ -24,7 +24,8 @@ use charts_rs::{
     MapRegion, MarkdownOptions, MultiChart, RenderLimits, Series, SunburstData, THEME_DARK,
     TableChart, TreeChart, TreemapChart, add_theme, get_theme, list_geo_json,
     list_registered_themes, list_themes, register_geo_json, render_chart_from_json_with_limits,
-    render_chart_from_value_with_limits, render_chart_with_limits, validate_chart_json_with_limits,
+    render_chart_from_value_with_limits, render_chart_with_limits, render_fingerprint,
+    validate_chart_json_with_limits,
 };
 
 fn limits_with(f: impl FnOnce(&mut RenderLimits)) -> RenderLimits {
@@ -988,4 +989,167 @@ fn chart_env_chart_from_json_enforces_canvas_side_and_diagram_source_limits() {
             })
         ));
     }
+}
+
+fn renamed_roboto_with_weight(
+    target_name_6: &str,
+    weight: u16,
+    is_italic: bool,
+    tag: u64,
+) -> Vec<u8> {
+    assert_eq!(target_name_6.len(), "Roboto".len());
+    let mut bytes = DEFAULT_FONT_DATA.to_vec();
+    let u32_at =
+        |data: &[u8], at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+    let find_table = |data: &[u8], name: &[u8; 4]| -> (usize, usize) {
+        (0..count)
+            .map(|i| 12 + i * 16)
+            .find(|&rec| &data[rec..rec + 4] == name)
+            .map(|rec| (u32_at(data, rec + 8), u32_at(data, rec + 12)))
+            .unwrap()
+    };
+
+    let (head_off, _) = find_table(&bytes, b"head");
+    bytes[head_off + 28..head_off + 36].copy_from_slice(&tag.to_be_bytes());
+    let mac_style = u16::from_be_bytes([bytes[head_off + 44], bytes[head_off + 45]]);
+    let new_mac_style = if is_italic {
+        mac_style | 0x02
+    } else {
+        mac_style & !0x02
+    };
+    bytes[head_off + 44..head_off + 46].copy_from_slice(&new_mac_style.to_be_bytes());
+
+    let (os2_off, _) = find_table(&bytes, b"OS/2");
+    bytes[os2_off + 4..os2_off + 6].copy_from_slice(&weight.to_be_bytes());
+    let fs_selection = u16::from_be_bytes([bytes[os2_off + 62], bytes[os2_off + 63]]);
+    let new_fs_selection = if is_italic {
+        fs_selection | 0x01
+    } else {
+        fs_selection & !0x01
+    };
+    bytes[os2_off + 62..os2_off + 64].copy_from_slice(&new_fs_selection.to_be_bytes());
+
+    let utf16 = |text: &str| -> Vec<u8> { text.bytes().flat_map(|b| [0, b]).collect() };
+    let (from, to) = (utf16("Roboto"), utf16(target_name_6));
+    let (name_off, name_len) = find_table(&bytes, b"name");
+    let mut at = name_off;
+    while at + from.len() <= name_off + name_len {
+        if bytes[at..at + from.len()] == from[..] {
+            bytes[at..at + to.len()].copy_from_slice(&to);
+            at += from.len();
+        } else {
+            at += 1;
+        }
+    }
+    bytes
+}
+
+#[test]
+fn font_digest_tracks_additional_weights_styles_and_fallback_registration_order() {
+    let regular = renamed_roboto_with_weight("WgtFnt", 400, false, 0x1010_0001);
+    let bold = renamed_roboto_with_weight("WgtFnt", 700, false, 0x2020_0002);
+    let italic = renamed_roboto_with_weight("WgtFnt", 400, true, 0x3030_0003);
+
+    let mut env = ChartEnv::new();
+    env.add_font_buffers([regular]).unwrap();
+    let fp_regular = env.render_fingerprint();
+    let families_regular = env.get_font_families().unwrap();
+
+    env.add_font_buffers([bold]).unwrap();
+    let fp_plus_bold = env.render_fingerprint();
+    assert_eq!(env.get_font_families().unwrap(), families_regular);
+    assert_ne!(fp_plus_bold, fp_regular);
+
+    env.add_font_buffers([italic]).unwrap();
+    let fp_plus_italic = env.render_fingerprint();
+    assert_eq!(env.get_font_families().unwrap(), families_regular);
+    assert_ne!(fp_plus_italic, fp_plus_bold);
+    assert_ne!(fp_plus_italic, fp_regular);
+
+    // Swapping fallback registration order changes `render_fingerprint()`.
+    let fall_a = renamed_roboto_with_weight("FallA1", 400, false, 0x4040_0004);
+    let fall_b = renamed_roboto_with_weight("FallB1", 400, false, 0x5050_0005);
+
+    let mut env_ab = ChartEnv::new();
+    env_ab.add_font_buffers([fall_a.clone()]).unwrap();
+    env_ab.add_font_buffers([fall_b.clone()]).unwrap();
+
+    let mut env_ba = ChartEnv::new();
+    env_ba.add_font_buffers([fall_b]).unwrap();
+    env_ba.add_font_buffers([fall_a]).unwrap();
+
+    assert_eq!(
+        env_ab.get_font_families().unwrap(),
+        env_ba.get_font_families().unwrap()
+    );
+    assert_ne!(env_ab.render_fingerprint(), env_ba.render_fingerprint());
+}
+
+#[test]
+fn chart_env_fingerprint_tracks_max_layout_work_and_invalidates_cache() {
+    let base_env = ChartEnv::new();
+    // Warm `OnceLock` cache on `base_env` before deriving `with_limits`.
+    let baseline = base_env.render_fingerprint();
+    assert_eq!(baseline, base_env.scope(render_fingerprint));
+    assert_eq!(baseline, ChartEnv::default().render_fingerprint());
+
+    let unbounded_work = base_env.with_limits(limits_with(|l| l.max_layout_work = u64::MAX));
+    assert_eq!(unbounded_work.render_fingerprint(), baseline);
+    assert_eq!(unbounded_work.scope(render_fingerprint), baseline);
+
+    let env_a = base_env.with_limits(limits_with(|l| l.max_layout_work = 100));
+    let env_b = base_env.with_limits(limits_with(|l| l.max_layout_work = 200));
+    let fp_a = env_a.render_fingerprint();
+    let fp_b = env_b.render_fingerprint();
+
+    assert_ne!(fp_a, baseline);
+    assert_ne!(fp_b, baseline);
+    assert_ne!(fp_a, fp_b);
+    assert_eq!(env_a.scope(render_fingerprint), fp_a);
+    assert_eq!(env_b.scope(render_fingerprint), fp_b);
+
+    let (ver, hex) = fp_a.split_once('-').unwrap();
+    assert_eq!(ver, env!("CARGO_PKG_VERSION"));
+    assert_eq!(hex.len(), 16);
+    assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    let cleared = env_a.without_limits();
+    assert_eq!(cleared.render_fingerprint(), baseline);
+    assert_eq!(cleared.scope(render_fingerprint), baseline);
+
+    let mut mut_env = ChartEnv::new();
+    assert_eq!(mut_env.render_fingerprint(), baseline);
+    mut_env.set_limits(Some(limits_with(|l| l.max_layout_work = 100)));
+    assert_eq!(mut_env.render_fingerprint(), fp_a);
+    assert_eq!(mut_env.scope(render_fingerprint), fp_a);
+    mut_env.set_limits(None);
+    assert_eq!(mut_env.render_fingerprint(), baseline);
+}
+
+#[cfg(feature = "png")]
+#[test]
+fn chart_env_svg_to_png_aligns_max_pixels_with_max_canvas_side() {
+    let svg_5000x4000 = r##"<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="4000"><rect width="5000" height="4000" fill="#112233"/></svg>"##;
+    let default_env = ChartEnv::new().with_limits(RenderLimits::default());
+    let png = default_env.svg_to_png(svg_5000x4000).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+
+    let tight_env = ChartEnv::new().with_limits(limits_with(|l| l.max_canvas_side = 512.0));
+    let svg_1024x1024 = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="1024" height="1024" fill="#112233"/></svg>"##;
+    assert!(matches!(
+        tight_env.svg_to_png(svg_1024x1024),
+        Err(Error::LimitExceeded {
+            limit: "max_pixels",
+            ..
+        })
+    ));
+
+    let svg_512x512 = r##"<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="#112233"/></svg>"##;
+    assert!(
+        tight_env
+            .svg_to_png(svg_512x512)
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
 }

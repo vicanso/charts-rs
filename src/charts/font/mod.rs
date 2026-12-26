@@ -467,6 +467,7 @@ impl OutlineBuilder for OutlineBox {
 
 #[derive(Clone)]
 pub(super) struct FontRegistry {
+    generation: u64,
     fonts: HashMap<String, Arc<FontFace>>,
     /// All registered font faces preserved in registration order for bold/italic
     /// selection and per-character glyph fallback when converting text to paths.
@@ -509,9 +510,10 @@ impl std::fmt::Debug for FontSlot {
 
 impl FontSlot {
     fn new(registry_id: u64, registry: Arc<FontRegistry>) -> Self {
+        let generation = registry.generation;
         Self {
             registry_id,
-            generation: AtomicU64::new(0),
+            generation: AtomicU64::new(generation),
             registry: ArcSwap::new(registry),
             write_lock: Mutex::new(()),
             #[cfg(feature = "raster")]
@@ -523,7 +525,7 @@ impl FontSlot {
 
     #[inline]
     pub(crate) fn cache_key(&self) -> (u64, u64) {
-        (self.registry_id, self.generation.load(Ordering::Acquire))
+        (self.registry_id, self.registry.load().generation)
     }
 
     pub(crate) fn list_families(&self) -> Vec<String> {
@@ -534,10 +536,7 @@ impl FontSlot {
     }
 
     pub(crate) fn digest(&self) -> (u64, u64) {
-        // Read generation before snapshot so a concurrent write never tags stale
-        // data with a newer generation.
-        let generation = self.generation.load(Ordering::Acquire);
-        let reg = self.registry.load();
+        let reg = self.registry.load_full();
         let mut entries: Vec<(&str, u32, u64)> = reg
             .fonts
             .iter()
@@ -550,62 +549,55 @@ impl FontSlot {
             w.write_u32(index);
             w.write_u64(data_hash);
         }
-        (generation, w.finish())
+        w.write_u64(reg.faces.len() as u64);
+        for rf in &reg.faces {
+            w.write_u64(rf.families.len() as u64);
+            for family in &rf.families {
+                w.write_str(family);
+            }
+            w.write_u32(rf.face.index);
+            w.write_u64(u64::from(rf.weight));
+            w.write_u64(u64::from(rf.width));
+            w.write_u32(u32::from(rf.is_italic));
+            w.write_u64(rf.face.data_hash);
+        }
+        (reg.generation, w.finish())
+    }
+
+    #[cfg(any(feature = "raster", feature = "pdf"))]
+    fn load_or_build_fontdb<DB>(
+        &self,
+        cache: &RwLock<Option<(u64, Arc<DB>)>>,
+        build: impl FnOnce(&[FontData]) -> Arc<DB>,
+    ) -> Arc<DB> {
+        let reg = self.registry.load_full();
+        let generation = reg.generation;
+        if let Some(hit) = cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(g, _)| *g == generation)
+            .map(|(_, db)| Arc::clone(db))
+        {
+            return hit;
+        }
+        let datas = ordered_fontdb_datas(&reg);
+        let db = build(&datas);
+        let mut slot = cache.write().unwrap_or_else(|e| e.into_inner());
+        if self.registry.load().generation == generation {
+            *slot = Some((generation, Arc::clone(&db)));
+        }
+        db
     }
 
     #[cfg(feature = "raster")]
     pub(crate) fn raster_fontdb(&self) -> Arc<resvg::usvg::fontdb::Database> {
-        let generation = self.generation.load(Ordering::Acquire);
-        if let Some(hit) = self
-            .raster_fontdb
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|(g, _)| *g == generation)
-            .map(|(_, db)| Arc::clone(db))
-        {
-            return hit;
-        }
-        let gen_snap = self.generation.load(Ordering::Acquire);
-        let datas = {
-            let reg = self.registry.load();
-            ordered_fontdb_datas(&reg)
-        };
-        let db = super::encoder::build_fontdb(&datas);
-        let mut slot = self
-            .raster_fontdb
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        if self.generation.load(Ordering::Acquire) == gen_snap {
-            *slot = Some((gen_snap, Arc::clone(&db)));
-        }
-        db
+        self.load_or_build_fontdb(&self.raster_fontdb, super::encoder::build_fontdb)
     }
 
     #[cfg(feature = "pdf")]
     pub(crate) fn pdf_fontdb(&self) -> Arc<krilla_usvg::fontdb::Database> {
-        let generation = self.generation.load(Ordering::Acquire);
-        if let Some(hit) = self
-            .pdf_fontdb
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|(g, _)| *g == generation)
-            .map(|(_, db)| Arc::clone(db))
-        {
-            return hit;
-        }
-        let gen_snap = self.generation.load(Ordering::Acquire);
-        let datas = {
-            let reg = self.registry.load();
-            ordered_fontdb_datas(&reg)
-        };
-        let db = super::pdf::build_fontdb(&datas);
-        let mut slot = self.pdf_fontdb.write().unwrap_or_else(|e| e.into_inner());
-        if self.generation.load(Ordering::Acquire) == gen_snap {
-            *slot = Some((gen_snap, Arc::clone(&db)));
-        }
-        db
+        self.load_or_build_fontdb(&self.pdf_fontdb, super::pdf::build_fontdb)
     }
 
     #[cfg(any(feature = "raster", feature = "pdf"))]
@@ -634,11 +626,12 @@ impl FontSlot {
         }
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let current = self.registry.load();
-        let Some(next_reg) = merge_parsed_fonts(&current, parsed) else {
+        let Some(next_reg) = merge_parsed_fonts(&current, parsed, current.generation + 1) else {
             return Ok(false);
         };
+        let next_gen = next_reg.generation;
         self.registry.store(next_reg);
-        self.generation.fetch_add(1, Ordering::Release);
+        self.generation.store(next_gen, Ordering::Release);
         #[cfg(any(feature = "raster", feature = "pdf"))]
         self.invalidate_fontdbs();
         Ok(true)
@@ -656,7 +649,7 @@ impl FontSlot {
         if parsed.is_empty() {
             return Ok(false);
         }
-        let Some(next_reg) = merge_parsed_fonts(&current, parsed) else {
+        let Some(next_reg) = merge_parsed_fonts(&current, parsed, 0) else {
             return Ok(false);
         };
         let next_id = NEXT_FONT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed);
@@ -679,8 +672,8 @@ impl FontSlot {
 
     pub(crate) fn snapshot_from_global() -> Result<Arc<FontSlot>> {
         let global = global_font_slot()?;
-        let generation = global.generation.load(Ordering::Acquire);
         let reg = global.registry.load_full();
+        let generation = reg.generation;
         let builtin = builtin_font_slot()?;
         if generation == 0 || Arc::ptr_eq(&reg, &builtin.registry.load_full()) {
             return Ok(Arc::clone(builtin));
@@ -698,7 +691,7 @@ impl FontSlot {
             *cloned
                 .raster_fontdb
                 .write()
-                .unwrap_or_else(|e| e.into_inner()) = Some((0, Arc::clone(db)));
+                .unwrap_or_else(|e| e.into_inner()) = Some((generation, Arc::clone(db)));
         }
         #[cfg(feature = "pdf")]
         if let Some((g, db)) = global
@@ -709,7 +702,7 @@ impl FontSlot {
             && *g == generation
         {
             *cloned.pdf_fontdb.write().unwrap_or_else(|e| e.into_inner()) =
-                Some((0, Arc::clone(db)));
+                Some((generation, Arc::clone(db)));
         }
         Ok(Arc::new(cloned))
     }
@@ -858,6 +851,7 @@ pub(crate) fn builtin_font_slot() -> Result<&'static Arc<FontSlot>> {
     let mut fonts = HashMap::new();
     fonts.insert(DEFAULT_FONT_FAMILY.to_string(), font_arc);
     let registry = Arc::new(FontRegistry {
+        generation: 0,
         fonts,
         faces: vec![registered_default],
         datas: vec![data],
@@ -948,6 +942,7 @@ fn parse_font_inputs(
 fn merge_parsed_fonts(
     current: &FontRegistry,
     parsed: Vec<ParsedFontInput>,
+    next_generation: u64,
 ) -> Option<Arc<FontRegistry>> {
     // For each name the face of this call it stands for, and how much that
     // face is the one the name asks for: a family before an old alias, an
@@ -1066,6 +1061,7 @@ fn merge_parsed_fonts(
     }
 
     Some(Arc::new(FontRegistry {
+        generation: next_generation,
         fonts,
         faces,
         datas,
@@ -1079,7 +1075,7 @@ fn register_fonts(inputs: Vec<FontBytes<'_>>) -> Result<()> {
 
 #[inline]
 pub(crate) fn global_font_generation() -> u64 {
-    global_font_slot().map_or(0, |slot| slot.generation.load(Ordering::Acquire))
+    global_font_slot().map_or(0, |slot| slot.registry.load().generation)
 }
 
 pub(crate) fn global_font_registry_digest() -> (u64, u64) {
@@ -2345,5 +2341,76 @@ mod tests {
             weak_v1.upgrade().is_none(),
             "superseded Regular font buffer should be dropped synchronously"
         );
+    }
+
+    #[test]
+    fn font_slot_generation_is_atomically_paired_with_registry() {
+        let base_reg = builtin_font_slot().unwrap().registry.load_full();
+        let id = super::NEXT_FONT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed);
+        let slot = Arc::new(FontSlot::new(id, base_reg));
+        assert_eq!(slot.cache_key(), (id, 0));
+        assert_eq!(slot.digest().0, 0);
+
+        let f1 = renamed_roboto_with_weight("PairA1", 400, 0x7171_0001);
+        let f2 = renamed_roboto_with_weight("PairB1", 400, 0x7272_0002);
+        let f3 = renamed_roboto_with_weight("PairC1", 400, 0x7373_0003);
+
+        slot.register_in_place(vec![FontBytes::Owned(f1)]).unwrap();
+        assert_eq!(slot.cache_key(), (id, 1));
+        assert_eq!(slot.digest().0, 1);
+        assert_eq!(slot.registry.load().generation, 1);
+
+        #[cfg(feature = "raster")]
+        {
+            let db1 = slot.raster_fontdb();
+            assert!(db1.faces().any(|f| {
+                f.families
+                    .iter()
+                    .any(|(fam, _)| fam.eq_ignore_ascii_case("PairA1"))
+            }));
+        }
+
+        // Concurrent writers and readers never observe mismatched `(generation, registry)`
+        // or a stale cached fontdb tagged with a newer generation.
+        std::thread::scope(|scope| {
+            let slot_w = Arc::clone(&slot);
+            scope.spawn(move || {
+                slot_w
+                    .register_in_place(vec![FontBytes::Owned(f2)])
+                    .unwrap();
+                slot_w
+                    .register_in_place(vec![FontBytes::Owned(f3)])
+                    .unwrap();
+            });
+            for _ in 0..4 {
+                let slot_r = Arc::clone(&slot);
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        let (gen_digest, _) = slot_r.digest();
+                        let reg = slot_r.registry.load_full();
+                        assert!(gen_digest <= reg.generation);
+                        #[cfg(feature = "raster")]
+                        {
+                            let _ = slot_r.raster_fontdb();
+                        }
+                        #[cfg(feature = "pdf")]
+                        {
+                            let _ = slot_r.pdf_fontdb();
+                        }
+                    }
+                });
+            }
+        });
+
+        assert_eq!(slot.cache_key(), (id, 3));
+        #[cfg(feature = "raster")]
+        {
+            let db3 = slot.raster_fontdb();
+            assert!(db3.faces().any(|f| {
+                f.families
+                    .iter()
+                    .any(|(fam, _)| fam.eq_ignore_ascii_case("PairC1"))
+            }));
+        }
     }
 }

@@ -16,6 +16,7 @@
 //! GeoJSON map registries so HTTP / MCP servers can build cache keys and
 //! `ETag`s without embedding version strings into rendered SVG output.
 
+use super::schema::RenderLimits;
 use arc_swap::ArcSwap;
 use std::sync::{Arc, OnceLock};
 
@@ -110,13 +111,22 @@ struct CachedFingerprint {
 
 static FINGERPRINT_CACHE: OnceLock<ArcSwap<CachedFingerprint>> = OnceLock::new();
 
-pub(crate) fn format_fingerprint(font_digest: u64, theme_digest: u64, geo_digest: u64) -> String {
+pub(crate) fn format_fingerprint(
+    font_digest: u64,
+    theme_digest: u64,
+    geo_digest: u64,
+    limits: Option<&RenderLimits>,
+) -> String {
     let version = env!("CARGO_PKG_VERSION");
     let mut w = DigestWriter::new();
     w.write_str(version);
     w.write_u64(font_digest);
     w.write_u64(theme_digest);
     w.write_u64(geo_digest);
+    if let Some(work) = limits.map(|l| l.max_layout_work).filter(|&w| w != u64::MAX) {
+        w.write_str("max_layout_work");
+        w.write_u64(work);
+    }
     let digest = w.finish();
     format!("{version}-{digest:016x}")
 }
@@ -130,7 +140,7 @@ fn compute_fingerprint() -> CachedFingerprint {
         font_gen,
         theme_gen,
         geo_gen,
-        value: format_fingerprint(font_digest, theme_digest, geo_digest),
+        value: format_fingerprint(font_digest, theme_digest, geo_digest, None),
     }
 }
 

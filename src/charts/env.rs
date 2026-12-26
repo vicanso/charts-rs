@@ -115,14 +115,20 @@ pub(crate) fn try_active_fingerprint() -> Option<String> {
                 Arc::clone(&frame.fonts),
                 Arc::clone(&frame.themes),
                 Arc::clone(&frame.geo_maps),
+                frame.default_limits.as_ref().map(Arc::clone),
             )
         })
     });
-    slots.map(|(fonts, themes, geo_maps)| {
+    slots.map(|(fonts, themes, geo_maps, default_limits)| {
         let (_, font_digest) = fonts.digest();
         let theme_digest = themes.digest();
         let geo_digest = geo_maps.digest();
-        format_fingerprint(font_digest, theme_digest, geo_digest)
+        format_fingerprint(
+            font_digest,
+            theme_digest,
+            geo_digest,
+            default_limits.as_deref(),
+        )
     })
 }
 
@@ -195,6 +201,7 @@ impl ChartEnv {
     pub fn with_limits(&self, limits: impl Borrow<RenderLimits>) -> Self {
         let mut cloned = self.clone();
         cloned.limits = Some(Arc::new(limits.borrow().clone()));
+        cloned.fingerprint = OnceLock::new();
         cloned
     }
 
@@ -203,12 +210,14 @@ impl ChartEnv {
     pub fn without_limits(&self) -> Self {
         let mut cloned = self.clone();
         cloned.limits = None;
+        cloned.fingerprint = OnceLock::new();
         cloned
     }
 
     /// Replaces or clears the default [`RenderLimits`] on this environment.
     pub fn set_limits(&mut self, limits: Option<RenderLimits>) {
         self.limits = limits.map(Arc::new);
+        self.fingerprint = OnceLock::new();
     }
 
     /// Returns the default [`RenderLimits`] bound to this environment, if any.
@@ -319,7 +328,12 @@ impl ChartEnv {
                 let (_, font_digest) = self.fonts.digest();
                 let theme_digest = self.themes.digest();
                 let geo_digest = self.geo_maps.digest();
-                format_fingerprint(font_digest, theme_digest, geo_digest)
+                format_fingerprint(
+                    font_digest,
+                    theme_digest,
+                    geo_digest,
+                    self.limits.as_deref(),
+                )
             })
             .clone()
     }
@@ -535,7 +549,14 @@ impl ChartEnv {
             height,
             ..Default::default()
         };
-        if self.limits.is_none() {
+        if let Some(ref lim) = self.limits {
+            let side = if lim.max_canvas_side.is_finite() && lim.max_canvas_side > 0.0 {
+                lim.max_canvas_side.ceil() as u64
+            } else {
+                u64::MAX
+            };
+            options.max_pixels = side.saturating_mul(side);
+        } else {
             options.max_pixels = u64::MAX;
         }
         options
