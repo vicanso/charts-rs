@@ -589,6 +589,8 @@ impl MultiChart {
             (x, y)
         };
 
+        super::limits::check_active_canvas_sides(x, y)?;
+
         let mut root = canvas::Canvas::new(x, y);
         root.compact = self.compact;
         root.text_as_paths = self.text_as_paths;

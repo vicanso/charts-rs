@@ -896,6 +896,7 @@ impl TableChart {
         }
         c.height = c.margin.top + top + reserved.bottom;
         let height = c.height;
+        super::limits::check_active_canvas_sides(c.width(), height)?;
         // The reserved room is in the background of the table, below
         // everything else: the rows have only filled what is theirs.
         if reserved != Box::default() {

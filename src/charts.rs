@@ -271,6 +271,31 @@ pub trait Chart {
     fn from_json(json: &str) -> Result<Self>
     where
         Self: Sized;
+
+    #[doc(hidden)]
+    fn chart_type_name() -> Option<&'static str>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    #[doc(hidden)]
+    fn from_json_value(value: &serde_json::Value, raw_json: &str) -> Result<Self>
+    where
+        Self: Sized,
+    {
+        let _ = value;
+        Self::from_json(raw_json)
+    }
+
+    #[doc(hidden)]
+    fn check_decoded_envelope(&self, _limits: &RenderLimits) -> Result<()>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
 }
 
 /// Renders any typed [`Chart`] (or `dyn Chart`) to an SVG string while
@@ -288,7 +313,7 @@ pub fn render_chart_with_limits<C: Chart + ?Sized>(
 }
 
 macro_rules! impl_chart {
-    ($($chart:ty),+ $(,)?) => {
+    ($(($chart:ty, $slug:literal)),+ $(,)?) => {
         $(
             impl Chart for $chart {
                 fn svg(&self) -> Result<String> {
@@ -297,122 +322,143 @@ macro_rules! impl_chart {
                 fn from_json(json: &str) -> Result<Self> {
                     <$chart>::from_json(json)
                 }
+                fn chart_type_name() -> Option<&'static str> {
+                    Some($slug)
+                }
+                fn from_json_value(value: &serde_json::Value, _raw_json: &str) -> Result<Self> {
+                    <$chart>::from_value_checked(value, false)
+                }
+                fn check_decoded_envelope(&self, limits: &RenderLimits) -> Result<()> {
+                    adaptive::AdaptiveSceneHost::check_typed_envelope(self, limits)
+                }
             }
         )+
     };
 }
 impl_chart!(
-    BarChart,
-    BoxPlotChart,
-    BulletChart,
-    CalendarChart,
-    CandlestickChart,
-    ChordChart,
-    FunnelChart,
-    GanttChart,
-    GaugeChart,
-    GraphChart,
-    HeatmapChart,
-    HistogramChart,
-    HorizontalBarChart,
-    LineChart,
-    LinesChart,
-    MapChart,
-    MultiChart,
-    ParallelChart,
-    PieChart,
-    PolarBarChart,
-    RadarChart,
-    SankeyChart,
-    ScatterChart,
-    StatChart,
-    SunburstChart,
-    TableChart,
-    ThemeRiverChart,
-    TimelineChart,
-    TreeChart,
-    TreemapChart,
-    VennChart,
-    WaterfallChart,
-    WordCloudChart,
+    (BarChart, "bar"),
+    (BoxPlotChart, "box_plot"),
+    (BulletChart, "bullet"),
+    (CalendarChart, "calendar"),
+    (CandlestickChart, "candlestick"),
+    (ChordChart, "chord"),
+    (FunnelChart, "funnel"),
+    (GanttChart, "gantt"),
+    (GaugeChart, "gauge"),
+    (GraphChart, "graph"),
+    (HeatmapChart, "heatmap"),
+    (HistogramChart, "histogram"),
+    (HorizontalBarChart, "horizontal_bar"),
+    (LineChart, "line"),
+    (LinesChart, "lines"),
+    (MapChart, "map"),
+    (MultiChart, "multi"),
+    (ParallelChart, "parallel"),
+    (PieChart, "pie"),
+    (PolarBarChart, "polar_bar"),
+    (RadarChart, "radar"),
+    (SankeyChart, "sankey"),
+    (ScatterChart, "scatter"),
+    (StatChart, "stat"),
+    (SunburstChart, "sunburst"),
+    (TableChart, "table"),
+    (ThemeRiverChart, "theme_river"),
+    (TimelineChart, "timeline"),
+    (TreeChart, "tree"),
+    (TreemapChart, "treemap"),
+    (VennChart, "venn"),
+    (WaterfallChart, "waterfall"),
+    (WordCloudChart, "word_cloud"),
 );
 
-#[cfg(feature = "mermaid")]
-impl Chart for MermaidChart {
-    fn svg(&self) -> Result<String> {
-        MermaidChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        MermaidChart::from_json(json)
-    }
+macro_rules! impl_diagram_chart {
+    ($feature:literal, $chart:ty, $slug:literal) => {
+        #[cfg(feature = $feature)]
+        impl Chart for $chart {
+            fn svg(&self) -> Result<String> {
+                <$chart>::svg(self)
+            }
+            fn from_json(json: &str) -> Result<Self> {
+                <$chart>::from_json(json)
+            }
+            fn chart_type_name() -> Option<&'static str> {
+                Some($slug)
+            }
+            fn from_json_value(value: &serde_json::Value, _raw_json: &str) -> Result<Self> {
+                <$chart>::from_value_checked(value, false)
+            }
+        }
+    };
 }
 
-#[cfg(feature = "dot")]
-impl Chart for DotChart {
-    fn svg(&self) -> Result<String> {
-        DotChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        DotChart::from_json(json)
-    }
-}
+impl_diagram_chart!("mermaid", MermaidChart, "mermaid");
+impl_diagram_chart!("dot", DotChart, "dot");
+impl_diagram_chart!("wavedrom", WaveDromChart, "wavedrom");
+impl_diagram_chart!("svgbob", SvgbobChart, "svgbob");
+impl_diagram_chart!("c4", C4Chart, "c4");
+impl_diagram_chart!("dbml", DbmlChart, "dbml");
+impl_diagram_chart!("plantuml", PlantUmlChart, "plantuml");
+impl_diagram_chart!("d2", D2Chart, "d2");
 
-#[cfg(feature = "wavedrom")]
-impl Chart for WaveDromChart {
-    fn svg(&self) -> Result<String> {
-        WaveDromChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        WaveDromChart::from_json(json)
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(feature = "svgbob")]
-impl Chart for SvgbobChart {
-    fn svg(&self) -> Result<String> {
-        SvgbobChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        SvgbobChart::from_json(json)
-    }
-}
+    #[test]
+    fn chart_trait_type_names_match_list_chart_types() {
+        let mut names = vec![
+            BarChart::chart_type_name().unwrap(),
+            BoxPlotChart::chart_type_name().unwrap(),
+            BulletChart::chart_type_name().unwrap(),
+            CalendarChart::chart_type_name().unwrap(),
+            CandlestickChart::chart_type_name().unwrap(),
+            ChordChart::chart_type_name().unwrap(),
+            FunnelChart::chart_type_name().unwrap(),
+            GanttChart::chart_type_name().unwrap(),
+            GaugeChart::chart_type_name().unwrap(),
+            GraphChart::chart_type_name().unwrap(),
+            HeatmapChart::chart_type_name().unwrap(),
+            HistogramChart::chart_type_name().unwrap(),
+            HorizontalBarChart::chart_type_name().unwrap(),
+            LineChart::chart_type_name().unwrap(),
+            LinesChart::chart_type_name().unwrap(),
+            MapChart::chart_type_name().unwrap(),
+            MultiChart::chart_type_name().unwrap(),
+            ParallelChart::chart_type_name().unwrap(),
+            PieChart::chart_type_name().unwrap(),
+            PolarBarChart::chart_type_name().unwrap(),
+            RadarChart::chart_type_name().unwrap(),
+            SankeyChart::chart_type_name().unwrap(),
+            ScatterChart::chart_type_name().unwrap(),
+            StatChart::chart_type_name().unwrap(),
+            SunburstChart::chart_type_name().unwrap(),
+            TableChart::chart_type_name().unwrap(),
+            ThemeRiverChart::chart_type_name().unwrap(),
+            TimelineChart::chart_type_name().unwrap(),
+            TreeChart::chart_type_name().unwrap(),
+            TreemapChart::chart_type_name().unwrap(),
+            VennChart::chart_type_name().unwrap(),
+            WaterfallChart::chart_type_name().unwrap(),
+            WordCloudChart::chart_type_name().unwrap(),
+        ];
+        #[cfg(feature = "mermaid")]
+        names.push(MermaidChart::chart_type_name().unwrap());
+        #[cfg(feature = "dot")]
+        names.push(DotChart::chart_type_name().unwrap());
+        #[cfg(feature = "wavedrom")]
+        names.push(WaveDromChart::chart_type_name().unwrap());
+        #[cfg(feature = "svgbob")]
+        names.push(SvgbobChart::chart_type_name().unwrap());
+        #[cfg(feature = "c4")]
+        names.push(C4Chart::chart_type_name().unwrap());
+        #[cfg(feature = "dbml")]
+        names.push(DbmlChart::chart_type_name().unwrap());
+        #[cfg(feature = "plantuml")]
+        names.push(PlantUmlChart::chart_type_name().unwrap());
+        #[cfg(feature = "d2")]
+        names.push(D2Chart::chart_type_name().unwrap());
 
-#[cfg(feature = "c4")]
-impl Chart for C4Chart {
-    fn svg(&self) -> Result<String> {
-        C4Chart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        C4Chart::from_json(json)
-    }
-}
-
-#[cfg(feature = "dbml")]
-impl Chart for DbmlChart {
-    fn svg(&self) -> Result<String> {
-        DbmlChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        DbmlChart::from_json(json)
-    }
-}
-
-#[cfg(feature = "plantuml")]
-impl Chart for PlantUmlChart {
-    fn svg(&self) -> Result<String> {
-        PlantUmlChart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        PlantUmlChart::from_json(json)
-    }
-}
-
-#[cfg(feature = "d2")]
-impl Chart for D2Chart {
-    fn svg(&self) -> Result<String> {
-        D2Chart::svg(self)
-    }
-    fn from_json(json: &str) -> Result<Self> {
-        D2Chart::from_json(json)
+        names.sort_unstable();
+        assert_eq!(names.as_slice(), list_chart_types());
     }
 }

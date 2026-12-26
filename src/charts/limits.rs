@@ -298,6 +298,36 @@ pub(crate) fn take_typed_envelope_check() -> Option<RenderLimits> {
     })
 }
 
+/// Checks `width` and `height` against `limits.max_canvas_side`, failing
+/// with [`Error::LimitExceeded`] via [`fail_typed_limit`].
+pub(crate) fn check_canvas_sides_with(
+    width: f32,
+    height: f32,
+    limits: &RenderLimits,
+) -> Result<()> {
+    for (name, val) in [("width", width), ("height", height)] {
+        if val > limits.max_canvas_side {
+            return Err(fail_typed_limit(
+                "max_canvas_side",
+                format!(
+                    "field `{name}` ({val}) exceeds max_canvas_side ({})",
+                    limits.max_canvas_side
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks `width` and `height` against the active [`LimitsGuard`]'s
+/// `max_canvas_side` when a guard is active on the current thread.
+pub(crate) fn check_active_canvas_sides(width: f32, height: f32) -> Result<()> {
+    if let Some(limits) = active_limits() {
+        check_canvas_sides_with(width, height, &limits)?;
+    }
+    Ok(())
+}
+
 /// Records the feature tag for a typed-chart limit violation on the active
 /// top ledger frame (if present) and constructs [`Error::LimitExceeded`].
 pub(crate) fn fail_typed_limit(limit: &'static str, message: String) -> Error {
@@ -543,6 +573,50 @@ impl LimitAccountant<'_> {
                 Box::new(Diag::from_public_error(None, err, take_tripped_feature()).with_path(path))
             }),
         }
+    }
+
+    pub(crate) fn check_canvas_sides(&mut self, width: f32, height: f32) -> DiagResult<()> {
+        for (field, val) in [("width", width), ("height", height)] {
+            let path = self.format_field(field);
+            match self {
+                Self::Validation {
+                    limits,
+                    issues,
+                    max_issues,
+                    ..
+                } => {
+                    if val > limits.max_canvas_side && issues.len() < *max_issues {
+                        issues.push(Diag::envelope_limit(
+                            path.clone(),
+                            FeatureTag::LimitMaxCanvasSide,
+                            format!(
+                                "field `{path}` ({val}) exceeds max_canvas_side ({})",
+                                limits.max_canvas_side
+                            ),
+                            format!("<= {}", limits.max_canvas_side),
+                        ));
+                    }
+                }
+                Self::Runtime => {
+                    if let Some(limits) = active_limits()
+                        && val > limits.max_canvas_side
+                    {
+                        let err = fail_typed_limit(
+                            "max_canvas_side",
+                            format!(
+                                "field `{path}` ({val}) exceeds max_canvas_side ({})",
+                                limits.max_canvas_side
+                            ),
+                        );
+                        return Err(Box::new(
+                            Diag::from_public_error(None, err, take_tripped_feature())
+                                .with_path(path),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 

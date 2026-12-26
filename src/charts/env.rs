@@ -403,9 +403,11 @@ impl ChartEnv {
                     ));
                 }
                 let value: serde_json::Value = serde_json::from_str(json)?;
-                check_json_value_envelope(&value, limits)?;
+                check_json_value_envelope(C::chart_type_name(), &value, limits)?;
                 let _guard = super::limits::LimitsGuard::enter_typed(limits);
-                C::from_json(json)
+                let chart = C::from_json_value(&value, json)?;
+                chart.check_decoded_envelope(limits)?;
+                Ok(chart)
             } else {
                 C::from_json(json)
             }

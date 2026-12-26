@@ -145,29 +145,34 @@ fn check_canvas_sides(
     obj: &serde_json::Map<String, serde_json::Value>,
     child_index: Option<usize>,
     limits: &RenderLimits,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    max_hits: usize,
+    hits: &mut usize,
+    on_hit: &mut impl FnMut(&'static str, ValidationIssue),
 ) {
     for side in ["width", "height"] {
-        if issues.len() >= limit {
+        if *hits >= max_hits {
             break;
         }
         if let Some(n) = obj.get(side).and_then(|v| v.as_f64())
             && n > limits.max_canvas_side as f64
         {
             let path = format_child_field(child_index, side);
-            issues.push(ValidationIssue {
-                code: "limit_exceeded",
-                path: path.clone(),
-                message: format!(
-                    "field `{path}` ({n}) exceeds max_canvas_side ({})",
-                    limits.max_canvas_side
-                ),
-                expected: Some(format!("<= {}", limits.max_canvas_side)),
-                suggestion: None,
-                line: None,
-                feature: Some("limit.max_canvas_side"),
-            });
+            *hits += 1;
+            on_hit(
+                "max_canvas_side",
+                ValidationIssue {
+                    code: "limit_exceeded",
+                    path: path.clone(),
+                    message: format!(
+                        "field `{path}` ({n}) exceeds max_canvas_side ({})",
+                        limits.max_canvas_side
+                    ),
+                    expected: Some(format!("<= {}", limits.max_canvas_side)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_canvas_side"),
+                },
+            );
         }
     }
 }
@@ -177,10 +182,11 @@ fn check_source_limit(
     child_index: Option<usize>,
     chart_type: &str,
     limits: &RenderLimits,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    max_hits: usize,
+    hits: &mut usize,
+    on_hit: &mut impl FnMut(&'static str, ValidationIssue),
 ) {
-    if issues.len() >= limit {
+    if *hits >= max_hits {
         return;
     }
     let Some(lang) = DiagramLanguage::from_chart_type(chart_type) else {
@@ -191,49 +197,75 @@ fn check_source_limit(
     if let Some(src) = obj.get("source").and_then(|v| v.as_str())
         && src.len() > max_bytes
     {
-        issues.push(ValidationIssue {
-            code: "limit_exceeded",
-            path: format_child_field(child_index, "source"),
-            message: format!(
-                "{label} source ({} bytes) exceeds {field_name} ({max_bytes})",
-                src.len()
-            ),
-            expected: Some(format!("<= {max_bytes} bytes")),
-            suggestion: None,
-            line: None,
-            feature: Some("limit.max_source_bytes"),
-        });
+        *hits += 1;
+        on_hit(
+            field_name,
+            ValidationIssue {
+                code: "limit_exceeded",
+                path: format_child_field(child_index, "source"),
+                message: format!(
+                    "{label} source ({} bytes) exceeds {field_name} ({max_bytes})",
+                    src.len()
+                ),
+                expected: Some(format!("<= {max_bytes} bytes")),
+                suggestion: None,
+                line: None,
+                feature: Some("limit.max_source_bytes"),
+            },
+        );
     }
 }
 
-pub(crate) fn check_limits(
-    chart_type: &str,
+fn collect_limit_hits(
+    chart_type: Option<&str>,
     value: &serde_json::Value,
     limits: &RenderLimits,
-    issues: &mut Vec<ValidationIssue>,
-    limit: usize,
+    max_hits: usize,
+    skip_nesting: bool,
+    mut on_hit: impl FnMut(&'static str, ValidationIssue),
 ) {
+    if max_hits == 0 {
+        return;
+    }
+    let mut hits = 0usize;
     if let Some(obj) = value.as_object() {
-        check_canvas_sides(obj, None, limits, issues, limit);
-        check_source_limit(obj, None, chart_type, limits, issues, limit);
-        if chart_type == "multi"
-            && let Some(children) = obj.get("child_charts").and_then(|v| v.as_array())
-        {
-            for (i, child) in children.iter().enumerate() {
-                if issues.len() >= limit {
-                    break;
-                }
-                if let Some(child_obj) = child.as_object() {
-                    check_canvas_sides(child_obj, Some(i), limits, issues, limit);
-                    if let Some(child_type) = child_obj.get("type").and_then(|v| v.as_str()) {
-                        check_source_limit(child_obj, Some(i), child_type, limits, issues, limit);
+        check_canvas_sides(obj, None, limits, max_hits, &mut hits, &mut on_hit);
+        if let Some(ct) = chart_type {
+            check_source_limit(obj, None, ct, limits, max_hits, &mut hits, &mut on_hit);
+            if ct == "multi"
+                && let Some(children) = obj.get("child_charts").and_then(|v| v.as_array())
+            {
+                for (i, child) in children.iter().enumerate() {
+                    if hits >= max_hits {
+                        break;
+                    }
+                    if let Some(child_obj) = child.as_object() {
+                        check_canvas_sides(
+                            child_obj,
+                            Some(i),
+                            limits,
+                            max_hits,
+                            &mut hits,
+                            &mut on_hit,
+                        );
+                        if let Some(child_type) = child_obj.get("type").and_then(|v| v.as_str()) {
+                            check_source_limit(
+                                child_obj,
+                                Some(i),
+                                child_type,
+                                limits,
+                                max_hits,
+                                &mut hits,
+                                &mut on_hit,
+                            );
+                        }
                     }
                 }
             }
         }
     }
 
-    if issues.len() < limit {
+    if hits < max_hits {
         let mut points = 0usize;
         let mut depth_exceeded = false;
         let max_json_depth = limits.max_nesting_depth.saturating_mul(2).saturating_add(8);
@@ -245,39 +277,66 @@ pub(crate) fn check_limits(
             &mut points,
             &mut depth_exceeded,
         );
-        if depth_exceeded
-            && !issues
-                .iter()
-                .any(|i| i.feature == Some("limit.max_nesting_depth"))
-        {
-            issues.push(ValidationIssue {
-                code: "limit_exceeded",
-                path: String::new(),
-                message: format!(
-                    "nesting depth exceeds max_nesting_depth ({})",
-                    limits.max_nesting_depth
-                ),
-                expected: Some(format!("<= {}", limits.max_nesting_depth)),
-                suggestion: None,
-                line: None,
-                feature: Some("limit.max_nesting_depth"),
-            });
+        if depth_exceeded && !skip_nesting {
+            hits += 1;
+            on_hit(
+                "max_nesting_depth",
+                ValidationIssue {
+                    code: "limit_exceeded",
+                    path: String::new(),
+                    message: format!(
+                        "nesting depth exceeds max_nesting_depth ({})",
+                        limits.max_nesting_depth
+                    ),
+                    expected: Some(format!("<= {}", limits.max_nesting_depth)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_nesting_depth"),
+                },
+            );
         }
-        if points > limits.max_data_points && issues.len() < limit {
-            issues.push(ValidationIssue {
-                code: "limit_exceeded",
-                path: String::new(),
-                message: format!(
-                    "total array elements exceed max_data_points ({})",
-                    limits.max_data_points
-                ),
-                expected: Some(format!("<= {}", limits.max_data_points)),
-                suggestion: None,
-                line: None,
-                feature: Some("limit.max_data_points"),
-            });
+        if points > limits.max_data_points && hits < max_hits {
+            on_hit(
+                "max_data_points",
+                ValidationIssue {
+                    code: "limit_exceeded",
+                    path: String::new(),
+                    message: format!(
+                        "total array elements exceed max_data_points ({})",
+                        limits.max_data_points
+                    ),
+                    expected: Some(format!("<= {}", limits.max_data_points)),
+                    suggestion: None,
+                    line: None,
+                    feature: Some("limit.max_data_points"),
+                },
+            );
         }
     }
+}
+
+pub(crate) fn check_limits(
+    chart_type: &str,
+    value: &serde_json::Value,
+    limits: &RenderLimits,
+    issues: &mut Vec<ValidationIssue>,
+    limit: usize,
+) {
+    let remaining = limit.saturating_sub(issues.len());
+    if remaining == 0 {
+        return;
+    }
+    let skip_nesting = issues
+        .iter()
+        .any(|i| i.feature == Some("limit.max_nesting_depth"));
+    collect_limit_hits(
+        Some(chart_type),
+        value,
+        limits,
+        remaining,
+        skip_nesting,
+        |_, issue| issues.push(issue),
+    );
 }
 
 struct CountingWriter(usize);
@@ -302,39 +361,22 @@ pub(crate) fn serialized_json_len(value: &serde_json::Value) -> usize {
     writer.0
 }
 
-/// Checks JSON array element count and JSON nesting depth bounds against `limits`.
+/// Checks JSON envelope bounds (`max_canvas_side`, `max_*_source`,
+/// `max_nesting_depth`, `max_data_points`) against `limits`, mapping any
+/// violation via [`fail_typed_limit`](crate::charts::limits::fail_typed_limit).
 pub(crate) fn check_json_value_envelope(
+    chart_type: Option<&str>,
     value: &serde_json::Value,
     limits: &RenderLimits,
 ) -> Result<()> {
-    let mut points = 0usize;
-    let mut depth_exceeded = false;
-    let max_json_depth = limits.max_nesting_depth.saturating_mul(2).saturating_add(8);
-    count_data_points(
-        value,
-        limits.max_data_points,
-        0,
-        max_json_depth,
-        &mut points,
-        &mut depth_exceeded,
-    );
-    if depth_exceeded {
-        return Err(crate::charts::limits::fail_typed_limit(
-            "max_nesting_depth",
-            format!(
-                "nesting depth exceeds max_nesting_depth ({})",
-                limits.max_nesting_depth
-            ),
-        ));
-    }
-    if points > limits.max_data_points {
-        return Err(crate::charts::limits::fail_typed_limit(
-            "max_data_points",
-            format!(
-                "total array elements exceed max_data_points ({})",
-                limits.max_data_points
-            ),
-        ));
+    let mut hit: Option<(&'static str, String)> = None;
+    collect_limit_hits(chart_type, value, limits, 1, false, |limit_name, issue| {
+        if hit.is_none() {
+            hit = Some((limit_name, issue.message));
+        }
+    });
+    if let Some((limit_name, message)) = hit {
+        return Err(crate::charts::limits::fail_typed_limit(limit_name, message));
     }
     Ok(())
 }
@@ -401,6 +443,13 @@ pub(crate) fn validate_chart_json_with_limits_and_mode(
         for diag in diags {
             if issues.len() >= MAX_VALIDATION_ISSUES {
                 break;
+            }
+            if diag.feature == Some(crate::charts::error_codes::FeatureTag::LimitMaxCanvasSide)
+                && issues
+                    .iter()
+                    .any(|i| i.path == diag.path && i.feature == Some("limit.max_canvas_side"))
+            {
+                continue;
             }
             issues.push(diag.into_validation_issue());
         }

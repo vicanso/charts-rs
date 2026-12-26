@@ -1040,6 +1040,7 @@ impl ChildChart {
     pub(crate) fn account_limits(&self, acc: &mut LimitAccountant<'_>) -> DiagResult<()> {
         match self {
             Self::BoxPlot(c, _) => c.account_limits(acc),
+            Self::Calendar(c, _) => c.account_limits(acc),
             Self::Chord(c, _) => c.account_limits(acc),
             Self::Graph(c, _) => c.account_limits(acc),
             Self::Histogram(c, _) => c.account_limits(acc),

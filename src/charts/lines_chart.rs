@@ -206,8 +206,15 @@ impl super::adaptive::CoreChartHost for LinesChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
-    fn extra_data_points(&self, _cap: usize) -> usize {
-        self.lines.len().saturating_add(self.regions.len())
+    fn extra_data_points(&self, cap: usize) -> usize {
+        let base_extra = self.lines.len();
+        if base_extra > cap {
+            return base_extra;
+        }
+        base_extra.saturating_add(super::map_chart::count_region_data_points(
+            &self.regions,
+            cap.saturating_sub(base_extra),
+        ))
     }
 }
 

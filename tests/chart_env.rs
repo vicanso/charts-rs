@@ -19,11 +19,12 @@ use charts_rs::DotChart;
 #[cfg(all(feature = "sources", any(feature = "mermaid", feature = "dot")))]
 use charts_rs::SourceFormat;
 use charts_rs::{
-    BarChart, Chart, ChartEnv, ChildChart, ChordChart, ChordLink, ChordNode, DEFAULT_FONT_DATA,
-    Error, GraphChart, GraphLink, GraphNode, MarkdownOptions, MultiChart, RenderLimits, Series,
-    SunburstData, THEME_DARK, TableChart, TreeChart, TreemapChart, add_theme, get_theme,
-    list_geo_json, list_registered_themes, list_themes, register_geo_json,
-    render_chart_with_limits,
+    BarChart, CalendarChart, Chart, ChartEnv, ChildChart, ChordChart, ChordLink, ChordNode,
+    DEFAULT_FONT_DATA, Error, FlowLine, GraphChart, GraphLink, GraphNode, LinesChart, MapChart,
+    MapRegion, MarkdownOptions, MultiChart, RenderLimits, Series, SunburstData, THEME_DARK,
+    TableChart, TreeChart, TreemapChart, add_theme, get_theme, list_geo_json,
+    list_registered_themes, list_themes, register_geo_json, render_chart_from_json_with_limits,
+    render_chart_from_value_with_limits, render_chart_with_limits, validate_chart_json_with_limits,
 };
 
 fn limits_with(f: impl FnOnce(&mut RenderLimits)) -> RenderLimits {
@@ -601,4 +602,390 @@ Second block:
     assert!(isolated.issues.is_empty(), "{:?}", isolated.issues);
     assert_eq!(isolated.blocks, 2);
     assert_eq!(isolated.markdown.matches("<svg").count(), 2);
+}
+
+#[test]
+fn calendar_chart_enforces_days_and_auto_size_limits() {
+    let huge_json = r#"{"start_date":"0001-01-01","end_date":"9999-12-31"}"#;
+    let huge_val: serde_json::Value = serde_json::from_str(huge_json).unwrap();
+    let defaults = RenderLimits::default();
+
+    let issues = validate_chart_json_with_limits("calendar", &huge_val, &defaults).unwrap();
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.path == "end_date" && i.feature == Some("limit.max_nodes")),
+        "expected max_nodes issue on end_date: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.path == "width" && i.feature == Some("limit.max_canvas_side")),
+        "expected max_canvas_side issue on width: {issues:?}"
+    );
+
+    let multi_val = serde_json::json!({"child_charts": [{"type": "calendar", "start_date": "0001-01-01", "end_date": "9999-12-31"}]});
+    let multi_issues = validate_chart_json_with_limits("multi", &multi_val, &defaults).unwrap();
+    assert!(
+        multi_issues
+            .iter()
+            .any(|i| i.path == "child_charts[0].end_date" && i.feature == Some("limit.max_nodes")),
+        "expected child_charts[0].end_date issue: {multi_issues:?}"
+    );
+    assert!(
+        multi_issues.iter().any(
+            |i| i.path == "child_charts[0].width" && i.feature == Some("limit.max_canvas_side")
+        ),
+        "expected child_charts[0].width issue: {multi_issues:?}"
+    );
+
+    // Fails immediately before allocating millions of `<rect>` elements.
+    let err_json =
+        render_chart_from_json_with_limits("calendar", huge_json, &defaults).unwrap_err();
+    assert!(
+        matches!(err_json, Error::LimitExceeded { .. }),
+        "expected LimitExceeded, got {err_json:?}"
+    );
+    let err_val =
+        render_chart_from_value_with_limits("calendar", &huge_val, &defaults).unwrap_err();
+    assert!(
+        matches!(err_val, Error::LimitExceeded { .. }),
+        "expected LimitExceeded, got {err_val:?}"
+    );
+
+    // Large node budget still hits auto-computed `max_canvas_side`.
+    let high_nodes = limits_with(|l| l.max_nodes = 10_000_000);
+    assert!(matches!(
+        render_chart_from_json_with_limits("calendar", huge_json, &high_nodes),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // Large canvas budget still hits calendar-day `max_nodes`.
+    let high_side = limits_with(|l| l.max_canvas_side = 100_000_000.0);
+    assert!(matches!(
+        render_chart_from_json_with_limits("calendar", huge_json, &high_side),
+        Err(Error::LimitExceeded {
+            limit: "max_nodes",
+            ..
+        })
+    ));
+
+    // 1-day range with oversized `cell_size` fails `max_canvas_side` in both validation and render.
+    let wide_day = serde_json::json!({
+        "start_date": "2024-01-01",
+        "end_date": "2024-01-01",
+        "cell_size": 20000
+    });
+    let wide_issues = validate_chart_json_with_limits("calendar", &wide_day, &defaults).unwrap();
+    assert!(
+        wide_issues
+            .iter()
+            .any(|i| i.path == "width" && i.feature == Some("limit.max_canvas_side")),
+        "{wide_issues:?}"
+    );
+    assert!(matches!(
+        render_chart_from_value_with_limits("calendar", &wide_day, &defaults),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // 2024 (366 days) with `dark_theme` succeeds at exact 1x `max_nodes = 366` and fails at 365.
+    let leap_year_dark = serde_json::json!({
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31",
+        "dark_theme": "dark"
+    });
+    assert!(
+        render_chart_from_value_with_limits(
+            "calendar",
+            &leap_year_dark,
+            &limits_with(|l| l.max_nodes = 366)
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        render_chart_from_value_with_limits(
+            "calendar",
+            &leap_year_dark,
+            &limits_with(|l| l.max_nodes = 365)
+        ),
+        Err(Error::LimitExceeded {
+            limit: "max_nodes",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn multi_chart_and_table_chart_enforce_composed_and_auto_max_canvas_side() {
+    let tight_side = limits_with(|l| l.max_canvas_side = 1000.0);
+
+    let make_bar = || {
+        let mut b = BarChart::new(
+            vec![Series {
+                name: "s".to_string(),
+                data: vec![Some(10.0), Some(20.0)],
+                ..Default::default()
+            }],
+            vec!["A".to_string(), "B".to_string()],
+        );
+        b.width = 400.0;
+        b.height = 400.0;
+        b
+    };
+
+    // Stacked children (3 * 400 > 1000) fail `max_canvas_side`.
+    let mut stacked = MultiChart::new();
+    stacked.charts = vec![
+        ChildChart::Bar(make_bar(), None),
+        ChildChart::Bar(make_bar(), None),
+        ChildChart::Bar(make_bar(), None),
+    ];
+    assert!(stacked.svg().is_ok());
+    assert!(matches!(
+        render_chart_with_limits(&stacked, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // Positioned child with large `(x, y)` offset fails `max_canvas_side`.
+    let mut offset = MultiChart::new();
+    offset.charts = vec![ChildChart::Bar(make_bar(), Some((900.0, 200.0)))];
+    assert!(matches!(
+        render_chart_with_limits(&offset, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // Grid layout whose rows grow past `max_canvas_side`.
+    let mut grid = MultiChart::new();
+    grid.columns = 2;
+    grid.charts = (0..6).map(|_| ChildChart::Bar(make_bar(), None)).collect();
+    assert!(matches!(
+        render_chart_with_limits(&grid, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // MultiChart JSON stacked children also fail `max_canvas_side`.
+    let multi_json = serde_json::json!({
+        "child_charts": [
+            {"type": "bar", "width": 400, "height": 400, "x_axis_data": ["A"], "series_list": [{"name": "S", "data": [1]}]},
+            {"type": "bar", "width": 400, "height": 400, "x_axis_data": ["A"], "series_list": [{"name": "S", "data": [1]}]},
+            {"type": "bar", "width": 400, "height": 400, "x_axis_data": ["A"], "series_list": [{"name": "S", "data": [1]}]}
+        ]
+    });
+    assert!(matches!(
+        render_chart_from_value_with_limits("multi", &multi_json, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // Auto-sized `TableChart` whose height grows beyond `max_canvas_side`.
+    let mut rows = vec![vec!["Col".to_string()]];
+    rows.extend((0..25).map(|i| vec![format!("Row {i}")]));
+    let mut table = TableChart::new(rows);
+    table.width = 400.0;
+    table.height = 200.0;
+    table.body.row_height = 50.0;
+    assert!(table.svg().is_ok());
+    assert!(matches!(
+        render_chart_with_limits(&table, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    let table_json = serde_json::json!({
+        "width": 400,
+        "height": 200,
+        "body_row_height": 50,
+        "data": (0..26).map(|i| vec![format!("R{i}")]).collect::<Vec<_>>()
+    });
+    assert!(matches!(
+        render_chart_from_value_with_limits("table", &table_json, &tight_side),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn map_and_lines_enforce_max_data_points_on_region_vertices() {
+    let ring: Vec<(f64, f64)> = (0..50).map(|i| (f64::from(i), f64::from(i % 2))).collect();
+    let region = MapRegion {
+        name: "BigPoly".to_string(),
+        polygons: vec![vec![ring]],
+    };
+
+    // 1 region + 50 vertices = 51 data points.
+    let map = MapChart::new(vec![region.clone()], vec![]);
+    assert!(map.svg().is_ok());
+    assert!(render_chart_with_limits(&map, &limits_with(|l| l.max_data_points = 51)).is_ok());
+    assert!(matches!(
+        render_chart_with_limits(&map, &limits_with(|l| l.max_data_points = 50)),
+        Err(Error::LimitExceeded {
+            limit: "max_data_points",
+            ..
+        })
+    ));
+    let env_tight = ChartEnv::new().with_limits(limits_with(|l| l.max_data_points = 50));
+    assert!(matches!(
+        env_tight.render_chart(&map),
+        Err(Error::LimitExceeded {
+            limit: "max_data_points",
+            ..
+        })
+    ));
+
+    let mut lines = LinesChart::new(vec![FlowLine::from(((0.0, 0.0), (10.0, 10.0), 1.0))]);
+    lines.regions = vec![region];
+    // 1 flow line + 1 region + 50 vertices = 52 data points.
+    assert!(render_chart_with_limits(&lines, &limits_with(|l| l.max_data_points = 52)).is_ok());
+    assert!(matches!(
+        render_chart_with_limits(&lines, &limits_with(|l| l.max_data_points = 51)),
+        Err(Error::LimitExceeded {
+            limit: "max_data_points",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn chart_env_chart_from_json_enforces_canvas_side_and_diagram_source_limits() {
+    let env = ChartEnv::new().with_limits(RenderLimits::default());
+    assert!(matches!(
+        env.chart_from_json::<BarChart>(r#"{"width":1000000}"#),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+    assert!(matches!(
+        env.chart_from_json::<BarChart>(r#"{"height":1000000}"#),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+    assert!(matches!(
+        env.chart_from_json::<CalendarChart>(
+            r#"{"start_date":"0001-01-01","end_date":"9999-12-31"}"#
+        ),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+    assert!(matches!(
+        env.chart_from_json::<MultiChart>(r#"{"child_charts":[{"type":"bar","width":1000000}]}"#),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+
+    // Valid JSON within limits succeeds and renders.
+    let ok_bar = env
+        .chart_from_json::<BarChart>(
+            r#"{"width":400,"series_list":[{"name":"s","data":[1,2]}],"x_axis_data":["A","B"]}"#,
+        )
+        .unwrap();
+    assert!(ok_bar.svg().unwrap().contains("<svg"));
+
+    // Custom external `Chart` implementation stays compatible and still enforces JSON envelope.
+    struct CustomChart;
+    impl Chart for CustomChart {
+        fn svg(&self) -> charts_rs::Result<String> {
+            Ok("<svg/>".to_string())
+        }
+        fn from_json(_json: &str) -> charts_rs::Result<Self> {
+            Ok(Self)
+        }
+    }
+    assert!(matches!(
+        env.chart_from_json::<CustomChart>(r#"{"width":1000000}"#),
+        Err(Error::LimitExceeded {
+            limit: "max_canvas_side",
+            ..
+        })
+    ));
+    assert!(
+        env.chart_from_json::<CustomChart>(r#"{"width":400}"#)
+            .is_ok()
+    );
+
+    // GeoJSON registered in env with > `max_data_points` vertices fails during `chart_from_json`.
+    let ring: Vec<[f64; 2]> = (0..60).map(|i| [f64::from(i), f64::from(i % 2)]).collect();
+    let mut map_env = ChartEnv::new().with_limits(limits_with(|l| l.max_data_points = 30));
+    map_env
+        .register_geo_json(
+            "dense_poly",
+            serde_json::json!({
+                "type": "Feature",
+                "properties": {"name": "Dense"},
+                "geometry": {"type": "Polygon", "coordinates": [ring]}
+            }),
+        )
+        .unwrap();
+    assert!(matches!(
+        map_env.chart_from_json::<MapChart>(r#"{"geo_json":"dense_poly"}"#),
+        Err(Error::LimitExceeded {
+            limit: "max_data_points",
+            ..
+        })
+    ));
+
+    #[cfg(feature = "dot")]
+    {
+        let dot_env = ChartEnv::new().with_limits(limits_with(|l| l.max_dot_source = 16));
+        assert!(matches!(
+            dot_env.chart_from_json::<DotChart>(r#"{"source":"digraph { Alpha -> Beta; }"}"#),
+            Err(Error::LimitExceeded {
+                limit: "max_dot_source",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dot_env.chart_from_json::<MultiChart>(
+                r#"{"child_charts":[{"type":"dot","source":"digraph { Alpha -> Beta; }"}]}"#
+            ),
+            Err(Error::LimitExceeded {
+                limit: "max_dot_source",
+                ..
+            })
+        ));
+
+        let generic_env = ChartEnv::new().with_limits(limits_with(|l| l.max_diagram_source = 16));
+        assert!(matches!(
+            generic_env.chart_from_json::<DotChart>(r#"{"source":"digraph { Alpha -> Beta; }"}"#),
+            Err(Error::LimitExceeded {
+                limit: "max_diagram_source",
+                ..
+            })
+        ));
+        assert!(matches!(
+            generic_env
+                .chart_from_json::<DotChart>(r#"{"width":1000000,"source":"digraph{A->B}"}"#),
+            Err(Error::LimitExceeded {
+                limit: "max_canvas_side",
+                ..
+            })
+        ));
+    }
 }

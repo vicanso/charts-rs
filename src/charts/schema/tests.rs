@@ -1786,3 +1786,25 @@ fn validate_chart_json_reports_dark_theme_incompatible() {
     assert_eq!(light_issues[0].code, "dark_theme_incompatible");
     assert_eq!(light_issues[0].path, "dark_theme");
 }
+
+#[test]
+fn calendar_explicit_width_and_huge_range_does_not_duplicate_width_issue() {
+    let doc = json!({
+        "width": 20000,
+        "start_date": "0001-01-01",
+        "end_date": "9999-12-31"
+    });
+    let issues =
+        validate_chart_json_with_limits("calendar", &doc, &RenderLimits::default()).unwrap();
+    let width_issues: Vec<_> = issues
+        .iter()
+        .filter(|i| i.path == "width" && i.feature == Some("limit.max_canvas_side"))
+        .collect();
+    assert_eq!(width_issues.len(), 1, "{issues:?}");
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.path == "end_date" && i.feature == Some("limit.max_nodes")),
+        "{issues:?}"
+    );
+}

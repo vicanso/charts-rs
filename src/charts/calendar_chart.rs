@@ -43,9 +43,10 @@ fn days_in_month(year: i32, month: u32) -> u32 {
 /// Returns day-of-week: 0 = Sunday, 1 = Monday, …, 6 = Saturday.
 /// Uses Tomohiko Sakamoto's algorithm.
 fn day_of_week(year: i32, month: u32, day: u32) -> u32 {
-    let t: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let y = if month < 3 { year - 1 } else { year };
-    ((y + y / 4 - y / 100 + y / 400 + t[(month - 1) as usize] + day as i32).rem_euclid(7)) as u32
+    let t: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = i64::from(year) - i64::from(month < 3);
+    ((y + y / 4 - y / 100 + y / 400 + t[(month - 1) as usize] + i64::from(day)).rem_euclid(7))
+        as u32
 }
 
 /// Parses "YYYY-MM-DD" → (year, month, day).  Returns None on malformed input.
@@ -414,6 +415,23 @@ impl CalendarChart {
         }
     }
 
+    /// Accounts calendar-day node budget (`max_nodes`) and canvas bounds
+    /// (`max_canvas_side`) before allocating per-day components.
+    pub(crate) fn account_limits(
+        &self,
+        acc: &mut super::limits::LimitAccountant<'_>,
+    ) -> super::diag::DiagResult<()> {
+        if let (Some((sy, sm, sd)), Some((ey, em, ed))) =
+            (parse_date(&self.start_date), parse_date(&self.end_date))
+        {
+            let total_days = days_diff(sy, sm, sd, ey, em, ed) + 1;
+            let days = usize::try_from(total_days.max(0)).unwrap_or(usize::MAX);
+            acc.charge_nodes("end_date", days)?;
+        }
+        acc.check_canvas_sides(self.width, self.height)?;
+        Ok(())
+    }
+
     /// Creates a calendar chart for `year` (Jan 1 – Dec 31) with default theme.
     pub fn new(data: Vec<(String, f32)>, year: i32) -> CalendarChart {
         CalendarChart::new_with_theme(data, year, &get_default_theme_name())
@@ -523,6 +541,8 @@ impl CalendarChart {
                 message: "end_date must be >= start_date".to_string(),
             });
         }
+        self.account_limits(&mut super::limits::LimitAccountant::Runtime)
+            .map_err(|d| (*d).into_error())?;
 
         let start_dow = day_of_week(sy, sm, sd) as i64; // 0=Sun
 

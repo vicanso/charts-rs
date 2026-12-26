@@ -852,18 +852,47 @@ impl codec::CoreChartCodec for MapChart {
     }
 }
 
+/// Counts regions and polygon ring vertices across `regions`, stopping early
+/// once `cap` is exceeded so typed envelope checks stay bounded on large
+/// GeoJSON or `MapRegion` geometries.
+pub(crate) fn count_region_data_points(regions: &[MapRegion], cap: usize) -> usize {
+    let mut count = 0usize;
+    for region in regions {
+        count = count.saturating_add(1);
+        if count > cap {
+            return count;
+        }
+        for polygon in &region.polygons {
+            for ring in polygon {
+                count = count.saturating_add(ring.len().max(1));
+                if count > cap {
+                    return count;
+                }
+            }
+        }
+    }
+    count
+}
+
 impl super::adaptive::CoreChartHost for MapChart {
     fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
         self.canvas()
     }
-    fn extra_data_points(&self, _cap: usize) -> usize {
-        self.regions
+    fn extra_data_points(&self, cap: usize) -> usize {
+        let base_extra = self
+            .data
             .len()
-            .saturating_add(self.data.len())
             .saturating_add(self.points.len())
             .saturating_add(self.colors.len())
             .saturating_add(self.thresholds.len())
-            .saturating_add(self.point_colors.len())
+            .saturating_add(self.point_colors.len());
+        if base_extra > cap {
+            return base_extra;
+        }
+        base_extra.saturating_add(count_region_data_points(
+            &self.regions,
+            cap.saturating_sub(base_extra),
+        ))
     }
     fn apply_extra_dark_delta(
         &mut self,
