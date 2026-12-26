@@ -894,6 +894,13 @@ impl super::adaptive::CoreChartHost for MapChart {
             cap.saturating_sub(base_extra),
         ))
     }
+    fn before_dark_delta(&mut self, light: &super::theme::Theme) {
+        if self.theme_label_color != Some(self.series.label.font.color)
+            || self.series.label.font.color != light.series.label.font.color
+        {
+            self.theme_label_color = None;
+        }
+    }
     fn apply_extra_dark_delta(
         &mut self,
         light: &super::theme::Theme,
@@ -1397,7 +1404,7 @@ impl MapChart {
                     pos.y,
                 ),
             ];
-            let mut chosen: Option<(f32, f32, &str, f32, f32, Color)> = None;
+            let mut chosen: Option<(f32, f32, &str, f32, f32, Color, bool)> = None;
             for (lx, ly, anchor, tx, ty) in candidates {
                 if lx < 0.0 || ly < 0.0 || lx + width > cw || ly + font_size > ch {
                     continue;
@@ -1410,30 +1417,46 @@ impl MapChart {
                 }
                 let (color, uniform) =
                     self.label_color_for_box(rendered_regions, lx, ly, width, font_size);
-                if uniform {
-                    chosen = Some((lx, ly, anchor, tx, ty, color));
+                if content.retain_transparent || uniform {
+                    chosen = Some((lx, ly, anchor, tx, ty, color, uniform));
                     break;
                 }
                 if chosen.is_none() {
-                    chosen = Some((lx, ly, anchor, tx, ty, color));
+                    chosen = Some((lx, ly, anchor, tx, ty, color, uniform));
                 }
             }
-            if let Some((lx, ly, anchor, tx, ty, color)) = chosen {
+            if let Some((lx, ly, anchor, tx, ty, color, uniform)) = chosen {
                 boxes.try_place(lx, ly, width, font_size);
-                content.text_unmeasured(Text {
-                    text: label,
+                let make_text = |text: String, x: f32, y: f32, font_color: Color| Text {
+                    text,
                     font_family: Some(self.font_family.clone()),
-                    font_color: Some(color),
+                    font_color: Some(font_color),
                     font_size: Some(font_size),
                     font_weight: self.series.label.font.weight.clone(),
-                    x: Some(tx),
-                    y: Some(ty),
+                    x: Some(x),
+                    y: Some(y),
                     text_anchor: Some(anchor.to_string()),
                     dominant_baseline: Some("central".to_string()),
                     class: self.animation.as_ref().map(|_| "map-anim".to_string()),
                     style: self.animation.as_ref().map(|a| a.delay_style(step)),
                     ..Default::default()
-                });
+                };
+                if content.retain_transparent {
+                    let halo_color = if uniform {
+                        Color::transparent()
+                    } else if color.is_light() {
+                        Color::black().with_alpha(200)
+                    } else {
+                        Color::white().with_alpha(220)
+                    };
+                    content.text_unmeasured(make_text(
+                        label.clone(),
+                        tx + 0.75,
+                        ty + 0.75,
+                        halo_color,
+                    ));
+                }
+                content.text_unmeasured(make_text(label, tx, ty, color));
             }
         }
     }

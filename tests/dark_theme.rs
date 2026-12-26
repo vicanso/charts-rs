@@ -918,3 +918,229 @@ fn mermaid_rich_text_preserves_inter_span_spaces_under_dark_theme_and_compact() 
         }
     }
 }
+
+#[test]
+fn sankey_and_chord_link_gradient_align_across_walden_and_colliding_colors() {
+    let sankey_json = r##"{
+        "theme": "walden",
+        "dark_theme": "dark",
+        "link_gradient": true,
+        "nodes": [
+            {"name": "N0"},
+            {"name": "N1"},
+            {"name": "N2"},
+            {"name": "N3"},
+            {"name": "N4"},
+            {"name": "N5"},
+            {"name": "N6"},
+            {"name": "C0", "color": "#ff0000"},
+            {"name": "C1", "color": "#ff0000"}
+        ],
+        "links": [
+            {"source": "N0", "target": "N6", "value": 10},
+            {"source": "N1", "target": "N5", "value": 8},
+            {"source": "N6", "target": "N1", "value": 6},
+            {"source": "N0", "target": "N2", "value": 5},
+            {"source": "N2", "target": "N3", "value": 4},
+            {"source": "N3", "target": "N4", "value": 4},
+            {"source": "C0", "target": "C1", "value": 7}
+        ]
+    }"##;
+    let sankey_svg = render_chart_from_json("sankey", sankey_json).unwrap();
+    assert_adaptive_svg(&sankey_svg, "sankey_walden_dark_gradient");
+    assert!(sankey_svg.contains("id=\"ag0\""), "{sankey_svg}");
+    assert!(!sankey_svg.contains("id=\"grad_"), "{sankey_svg}");
+
+    let chord_json = r##"{
+        "theme": "walden",
+        "dark_theme": "dark",
+        "link_gradient": true,
+        "nodes": [
+            {"name": "N0"},
+            {"name": "N1"},
+            {"name": "N2"},
+            {"name": "N3"},
+            {"name": "N4"},
+            {"name": "N5"},
+            {"name": "N6"},
+            {"name": "C0", "color": "#ff0000"},
+            {"name": "C1", "color": "#ff0000"}
+        ],
+        "links": [
+            {"source": "N0", "target": "N6", "value": 12},
+            {"source": "N0", "target": "N1", "value": 8},
+            {"source": "N2", "target": "N4", "value": 6},
+            {"source": "C0", "target": "C1", "value": 5}
+        ]
+    }"##;
+    let chord_svg = render_chart_from_json("chord", chord_json).unwrap();
+    assert_adaptive_svg(&chord_svg, "chord_walden_dark_gradient");
+    assert!(chord_svg.contains("id=\"ag0\""), "{chord_svg}");
+    assert!(!chord_svg.contains("id=\"grad_"), "{chord_svg}");
+}
+
+#[test]
+fn sketch_charts_with_transparent_light_background_and_dark_theme() {
+    use charts_rs::Symbol;
+
+    let mut clear_light = (*get_theme("light")).clone();
+    clear_light.background_color = Color::transparent();
+    clear_light.x_axis.stroke_color = Color::transparent();
+    clear_light.y_axis.stroke_color = Color::transparent();
+    clear_light.table_border_color = Color::transparent();
+    if let Some(Symbol::Circle(r, _)) = clear_light.series.symbol {
+        clear_light.series.symbol = Some(Symbol::Circle(r, Some(Color::transparent())));
+    }
+    add_theme("SketchAdaptiveClearLight", clear_light);
+
+    let bar_json = r#"{
+        "theme": "SketchAdaptiveClearLight",
+        "dark_theme": "dark",
+        "sketch": true,
+        "title_text": "Sketch Bar",
+        "x_axis_data": ["Jan", "Feb", "Mar"],
+        "series_list": [{"name": "A", "data": [10, 20, 15]}]
+    }"#;
+    assert_adaptive_svg(
+        &render_chart_from_json("bar", bar_json).unwrap(),
+        "sketch_clear_bar",
+    );
+
+    let line_json = r#"{
+        "theme": "SketchAdaptiveClearLight",
+        "dark_theme": "dark",
+        "sketch": true,
+        "series_fill": true,
+        "title_text": "Sketch Line",
+        "x_axis_data": ["Jan", "Feb", "Mar"],
+        "series_list": [{"name": "B", "data": [5, 18, 12]}]
+    }"#;
+    assert_adaptive_svg(
+        &render_chart_from_json("line", line_json).unwrap(),
+        "sketch_clear_line",
+    );
+
+    let table_json = r#"{
+        "theme": "SketchAdaptiveClearLight",
+        "dark_theme": "dark",
+        "sketch": true,
+        "title_text": "Sketch Table",
+        "data": [["K", "V"], ["A", "1"], ["B", "2"]]
+    }"#;
+    assert_adaptive_svg(
+        &render_chart_from_json("table", table_json).unwrap(),
+        "sketch_clear_table",
+    );
+
+    let polar_json = r#"{
+        "theme": "SketchAdaptiveClearLight",
+        "dark_theme": "dark",
+        "sketch": true,
+        "title_text": "Sketch PolarBar",
+        "x_axis_data": ["N", "E", "S", "W"],
+        "series_list": [{"name": "Wind", "data": [12, 24, 18, 9]}]
+    }"#;
+    let polar_svg = render_chart_from_json("polar_bar", polar_json).unwrap();
+    assert_adaptive_svg(&polar_svg, "sketch_clear_polar_bar");
+    assert!(polar_svg.contains("<path d="), "{polar_svg}");
+
+    let map_sketch_json = r#"{
+        "theme": "SketchAdaptiveClearLight",
+        "dark_theme": "dark",
+        "sketch": true,
+        "visual_map_show": false,
+        "data": [["R", 10]],
+        "geo_json": {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": "R"},
+             "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}}
+        ]}
+    }"#;
+    assert_adaptive_svg(
+        &render_chart_from_json("map", map_sketch_json).unwrap(),
+        "sketch_clear_map",
+    );
+}
+
+#[test]
+fn map_chart_point_labels_and_builder_label_color_under_dark_theme() {
+    use charts_rs::{MapChart, MapPoint, MapProjection, MapRegion};
+
+    // 1. Point near dark region edge: candidate straddles dark region and light canvas
+    // in light pass (!uniform -> halo visible) while uniform in dark pass (halo transparent).
+    let edge_json = r##"{
+        "theme": "light",
+        "dark_theme": "dark",
+        "projection": "equirectangular",
+        "visual_map_show": false,
+        "colors": ["#0f172a", "#1e293b"],
+        "point_label_show": true,
+        "point_color": "#38bdf8",
+        "data": [["West", 50]],
+        "points": [{"name": "EdgePoP", "coord": [9.0, 5.0]}],
+        "geo_json": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"name": "West"},
+                    "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}
+                },
+                {
+                    "type": "Feature",
+                    "properties": {"name": "EastAnchor"},
+                    "geometry": {"type": "Polygon", "coordinates": [[[19, 0], [20, 0], [20, 1], [19, 1], [19, 0]]]}
+                }
+            ]
+        }
+    }"##;
+    let edge_svg = MapChart::from_json(edge_json).unwrap().svg().unwrap();
+    assert_adaptive_svg(&edge_svg, "map_edge_point_label");
+    assert_eq!(
+        2,
+        edge_svg.matches(">EdgePoP</text>").count(),
+        "expected halo + foreground <text> nodes for EdgePoP:\n{edge_svg}"
+    );
+    assert!(
+        edge_svg.contains("fill-opacity:0"),
+        "expected transparent halo class rule in dark mode:\n{edge_svg}"
+    );
+
+    // 2. Builder API explicit series.label.font.color = "#eeeeee" (matching dark theme color)
+    // must NOT flip theme_label_color and invert labels in the dark pass.
+    let regions = vec![MapRegion {
+        name: "LightBox".to_string(),
+        polygons: vec![vec![vec![
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ]]],
+    }];
+    let mut map = MapChart::new(regions, vec![("LightBox".to_string(), 10.0)]);
+    map.projection = MapProjection::Equirectangular;
+    map.min_color = "#f1f5f9".into();
+    map.max_color = "#f1f5f9".into();
+    map.empty_color = "#f8fafc".into();
+    map.label_show = true;
+    map.point_label_show = true;
+    map.series.label.font.color = "#eeeeee".into();
+    map.points = vec![MapPoint::from(("CenterPoP", (5.0, 5.0)))];
+    map.dark_theme = Some(get_theme("dark"));
+
+    let builder_svg = map.svg().unwrap();
+    assert_adaptive_svg(&builder_svg, "map_builder_explicit_label_color");
+    assert!(
+        builder_svg.contains(">CenterPoP</text>"),
+        "expected point label:\n{builder_svg}"
+    );
+    let lower = builder_svg.to_ascii_lowercase();
+    assert!(
+        lower.contains("#eee") || lower.contains("#eeeeee"),
+        "explicit #eeeeee point label color must be preserved:\n{builder_svg}"
+    );
+    assert!(
+        !lower.contains("#1f2328"),
+        "explicit #eeeeee point label must NOT contrast-flip to #1f2328 in dark pass:\n{builder_svg}"
+    );
+}

@@ -550,7 +550,9 @@ impl ChordChart {
             let middle = |arc: (f32, f32)| (arc.0 + arc.1) / 2.0;
             let from = get_pie_point(cx, cy, ribbon_r, middle(link.source_arc));
             let to = get_pie_point(cx, cy, ribbon_r, middle(link.target_arc));
-            let fill = if self.link_gradient && source.color != target.color {
+            let fill = if self.link_gradient
+                && (source.color != target.color || content.retain_transparent)
+            {
                 // From the one end of the ribbon to the other.
                 let angle = (to.x - from.x).atan2(to.y - from.y).to_degrees();
                 Fill::LinearGradient {

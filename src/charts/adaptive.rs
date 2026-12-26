@@ -325,6 +325,7 @@ pub(crate) trait CoreChartHost:
     CoreChartCodec + Clone + std::ops::Deref<Target = ChartBase>
 {
     fn render_canvas(&self) -> Result<Canvas>;
+    fn before_dark_delta(&mut self, _light: &Theme) {}
     fn apply_extra_dark_delta(&mut self, _light: &Theme, _dark: &Arc<Theme>) {}
     fn extra_data_points(&self, _cap: usize) -> usize {
         0
@@ -384,6 +385,7 @@ impl<T: CoreChartHost> AdaptiveSceneHost for T {
         };
         let light = self.resolved_light_theme();
         let mut dc = self.clone();
+        dc.before_dark_delta(&light);
         {
             let (base, y_axis) = dc.base_and_y_axis_mut();
             base.apply_dark_theme_delta(y_axis, &light, dark);

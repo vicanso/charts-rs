@@ -1094,8 +1094,29 @@ fn push_stroke_path(out: &mut Vec<SketchItem>, d: String, opts: &StrokeStyle<'_>
     }));
 }
 
-fn lower_sketch_line(out: &mut Vec<SketchItem>, l: &Line, roughness: f32, rng: &mut SketchRng) {
-    if l.stroke_width <= 0.0 || l.color.is_some_and(|c| c.is_transparent()) {
+fn auto_outline_paint(
+    opaque: bool,
+    outline: impl FnOnce() -> Color,
+    retain_transparent: bool,
+) -> Option<(Color, &'static str)> {
+    if opaque {
+        Some((outline(), "0.55"))
+    } else if retain_transparent {
+        Some((Color::transparent(), "0"))
+    } else {
+        None
+    }
+}
+
+fn lower_sketch_line(
+    out: &mut Vec<SketchItem>,
+    l: &Line,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
+    if l.stroke_width <= 0.0 || (!retain_transparent && l.color.is_some_and(|c| c.is_transparent()))
+    {
         return;
     }
     if has_trigger_class(l.class.as_ref()) {
@@ -1120,25 +1141,37 @@ fn lower_sketch_line(out: &mut Vec<SketchItem>, l: &Line, roughness: f32, rng: &
     );
 }
 
+#[derive(Clone, Copy)]
+struct RectLowerOpts {
+    viewport: (f32, f32),
+    chrome_role: Option<ChromeRole>,
+    explicit_chrome: bool,
+    retain_transparent: bool,
+}
+
 fn lower_sketch_rect(
     out: &mut Vec<SketchItem>,
     r: &Rect,
     roughness: f32,
-    viewport: (f32, f32),
-    chrome_role: Option<ChromeRole>,
-    explicit_chrome: bool,
+    opts: RectLowerOpts,
     rng: &mut SketchRng,
 ) {
-    let no_fill = r.fill.as_ref().is_none_or(Fill::is_transparent);
-    let no_stroke = r.color.is_none_or(|c| c.is_transparent());
-    let is_trigger = has_trigger_class(r.class.as_ref()) || (no_fill && no_stroke);
-    let is_chrome = if explicit_chrome {
+    let retain_transparent = opts.retain_transparent;
+    let has_fill = r
+        .fill
+        .as_ref()
+        .is_some_and(|f| retain_transparent || !f.is_transparent());
+    let has_stroke = r
+        .color
+        .is_some_and(|c| retain_transparent || !c.is_transparent());
+    let is_trigger = has_trigger_class(r.class.as_ref()) || (!has_fill && !has_stroke);
+    let is_chrome = if opts.explicit_chrome {
         matches!(
-            chrome_role,
+            opts.chrome_role,
             Some(ChromeRole::CanvasBackground | ChromeRole::TableRowBand)
         )
     } else {
-        is_legacy_canvas_bg(r, viewport) || is_legacy_table_band(r, viewport)
+        is_legacy_canvas_bg(r, opts.viewport) || is_legacy_table_band(r, opts.viewport)
     };
 
     if is_trigger || is_chrome || r.width <= 0.0 || r.height <= 0.0 {
@@ -1151,7 +1184,7 @@ fn lower_sketch_rect(
     let ry = r.ry.unwrap_or(rx);
     let radii = (rx, ry);
 
-    if !no_fill && let Some(ref fill) = r.fill {
+    if has_fill && let Some(ref fill) = r.fill {
         let fill_d = sketch_rect_fill_d(rect, radii, roughness, rng);
         out.push(SketchItem::Path(SketchPath {
             d: fill_d,
@@ -1168,11 +1201,11 @@ fn lower_sketch_rect(
         }));
     }
 
-    if !no_stroke {
+    if has_stroke {
         let dashed = r.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
         let stroke_d = sketch_rect_stroke_d(rect, radii, roughness, !dashed, rng);
         let sw = r.stroke_width.unwrap_or(1.0);
-        if no_fill {
+        if !has_fill {
             out.push(SketchItem::Path(SketchPath {
                 d: stroke_d,
                 fill: Some(None),
@@ -1214,11 +1247,14 @@ fn lower_sketch_rect(
         }
     } else if roughness > 0.0
         && let Some(ref fill) = r.fill
-        && fill_effective_opacity(fill) >= 0.5
         && r.width >= 3.0
         && r.height >= 3.0
+        && let Some((outline, opacity)) = auto_outline_paint(
+            fill_effective_opacity(fill) >= 0.5,
+            || sketch_outline_color(fill),
+            retain_transparent,
+        )
     {
-        let outline = sketch_outline_color(fill);
         let stroke_d = sketch_rect_stroke_d(rect, radii, roughness, false, rng);
         push_stroke_path(
             out,
@@ -1226,27 +1262,34 @@ fn lower_sketch_rect(
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.1,
-                opacity: Some("0.55"),
+                opacity: Some(opacity),
                 class: r.class.as_ref(),
                 style: r.style.as_ref(),
                 ..Default::default()
             },
         );
-    } else if no_fill && let Some(ref fill) = r.fill {
-        // Keep transparent fill def behavior consistent if gradient was attached.
-        let _ = fill;
     }
 }
 
-fn lower_sketch_circle(out: &mut Vec<SketchItem>, c: &Circle, roughness: f32, rng: &mut SketchRng) {
-    let no_fill = c.fill.is_none_or(|col| col.is_transparent());
-    let no_stroke = c.stroke_color.is_none_or(|col| col.is_transparent()) || c.stroke_width <= 0.0;
-    if has_trigger_class(c.class.as_ref()) || (no_fill && no_stroke) || c.r <= 0.0 {
+fn lower_sketch_circle(
+    out: &mut Vec<SketchItem>,
+    c: &Circle,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
+    let has_fill = c
+        .fill
+        .is_some_and(|col| retain_transparent || !col.is_transparent());
+    let has_stroke = c.stroke_width > 0.0
+        && c.stroke_color
+            .is_some_and(|col| retain_transparent || !col.is_transparent());
+    if has_trigger_class(c.class.as_ref()) || (!has_fill && !has_stroke) || c.r <= 0.0 {
         out.push(SketchItem::Passthrough(Component::Circle(c.clone())));
         return;
     }
 
-    if !no_fill && let Some(fill) = c.fill {
+    if has_fill && let Some(fill) = c.fill {
         let d = sketch_circle_fill_d(c.cx, c.cy, c.r, roughness, rng);
         out.push(SketchItem::Path(SketchPath {
             d,
@@ -1263,10 +1306,10 @@ fn lower_sketch_circle(out: &mut Vec<SketchItem>, c: &Circle, roughness: f32, rn
         }));
     }
 
-    if !no_stroke {
+    if has_stroke {
         let dashed = c.stroke_dash_array.as_ref().is_some_and(|d| !d.is_empty());
         let d = sketch_circle_stroke_d(c.cx, c.cy, c.r, roughness, !dashed, rng);
-        if no_fill {
+        if !has_fill {
             out.push(SketchItem::Path(SketchPath {
                 d,
                 fill: Some(None),
@@ -1308,10 +1351,13 @@ fn lower_sketch_circle(out: &mut Vec<SketchItem>, c: &Circle, roughness: f32, rn
         }
     } else if roughness > 0.0
         && let Some(fill) = c.fill
-        && fill.opacity() >= 0.5
         && c.r >= 3.0
+        && let Some((outline, opacity)) = auto_outline_paint(
+            !fill.is_transparent() && fill.opacity() >= 0.5,
+            || darken_color(fill, 0.32),
+            retain_transparent,
+        )
     {
-        let outline = darken_color(fill, 0.32);
         let d = sketch_circle_stroke_d(c.cx, c.cy, c.r, roughness, false, rng);
         push_stroke_path(
             out,
@@ -1319,7 +1365,7 @@ fn lower_sketch_circle(out: &mut Vec<SketchItem>, c: &Circle, roughness: f32, rn
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.0,
-                opacity: Some("0.55"),
+                opacity: Some(opacity),
                 class: c.class.as_ref(),
                 style: c.style.as_ref(),
                 ..Default::default()
@@ -1332,6 +1378,7 @@ fn lower_sketch_polygon(
     out: &mut Vec<SketchItem>,
     p: &Polygon,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
     if p.points.is_empty() {
@@ -1342,15 +1389,19 @@ fn lower_sketch_polygon(
         return;
     }
     let has_grad = p.gradient.is_some();
-    let no_fill = !has_grad && p.fill.is_none_or(|c| c.is_transparent());
-    let no_stroke = p.color.is_none_or(|c| c.is_transparent());
-    if no_fill && no_stroke {
+    let has_fill = has_grad
+        || p.fill
+            .is_some_and(|c| retain_transparent || !c.is_transparent());
+    let has_stroke = p
+        .color
+        .is_some_and(|c| retain_transparent || !c.is_transparent());
+    if !has_fill && !has_stroke {
         out.push(SketchItem::Passthrough(Component::Polygon(p.clone())));
         return;
     }
 
     let fill_d = sketch_polyline_d(&p.points, true, roughness, false, rng);
-    if !no_fill {
+    if has_fill {
         let fill_spec = if let Some(ref fill) = p.gradient {
             Some((*fill, SketchPaintMode::FullHex, true))
         } else {
@@ -1374,9 +1425,9 @@ fn lower_sketch_polygon(
         }
     }
 
-    if !no_stroke {
+    if has_stroke {
         let stroke_d = sketch_polyline_d(&p.points, true, roughness, true, rng);
-        if no_fill {
+        if !has_fill {
             out.push(SketchItem::Path(SketchPath {
                 d: stroke_d,
                 fill: Some(None),
@@ -1413,13 +1464,21 @@ fn lower_sketch_polygon(
         }
     } else if roughness > 0.0 {
         let outline_info = if let Some(ref fill) = p.gradient {
-            (fill_effective_opacity(fill) >= 0.5).then(|| sketch_outline_color(fill))
+            auto_outline_paint(
+                fill_effective_opacity(fill) >= 0.5,
+                || sketch_outline_color(fill),
+                retain_transparent,
+            )
+        } else if let Some(c) = p.fill {
+            auto_outline_paint(
+                !c.is_transparent() && c.opacity() >= 0.5,
+                || darken_color(c, 0.32),
+                retain_transparent,
+            )
         } else {
-            p.fill
-                .filter(|c| !c.is_transparent() && c.opacity() >= 0.5)
-                .map(|c| darken_color(c, 0.32))
+            None
         };
-        if let Some(outline) = outline_info {
+        if let Some((outline, opacity)) = outline_info {
             let stroke_d = sketch_polyline_d(&p.points, true, roughness, false, rng);
             push_stroke_path(
                 out,
@@ -1427,7 +1486,7 @@ fn lower_sketch_polygon(
                 &StrokeStyle {
                     color: Some(outline),
                     width: 1.1,
-                    opacity: Some("0.55"),
+                    opacity: Some(opacity),
                     class: p.class.as_ref(),
                     style: p.style.as_ref(),
                     ..Default::default()
@@ -1469,25 +1528,24 @@ fn push_symbol_path(
 fn lower_sketch_symbol(
     out: &mut Vec<SketchItem>,
     symbol: &Symbol,
-    points: &[Point],
-    stroke_color: Option<Color>,
-    stroke_width: f32,
+    line: &BaseSketchLine<'_>,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
-    for p in points {
+    for p in line.points {
         match *symbol {
             Symbol::Circle(r, fill) => {
                 let c = Circle {
-                    stroke_color,
+                    stroke_color: line.color,
                     fill,
-                    stroke_width,
+                    stroke_width: line.stroke_width,
                     cx: p.x,
                     cy: p.y,
                     r,
                     ..Default::default()
                 };
-                lower_sketch_circle(out, &c, roughness, rng);
+                lower_sketch_circle(out, &c, roughness, retain_transparent, rng);
             }
             Symbol::Rect(r, fill) => {
                 let d = sketch_rect_stroke_d(
@@ -1497,7 +1555,7 @@ fn lower_sketch_symbol(
                     false,
                     rng,
                 );
-                push_symbol_path(out, d, fill, stroke_color);
+                push_symbol_path(out, d, fill, line.color);
             }
             Symbol::Triangle(r, fill) => {
                 let pts = [
@@ -1512,7 +1570,7 @@ fn lower_sketch_symbol(
                     },
                 ];
                 let d = sketch_polyline_d(&pts, true, roughness, false, rng);
-                push_symbol_path(out, d, fill, stroke_color);
+                push_symbol_path(out, d, fill, line.color);
             }
             Symbol::Diamond(r, fill) => {
                 let pts = [
@@ -1522,7 +1580,7 @@ fn lower_sketch_symbol(
                     Point { x: p.x - r, y: p.y },
                 ];
                 let d = sketch_polyline_d(&pts, true, roughness, false, rng);
-                push_symbol_path(out, d, fill, stroke_color);
+                push_symbol_path(out, d, fill, line.color);
             }
             Symbol::None => {}
         }
@@ -1550,6 +1608,7 @@ fn lower_sketch_base_line(
     out: &mut Vec<SketchItem>,
     line: &BaseSketchLine<'_>,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
     if line.points.is_empty() || line.stroke_width <= 0.0 {
@@ -1575,7 +1634,9 @@ fn lower_sketch_base_line(
     }
 
     let dashed = line.stroke_dash_array.is_some_and(|d| !d.is_empty());
-    let has_fill = line.fill.is_some_and(|c| !c.is_transparent());
+    let has_fill = line
+        .fill
+        .is_some_and(|c| retain_transparent || !c.is_transparent());
     let double_pass = !has_fill && !dashed && line.path_length.is_none();
 
     let raw_smooth_cmds = line
@@ -1612,7 +1673,7 @@ fn lower_sketch_base_line(
             title: None,
         }));
         if let Some(sc) = line.color
-            && !sc.is_transparent()
+            && (retain_transparent || !sc.is_transparent())
         {
             let stroke_d = build_d(!dashed && line.path_length.is_none(), rng);
             push_stroke_path(
@@ -1646,15 +1707,7 @@ fn lower_sketch_base_line(
     }
 
     if has_symbol && let Some(sym) = line.symbol {
-        lower_sketch_symbol(
-            out,
-            sym,
-            line.points,
-            line.color,
-            line.stroke_width,
-            roughness,
-            rng,
-        );
+        lower_sketch_symbol(out, sym, line, roughness, retain_transparent, rng);
         out.push(SketchItem::GroupClose);
     }
 }
@@ -1758,6 +1811,7 @@ fn lower_sketch_legend(
     l: &Legend,
     cfg: &SketchConfig,
     viewport: (f32, f32),
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
     let roughness = if cfg.roughness.is_finite() {
@@ -1768,9 +1822,24 @@ fn lower_sketch_legend(
     out.push(SketchItem::GroupOpen(SketchGroup::default()));
     for shape in l.marker() {
         match shape {
-            Component::Rect(r) => lower_sketch_rect(out, &r, roughness, viewport, None, false, rng),
-            Component::Circle(c) => lower_sketch_circle(out, &c, roughness, rng),
-            Component::Line(line) => lower_sketch_line(out, &line, roughness, rng),
+            Component::Rect(r) => lower_sketch_rect(
+                out,
+                &r,
+                roughness,
+                RectLowerOpts {
+                    viewport,
+                    chrome_role: None,
+                    explicit_chrome: false,
+                    retain_transparent,
+                },
+                rng,
+            ),
+            Component::Circle(c) => {
+                lower_sketch_circle(out, &c, roughness, retain_transparent, rng)
+            }
+            Component::Line(line) => {
+                lower_sketch_line(out, &line, roughness, retain_transparent, rng)
+            }
             _ => {}
         }
     }
@@ -1805,6 +1874,7 @@ fn lower_sketch_filled_cmds(
     out: &mut Vec<SketchItem>,
     shape: &FilledCmdPath<'_>,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
     let d = sketch_path_cmds_d(shape.cmds, roughness * 0.85, false, rng);
@@ -1835,8 +1905,14 @@ fn lower_sketch_filled_cmds(
                 ..Default::default()
             },
         );
-    } else if shape.auto_outline && roughness > 0.0 && fill_effective_opacity(shape.fill) >= 0.5 {
-        let outline = sketch_outline_color(shape.fill);
+    } else if shape.auto_outline
+        && roughness > 0.0
+        && let Some((outline, opacity)) = auto_outline_paint(
+            fill_effective_opacity(shape.fill) >= 0.5,
+            || sketch_outline_color(shape.fill),
+            retain_transparent,
+        )
+    {
         let sd = sketch_path_cmds_d(shape.cmds, roughness * 0.8, false, rng);
         push_stroke_path(
             out,
@@ -1844,7 +1920,7 @@ fn lower_sketch_filled_cmds(
             &StrokeStyle {
                 color: Some(outline),
                 width: 1.1,
-                opacity: Some("0.55"),
+                opacity: Some(opacity),
                 class: shape.class,
                 style: shape.style,
                 ..Default::default()
@@ -1853,7 +1929,13 @@ fn lower_sketch_filled_cmds(
     }
 }
 
-fn lower_sketch_pie(out: &mut Vec<SketchItem>, p: &Pie, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_pie(
+    out: &mut Vec<SketchItem>,
+    p: &Pie,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
     let mut buf = PathCmdBuf::with_capacity(16);
     p.emit_path(&mut buf);
     lower_sketch_filled_cmds(
@@ -1869,11 +1951,18 @@ fn lower_sketch_pie(out: &mut Vec<SketchItem>, p: &Pie, roughness: f32, rng: &mu
             title: &p.title,
         },
         roughness,
+        retain_transparent,
         rng,
     );
 }
 
-fn lower_sketch_sector(out: &mut Vec<SketchItem>, s: &Sector, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_sector(
+    out: &mut Vec<SketchItem>,
+    s: &Sector,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
     let mut buf = PathCmdBuf::with_capacity(8);
     s.emit_path(&mut buf);
     lower_sketch_filled_cmds(
@@ -1889,11 +1978,18 @@ fn lower_sketch_sector(out: &mut Vec<SketchItem>, s: &Sector, roughness: f32, rn
             title: &s.title,
         },
         roughness,
+        retain_transparent,
         rng,
     );
 }
 
-fn lower_sketch_ribbon(out: &mut Vec<SketchItem>, r: &Ribbon, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_ribbon(
+    out: &mut Vec<SketchItem>,
+    r: &Ribbon,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
     let mut buf = PathCmdBuf::with_capacity(8);
     r.emit_path(&mut buf);
     lower_sketch_filled_cmds(
@@ -1909,11 +2005,18 @@ fn lower_sketch_ribbon(out: &mut Vec<SketchItem>, r: &Ribbon, roughness: f32, rn
             title: &r.title,
         },
         roughness,
+        retain_transparent,
         rng,
     );
 }
 
-fn lower_sketch_shape(out: &mut Vec<SketchItem>, s: &Shape, roughness: f32, rng: &mut SketchRng) {
+fn lower_sketch_shape(
+    out: &mut Vec<SketchItem>,
+    s: &Shape,
+    roughness: f32,
+    retain_transparent: bool,
+    rng: &mut SketchRng,
+) {
     let mut buf = PathCmdBuf::with_capacity(s.rings.iter().map(Vec::len).sum());
     s.emit_path(&mut buf);
     if buf.cmds.is_empty() {
@@ -1924,11 +2027,15 @@ fn lower_sketch_shape(out: &mut Vec<SketchItem>, s: &Shape, roughness: f32, rng:
         return;
     }
 
-    let no_fill = s.fill.is_none_or(|c| c.is_transparent());
-    let no_stroke = s.color.is_none_or(|c| c.is_transparent()) || s.stroke_width <= 0.0;
+    let has_fill = s
+        .fill
+        .is_some_and(|c| retain_transparent || !c.is_transparent());
+    let has_stroke = s.stroke_width > 0.0
+        && s.color
+            .is_some_and(|c| retain_transparent || !c.is_transparent());
     let fill_d = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, rng);
 
-    if !no_fill {
+    if has_fill {
         out.push(SketchItem::Path(SketchPath {
             d: fill_d,
             fill: Some(
@@ -1947,7 +2054,7 @@ fn lower_sketch_shape(out: &mut Vec<SketchItem>, s: &Shape, roughness: f32, rng:
         }));
     }
 
-    if !no_stroke {
+    if has_stroke {
         let stroke_d = sketch_path_cmds_d(&buf.cmds, roughness * 0.75, false, rng);
         push_stroke_path(
             out,
@@ -1960,7 +2067,7 @@ fn lower_sketch_shape(out: &mut Vec<SketchItem>, s: &Shape, roughness: f32, rng:
                 ..Default::default()
             },
         );
-    } else if no_fill {
+    } else if !has_fill {
         out.push(SketchItem::Passthrough(Component::Shape(s.clone())));
     }
 }
@@ -1986,12 +2093,13 @@ fn lower_sketch_smooth_line_fill(
     s: &SmoothLineFill,
     monotone_y: bool,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
-    if s.points.is_empty() || s.fill.is_transparent() {
+    if s.points.is_empty() || (!retain_transparent && s.fill.is_transparent()) {
         return;
     }
-    if roughness <= 0.0 || s.points.len() < 2 {
+    if !retain_transparent && (roughness <= 0.0 || s.points.len() < 2) {
         out.push(SketchItem::Passthrough(if monotone_y {
             Component::MonotoneSmoothLineFill(s.clone())
         } else {
@@ -2009,12 +2117,13 @@ fn lower_sketch_straight_line_fill(
     out: &mut Vec<SketchItem>,
     s: &StraightLineFill,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
-    if s.points.is_empty() || s.fill.is_transparent() {
+    if s.points.is_empty() || (!retain_transparent && s.fill.is_transparent()) {
         return;
     }
-    if roughness <= 0.0 || s.points.len() < 2 {
+    if !retain_transparent && (roughness <= 0.0 || s.points.len() < 2) {
         out.push(SketchItem::Passthrough(Component::StraightLineFill(
             s.clone(),
         )));
@@ -2073,13 +2182,18 @@ fn lower_sketch_raw_path(
     out: &mut Vec<SketchItem>,
     r: &RawPath,
     roughness: f32,
+    retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
     if r.d.is_empty() {
         return;
     }
-    let has_fill = r.fill.is_some_and(|c| !c.is_transparent());
-    let has_stroke = r.stroke.is_some_and(|c| !c.is_transparent()) && r.stroke_width > 0.0;
+    let has_fill = r
+        .fill
+        .is_some_and(|c| retain_transparent || !c.is_transparent());
+    let has_stroke = r.stroke_width > 0.0
+        && r.stroke
+            .is_some_and(|c| retain_transparent || !c.is_transparent());
     if has_trigger_class(r.class.as_ref()) || (!has_fill && !has_stroke) {
         out.push(SketchItem::Passthrough(Component::RawPath(r.clone())));
         return;
@@ -2174,14 +2288,17 @@ pub(crate) fn lower_component(
     };
     let mut rng = SketchRng::new(cfg.seed, index);
     match c {
-        Component::Line(l) => lower_sketch_line(out, l, roughness, &mut rng),
+        Component::Line(l) => lower_sketch_line(out, l, roughness, retain_transparent, &mut rng),
         Component::Rect(r) => lower_sketch_rect(
             out,
             r,
             roughness,
-            viewport,
-            chrome_role,
-            explicit_chrome,
+            RectLowerOpts {
+                viewport,
+                chrome_role,
+                explicit_chrome,
+                retain_transparent,
+            },
             &mut rng,
         ),
         Component::Polyline(p) => {
@@ -2207,8 +2324,12 @@ pub(crate) fn lower_component(
                 },
             );
         }
-        Component::Circle(circle) => lower_sketch_circle(out, circle, roughness, &mut rng),
-        Component::Polygon(p) => lower_sketch_polygon(out, p, roughness, &mut rng),
+        Component::Circle(circle) => {
+            lower_sketch_circle(out, circle, roughness, retain_transparent, &mut rng)
+        }
+        Component::Polygon(p) => {
+            lower_sketch_polygon(out, p, roughness, retain_transparent, &mut rng)
+        }
         Component::Arrow(a) => {
             let half = a.width / 2.0;
             let pts = vec![
@@ -2237,6 +2358,7 @@ pub(crate) fn lower_component(
                     ..Default::default()
                 },
                 roughness,
+                retain_transparent,
                 &mut rng,
             );
         }
@@ -2257,8 +2379,13 @@ pub(crate) fn lower_component(
                 dataset: Vec::new(),
                 title: None,
             }));
-            if roughness > 0.0 && !b.fill.is_transparent() && b.fill.opacity() >= 0.5 {
-                let outline = darken_color(b.fill, 0.32);
+            if roughness > 0.0
+                && let Some((outline, opacity)) = auto_outline_paint(
+                    !b.fill.is_transparent() && b.fill.opacity() >= 0.5,
+                    || darken_color(b.fill, 0.32),
+                    retain_transparent,
+                )
+            {
                 let sd = sketch_path_cmds_d(&buf.cmds, roughness * 0.8, false, &mut rng);
                 push_stroke_path(
                     out,
@@ -2266,7 +2393,7 @@ pub(crate) fn lower_component(
                     &StrokeStyle {
                         color: Some(outline),
                         width: 1.0,
-                        opacity: Some("0.55"),
+                        opacity: Some(opacity),
                         ..Default::default()
                     },
                 );
@@ -2292,6 +2419,7 @@ pub(crate) fn lower_component(
                 ..Default::default()
             },
             roughness,
+            retain_transparent,
             &mut rng,
         ),
         Component::MonotoneSmoothLine(s) => lower_sketch_base_line(
@@ -2310,6 +2438,7 @@ pub(crate) fn lower_component(
                 ..Default::default()
             },
             roughness,
+            retain_transparent,
             &mut rng,
         ),
         Component::StraightLine(s) => lower_sketch_base_line(
@@ -2329,16 +2458,17 @@ pub(crate) fn lower_component(
                 ..Default::default()
             },
             roughness,
+            retain_transparent,
             &mut rng,
         ),
         Component::SmoothLineFill(s) => {
-            lower_sketch_smooth_line_fill(out, s, false, roughness, &mut rng)
+            lower_sketch_smooth_line_fill(out, s, false, roughness, retain_transparent, &mut rng)
         }
         Component::MonotoneSmoothLineFill(s) => {
-            lower_sketch_smooth_line_fill(out, s, true, roughness, &mut rng)
+            lower_sketch_smooth_line_fill(out, s, true, roughness, retain_transparent, &mut rng)
         }
         Component::StraightLineFill(s) => {
-            lower_sketch_straight_line_fill(out, s, roughness, &mut rng)
+            lower_sketch_straight_line_fill(out, s, roughness, retain_transparent, &mut rng)
         }
         Component::SmoothBand(b) => lower_sketch_smooth_band(out, b, false, roughness, &mut rng),
         Component::MonotoneSmoothBand(b) => {
@@ -2346,12 +2476,20 @@ pub(crate) fn lower_component(
         }
         Component::Grid(g) => lower_sketch_grid(out, g, roughness, &mut rng),
         Component::Axis(a) => lower_sketch_axis(out, a, cfg, &mut rng, retain_transparent)?,
-        Component::Legend(l) => lower_sketch_legend(out, l, cfg, viewport, &mut rng),
-        Component::Pie(p) => lower_sketch_pie(out, p, roughness, &mut rng),
-        Component::Sector(s) => lower_sketch_sector(out, s, roughness, &mut rng),
-        Component::Ribbon(r) => lower_sketch_ribbon(out, r, roughness, &mut rng),
-        Component::Shape(s) => lower_sketch_shape(out, s, roughness, &mut rng),
-        Component::RawPath(r) => lower_sketch_raw_path(out, r, roughness, &mut rng),
+        Component::Legend(l) => {
+            lower_sketch_legend(out, l, cfg, viewport, retain_transparent, &mut rng)
+        }
+        Component::Pie(p) => lower_sketch_pie(out, p, roughness, retain_transparent, &mut rng),
+        Component::Sector(s) => {
+            lower_sketch_sector(out, s, roughness, retain_transparent, &mut rng)
+        }
+        Component::Ribbon(r) => {
+            lower_sketch_ribbon(out, r, roughness, retain_transparent, &mut rng)
+        }
+        Component::Shape(s) => lower_sketch_shape(out, s, roughness, retain_transparent, &mut rng),
+        Component::RawPath(r) => {
+            lower_sketch_raw_path(out, r, roughness, retain_transparent, &mut rng)
+        }
         Component::LinkOpen { .. }
         | Component::LinkClose
         | Component::GroupOpen { .. }
@@ -2408,6 +2546,7 @@ mod tests {
                 ..Default::default()
             },
             1.0,
+            false,
             &mut rng,
         );
         assert!(matches!(

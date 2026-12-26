@@ -913,7 +913,7 @@ impl Canvas {
         }
 
         let (vb_w, vb_h) = self.view_box.unwrap_or((self.width, self.height));
-        let mut grad_seen = HashSet::new();
+        let mut grad_seen = (!self.retain_transparent).then(HashSet::new);
         if let Some(cfg) = &self.sketch {
             let mut items = Vec::with_capacity(components.len().saturating_mul(2));
             for (i, c) in components.iter().enumerate() {
@@ -934,7 +934,7 @@ impl Canvas {
                     emit_sketch_item(
                         item,
                         sink,
-                        &mut grad_seen,
+                        grad_seen.as_mut(),
                         self.text_as_paths,
                         self.retain_transparent,
                     )?;
@@ -945,7 +945,7 @@ impl Canvas {
                 emit_component_with_options(
                     c,
                     sink,
-                    &mut grad_seen,
+                    grad_seen.as_mut(),
                     text_default_font,
                     self.text_as_paths,
                     self.retain_transparent,
@@ -955,7 +955,7 @@ impl Canvas {
             emit_components_grouped(
                 &components,
                 sink,
-                &mut grad_seen,
+                grad_seen.as_mut(),
                 root_font,
                 text_default_font,
                 self.text_as_paths,
@@ -1272,7 +1272,7 @@ fn is_tip_text(c: &Component) -> Option<&Text> {
 fn emit_components_grouped(
     components: &[Component],
     sink: &mut impl TagSink,
-    grad_seen: &mut HashSet<String>,
+    mut grad_seen: Option<&mut HashSet<String>>,
     root_font: Option<&str>,
     text_default_font: Option<&str>,
     text_as_paths: bool,
@@ -1303,7 +1303,7 @@ fn emit_components_grouped(
                         emit_component_with_options(
                             &components[k],
                             sink,
-                            grad_seen,
+                            grad_seen.as_deref_mut(),
                             text_default_font,
                             text_as_paths,
                             retain_transparent,
@@ -1341,7 +1341,7 @@ fn emit_components_grouped(
                 }
                 if j - i >= 2 {
                     if let Some(fill) = &first.fill {
-                        emit_fill_svg_defs(sink, fill, Some(grad_seen));
+                        emit_fill_svg_defs(sink, fill, grad_seen.as_deref_mut());
                     }
                     let mut w = TagWriter::open(sink, TAG_GROUP);
                     w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color)
@@ -1495,7 +1495,7 @@ fn emit_components_grouped(
                 }
                 if j - i >= 2 {
                     if let Some(ref fill) = first.gradient {
-                        emit_fill_svg_defs(sink, fill, Some(grad_seen));
+                        emit_fill_svg_defs(sink, fill, grad_seen.as_deref_mut());
                     }
                     let mut w = TagWriter::open(sink, TAG_GROUP);
                     w.color(ATTR_STROKE, ATTR_STROKE_OPACITY, first.color);
@@ -1561,7 +1561,7 @@ fn emit_components_grouped(
         emit_component_with_options(
             &components[i],
             sink,
-            grad_seen,
+            grad_seen.as_deref_mut(),
             text_default_font,
             text_as_paths,
             retain_transparent,
@@ -1577,7 +1577,7 @@ static TAG_STYLE_ELEM: &str = "style";
 fn emit_sketch_item(
     item: &SketchItem,
     sink: &mut impl TagSink,
-    grad_seen: &mut HashSet<String>,
+    grad_seen: Option<&mut HashSet<String>>,
     text_as_paths: bool,
     retain_transparent: bool,
 ) -> Result<()> {
@@ -1619,7 +1619,7 @@ fn emit_sketch_item(
         }
         SketchItem::Path(p) => {
             if let Some(Some((ref fill, _, true))) = p.fill {
-                emit_fill_svg_defs(sink, fill, Some(grad_seen));
+                emit_fill_svg_defs(sink, fill, grad_seen);
             }
             let mut w = TagWriter::open(sink, TAG_PATH);
             w.text(ATTR_D, &p.d);
@@ -2096,36 +2096,36 @@ fn transform_primitive_component(c: &mut Component, dx: f32, dy: f32, sx: f32, s
 fn emit_component_with_options(
     c: &Component,
     sink: &mut impl TagSink,
-    grad_seen: &mut HashSet<String>,
+    grad_seen: Option<&mut HashSet<String>>,
     default_font: Option<&str>,
     text_as_paths: bool,
     retain_transparent: bool,
 ) -> Result<()> {
     match c {
         Component::Line(c) => c.emit_svg(sink),
-        Component::Rect(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Rect(c) => c.emit_svg(sink, grad_seen),
         Component::Arrow(c) => c.emit_svg(sink),
         Component::Bubble(c) => c.emit_svg(sink),
         Component::Polyline(c) => c.emit_svg(sink),
         Component::Circle(c) => c.emit_svg(sink),
-        Component::Polygon(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Polygon(c) => c.emit_svg(sink, grad_seen),
         Component::Text(c) => c.emit_svg_with_options(sink, default_font, text_as_paths),
         Component::SmoothLine(c) => c.emit_svg(sink),
         Component::MonotoneSmoothLine(c) => c.emit_svg_monotone(sink),
         Component::StraightLine(c) => c.emit_svg(sink),
-        Component::SmoothLineFill(c) => c.emit_svg(sink, Some(grad_seen)),
-        Component::MonotoneSmoothLineFill(c) => c.emit_svg_monotone(sink, Some(grad_seen)),
+        Component::SmoothLineFill(c) => c.emit_svg(sink, grad_seen),
+        Component::MonotoneSmoothLineFill(c) => c.emit_svg_monotone(sink, grad_seen),
         Component::SmoothBand(c) => c.emit_svg(sink),
         Component::MonotoneSmoothBand(c) => c.emit_svg_monotone(sink),
-        Component::StraightLineFill(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::StraightLineFill(c) => c.emit_svg(sink, grad_seen),
         Component::Grid(c) => c.emit_svg(sink),
         Component::Axis(c) => {
             c.emit_svg_with_flags(sink, default_font, text_as_paths, retain_transparent)?
         }
         Component::Legend(c) => c.emit_svg_with_options(sink, default_font, false, text_as_paths),
-        Component::Pie(c) => c.emit_svg(sink, Some(grad_seen)),
-        Component::Sector(c) => c.emit_svg(sink, Some(grad_seen)),
-        Component::Ribbon(c) => c.emit_svg(sink, Some(grad_seen)),
+        Component::Pie(c) => c.emit_svg(sink, grad_seen),
+        Component::Sector(c) => c.emit_svg(sink, grad_seen),
+        Component::Ribbon(c) => c.emit_svg(sink, grad_seen),
         Component::Shape(c) => c.emit_svg(sink),
         Component::RawPath(c) => c.emit_svg(sink),
         Component::LinkOpen {
