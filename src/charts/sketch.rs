@@ -2010,6 +2010,85 @@ fn lower_sketch_ribbon(
     );
 }
 
+fn ring_signed_area(ring: &[Point]) -> f32 {
+    if ring.len() < 3 {
+        return 0.0;
+    }
+    let mut area = 0.0_f32;
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        area += a.x * b.y - b.x * a.y;
+    }
+    area
+}
+
+fn point_in_ring(ring: &[Point], x: f32, y: f32) -> bool {
+    let n = ring.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut prev = ring[n - 1];
+    for &curr in ring {
+        if (curr.y > y) != (prev.y > y) {
+            let x_intersect = (prev.x - curr.x) * (y - curr.y) / (prev.y - curr.y) + curr.x;
+            if x < x_intersect {
+                inside = !inside;
+            }
+        }
+        prev = curr;
+    }
+    inside
+}
+
+fn ring_strictly_inside(inner: &[Point], outer: &[Point]) -> bool {
+    if inner.is_empty() || outer.len() < 3 {
+        return false;
+    }
+    let mut hits = 0usize;
+    let mut checked = 0usize;
+    for &p in inner {
+        if outer
+            .iter()
+            .any(|&q| (q.x - p.x).abs() < 1e-4 && (q.y - p.y).abs() < 1e-4)
+        {
+            continue;
+        }
+        checked += 1;
+        if point_in_ring(outer, p.x, p.y) {
+            hits += 1;
+        }
+    }
+    checked > 0 && hits * 2 >= checked
+}
+
+fn orient_shape_rings(rings: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    let outer_positive = rings.first().is_none_or(|r| ring_signed_area(r) >= 0.0);
+    rings
+        .iter()
+        .enumerate()
+        .map(|(i, ring)| {
+            if ring.len() < 3 {
+                return ring.clone();
+            }
+            let depth = (0..rings.len())
+                .filter(|&j| j != i && ring_strictly_inside(ring, &rings[j]))
+                .count();
+            let want_positive = if depth.is_multiple_of(2) {
+                outer_positive
+            } else {
+                !outer_positive
+            };
+            let mut out = ring.clone();
+            if (ring_signed_area(&out) >= 0.0) != want_positive {
+                out.reverse();
+            }
+            out
+        })
+        .collect()
+}
+
 fn lower_sketch_shape(
     out: &mut Vec<SketchItem>,
     s: &Shape,
@@ -2017,8 +2096,18 @@ fn lower_sketch_shape(
     retain_transparent: bool,
     rng: &mut SketchRng,
 ) {
+    let oriented;
+    let path_shape = if s.rings.len() > 1 {
+        oriented = Shape {
+            rings: orient_shape_rings(&s.rings),
+            ..Default::default()
+        };
+        &oriented
+    } else {
+        s
+    };
     let mut buf = PathCmdBuf::with_capacity(s.rings.iter().map(Vec::len).sum());
-    s.emit_path(&mut buf);
+    path_shape.emit_path(&mut buf);
     if buf.cmds.is_empty() {
         return;
     }

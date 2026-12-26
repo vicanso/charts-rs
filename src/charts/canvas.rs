@@ -723,12 +723,20 @@ impl Canvas {
         self
     }
     /// Clones and returns the components of the canvas in paint order: what
-    /// [`svg`](Self::svg) serialises, followed by overlay texts written over
-    /// the chart. Their coordinates are in the [`view_box`](Self::view_box)
-    /// coordinate space.
+    /// [`svg`](Self::svg) serialises (including any [`Self::sub_canvases`]
+    /// transformed into root coordinate space), followed by overlay texts
+    /// written over the chart. Their coordinates are in the
+    /// [`view_box`](Self::view_box) coordinate space.
     pub fn to_components(&self) -> Vec<Component> {
         let (vb_w, vb_h) = self.view_box();
         let mut components = self.components.borrow().clone();
+        for child in &self.sub_canvases {
+            let (dx, dy, s) = sub_canvas_transform(child);
+            for mut comp in child.to_components() {
+                transform_component(&mut comp, dx, dy, s, s);
+                components.push(comp);
+            }
+        }
         components.extend(
             self.texts
                 .iter()
@@ -766,16 +774,28 @@ impl Canvas {
                 )?;
             }
             lower_sketch_items_to_primitives(items, &mut out)?;
-            for text in self.texts.iter() {
-                if let Some(t) = text.text(vb_w, vb_h) {
-                    out.push(Component::Text(super::sketch::text_with_sketch_font(
-                        &t, cfg,
-                    )));
-                }
-            }
         } else {
-            for component in self.to_components() {
-                expand_component_primitives(component, &mut out)?;
+            for component in self.components.borrow().iter() {
+                expand_component_primitives(component.clone(), &mut out)?;
+            }
+        }
+
+        for child in &self.sub_canvases {
+            let child_primitives = child.to_primitive_components()?;
+            let (dx, dy, s) = sub_canvas_transform(child);
+            for mut comp in child_primitives {
+                transform_component(&mut comp, dx, dy, s, s);
+                out.push(comp);
+            }
+        }
+
+        for text in self.texts.iter() {
+            if let Some(t) = text.text(vb_w, vb_h) {
+                let t = match &self.sketch {
+                    Some(cfg) => super::sketch::text_with_sketch_font(&t, cfg),
+                    None => t,
+                };
+                out.push(Component::Text(t));
             }
         }
 
@@ -785,25 +805,6 @@ impl Canvas {
 
         if self.text_as_paths {
             convert_texts_to_raw_paths(&mut out, fallback_font);
-        }
-
-        for child in &self.sub_canvases {
-            let child_primitives = child.to_primitive_components()?;
-            let (cvw, cvh) = child.view_box();
-            let sx = if cvw > 0.0 && cvw.is_finite() {
-                child.width / cvw
-            } else {
-                1.0
-            };
-            let sy = if cvh > 0.0 && cvh.is_finite() {
-                child.height / cvh
-            } else {
-                1.0
-            };
-            for mut comp in child_primitives {
-                transform_primitive_component(&mut comp, child.x, child.y, sx, sy);
-                out.push(comp);
-            }
         }
         Ok(out)
     }
@@ -866,6 +867,11 @@ impl Canvas {
         let fallback_font = self.default_font_family.as_deref();
         let root_font = self.resolve_root_font(&components);
         let text_default_font = root_font.or(fallback_font);
+        let sketch_text_font = if self.text_as_paths {
+            text_default_font
+        } else {
+            root_font
+        };
         let acc_title = self
             .accessibility
             .as_ref()
@@ -935,6 +941,7 @@ impl Canvas {
                         item,
                         sink,
                         grad_seen.as_mut(),
+                        sketch_text_font,
                         self.text_as_paths,
                         self.retain_transparent,
                     )?;
@@ -978,7 +985,7 @@ impl Canvas {
             if let Some(text) = text.text(vb_w, vb_h) {
                 match &self.sketch {
                     Some(cfg) => super::sketch::text_with_sketch_font(&text, cfg)
-                        .emit_svg_with_options(sink, None, self.text_as_paths),
+                        .emit_svg_with_options(sink, sketch_text_font, self.text_as_paths),
                     None => text.emit_svg_with_options(sink, text_default_font, self.text_as_paths),
                 }
             }
@@ -1578,13 +1585,19 @@ fn emit_sketch_item(
     item: &SketchItem,
     sink: &mut impl TagSink,
     grad_seen: Option<&mut HashSet<String>>,
+    text_default_font: Option<&str>,
     text_as_paths: bool,
     retain_transparent: bool,
 ) -> Result<()> {
     match item {
-        SketchItem::Passthrough(c) => {
-            emit_component_with_options(c, sink, grad_seen, None, text_as_paths, retain_transparent)
-        }
+        SketchItem::Passthrough(c) => emit_component_with_options(
+            c,
+            sink,
+            grad_seen,
+            text_default_font,
+            text_as_paths,
+            retain_transparent,
+        ),
         SketchItem::GroupOpen(g) => {
             let mut w = TagWriter::open(sink, TAG_GROUP);
             if g.fill_none {
@@ -1880,7 +1893,7 @@ fn convert_texts_to_raw_paths(components: &mut Vec<Component>, default_font: Opt
                 }
                 components.push(Component::RawPath(RawPath {
                     d,
-                    fill: t.font_color,
+                    fill: Some(t.font_color.unwrap_or_else(Color::black)),
                     stroke: None,
                     stroke_width: 0.0,
                     stroke_dash_array: None,
@@ -1898,7 +1911,27 @@ fn convert_texts_to_raw_paths(components: &mut Vec<Component>, default_font: Opt
     }
 }
 
-fn transform_primitive_component(c: &mut Component, dx: f32, dy: f32, sx: f32, sy: f32) {
+fn sub_canvas_transform(child: &Canvas) -> (f32, f32, f32) {
+    let (cvw, cvh) = child.view_box();
+    if cvw > 0.0
+        && cvh > 0.0
+        && cvw.is_finite()
+        && cvh.is_finite()
+        && child.width > 0.0
+        && child.height > 0.0
+        && child.width.is_finite()
+        && child.height.is_finite()
+    {
+        let s = (child.width / cvw).min(child.height / cvh);
+        let dx = child.x + (child.width - cvw * s) * 0.5;
+        let dy = child.y + (child.height - cvh * s) * 0.5;
+        (dx, dy, s)
+    } else {
+        (child.x, child.y, 1.0)
+    }
+}
+
+fn transform_component(c: &mut Component, dx: f32, dy: f32, sx: f32, sy: f32) {
     if dx == 0.0 && dy == 0.0 && (sx - 1.0).abs() <= 1e-6 && (sy - 1.0).abs() <= 1e-6 {
         return;
     }
@@ -2080,10 +2113,37 @@ fn transform_primitive_component(c: &mut Component, dx: f32, dy: f32, sx: f32, s
                 }
             }
         }
-        Component::Axis(_)
-        | Component::Grid(_)
-        | Component::Legend(_)
-        | Component::LinkOpen { .. }
+        Component::Axis(a) => {
+            a.left = a.left * sx + dx;
+            a.top = a.top * sy + dy;
+            a.width *= sx;
+            a.height *= sy;
+            if scaled {
+                a.tick_length *= avg_s;
+                a.name_gap *= avg_s;
+                a.font_size *= avg_s;
+                if a.stroke_width > 0.0 {
+                    a.stroke_width *= avg_s;
+                }
+            }
+        }
+        Component::Grid(g) => {
+            g.left = g.left * sx + dx;
+            g.right = g.right * sx + dx;
+            g.top = g.top * sy + dy;
+            g.bottom = g.bottom * sy + dy;
+            if scaled && g.stroke_width > 0.0 {
+                g.stroke_width *= avg_s;
+            }
+        }
+        Component::Legend(l) => {
+            l.left = l.left * sx + dx;
+            l.top = l.top * sy + dy;
+            if scaled {
+                l.font_size *= avg_s;
+            }
+        }
+        Component::LinkOpen { .. }
         | Component::LinkClose
         | Component::GroupOpen { .. }
         | Component::GroupClose => {}
@@ -2148,8 +2208,8 @@ fn emit_component_with_options(
 mod tests {
     use super::Canvas;
     use crate::{
-        Align, Axis, Color, DEFAULT_FONT_FAMILY, Fill, Grid, Legend, LegendCategory, Line,
-        Polyline, RawPath, Rect, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill,
+        Align, Axis, Color, Component, DEFAULT_FONT_FAMILY, Fill, Grid, Legend, LegendCategory,
+        Line, Polyline, RawPath, Rect, SmoothLine, SmoothLineFill, StraightLine, StraightLineFill,
         Symbol, Text, TextSpan, convert_to_points,
     };
     use pretty_assertions::assert_eq;
@@ -3080,5 +3140,405 @@ mod tests {
             compact_sketch.contains(r#"d="M0 0&quot; onclick=&quot;alert(1)""#),
             "{compact_sketch}"
         );
+    }
+
+    #[test]
+    fn axis_default_text_as_paths_lowers_to_black_raw_path() {
+        let mut c = Canvas::new(300.0, 80.0);
+        c.text_as_paths = true;
+        c.axis(Axis {
+            data: vec!["Alpha".to_string(), "Beta".to_string()],
+            width: 200.0,
+            height: 30.0,
+            ..Default::default()
+        });
+        let prims = c.to_primitive_components().unwrap();
+        let text_paths: Vec<&RawPath> = prims
+            .iter()
+            .filter_map(|comp| match comp {
+                Component::RawPath(rp) if rp.stroke_width == 0.0 => Some(rp),
+                _ => None,
+            })
+            .collect();
+        assert!(!text_paths.is_empty());
+        for rp in text_paths {
+            assert_eq!(rp.fill, Some(Color::black()), "{rp:?}");
+        }
+    }
+
+    #[test]
+    fn sub_canvases_precede_root_overlay_texts_in_components_and_primitives() {
+        use crate::{BarChart, MultiChart};
+
+        let multi = MultiChart::from_json(
+            r#"{
+                "texts": [{"text": "RootOverlay", "left": 12, "top": 10}],
+                "child_charts": [
+                    {
+                        "type": "bar",
+                        "title_text": "ChildBar",
+                        "x_axis_data": ["A", "B"],
+                        "series_list": [{"name": "S", "data": [10, 20]}]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let root_canvas = multi.canvas().unwrap();
+
+        let comps = root_canvas.to_components();
+        assert!(
+            matches!(comps.last(), Some(Component::Text(t)) if t.text == "RootOverlay"),
+            "root overlay text must be last in to_components(): {comps:?}"
+        );
+        assert!(
+            comps.iter().any(|c| matches!(c, Component::Axis(_))),
+            "child components should be flattened into to_components()"
+        );
+
+        let prims = root_canvas.to_primitive_components().unwrap();
+        assert!(
+            matches!(prims.last(), Some(Component::Text(t)) if t.text == "RootOverlay"),
+            "root overlay text must be last in to_primitive_components(): {prims:?}"
+        );
+        assert!(
+            prims.iter().any(|c| matches!(c, Component::Line(_))),
+            "child axis/grid primitives should precede root overlay"
+        );
+
+        // Also verify with root text_as_paths: true when a manual child canvas uses text_as_paths: false.
+        let mut parent = Canvas::new(400.0, 200.0);
+        parent.text_as_paths = true;
+        let bar = BarChart::new(
+            vec![("S", vec![5.0, 10.0]).into()],
+            vec!["X".into(), "Y".into()],
+        )
+        .canvas()
+        .unwrap();
+        parent.push_sub_canvas(bar);
+        parent.set_texts(vec![super::OverlayText {
+            config: crate::TextConfig {
+                text: "OverlayPath".to_string(),
+                left: Some(10.0),
+                top: Some(10.0),
+                font: crate::FontConfig {
+                    size: 14.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            font_family: DEFAULT_FONT_FAMILY.to_string(),
+        }]);
+        let path_prims = parent.to_primitive_components().unwrap();
+        assert!(
+            !path_prims.iter().any(|c| matches!(c, Component::Text(_))),
+            "expected all texts converted to RawPath"
+        );
+        let first_text_only_svg = parent.texts[0]
+            .text(400.0, 200.0)
+            .unwrap()
+            .to_path_d(None, None);
+        assert!(
+            matches!(
+                path_prims.last(),
+                Some(Component::RawPath(rp)) if rp.d == first_text_only_svg
+            ),
+            "root overlay RawPath must be painted last"
+        );
+    }
+
+    #[test]
+    fn sub_canvas_view_box_uses_uniform_xmid_ymid_meet_scaling_and_guards_invalid() {
+        // Non-square viewBox (100x50) placed into 200x200 at (10, 20):
+        // s = min(200/100, 200/50) = 2.0, dx = 10 + (200 - 200)*0.5 = 10, dy = 20 + (200 - 100)*0.5 = 70.
+        let mut child = Canvas::new_width_xy(200.0, 200.0, 10.0, 20.0);
+        child.view_box = Some((100.0, 50.0));
+        child.rect(Rect {
+            fill: Some(Color::from((84, 112, 198)).into()),
+            left: 5.0,
+            top: 4.0,
+            width: 20.0,
+            height: 10.0,
+            ..Default::default()
+        });
+        let mut root = Canvas::new(300.0, 300.0);
+        root.push_sub_canvas(child);
+
+        for list in [
+            root.to_components(),
+            root.to_primitive_components().unwrap(),
+        ] {
+            let Some(Component::Rect(r)) = list.first() else {
+                panic!("expected transformed Rect: {list:?}");
+            };
+            assert!((r.left - 20.0).abs() < 1e-4, "left={}", r.left);
+            assert!((r.top - 78.0).abs() < 1e-4, "top={}", r.top);
+            assert!((r.width - 40.0).abs() < 1e-4, "width={}", r.width);
+            assert!((r.height - 20.0).abs() < 1e-4, "height={}", r.height);
+        }
+
+        // Invalid/non-positive viewBox falls back to s = 1.0 and offset (child.x, child.y).
+        for bad_vb in [(0.0, 50.0), (100.0, -5.0), (f32::NAN, 50.0)] {
+            let mut bad_child = Canvas::new_width_xy(200.0, 200.0, 12.0, 18.0);
+            bad_child.view_box = Some(bad_vb);
+            bad_child.rect(Rect {
+                fill: Some(Color::black().into()),
+                left: 3.0,
+                top: 4.0,
+                width: 10.0,
+                height: 20.0,
+                ..Default::default()
+            });
+            let mut bad_root = Canvas::new(300.0, 300.0);
+            bad_root.push_sub_canvas(bad_child);
+            let prims = bad_root.to_primitive_components().unwrap();
+            let Some(Component::Rect(r)) = prims.first() else {
+                panic!("expected fallback Rect for {bad_vb:?}");
+            };
+            assert!((r.left - 15.0).abs() < 1e-4);
+            assert!((r.top - 22.0).abs() < 1e-4);
+            assert!((r.width - 10.0).abs() < 1e-4);
+            assert!((r.height - 20.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn multi_ring_shape_holes_keep_opposite_winding_in_sketch_and_primitives() {
+        use crate::{Point, Shape, SketchConfig};
+
+        let subpath_signed_area = |cmds: &[crate::charts::path::PathCmd]| -> Vec<f32> {
+            let mut areas = Vec::new();
+            let mut cur_pts: Vec<Point> = Vec::new();
+            for cmd in cmds {
+                match *cmd {
+                    crate::charts::path::PathCmd::MoveTo(x, y) => {
+                        if cur_pts.len() >= 3 {
+                            let mut a = 0.0_f32;
+                            for i in 0..cur_pts.len() {
+                                let p0 = cur_pts[i];
+                                let p1 = cur_pts[(i + 1) % cur_pts.len()];
+                                a += p0.x * p1.y - p1.x * p0.y;
+                            }
+                            areas.push(a);
+                        }
+                        cur_pts.clear();
+                        cur_pts.push(Point { x, y });
+                    }
+                    crate::charts::path::PathCmd::LineTo(x, y) => {
+                        cur_pts.push(Point { x, y });
+                    }
+                    crate::charts::path::PathCmd::CubicTo(_, _, _, _, x, y) => {
+                        cur_pts.push(Point { x, y });
+                    }
+                    crate::charts::path::PathCmd::QuadTo(_, _, x, y) => {
+                        cur_pts.push(Point { x, y });
+                    }
+                    crate::charts::path::PathCmd::ArcTo { x, y, .. } => {
+                        cur_pts.push(Point { x, y });
+                    }
+                    crate::charts::path::PathCmd::Close => {}
+                }
+            }
+            if cur_pts.len() >= 3 {
+                let mut a = 0.0_f32;
+                for i in 0..cur_pts.len() {
+                    let p0 = cur_pts[i];
+                    let p1 = cur_pts[(i + 1) % cur_pts.len()];
+                    a += p0.x * p1.y - p1.x * p0.y;
+                }
+                areas.push(a);
+            }
+            areas
+        };
+
+        // Both exterior and hole wound in the same direction (CCW / positive).
+        let outer = vec![
+            Point { x: 10.0, y: 10.0 },
+            Point { x: 110.0, y: 10.0 },
+            Point { x: 110.0, y: 110.0 },
+            Point { x: 10.0, y: 110.0 },
+        ];
+        let hole = vec![
+            Point { x: 35.0, y: 35.0 },
+            Point { x: 85.0, y: 35.0 },
+            Point { x: 85.0, y: 85.0 },
+            Point { x: 35.0, y: 85.0 },
+        ];
+
+        let mut c = Canvas::new(120.0, 120.0);
+        c.sketch = Some(SketchConfig::default());
+        c.shape(Shape {
+            fill: Some((84, 112, 198).into()),
+            rings: vec![outer, hole],
+            ..Default::default()
+        });
+
+        let prims = c.to_primitive_components().unwrap();
+        let fill_rp = prims
+            .iter()
+            .find_map(|comp| match comp {
+                Component::RawPath(rp) if rp.fill.is_some() => Some(rp),
+                _ => None,
+            })
+            .expect("expected lowered fill RawPath");
+        let cmds = super::super::sketch::parse_svg_path_cmds(&fill_rp.d);
+        let areas = subpath_signed_area(&cmds);
+        assert_eq!(2, areas.len(), "{:?}", fill_rp.d);
+        assert!(
+            areas[0] * areas[1] < 0.0,
+            "outer and hole subpaths must have opposite winding: {areas:?}"
+        );
+
+        #[cfg(feature = "png")]
+        {
+            // Confirm RawPath serialized standalone (nonzero fill rule) keeps center (60, 60) hollow.
+            let mut rp_svg = String::from(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">"#,
+            );
+            fill_rp.write_svg(&mut rp_svg);
+            rp_svg.push_str("</svg>");
+            let (w, h, rgba) = crate::svg_to_rgba(&rp_svg, None, None).unwrap();
+            assert_eq!((w, h), (120, 120));
+            let center_alpha = rgba[(60 * 120 + 60) * 4 + 3];
+            assert_eq!(
+                0, center_alpha,
+                "hole center should stay transparent under nonzero fill rule"
+            );
+            let ring_alpha = rgba[(20 * 120 + 20) * 4 + 3];
+            assert!(ring_alpha > 200, "outer ring should remain filled");
+        }
+    }
+
+    #[test]
+    fn multichart_sketch_font_and_fallback_font_match_between_svg_and_primitives() {
+        use crate::{ChartEnv, DEFAULT_FONT_DATA, MultiChart, SketchConfig};
+        use std::rc::Rc;
+
+        // 1. MultiChart root overlay texts inherit sketch.font_family in both svg() and primitives.
+        let multi = MultiChart::from_json(
+            r#"{
+                "sketch": {"roughness": 1.0, "font_family": "Comic Neue"},
+                "texts": [{"text": "SketchRootText", "left": 10, "top": 10}],
+                "child_charts": [
+                    {
+                        "type": "bar",
+                        "x_axis_data": ["A", "B"],
+                        "series_list": [{"name": "S", "data": [10, 20]}]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let multi_canvas = multi.canvas().unwrap();
+        let multi_svg = multi_canvas.svg().unwrap();
+        assert!(
+            multi_svg.contains(r#"font-family="Comic Neue""#)
+                && multi_svg.contains("SketchRootText"),
+            "{multi_svg}"
+        );
+        let prims = multi_canvas.to_primitive_components().unwrap();
+        assert!(
+            matches!(
+                prims.last(),
+                Some(Component::Text(t)) if t.text == "SketchRootText" && t.font_family.as_deref() == Some("Comic Neue")
+            ),
+            "{prims:?}"
+        );
+
+        // 2. Canvas with default_font_family + sketch(font_family: None) + text_as_paths uses fallback font.
+        let mut bytes = DEFAULT_FONT_DATA.to_vec();
+        let replace_utf16 = |data: &mut [u8], from: &str, to: &str| {
+            let from_u16: Vec<u8> = from.bytes().flat_map(|b| [0, b]).collect();
+            let to_u16: Vec<u8> = to.bytes().flat_map(|b| [0, b]).collect();
+            for i in 0..=data.len().saturating_sub(from_u16.len()) {
+                if &data[i..i + from_u16.len()] == from_u16.as_slice() {
+                    data[i..i + to_u16.len()].copy_from_slice(&to_u16);
+                }
+            }
+        };
+        replace_utf16(&mut bytes, "Roboto", "SkFntX");
+        let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let hmtx_off = (0..count)
+            .map(|i| 12 + i * 16)
+            .find(|&rec| &bytes[rec..rec + 4] == b"hmtx")
+            .map(|rec| u32::from_be_bytes(bytes[rec + 8..rec + 12].try_into().unwrap()) as usize)
+            .unwrap();
+        let hmtx_len = (0..count)
+            .map(|i| 12 + i * 16)
+            .find(|&rec| &bytes[rec..rec + 4] == b"hmtx")
+            .map(|rec| u32::from_be_bytes(bytes[rec + 12..rec + 16].try_into().unwrap()) as usize)
+            .unwrap();
+        for pos in (hmtx_off..hmtx_off + hmtx_len.min(4000)).step_by(4) {
+            if pos + 2 <= bytes.len() {
+                let adv = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+                let doubled = adv.saturating_mul(2);
+                bytes[pos..pos + 2].copy_from_slice(&doubled.to_be_bytes());
+            }
+        }
+
+        let mut env = ChartEnv::new();
+        env.add_font_buffers([bytes]).unwrap();
+        env.scope(|| -> crate::Result<()> {
+            let mut c = Canvas::new(200.0, 80.0);
+            c.default_font_family = Some(Rc::from("SkFntX"));
+            c.sketch = Some(SketchConfig {
+                roughness: 1.0,
+                seed: 1,
+                font_family: None,
+            });
+            c.text_as_paths = true;
+            c.text(Text {
+                text: "AB".to_string(),
+                font_size: Some(16.0),
+                font_color: Some((0, 0, 0).into()),
+                x: Some(10.0),
+                y: Some(25.0),
+                ..Default::default()
+            });
+            c.set_texts(vec![super::OverlayText {
+                config: crate::TextConfig {
+                    text: "CD".to_string(),
+                    left: Some(10.0),
+                    top: Some(45.0),
+                    font: crate::FontConfig {
+                        size: 14.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                font_family: String::new(),
+            }]);
+
+            let svg = c.svg()?;
+            let prims = c.to_primitive_components()?;
+            let prim_ds: Vec<&str> = prims
+                .iter()
+                .filter_map(|comp| match comp {
+                    Component::RawPath(rp) => Some(rp.d.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(2, prim_ds.len(), "{prims:?}");
+            for d in &prim_ds {
+                assert!(
+                    svg.contains(&format!(r#"d="{d}""#)),
+                    "svg() path must match to_primitive_components() fallback font:\nsvg={svg}\nd={d}"
+                );
+            }
+            let roboto_d = Text {
+                text: "AB".to_string(),
+                font_size: Some(16.0),
+                x: Some(10.0),
+                y: Some(25.0),
+                ..Default::default()
+            }
+            .to_path_d(Some(DEFAULT_FONT_FAMILY), None);
+            assert_ne!(
+                prim_ds[0], roboto_d,
+                "expected SkFntX advance width instead of Roboto fallback"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 }

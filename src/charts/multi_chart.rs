@@ -592,6 +592,7 @@ impl MultiChart {
         let mut root = canvas::Canvas::new(x, y);
         root.compact = self.compact;
         root.text_as_paths = self.text_as_paths;
+        root.sketch = self.sketch.clone();
         root.explicit_chrome = true;
         root.retain_transparent = retain_transparent;
         root.skip_root_font_hoist = true;
