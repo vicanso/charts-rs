@@ -10,11 +10,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::base::{ChartBase, XAxisMode};
+use super::base::{BarPlotSpec, ChartBase, Orientation, render_bar_plot};
 use super::canvas;
 use super::codec::{self, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::common::*;
-use super::component::*;
 use super::theme::{get_default_theme_name, get_theme};
 
 /// A vertical bar chart. Series can be individually switched to lines
@@ -81,6 +80,12 @@ impl codec::CoreChartCodec for BarChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for BarChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+}
+
 impl BarChart {
     /// Creates a bar chart from json.
     pub fn from_json(data: &str) -> canvas::Result<BarChart> {
@@ -138,153 +143,22 @@ impl BarChart {
         BarChart::new_with_theme(series_list, x_axis_data, &get_default_theme_name())
     }
     /// Converts bar chart to svg.
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        dc
-    }
-    /// Converts bar chart to svg.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
     pub fn canvas(&self) -> canvas::Result<canvas::Canvas> {
-        if self.bar_style == BarStyle::Dumbbell
-            && self.series_list.iter().any(|s| s.stack.is_some())
-        {
-            let mut chart = self.clone();
-            for s in &mut chart.series_list {
-                s.stack = None;
-            }
-            return chart.canvas();
-        }
-        // Shares of the stacks: the same chart, drawn from their percentages.
-        if self.stack_percent {
-            let mut chart = self.clone();
-            chart.base.apply_stack_percent(&mut chart.y_axis_configs);
-            // A full stack leaves no room above its bars for their labels.
-            if chart.series_label_position.is_none() {
-                chart.series_label_position = Some(Position::Inside);
-            }
-            return chart.canvas();
-        }
-        let c = self.new_canvas();
-        // Bars take a band around their x; a chart of lines only does not
-        // need that room at the ends of a continuous axis.
-        let has_bars = self
-            .series_list
-            .iter()
-            .any(|s| s.category != Some(SeriesCategory::Line));
-        let x_mode = if has_bars {
-            XAxisMode::Bands
-        } else {
-            XAxisMode::Points
-        };
-        let mut bar_series_list = vec![];
-        let mut line_series_list = vec![];
-        // filter line and bar series points
-        self.series_list.iter().for_each(|item| {
-            if let Some(ref cat) = item.category
-                && *cat == SeriesCategory::Line
-            {
-                line_series_list.push(item);
-                return;
-            }
-            bar_series_list.push(item);
-        });
-        let layout = self.layout_cartesian(c, &self.y_axis_configs, x_mode, &line_series_list);
-        let c = layout.canvas.clone();
-        let (left_y_axis_values, right_y_axis_values) = (&layout.left, &layout.right);
-        let axis_height = layout.axis_height;
-
-        // bar point
-        let max_height = layout.max_height;
-
-        let y_axis_values_list = vec![left_y_axis_values, right_y_axis_values];
-        let mut bar_series_labels_list = self.render_bar(
-            layout.plot(),
-            &bar_series_list,
-            &y_axis_values_list,
-            max_height,
-            layout.x_count,
-            layout.x.as_ref(),
-            self.radius,
-            self.animation.as_ref(),
-            self.tooltip.show,
-            self.series_label_position == Some(Position::Inside),
-            self.bar_style,
-        );
-
-        let (mut line_series_labels_list, line_anim_css) = self.render_line(
-            layout.plot(),
-            &line_series_list,
-            &y_axis_values_list,
-            max_height,
-            axis_height,
-            layout.x_count,
-            layout.x.as_ref(),
-            self.animation.as_ref(),
-            self.tooltip.show,
-        );
-
-        bar_series_labels_list.append(&mut line_series_labels_list);
-
-        self.render_series_label(layout.plot(), bar_series_labels_list);
-
-        let all_series: Vec<&Series> = self.series_list.iter().collect();
-        self.render_mark_line(layout.plot(), &all_series, &y_axis_values_list, max_height);
-
-        let mut css = String::new();
-        if let Some(ref anim) = self.animation {
-            if !bar_series_list.is_empty() {
-                if self.bar_style == BarStyle::Bar {
-                    css.push_str(&format!(
-                        "@keyframes bar-grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}} \
-                         .bar-anim{{transform-box:fill-box;transform-origin:center bottom;\
-                         animation:bar-grow {}ms {} both}}",
-                        anim.duration,
-                        anim.safe_easing()
-                    ));
-                } else {
-                    css.push_str(&format!(
-                        "@keyframes bar-fade{{from{{opacity:0}}to{{opacity:1}}}} \
-                         .bar-fade{{animation:bar-fade {}ms {} both}}",
-                        anim.duration,
-                        anim.safe_easing()
-                    ));
-                }
-            }
-            if !line_anim_css.is_empty() {
-                if !css.is_empty() {
-                    css.push(' ');
-                }
-                css.push_str(&line_anim_css);
-            }
-            if !css.is_empty() {
-                css.push(' ');
-                css.push_str(REDUCED_MOTION_STYLE);
-            }
-        }
-        if self.tooltip.show && !self.tooltip.title_only {
-            if !css.is_empty() {
-                css.push(' ');
-            }
-            css.push_str(TOOLTIP_STYLE);
-        }
-        if css.is_empty() {
-            Ok(c)
-        } else {
-            Ok(c.with_style(&css))
-        }
+        render_bar_plot(
+            &self.base,
+            &self.y_axis_configs,
+            BarPlotSpec {
+                orientation: Orientation::Vertical,
+                radius: self.radius,
+                series_label_position: self.series_label_position.clone(),
+                bar_style: self.bar_style,
+            },
+        )
     }
 }
 

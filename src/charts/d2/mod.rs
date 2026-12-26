@@ -23,7 +23,7 @@
 mod lower;
 mod parser;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 
@@ -46,7 +46,6 @@ pub struct D2Chart {
     /// `<a href="...">` elements. Defaults to `false` so untrusted D2 sources
     /// do not emit clickable links unless explicitly opted in.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(

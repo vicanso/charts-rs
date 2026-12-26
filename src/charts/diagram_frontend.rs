@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ObjectSpec, ValueShape, scalars};
 use super::diagram_lang::{
     DiagramIssue, DiagramLanguage, DiagramRenderOptions, DiagramSeverity, check_empty_or_mismatch,
@@ -37,17 +37,6 @@ use super::error::Error;
 use super::error::Result;
 use super::schema::{MAX_VALIDATION_ISSUES, RenderLimits, ValidationIssue};
 use super::theme::Theme;
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
-use super::theme::{get_default_theme_name, get_theme};
 
 /// Default source-byte structural limit shared by `max_diagram_source` and
 /// every per-language `max_<lang>_source` field.
@@ -67,7 +56,6 @@ pub(crate) enum DiagramCheckMode {
 #[derive(Default)]
 pub(crate) struct DiagramDecodeState {
     pub(crate) base: ChartBase,
-    pub(crate) state: DiagramState,
     pub(crate) source: String,
     pub(crate) allow_links: bool,
     #[cfg_attr(not(feature = "mermaid"), allow(dead_code))]
@@ -78,7 +66,7 @@ pub(crate) struct DiagramDecodeState {
 impl DiagramDecodeState {
     fn init_theme(&mut self, theme: Arc<Theme>) {
         self.allow_links = self.default_allow_links;
-        self.state = DiagramState::with_resolved_theme(&mut self.base, theme);
+        self.base.init_diagram_resolved_theme(theme);
     }
 
     pub(crate) fn init_mermaid_theme(&mut self, theme: Arc<Theme>) {
@@ -98,16 +86,13 @@ impl DiagramDecodeState {
     ) {
         match obj.get("theme") {
             Some(serde_json::Value::String(name)) if !name.is_empty() => {
-                self.state.theme_name = Some(name.clone());
-                self.state.custom_theme = None;
+                self.base.frame.bind_named_theme(name);
             }
             Some(serde_json::Value::Object(_)) => {
-                self.state.theme_name = None;
-                self.state.custom_theme = Some(ctx.light_theme());
+                self.base.frame.bind_inline_theme(ctx.light_theme());
             }
             _ => {
-                self.state.theme_name = None;
-                self.state.custom_theme = None;
+                self.base.frame.bind_default_theme();
             }
         }
     }
@@ -143,9 +128,9 @@ macro_rules! define_diagram_object_spec {
                     "margin" => ValueShape::Margin, default = DefaultMeta::Theme, essential = EssentialMask::NONE
                         => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.base.margin = m; } },
                     "font_family" => ValueShape::String, default = DefaultMeta::Str("Roboto"), essential = $ess_extra
-                        => |t, v, _| { if let Some(ff) = scalars::parse_string(v) { t.state.set_explicit_font_family(&mut t.base, ff); } },
+                        => |t, v, _| { if let Some(ff) = scalars::parse_string(v) { t.base.set_explicit_font_family(ff); } },
                     "background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = $ess_extra
-                        => |t, v, _| { if let Some(bg) = scalars::parse_color(v) { t.state.set_explicit_background_color(&mut t.base, bg); } },
+                        => |t, v, _| { if let Some(bg) = scalars::parse_color(v) { t.base.set_explicit_background(bg); } },
                     "title_text" => ValueShape::String, default = DefaultMeta::None, essential = $ess_common
                         => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.title.text = s; } },
                     "title_font_size" => ValueShape::Number, default = DefaultMeta::Int(18), essential = EssentialMask::NONE
@@ -183,14 +168,13 @@ macro_rules! define_diagram_object_spec {
                     "animation" => ValueShape::AnyOf(codec::shared::ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                         => |t, v, ctx| {
                             if let Some(anim) = codec::shared::decode_animation(v, ctx) {
-                                t.base.animation = anim;
-                                t.base.explicit_animation = true;
+                                t.base.set_explicit_animation(anim);
                             }
                         },
                     "sketch" => ValueShape::AnyOf(codec::shared::SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                         => |t, v, ctx| {
                             if let Some(sk) = codec::shared::decode_sketch(v, ctx) {
-                                t.state.set_explicit_sketch(&mut t.base, sk);
+                                t.base.set_explicit_sketch(sk);
                             }
                         },
                     "tooltip_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
@@ -1035,74 +1019,96 @@ pub(crate) fn evaluate_diagram_options<'doc>(
     feature = "c4",
     feature = "d2"
 ))]
-impl DiagramState {
-    pub(crate) fn decode_diagram_value(
-        lang: DiagramLanguage,
-        value: &serde_json::Value,
-        _prevalidated: bool,
-    ) -> Result<DiagramDecodeState> {
-        let spec = lang.spec();
-        let on_theme = if lang == DiagramLanguage::Mermaid {
-            DiagramDecodeState::init_mermaid_theme
-        } else {
-            DiagramDecodeState::init_diagram_theme
-        };
-        codec::decode_standalone_chart(
-            spec.object_spec,
-            on_theme,
-            |t, dark| t.base.dark_theme = dark,
-            value,
-            &[],
-            &[&codec::shared::ENVELOPE_META],
-        )
-    }
-
-    pub(crate) fn from_render_options(
-        options: &DiagramRenderOptions,
-        base: &mut ChartBase,
-        allow_links: &mut bool,
-    ) -> Self {
-        let mut state = match (options.custom_theme.as_ref(), options.theme.as_deref()) {
-            (Some(custom), _) => Self::with_resolved_theme(base, Arc::clone(custom)),
-            (None, Some(theme)) => Self::with_theme(base, theme),
-            (None, None) => Self::with_theme(base, &get_default_theme_name()),
-        };
-        if let Some(w) = options.width {
-            base.width = w;
-        }
-        if let Some(h) = options.height {
-            base.height = h;
-        }
-        if let Some(bg) = options.background_color {
-            state.set_explicit_background_color(base, bg);
-        }
-        if let Some(ref ff) = options.font_family {
-            state.set_explicit_font_family(base, ff.clone());
-        }
-        if let Some(ref sketch) = options.sketch {
-            state.set_explicit_sketch(base, Some(sketch.clone()));
-        }
-        if options.tooltip_show {
-            base.tooltip.show = true;
-        }
-        if let Some(ref anim) = options.animation {
-            base.animation = Some(anim.clone());
-            base.explicit_animation = true;
-        }
-        base.compact = options.compact;
-        base.text_as_paths = options.text_as_paths;
-        base.dark_theme = match (
-            options.custom_dark_theme.as_ref(),
-            options.dark_theme.as_deref(),
-        ) {
-            (Some(custom), _) => Some(Arc::clone(custom)),
-            (None, Some(name)) if !name.is_empty() => Some(get_theme(name)),
-            _ => None,
-        };
-        *allow_links = options.allow_links;
-        state
-    }
+pub(crate) fn decode_diagram_value(
+    lang: DiagramLanguage,
+    value: &serde_json::Value,
+    _prevalidated: bool,
+) -> Result<DiagramDecodeState> {
+    let spec = lang.spec();
+    let on_theme = if lang == DiagramLanguage::Mermaid {
+        DiagramDecodeState::init_mermaid_theme
+    } else {
+        DiagramDecodeState::init_diagram_theme
+    };
+    codec::decode_standalone_chart(
+        spec.object_spec,
+        on_theme,
+        |t, dark| t.base.dark_theme = dark,
+        value,
+        &[],
+        &[&codec::shared::ENVELOPE_META],
+    )
 }
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+macro_rules! impl_diagram_adaptive_host {
+    ($chart_ty:ident) => {
+        impl $crate::charts::adaptive::AdaptiveSceneHost for $chart_ty {
+            type Meta = (f32, f32);
+
+            fn resolved_light_theme(&self) -> std::sync::Arc<$crate::charts::theme::Theme> {
+                self.base.resolved_light_theme()
+            }
+
+            fn adaptive_dark_theme(&self) -> Option<&std::sync::Arc<$crate::charts::theme::Theme>> {
+                self.base.dark_theme.as_ref()
+            }
+
+            fn is_compact(&self) -> bool {
+                self.base.compact
+            }
+
+            fn prepare_light_pass(&self) -> Self {
+                let mut lc = self.clone();
+                lc.base.dark_theme = None;
+                lc.base.compact = false;
+                lc.base.frame.retain_transparent = true;
+                lc
+            }
+
+            fn apply_dark_pass(
+                &self,
+                dark: Option<&std::sync::Arc<$crate::charts::theme::Theme>>,
+            ) -> Self {
+                let Some(dark) = dark else {
+                    return self.prepare_light_pass();
+                };
+                let mut dc = self.clone();
+                dc.base.apply_diagram_dark_pass(dark);
+                dc.base.frame.retain_transparent = true;
+                dc
+            }
+
+            fn render_scene(
+                &self,
+            ) -> $crate::charts::error::Result<($crate::charts::canvas::Canvas, (f32, f32))> {
+                let (canvas, w, h) = self.render_single()?;
+                Ok((canvas, (w, h)))
+            }
+        }
+    };
+}
+
+#[cfg(any(
+    feature = "mermaid",
+    feature = "dot",
+    feature = "dbml",
+    feature = "wavedrom",
+    feature = "svgbob",
+    feature = "plantuml",
+    feature = "c4",
+    feature = "d2"
+))]
+pub(crate) use impl_diagram_adaptive_host;
 
 #[cfg(any(
     feature = "dot",
@@ -1137,12 +1143,11 @@ macro_rules! impl_diagram_chart {
             /// Creates a diagram chart with a specific theme and automatic sizing.
             pub fn new_with_theme(source: impl Into<String>, theme: &str) -> Self {
                 let mut base = $crate::charts::base::ChartBase::default();
-                let state = $crate::charts::base::DiagramState::with_theme(&mut base, theme);
+                base.init_diagram_theme(theme);
                 Self {
                     base,
                     source: source.into(),
                     allow_links: $lang.spec().default_allow_links,
-                    state,
                 }
             }
 
@@ -1152,13 +1157,11 @@ macro_rules! impl_diagram_chart {
                 theme: std::sync::Arc<$crate::charts::theme::Theme>,
             ) -> Self {
                 let mut base = $crate::charts::base::ChartBase::default();
-                let state =
-                    $crate::charts::base::DiagramState::with_resolved_theme(&mut base, theme);
+                base.init_diagram_resolved_theme(theme);
                 Self {
                     base,
                     source: source.into(),
                     allow_links: $lang.spec().default_allow_links,
-                    state,
                 }
             }
 
@@ -1166,7 +1169,7 @@ macro_rules! impl_diagram_chart {
                 value: &serde_json::Value,
                 prevalidated: bool,
             ) -> $crate::charts::error::Result<Self> {
-                let decoded = $crate::charts::base::DiagramState::decode_diagram_value(
+                let decoded = $crate::charts::diagram_frontend::decode_diagram_value(
                     $lang,
                     value,
                     prevalidated,
@@ -1175,7 +1178,6 @@ macro_rules! impl_diagram_chart {
                     base: decoded.base,
                     source: decoded.source,
                     allow_links: decoded.allow_links,
-                    state: decoded.state,
                 })
             }
 
@@ -1197,17 +1199,11 @@ macro_rules! impl_diagram_chart {
                 options: &$crate::charts::diagram_lang::DiagramRenderOptions,
             ) -> $crate::charts::error::Result<String> {
                 let mut base = $crate::charts::base::ChartBase::default();
-                let mut allow_links = $lang.spec().default_allow_links;
-                let state = $crate::charts::base::DiagramState::from_render_options(
-                    options,
-                    &mut base,
-                    &mut allow_links,
-                );
+                let allow_links = base.init_from_diagram_options(options);
                 let chart = Self {
                     base,
                     source: source.to_string(),
                     allow_links,
-                    state,
                 };
                 chart.svg()
             }
@@ -1219,33 +1215,6 @@ macro_rules! impl_diagram_chart {
             }
 
             #[allow(dead_code)]
-            pub(crate) fn active_theme(&self) -> std::sync::Arc<$crate::charts::theme::Theme> {
-                self.state.active_theme()
-            }
-
-            #[allow(dead_code)]
-            fn initial_theme(&self) -> std::sync::Arc<$crate::charts::theme::Theme> {
-                self.state.active_theme()
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn base_theme(
-                &self,
-                theme_name: &str,
-            ) -> std::sync::Arc<$crate::charts::theme::Theme> {
-                self.state.base_theme(theme_name)
-            }
-
-            pub(crate) fn to_dark_pass(
-                &self,
-                dark: &std::sync::Arc<$crate::charts::theme::Theme>,
-            ) -> Self {
-                let mut dc = self.clone();
-                dc.state.apply_dark_pass(&mut dc.base, dark);
-                dc
-            }
-
-            #[allow(dead_code)]
             pub(crate) fn layout_canvas(
                 &self,
             ) -> $crate::charts::error::Result<($crate::charts::canvas::Canvas, f32, f32)> {
@@ -1253,52 +1222,8 @@ macro_rules! impl_diagram_chart {
             }
 
             pub(crate) fn render(&self) -> $crate::charts::error::Result<(String, f32, f32)> {
-                $crate::charts::adaptive::render_diagram_svg(
-                    self,
-                    |c| &c.base,
-                    |c| &mut c.base,
-                    Self::active_theme,
-                    Self::to_dark_pass,
-                    Self::render_single,
-                )
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn has_custom_background(&self) -> bool {
-                self.state.has_custom_background(&self.base)
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn has_custom_font_family(&self) -> bool {
-                self.state.has_custom_font_family(&self.base)
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn has_custom_sketch(&self) -> bool {
-                self.state.has_custom_sketch(&self.base)
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn set_explicit_background_color(
-                &mut self,
-                color: $crate::charts::color::Color,
-            ) {
-                self.state
-                    .set_explicit_background_color(&mut self.base, color);
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
-                self.state
-                    .set_explicit_font_family(&mut self.base, font_family);
-            }
-
-            #[allow(dead_code)]
-            pub(crate) fn set_explicit_sketch(
-                &mut self,
-                sketch: Option<$crate::charts::common::SketchConfig>,
-            ) {
-                self.state.set_explicit_sketch(&mut self.base, sketch);
+                let (svg, (w, h)) = $crate::charts::adaptive::render_adaptive(self)?;
+                Ok((svg, w, h))
             }
 
             #[allow(dead_code)]
@@ -1307,14 +1232,14 @@ macro_rules! impl_diagram_chart {
                 overrides: $crate::charts::diagram::DiagramOverrides,
                 defaults: $crate::charts::diagram::PolarityDefaults,
             ) -> $crate::charts::error::Result<$crate::charts::diagram::DiagramChrome<'_>> {
-                if self.state.custom_theme.is_none()
-                    && let Some(ref theme_name) = self.state.theme_name
+                if !self.base.frame.theme.is_inline()
+                    && let Some(theme_name) = self.base.frame.theme.pinned_name()
                 {
                     $crate::charts::base::check_theme_name(theme_name)?;
                 }
-                let theme = self.active_theme();
+                let theme = self.base.resolved_light_theme();
                 let mut merged = overrides;
-                if merged.background_color.is_none() && self.has_custom_background() {
+                if merged.background_color.is_none() && self.base.has_custom_background() {
                     merged.background_color = Some(self.base.background_color);
                 }
                 let orig_theme = std::sync::Arc::clone(&theme);
@@ -1334,13 +1259,14 @@ macro_rules! impl_diagram_chart {
                 &self,
                 fallback_sub_title: Option<&str>,
             ) -> $crate::charts::error::Result<$crate::charts::diagram::DiagramRenderContext<'_>> {
-                if self.state.custom_theme.is_none()
-                    && let Some(ref theme_name) = self.state.theme_name
+                if !self.base.frame.theme.is_inline()
+                    && let Some(theme_name) = self.base.frame.theme.pinned_name()
                 {
                     $crate::charts::base::check_theme_name(theme_name)?;
                 }
-                let theme = self.active_theme();
+                let theme = self.base.resolved_light_theme();
                 let bg_override = self
+                    .base
                     .has_custom_background()
                     .then_some(self.base.background_color);
                 let orig_theme = std::sync::Arc::clone(&theme);
@@ -1363,6 +1289,8 @@ macro_rules! impl_diagram_chart {
         pub fn $to_svg_fn(source: &str) -> $crate::charts::error::Result<String> {
             $chart_ty::new(source).svg()
         }
+
+        $crate::charts::diagram_frontend::impl_diagram_adaptive_host!($chart_ty);
 
         /// Renders a diagram source string directly to SVG using the specified theme.
         #[cfg_attr(docsrs, doc(cfg(feature = $feature_name)))]

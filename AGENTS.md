@@ -95,7 +95,8 @@ Chart struct (embeds ChartBase via Deref) → fill_theme() → svg() method
 | `src/charts/c4/` | `C4Chart`, Structurizr DSL / Mermaid C4 / PlantUML C4 front-ends lowering into `diagram::c4`, gated on `c4` feature |
 | `src/charts/d2/` | `D2Chart`, D2 lexer/parser and Sugiyama + nested-container SVG renderer, gated on `d2` feature |
 | `src/charts/sources/` | Deterministic source-format transpilers (`SourceFormat`, `list_source_formats()`, `convert_source()`, `convert_and_render_source()` for 10 formats), gated on `sources` feature |
-| `src/charts/base/` | `ChartBase` (`options`, `cartesian`, `bar`, `line`) — shared chart options grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), plus `fill_theme()`/`fill_option()`/`render_header()`/`render_bar()`/`render_line()` etc.; every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
+| `src/charts/base/` | `ChartBase` (`frame`, `chrome`, `cartesian`, `bar_plot`, `line`) — shared chart options grouped by element (`title`, `sub_title`, `legend`, `x_axis`, `grid`, `series`, `tooltip`), frame/theme state (`FrameState`), chrome rendering, orthogonal bar/lollipop/dumbbell layout (`render_bar_plot`), and line rendering (`render_line`); every chart embeds it and exposes it via `Deref`/`DerefMut` (`chart.title.text` works directly) |
+| `src/charts/scatter_solver.rs` | Pure-data numeric solvers for scatter charts (regression fitting, marginal binning, 2D KDE contour tracing, work estimation, and polyline-box intersection) with zero `Canvas`/`Theme` coupling |
 | `src/bin/charts-rs.rs` | Command-line tool (`cli` feature; mmdc-style flags, JSON, 8 diagram languages, `--language`, `--source-format`, Markdown input, `--check`) |
 
 ### Important Conventions

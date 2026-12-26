@@ -26,14 +26,13 @@ use super::PlantUmlChart;
 use super::SvgbobChart;
 #[cfg(feature = "wavedrom")]
 use super::WaveDromChart;
-use super::base::{overlay_texts, reserved_margin};
+use super::base::{ExplicitMask, FrameState, overlay_texts, reserved_margin};
 use super::canvas;
 use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ValueShape, scalars};
 use super::common::{AnimationConfig, SketchConfig, TextConfig};
 use super::component::Rect;
 use super::diagram_frontend::DiagramCheckMode;
 use super::font::DEFAULT_FONT_FAMILY;
-use super::theme::{get_default_theme_name, get_theme};
 use super::{
     BarChart, BoxPlotChart, BulletChart, CalendarChart, CandlestickChart, ChordChart, FunnelChart,
     GanttChart, GaugeChart, GraphChart, HeatmapChart, HistogramChart, HorizontalBarChart,
@@ -158,8 +157,7 @@ pub struct MultiChart {
     /// Optional dark-mode theme for adaptive SVGs emitted with
     /// `@media (prefers-color-scheme: dark)` CSS overrides.
     pub dark_theme: Option<std::sync::Arc<super::theme::Theme>>,
-    applied_theme: Option<std::sync::Arc<super::theme::Theme>>,
-    explicit_background: bool,
+    pub(crate) frame: FrameState,
     /// Optional hand-drawn sketch configuration inherited by child charts
     /// that do not explicitly set or disable `sketch`.
     pub sketch: Option<SketchConfig>,
@@ -205,7 +203,10 @@ codec::define_object_spec! {
                 .get("theme")
                 .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()));
             let resolved_theme = ctx.light_theme();
-            t.applied_theme = has_explicit_theme.then(|| std::sync::Arc::clone(&resolved_theme));
+            if has_explicit_theme {
+                t.frame
+                    .bind_inline_theme(std::sync::Arc::clone(&resolved_theme));
+            }
             if t.columns > 0 && t.background_color.is_none() && has_explicit_theme {
                 t.background_color = Some(resolved_theme.background_color);
             }
@@ -242,7 +243,7 @@ codec::define_object_spec! {
                 => |t, v, _| {
                     if let Some(bg) = scalars::parse_color(v) {
                         t.background_color = Some(bg);
-                        t.explicit_background = true;
+                        t.frame.mark_explicit(ExplicitMask::BACKGROUND);
                     }
                 },
             "child_charts" => ValueShape::ChildCharts, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Multi)
@@ -500,62 +501,6 @@ impl MultiChart {
         Ok((total_w, total_h))
     }
 
-    fn svg_adaptive(&self) -> canvas::Result<String> {
-        let root_light = self
-            .applied_theme
-            .clone()
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
-        if let Some(ref dt) = self.dark_theme {
-            super::adaptive::check_themes_geometry_compatible(&root_light, dt)?;
-        }
-        for child in &self.charts {
-            child.check_dark_theme_compatible(self.dark_theme.as_ref())?;
-        }
-
-        let compact = self.compact;
-        let mut light_mc = self.clone();
-        light_mc.compact = false;
-        light_mc.dark_theme = None;
-        for ch in &mut light_mc.charts {
-            ch.clear_adaptive_and_compact();
-        }
-
-        let mut dark_mc = self.clone();
-        dark_mc.compact = false;
-        dark_mc.dark_theme = None;
-        if let Some(ref dt) = self.dark_theme {
-            dark_mc.applied_theme = Some(std::sync::Arc::clone(dt));
-            if !self.explicit_background
-                && (self.background_color == Some(root_light.background_color)
-                    || (self.columns > 0 && self.background_color.is_none()))
-            {
-                dark_mc.background_color = Some(dt.background_color);
-            }
-            for text in &mut dark_mc.texts {
-                if text.font.color == root_light.sub_title.font.color {
-                    text.font.color = dt.sub_title.font.color;
-                }
-            }
-        }
-        dark_mc.charts = self
-            .charts
-            .iter()
-            .map(|ch| ch.to_dark_pass(self.dark_theme.as_ref()))
-            .collect();
-
-        if light_mc.background_color.is_none() && dark_mc.background_color.is_some() {
-            light_mc.background_color = Some(Color::transparent());
-        } else if dark_mc.background_color.is_none() && light_mc.background_color.is_some() {
-            dark_mc.background_color = Some(Color::transparent());
-        }
-
-        let pre_light = super::limits::snapshot_counters();
-        let light_canvas = light_mc.layout_canvas_with(true)?;
-        let dark_canvas =
-            super::limits::with_mirrored_pass(pre_light, || dark_mc.layout_canvas_with(true))?;
-        super::adaptive::merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)
-    }
-
     /// Lays out all child charts and returns the root [`Canvas`](canvas::Canvas) scene.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn canvas(&self) -> canvas::Result<canvas::Canvas> {
@@ -618,7 +563,7 @@ impl MultiChart {
                         y += self.gap;
                         y
                     };
-                    let target_x = item.frame().x.max(margin_left);
+                    let target_x = item.base().x.max(margin_left);
                     (target_x, target_y, frame)
                 };
                 let result = item.layout_placed(
@@ -669,10 +614,7 @@ impl MultiChart {
         }
 
         // The texts go over the children, placed on the whole picture.
-        let color = self.applied_theme.as_deref().map_or_else(
-            || get_theme(&get_default_theme_name()).sub_title.font.color,
-            |t| t.sub_title.font.color,
-        );
+        let color = self.frame.active_theme().sub_title.font.color;
         root.set_texts(overlay_texts(&self.texts, font_family, color));
         Ok(root)
     }
@@ -686,12 +628,88 @@ impl MultiChart {
                 message: "width must be a positive finite number".to_string(),
             });
         }
-        let has_dark = self.dark_theme.is_some()
-            || self.charts.iter().any(|ch| ch.frame().dark_theme.is_some());
-        if has_dark {
-            return self.svg_adaptive();
+        super::adaptive::render_adaptive_svg(self)
+    }
+}
+
+impl super::adaptive::AdaptiveSceneHost for MultiChart {
+    type Meta = ();
+
+    fn resolved_light_theme(&self) -> std::sync::Arc<super::theme::Theme> {
+        self.frame.active_theme()
+    }
+
+    fn adaptive_dark_theme(&self) -> Option<&std::sync::Arc<super::theme::Theme>> {
+        self.dark_theme.as_ref()
+    }
+
+    fn has_adaptive_children(&self) -> bool {
+        self.charts.iter().any(|ch| ch.base().dark_theme.is_some())
+    }
+
+    fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    fn validate_adaptive_compatibility(&self) -> canvas::Result<()> {
+        let root_light = self.resolved_light_theme();
+        if let Some(ref dt) = self.dark_theme {
+            super::adaptive::check_themes_geometry_compatible(&root_light, dt)?;
         }
-        self.layout_canvas_with(false)?.svg()
+        for child in &self.charts {
+            child.check_dark_theme_compatible(self.dark_theme.as_ref())?;
+        }
+        Ok(())
+    }
+
+    fn prepare_light_pass(&self) -> Self {
+        let root_light = self.resolved_light_theme();
+        let mut light_mc = self.clone();
+        light_mc.compact = false;
+        light_mc.dark_theme = None;
+        light_mc.frame.retain_transparent = true;
+        for ch in &mut light_mc.charts {
+            ch.clear_adaptive_and_compact();
+        }
+        let dark_fills_bg = self.dark_theme.is_some()
+            && !self.frame.has_explicit(ExplicitMask::BACKGROUND)
+            && (self.background_color == Some(root_light.background_color)
+                || (self.columns > 0 && self.background_color.is_none()));
+        if light_mc.background_color.is_none() && dark_fills_bg {
+            light_mc.background_color = Some(Color::transparent());
+        }
+        light_mc
+    }
+
+    fn apply_dark_pass(&self, dark: Option<&std::sync::Arc<super::theme::Theme>>) -> Self {
+        let root_light = self.resolved_light_theme();
+        let mut dark_mc = self.clone();
+        dark_mc.compact = false;
+        dark_mc.dark_theme = None;
+        dark_mc.frame.retain_transparent = true;
+        if let Some(dt) = dark {
+            dark_mc.frame.bind_inline_theme(std::sync::Arc::clone(dt));
+            if !self.frame.has_explicit(ExplicitMask::BACKGROUND)
+                && (self.background_color == Some(root_light.background_color)
+                    || (self.columns > 0 && self.background_color.is_none()))
+            {
+                dark_mc.background_color = Some(dt.background_color);
+            }
+            for text in &mut dark_mc.texts {
+                if text.font.color == root_light.sub_title.font.color {
+                    text.font.color = dt.sub_title.font.color;
+                }
+            }
+        }
+        dark_mc.charts = self.charts.iter().map(|ch| ch.to_dark_pass(dark)).collect();
+        if dark_mc.background_color.is_none() && self.background_color.is_some() {
+            dark_mc.background_color = Some(Color::transparent());
+        }
+        dark_mc
+    }
+
+    fn render_scene(&self) -> canvas::Result<(canvas::Canvas, ())> {
+        Ok((self.layout_canvas_with(self.frame.retain_transparent)?, ()))
     }
 }
 

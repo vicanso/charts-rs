@@ -15,7 +15,7 @@
 mod parser;
 mod render;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::canvas::Canvas;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
@@ -44,7 +44,6 @@ pub struct DotChart {
     /// SVG `<a href="...">` elements. Defaults to `false` so untrusted DOT
     /// sources do not emit clickable links unless explicitly opted in.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(

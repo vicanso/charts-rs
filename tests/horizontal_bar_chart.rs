@@ -431,3 +431,224 @@ fn horizontal_bar_chart_lollipop_negative_floor_oscillation_covers_max() {
         }
     }
 }
+
+#[test]
+fn horizontal_bar_chart_radius_from_json() {
+    let chart = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "radius": 6,
+            "x_axis_data": ["A", "B"],
+            "series_list": [{"name": "S", "data": [15, 30]}]
+        }"#,
+    )
+    .unwrap();
+    let svg = chart.svg().unwrap();
+    let rects: Vec<&str> = svg
+        .split("<rect")
+        .skip(1)
+        .map(|part| &part[..part.find('>').unwrap()])
+        .filter(|tag| tag.contains("data-series="))
+        .collect();
+    assert_eq!(2, rects.len(), "expected 2 bar rects:\n{svg}");
+    for tag in rects {
+        assert!(tag.contains(r#"rx="6""#), "missing rx=6 in {tag}");
+    }
+}
+
+#[test]
+fn horizontal_bar_chart_error_bar_across_styles() {
+    for style in ["bar", "lollipop", "dumbbell"] {
+        let second_series = if style == "dumbbell" {
+            r#", {"name": "B", "data": [32, 42]}"#
+        } else {
+            ""
+        };
+        let make_json = |error_clause: &str| {
+            format!(
+                r#"{{
+                    "width": 560,
+                    "height": 340,
+                    "bar_style": "{style}",
+                    "tooltip_show": true,
+                    "y_axis_configs": [{{"axis_min": 0, "axis_max": 50}}],
+                    "x_axis_data": ["Cat1", "Cat2"],
+                    "series_list": [
+                        {{"name": "A", "data": [20, 25]{error_clause}}}
+                        {second_series}
+                    ]
+                }}"#
+            )
+        };
+        let svg_without = HorizontalBarChart::from_json(&make_json(""))
+            .unwrap()
+            .svg()
+            .unwrap();
+        let svg_with = HorizontalBarChart::from_json(&make_json(
+            r#", "error_bar": {"lower": [10, 15], "upper": [30, 35]}"#,
+        ))
+        .unwrap()
+        .svg()
+        .unwrap();
+
+        let base_lines = common::lines(&svg_without);
+        let mut extra_lines = common::lines(&svg_with);
+        for seg in &base_lines {
+            if let Some(pos) = extra_lines.iter().position(|l| {
+                (l.0 - seg.0).abs() < 0.01
+                    && (l.1 - seg.1).abs() < 0.01
+                    && (l.2 - seg.2).abs() < 0.01
+                    && (l.3 - seg.3).abs() < 0.01
+            }) {
+                extra_lines.remove(pos);
+            }
+        }
+        assert_eq!(
+            6,
+            extra_lines.len(),
+            "{style}: expected 6 error-bar lines, got {extra_lines:?}\n{svg_with}"
+        );
+        let stems: Vec<_> = extra_lines
+            .iter()
+            .filter(|&&(x1, y1, x2, y2)| (y1 - y2).abs() < 0.01 && (x2 - x1).abs() > 10.0)
+            .collect();
+        let caps: Vec<_> = extra_lines
+            .iter()
+            .filter(|&&(x1, y1, x2, y2)| (x1 - x2).abs() < 0.01 && (y2 - y1).abs() >= 4.0)
+            .collect();
+        assert_eq!(2, stems.len(), "{style}: expected 2 horizontal stems");
+        assert_eq!(4, caps.len(), "{style}: expected 4 vertical caps");
+
+        assert!(
+            svg_with.contains("<title>A: 20 (10 – 30)</title>"),
+            "{style}: missing error-bar tooltip:\n{svg_with}"
+        );
+        assert!(
+            svg_with.contains(r#"data-lower="10""#),
+            "{style}: missing data-lower=10:\n{svg_with}"
+        );
+        assert!(
+            svg_with.contains(r#"data-upper="30""#),
+            "{style}: missing data-upper=30:\n{svg_with}"
+        );
+    }
+
+    // Without a fixed max, the value axis must expand to include upper bounds.
+    let expanded = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "x_axis_data": ["Cat1"],
+            "series_list": [{
+                "name": "A",
+                "data": [20],
+                "error_bar": {"lower": [10], "upper": [95]}
+            }]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    let max_tick = expanded
+        .split("<text")
+        .skip(1)
+        .filter_map(|p| {
+            let h = p.find('>').unwrap();
+            let c = p.find("</text>").unwrap();
+            p[h + 1..c].trim().parse::<f32>().ok()
+        })
+        .fold(f32::MIN, f32::max);
+    assert!(
+        max_tick >= 95.0,
+        "expected value axis to expand >= 95, got max_tick={max_tick}\n{expanded}"
+    );
+}
+
+#[test]
+fn horizontal_bar_chart_secondary_top_value_axis() {
+    fn text_elements(svg: &str) -> Vec<(f32, String)> {
+        svg.split("<text")
+            .skip(1)
+            .map(|part| {
+                let head = &part[..part.find('>').unwrap()];
+                let close = part.find("</text>").unwrap();
+                let label = part[head.len() + 1..close].trim().to_string();
+                let y = head
+                    .split_whitespace()
+                    .find_map(|tok| {
+                        tok.strip_prefix("y=\"")?
+                            .strip_suffix('"')?
+                            .parse::<f32>()
+                            .ok()
+                    })
+                    .unwrap_or(0.0);
+                (y, label)
+            })
+            .collect()
+    }
+
+    let dual_svg = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "y_axis_configs": [
+                {"axis_min": 0, "axis_max": 40},
+                {"axis_min": 0, "axis_max": 500, "axis_formatter": "{c}%"}
+            ],
+            "x_axis_data": ["Jan", "Feb"],
+            "series_list": [
+                {"name": "Primary", "y_axis_index": 0, "data": [10, 20]},
+                {"name": "Secondary", "y_axis_index": 1, "data": [200, 400]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+
+    let texts = text_elements(&dual_svg);
+    let top_500 = texts
+        .iter()
+        .find(|(_, label)| label == "500%")
+        .unwrap_or_else(|| panic!("expected top axis tick 500%:\n{dual_svg}"));
+    let top_0 = texts
+        .iter()
+        .find(|(_, label)| label == "0%")
+        .unwrap_or_else(|| panic!("expected top axis tick 0%:\n{dual_svg}"));
+    let bottom_40 = texts
+        .iter()
+        .find(|(_, label)| label == "40")
+        .unwrap_or_else(|| panic!("expected bottom axis tick 40:\n{dual_svg}"));
+    assert!(
+        top_500.0 < 90.0 && top_0.0 < 90.0,
+        "top axis ticks should sit near the top: top_500={top_500:?}, top_0={top_0:?}\n{dual_svg}"
+    );
+    assert!(
+        bottom_40.0 > 250.0,
+        "bottom axis tick should sit near the bottom: {bottom_40:?}\n{dual_svg}"
+    );
+
+    // Secondary config stays inactive when every series targets axis 0.
+    let single_svg = HorizontalBarChart::from_json(
+        r#"{
+            "width": 560,
+            "height": 340,
+            "y_axis_configs": [
+                {"axis_min": 0, "axis_max": 40},
+                {"axis_min": 0, "axis_max": 500, "axis_formatter": "{c}%"}
+            ],
+            "x_axis_data": ["Jan", "Feb"],
+            "series_list": [
+                {"name": "Primary", "y_axis_index": 0, "data": [10, 20]}
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert!(
+        !single_svg.contains("500%"),
+        "secondary axis must stay inactive when no series uses y_axis_index != 0:\n{single_svg}"
+    );
+}

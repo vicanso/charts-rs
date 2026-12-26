@@ -112,6 +112,7 @@ mod polar_bar_chart;
 mod radar_chart;
 mod sankey_chart;
 mod scatter_chart;
+mod scatter_solver;
 mod schema;
 mod schema_doc;
 mod sketch;

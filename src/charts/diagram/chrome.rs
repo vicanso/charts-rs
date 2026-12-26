@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::super::base::{ChartBase, DiagramState, overlay_texts};
+use super::super::base::{ChartBase, overlay_texts};
 use super::super::canvas::Canvas;
 use super::super::color::{Color, ensure_readable_text};
 use super::super::common::{Align, TextConfig, TitleConfig};
@@ -418,7 +418,7 @@ fn create_scaled_diagram_canvas(
     canvas.text_as_paths = base.text_as_paths;
     canvas.sketch = base.sketch.clone();
     canvas.explicit_chrome = true;
-    canvas.retain_transparent = base.retain_transparent;
+    canvas.retain_transparent = base.frame.retain_transparent;
     canvas.view_box = view_box;
     if !base.font_family.is_empty() {
         canvas.default_font_family = Some(std::rc::Rc::from(base.font_family.as_str()));
@@ -592,7 +592,7 @@ impl<'a> DiagramChrome<'a> {
         let mut font_family = overrides
             .font_family
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DiagramState::resolved_font_family(base, &theme));
+            .unwrap_or_else(|| base.resolved_font_family(&theme));
         if font_family.is_empty() {
             font_family = super::super::font::DEFAULT_FONT_FAMILY.to_string();
         }

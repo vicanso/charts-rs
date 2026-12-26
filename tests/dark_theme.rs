@@ -515,3 +515,165 @@ fn dark_theme_charges_render_limits_once_and_early_stops_symmetrically() {
         assert_adaptive_svg(&fc_svg, "work_early_stop:mermaid_flowchart");
     }
 }
+
+#[test]
+fn explicit_background_preserved_across_bar_dot_and_multichart_dark_theme() {
+    let assert_white_bg_preserved = |svg: &str, expected_rects: usize, name: &str| {
+        assert_adaptive_svg(svg, name);
+        let bg_rects: Vec<&str> = svg
+            .split("<rect")
+            .skip(1)
+            .map(|p| &p[..p.find('>').unwrap()])
+            .filter(|tag| !tag.contains("data-series="))
+            .collect();
+        assert_eq!(
+            expected_rects,
+            bg_rects.len(),
+            "{name}: expected {expected_rects} background <rect> elements:\n{svg}"
+        );
+        for tag in bg_rects {
+            let lower = tag.to_ascii_lowercase();
+            assert!(
+                lower.contains(r##"fill="#fff""##) || lower.contains(r##"fill="#ffffff""##),
+                "{name}: background <rect> must keep inline white fill instead of dark-adaptive class ({tag}):\n{svg}"
+            );
+            assert!(
+                !lower.contains("class="),
+                "{name}: preserved background <rect> must not flip via dark-mode class ({tag}):\n{svg}"
+            );
+        }
+    };
+
+    let bar_svg = render_chart_from_json(
+        "bar",
+        r##"{
+            "theme": "light",
+            "dark_theme": "dark",
+            "background_color": "#ffffff",
+            "title_text": "Explicit White Bar",
+            "x_axis_data": ["Jan", "Feb"],
+            "series_list": [{"name": "A", "data": [10, 20]}]
+        }"##,
+    )
+    .unwrap();
+    assert_white_bg_preserved(&bar_svg, 1, "explicit_bg:bar");
+
+    #[cfg(feature = "dot")]
+    {
+        let dot_svg = charts_rs::DotChart::from_json(
+            r##"{
+                "theme": "light",
+                "dark_theme": "dark",
+                "background_color": "#ffffff",
+                "source": "digraph G { A -> B; }"
+            }"##,
+        )
+        .unwrap()
+        .svg()
+        .unwrap();
+        assert_white_bg_preserved(&dot_svg, 1, "explicit_bg:dot");
+    }
+
+    let multi_svg = MultiChart::from_json(
+        r##"{
+            "theme": "light",
+            "dark_theme": "dark",
+            "background_color": "#ffffff",
+            "columns": 2,
+            "child_charts": [
+                {
+                    "type": "bar",
+                    "background_color": "#ffffff",
+                    "title_text": "Child A",
+                    "x_axis_data": ["A", "B"],
+                    "series_list": [{"name": "S1", "data": [5, 10]}]
+                },
+                {
+                    "type": "line",
+                    "background_color": "#ffffff",
+                    "title_text": "Child B",
+                    "x_axis_data": ["A", "B"],
+                    "series_list": [{"name": "S2", "data": [8, 12]}]
+                }
+            ]
+        }"##,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert_white_bg_preserved(&multi_svg, 3, "explicit_bg:multi");
+}
+
+#[test]
+fn explicit_sketch_and_animation_false_opt_out_of_multichart_inheritance() {
+    let has_sketch_bars = |svg: &str| {
+        svg.split("<path")
+            .skip(1)
+            .any(|p| p[..p.find('>').unwrap()].contains("data-series="))
+    };
+    let has_crisp_rect_bars = |svg: &str| {
+        svg.split("<rect")
+            .skip(1)
+            .any(|p| p[..p.find('>').unwrap()].contains("data-series="))
+    };
+
+    let inherited = MultiChart::from_json(
+        r#"{
+            "theme": "light",
+            "dark_theme": "dark",
+            "sketch": true,
+            "animation": true,
+            "child_charts": [
+                {
+                    "type": "bar",
+                    "x_axis_data": ["A", "B"],
+                    "series_list": [{"name": "S", "data": [10, 20]}]
+                }
+            ]
+        }"#,
+    )
+    .unwrap()
+    .svg()
+    .unwrap();
+    assert_adaptive_svg(&inherited, "inherit:on");
+    assert!(
+        has_sketch_bars(&inherited) && !has_crisp_rect_bars(&inherited),
+        "expected inherited sketchy <path> bars instead of crisp <rect>:\n{inherited}"
+    );
+    assert!(
+        inherited.contains("@keyframes"),
+        "expected inherited animation keyframes:\n{inherited}"
+    );
+
+    for dark_clause in ["", r#""dark_theme": "dark","#] {
+        let opt_out_json = format!(
+            r#"{{
+                "theme": "light",
+                {dark_clause}
+                "sketch": true,
+                "animation": true,
+                "child_charts": [
+                    {{
+                        "type": "bar",
+                        "sketch": false,
+                        "animation": false,
+                        "x_axis_data": ["A", "B"],
+                        "series_list": [{{"name": "S", "data": [10, 20]}}]
+                    }}
+                ]
+            }}"#
+        );
+        let opt_out = MultiChart::from_json(&opt_out_json).unwrap().svg().unwrap();
+        if !dark_clause.is_empty() {
+            assert_adaptive_svg(&opt_out, "inherit:opt_out_dark");
+        }
+        assert!(
+            has_crisp_rect_bars(&opt_out) && !has_sketch_bars(&opt_out),
+            "explicit sketch: false must opt out of MultiChart inheritance:\n{opt_out}"
+        );
+        assert!(
+            !opt_out.contains("@keyframes"),
+            "explicit animation: false must opt out of MultiChart inheritance:\n{opt_out}"
+        );
+    }
+}

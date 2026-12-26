@@ -119,6 +119,23 @@ impl codec::CoreChartCodec for TimelineChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for TimelineChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+    fn apply_extra_dark_delta(
+        &mut self,
+        light: &super::theme::Theme,
+        dark: &std::sync::Arc<super::theme::Theme>,
+    ) {
+        if self.default_border_color == light.table_border_color
+            || self.default_border_color.is_zero()
+        {
+            self.default_border_color = dark.table_border_color;
+        }
+    }
+}
+
 pub(crate) fn wrap_text(
     font_family: &str,
     font_size: f32,
@@ -411,26 +428,8 @@ impl TimelineChart {
     }
 
     /// Renders the chart to an SVG string.
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        if dc.default_border_color == light.table_border_color || dc.default_border_color.is_zero()
-        {
-            dc.default_border_color = dark.table_border_color;
-        }
-        dc
-    }
-    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

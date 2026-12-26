@@ -11,7 +11,7 @@
 // limitations under the License.
 
 use super::Canvas;
-use super::base::{ChartBase, reserved_margin};
+use super::base::{ChartBase, ExplicitMask, reserved_margin};
 use super::canvas;
 use super::codec::{self, ChartId, DefaultMeta, EssentialMask, ValueShape, scalars};
 use super::color::*;
@@ -296,9 +296,9 @@ codec::define_object_spec! {
             "y" => ValueShape::Number, default = DefaultMeta::Int(0), essential = EssentialMask::NONE
                 => |t, v, _| { if let Some(n) = scalars::parse_f32(v) { t.y = n; } },
             "font_family" => ValueShape::String, default = DefaultMeta::Str("Roboto"), essential = EssentialMask::NONE
-                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.font_family = s; } },
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.set_explicit_font_family(s); } },
             "background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
-                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.background_color = c; } },
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.base.set_explicit_background(c); } },
             "title_text" => ValueShape::String, default = DefaultMeta::None, essential = EssentialMask::bit(ChartId::Table)
                 => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.title.text = s; } },
             "title_font_size" => ValueShape::Number, default = DefaultMeta::Int(18), essential = EssentialMask::NONE
@@ -422,15 +422,13 @@ codec::define_object_spec! {
             "animation" => ValueShape::AnyOf(codec::shared::ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                 => |t, v, ctx| {
                     if let Some(anim) = codec::shared::decode_animation(v, ctx) {
-                        t.animation = anim;
-                        t.explicit_animation = true;
+                        t.base.set_explicit_animation(anim);
                     }
                 },
             "sketch" => ValueShape::AnyOf(codec::shared::SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                 => |t, v, ctx| {
                     if let Some(sk) = codec::shared::decode_sketch(v, ctx) {
-                        t.sketch = sk;
-                        t.explicit_sketch = true;
+                        t.base.set_explicit_sketch(sk);
                     }
                 },
         ]
@@ -487,7 +485,7 @@ impl TableChart {
         table
     }
     fn fill_theme(&mut self, t: Arc<Theme>) {
-        self.applied_theme = Some(Arc::clone(&t));
+        self.base.frame.bind_inline_theme(Arc::clone(&t));
         self.font_family.clone_from(&t.font_family);
         self.width = t.width;
         self.background_color = t.background_color;
@@ -600,87 +598,9 @@ impl TableChart {
         Ok(self.layout()?.0)
     }
 
-    pub(crate) fn to_dark_pass(&self, dark: &Arc<Theme>) -> Self {
-        let light = self
-            .applied_theme
-            .clone()
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
-        let mut dc = self.clone();
-        dc.base.applied_theme = Some(Arc::clone(dark));
-        dc.is_light = dark.is_light;
-        if dc.background_color == light.background_color {
-            dc.background_color = dark.background_color;
-        }
-        if dc.title.font.color == light.title.font.color {
-            dc.title.font.color = dark.title.font.color;
-        }
-        if dc.sub_title.font.color == light.sub_title.font.color {
-            dc.sub_title.font.color = dark.sub_title.font.color;
-        }
-        if dc.series.colors == light.series.colors {
-            dc.series.colors.clone_from(&dark.series.colors);
-        }
-        if dc.header.font.color == light.sub_title.font.color {
-            dc.header.font.color = dark.sub_title.font.color;
-        }
-        if dc.header.background_color == light.table_header_color {
-            dc.header.background_color = dark.table_header_color;
-        }
-        if dc.body.font.color == light.sub_title.font.color {
-            dc.body.font.color = dark.sub_title.font.color;
-        }
-        if dc.body.background_colors == light.table_body_colors {
-            dc.body
-                .background_colors
-                .clone_from(&dark.table_body_colors);
-        }
-        if dc.border_color == light.table_border_color {
-            dc.border_color = dark.table_border_color;
-        }
-        if dc.texts.len() == light.texts.len() {
-            for (dst, (lt, dt)) in dc
-                .texts
-                .iter_mut()
-                .zip(light.texts.iter().zip(dark.texts.iter()))
-            {
-                if dst.font.color == lt.font.color {
-                    dst.font.color = dt.font.color;
-                }
-            }
-        }
-        dc
-    }
-
     /// Renders the svg and returns it with the computed (auto-sized) height.
     pub(crate) fn render(&self) -> canvas::Result<(String, f32)> {
-        let Some(ref dark_theme) = self.dark_theme else {
-            let (c, height) = self.layout()?;
-            return Ok((c.svg()?, height));
-        };
-
-        let light_theme = self
-            .applied_theme
-            .clone()
-            .unwrap_or_else(|| get_theme(&get_default_theme_name()));
-        super::adaptive::check_themes_geometry_compatible(&light_theme, dark_theme)?;
-
-        let compact = self.compact;
-        let mut light_chart = self.clone();
-        light_chart.dark_theme = None;
-        light_chart.compact = false;
-        light_chart.retain_transparent = true;
-
-        let mut dark_chart = self.to_dark_pass(dark_theme);
-        dark_chart.dark_theme = None;
-        dark_chart.compact = false;
-        dark_chart.retain_transparent = true;
-
-        let pre_light = super::limits::snapshot_counters();
-        let (lc, height) = light_chart.layout()?;
-        let (dc, _dh) = super::limits::with_mirrored_pass(pre_light, || dark_chart.layout())?;
-
-        let merged = super::adaptive::merge_adaptive_canvases(&lc, &dc, compact)?;
-        Ok((merged, height))
+        super::adaptive::render_adaptive(self)
     }
 
     /// Lays the table out and returns its canvas with the computed
@@ -1003,6 +923,80 @@ impl TableChart {
         } else {
             Ok((c, height))
         }
+    }
+}
+
+impl super::adaptive::AdaptiveSceneHost for TableChart {
+    type Meta = f32;
+
+    fn resolved_light_theme(&self) -> Arc<Theme> {
+        self.base.resolved_light_theme()
+    }
+
+    fn adaptive_dark_theme(&self) -> Option<&Arc<Theme>> {
+        self.dark_theme.as_ref()
+    }
+
+    fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    fn prepare_light_pass(&self) -> Self {
+        let mut lc = self.clone();
+        lc.dark_theme = None;
+        lc.compact = false;
+        lc.base.frame.retain_transparent = true;
+        lc
+    }
+
+    fn apply_dark_pass(&self, dark: Option<&Arc<Theme>>) -> Self {
+        let Some(dark) = dark else {
+            return self.prepare_light_pass();
+        };
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        dc.base.frame.bind_inline_theme(Arc::clone(dark));
+        dc.is_light = dark.is_light;
+        dc.dark_theme = None;
+        dc.compact = false;
+        dc.base.frame.retain_transparent = true;
+        if !self.base.frame.has_explicit(ExplicitMask::BACKGROUND)
+            && dc.background_color == light.background_color
+        {
+            dc.background_color = dark.background_color;
+        }
+        if dc.title.font.color == light.title.font.color {
+            dc.title.font.color = dark.title.font.color;
+        }
+        if dc.sub_title.font.color == light.sub_title.font.color {
+            dc.sub_title.font.color = dark.sub_title.font.color;
+        }
+        if dc.series.colors == light.series.colors {
+            dc.series.colors.clone_from(&dark.series.colors);
+        }
+        if dc.header.font.color == light.sub_title.font.color {
+            dc.header.font.color = dark.sub_title.font.color;
+        }
+        if dc.header.background_color == light.table_header_color {
+            dc.header.background_color = dark.table_header_color;
+        }
+        if dc.body.font.color == light.sub_title.font.color {
+            dc.body.font.color = dark.sub_title.font.color;
+        }
+        if dc.body.background_colors == light.table_body_colors {
+            dc.body
+                .background_colors
+                .clone_from(&dark.table_body_colors);
+        }
+        if dc.border_color == light.table_border_color {
+            dc.border_color = dark.table_border_color;
+        }
+        ChartBase::apply_dark_texts_delta(&mut dc.texts, &light, dark);
+        dc
+    }
+
+    fn render_scene(&self) -> canvas::Result<(canvas::Canvas, f32)> {
+        self.layout()
     }
 }
 

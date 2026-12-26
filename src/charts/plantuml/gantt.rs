@@ -909,10 +909,7 @@ pub(crate) fn render(
     gantt.margin = chart.base.margin;
     gantt.compact = chart.base.compact;
     gantt.text_as_paths = chart.base.text_as_paths;
-    gantt.retain_transparent = chart.base.retain_transparent;
-    gantt.sketch = chart.base.sketch.clone();
-    gantt.animation = chart.base.animation.clone();
-    gantt.explicit_animation = chart.base.explicit_animation;
+    gantt.copy_frame_modifiers_from(&chart.base);
     if chart.base.tooltip.show {
         gantt.tooltip.show = true;
         gantt.tooltip.title_only = true;

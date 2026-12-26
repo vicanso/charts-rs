@@ -103,6 +103,12 @@ impl codec::CoreChartCodec for RadarChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for RadarChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+}
+
 /// A radar chart plotting each series against a ring of indicators.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RadarChart {
@@ -192,23 +198,9 @@ impl RadarChart {
     pub fn new(series_list: Vec<Series>, indicators: Vec<RadarIndicator>) -> RadarChart {
         RadarChart::new_with_theme(series_list, indicators, &get_default_theme_name())
     }
-    /// Converts bar chart to svg.
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        dc
-    }
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

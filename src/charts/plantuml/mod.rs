@@ -24,7 +24,7 @@ mod state;
 
 use std::sync::Arc;
 
-use super::base::{ChartBase, DiagramState, check_theme_name};
+use super::base::{ChartBase, check_theme_name};
 use super::canvas::Canvas;
 use super::color::{Color, ensure_readable_text};
 use super::common::SketchConfig;
@@ -60,7 +60,6 @@ pub struct PlantUmlChart {
     /// When `true`, safe URL links may wrap diagram elements in SVG `<a href>`
     /// tags. Defaults to `false`.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(
@@ -78,7 +77,7 @@ impl PlantUmlChart {
         skin: &SkinParamConfig,
         fallback_sub_title: Option<&str>,
     ) -> DiagramRenderContext<'a> {
-        let orig_theme = self.initial_theme();
+        let orig_theme = self.resolved_light_theme();
         let bg_override = self
             .has_custom_background()
             .then_some(self.base.background_color)
@@ -148,15 +147,17 @@ impl PlantUmlChart {
 
         let prep = preprocess(&self.source)?;
         let theme_name = self
-            .state
-            .theme_name
-            .clone()
+            .base
+            .frame
+            .theme
+            .pinned_name()
+            .map(str::to_string)
             .unwrap_or_else(get_default_theme_name);
-        if self.state.custom_theme.is_none() {
+        if !self.base.frame.theme.is_inline() {
             check_theme_name(&theme_name)?;
         }
 
-        let orig_theme = self.initial_theme();
+        let orig_theme = self.resolved_light_theme();
 
         let mut effective_chart = self.clone();
         if !self.has_custom_font_family()
@@ -179,7 +180,7 @@ impl PlantUmlChart {
         if !self.has_custom_background()
             && let Some(bg) = prep.skinparam.background_color
         {
-            effective_chart.set_explicit_background_color(bg);
+            effective_chart.set_explicit_background(bg);
         }
         // Reset theme-filled default title color if background polarity flipped so
         // `DiagramChrome` chooses readable contrast automatically.

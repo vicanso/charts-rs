@@ -923,9 +923,9 @@ define_object_spec! {
             "margin" => ValueShape::Margin, default = DefaultMeta::Int(5), essential = EssentialMask::NONE
                 => |t, v, _| { if let Some(m) = scalars::parse_margin(v) { t.base.margin = m; } },
             "font_family" => ValueShape::String, default = DefaultMeta::Str("Roboto"), essential = EssentialMask::NONE
-                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.font_family = s; } },
+                => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.set_explicit_font_family(s); } },
             "background_color" => ValueShape::Color, default = DefaultMeta::Theme, essential = EssentialMask::NONE
-                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.base.background_color = c; } },
+                => |t, v, _| { if let Some(c) = scalars::parse_color(v) { t.base.set_explicit_background(c); } },
             "title_text" => ValueShape::String, default = DefaultMeta::None, essential = BASE_THEME_ESSENTIAL
                 => |t, v, _| { if let Some(s) = scalars::parse_string(v) { t.base.title.text = s; } },
             "title_font_size" => ValueShape::Number, default = DefaultMeta::Int(18), essential = EssentialMask::NONE
@@ -1067,15 +1067,13 @@ define_object_spec! {
             "animation" => ValueShape::AnyOf(ANIMATION_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                 => |t, v, ctx| {
                     if let Some(anim) = decode_animation(v, ctx) {
-                        t.base.animation = anim;
-                        t.base.explicit_animation = true;
+                        t.base.set_explicit_animation(anim);
                     }
                 },
             "sketch" => ValueShape::AnyOf(SKETCH_VARIANTS), default = DefaultMeta::Bool(false), essential = EssentialMask::NONE
                 => |t, v, ctx| {
                     if let Some(sk) = decode_sketch(v, ctx) {
-                        t.base.sketch = sk;
-                        t.base.explicit_sketch = true;
+                        t.base.set_explicit_sketch(sk);
                     }
                 },
             "tooltip_show" => ValueShape::Bool, default = DefaultMeta::Bool(false), essential = EssentialMask::NONE

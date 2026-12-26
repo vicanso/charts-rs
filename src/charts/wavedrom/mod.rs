@@ -19,7 +19,7 @@ mod palette;
 mod parser;
 mod signal;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::canvas::Canvas;
 use super::color::Color;
 use super::component::{Component, RawPath};
@@ -51,7 +51,6 @@ pub struct WaveDromChart {
     /// Hyperlink opt-in flag kept for uniform diagram chart configuration.
     /// WaveDrom diagrams do not emit clickable links; defaults to `false`.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(

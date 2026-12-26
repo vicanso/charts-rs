@@ -597,6 +597,7 @@ A color-only override passed as `"dark_theme": "dark"` or `"dark_theme": { ... }
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `radius` | number |  | Corner radius of the bars. |
 | `series_label_position` | `"left"` / `"right"` / `"top"` / `"bottom"` / `"inside"` | `"right"` | Where the value labels go; by default to the right of the bars. |
 | `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | How bar series are drawn: `lollipop` draws a thin stem with a circle head; `dumbbell` draws each series in a category as dots joined by a line and ignores `stack`. |
 

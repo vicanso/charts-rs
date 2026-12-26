@@ -29,7 +29,7 @@ pub(crate) use plantuml_c4::parse_plantuml_c4;
 #[allow(unused_imports)]
 pub(crate) use structurizr::parse_structurizr;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::canvas::Canvas;
 use super::diagram::c4::ParsedC4Diagram;
 use super::diagram_frontend::impl_diagram_chart;
@@ -248,7 +248,6 @@ pub struct C4Chart {
     /// boundaries in SVG `<a href="...">` elements. Defaults to `false` so
     /// untrusted inputs never emit clickable links unless explicitly opted in.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(

@@ -20,10 +20,11 @@ use std::sync::Arc;
 
 use super::base::ChartBase;
 use super::canvas::Canvas;
+use super::codec::CoreChartCodec;
 use super::common::{LegendConfig, Symbol, TextConfig, TitleConfig, XAxisConfig, YAxisConfig};
 use super::compact::{self, Element, Node};
 use super::error::{Error, Result};
-use super::theme::{Theme, get_default_theme_name, get_theme};
+use super::theme::Theme;
 
 #[inline]
 fn f32_eq(a: f32, b: f32) -> bool {
@@ -267,150 +268,122 @@ pub(crate) fn check_themes_geometry_compatible(light: &Theme, dark: &Theme) -> R
     Ok(())
 }
 
-/// Runs dual-pass light + dark rendering for any `ChartBase`-backed chart when
-/// `dark_theme` is set.
-pub(crate) fn render_chart_svg<C: Clone>(
-    chart: &C,
-    get_base: impl Fn(&C) -> &ChartBase,
-    get_base_mut: impl Fn(&mut C) -> &mut ChartBase,
-    to_dark: impl FnOnce(&C, &Theme, &Arc<Theme>) -> Result<C>,
-    render_canvas: impl Fn(&C) -> Result<Canvas>,
-) -> Result<String> {
-    let base = get_base(chart);
-    let Some(ref dark_theme) = base.dark_theme else {
-        return render_canvas(chart)?.svg();
-    };
+/// Host abstraction unifying dual-pass light/dark SVG rendering across core
+/// charts (`CoreChartHost`), `TableChart`, diagram charts, and `MultiChart`.
+pub(crate) trait AdaptiveSceneHost: Sized {
+    /// Additional metadata produced alongside the rendered canvas (e.g. `()`
+    /// for core/multi charts, height `f32` for tables, `(f32, f32)` for diagrams).
+    type Meta;
 
-    let light_theme = base
-        .applied_theme
-        .clone()
-        .unwrap_or_else(|| get_theme(&get_default_theme_name()));
-    check_themes_geometry_compatible(&light_theme, dark_theme)?;
+    /// Light theme against which `dark_theme` compatibility is validated.
+    fn resolved_light_theme(&self) -> Arc<Theme>;
 
-    let compact = base.compact;
-    let mut light_chart = chart.clone();
-    {
-        let b = get_base_mut(&mut light_chart);
-        b.dark_theme = None;
-        b.compact = false;
-        b.retain_transparent = true;
-    }
-    let mut dark_chart = to_dark(chart, &light_theme, dark_theme)?;
-    {
-        let b = get_base_mut(&mut dark_chart);
-        b.dark_theme = None;
-        b.compact = false;
-        b.retain_transparent = true;
+    /// Explicit dark theme override configured on this host, if any.
+    fn adaptive_dark_theme(&self) -> Option<&Arc<Theme>>;
+
+    /// Whether any child requires adaptive dual-pass merging (`MultiChart`).
+    fn has_adaptive_children(&self) -> bool {
+        false
     }
 
-    let pre_light = super::limits::snapshot_counters();
-    let light_canvas = render_canvas(&light_chart)?;
-    let dark_canvas = super::limits::with_mirrored_pass(pre_light, || render_canvas(&dark_chart))?;
+    /// Whether compact SVG output is enabled on the merged SVG.
+    fn is_compact(&self) -> bool;
 
-    merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)
-}
-
-/// Applies dark-theme color/polarity deltas to a diagram chart's [`ChartBase`].
-#[cfg_attr(
-    not(any(
-        feature = "mermaid",
-        feature = "dot",
-        feature = "dbml",
-        feature = "wavedrom",
-        feature = "svgbob",
-        feature = "plantuml",
-        feature = "c4",
-        feature = "d2"
-    )),
-    allow(dead_code)
-)]
-pub(crate) fn apply_diagram_dark_theme_delta(
-    base: &mut ChartBase,
-    light: &Theme,
-    dark: &Arc<Theme>,
-    has_custom_background: bool,
-) {
-    base.applied_theme = Some(Arc::clone(dark));
-    base.is_light = dark.is_light;
-    base.dark_theme = None;
-    base.compact = false;
-    if !has_custom_background {
-        base.background_color = dark.background_color;
-    }
-    if base.title.font.color == light.title.font.color {
-        base.title.font.color = dark.title.font.color;
-    }
-    if base.sub_title.font.color == light.sub_title.font.color {
-        base.sub_title.font.color = dark.sub_title.font.color;
-    }
-    if base.texts.len() == light.texts.len() {
-        for (dst, (lt, dt)) in base
-            .texts
-            .iter_mut()
-            .zip(light.texts.iter().zip(dark.texts.iter()))
-        {
-            if dst.font.color == lt.font.color {
-                dst.font.color = dt.font.color;
-            }
+    /// Validates theme geometry compatibility before executing both passes.
+    fn validate_adaptive_compatibility(&self) -> Result<()> {
+        if let Some(dark) = self.adaptive_dark_theme() {
+            let light = self.resolved_light_theme();
+            check_themes_geometry_compatible(&light, dark)?;
         }
+        Ok(())
+    }
+
+    /// Clones and configures this host for the light pass.
+    fn prepare_light_pass(&self) -> Self;
+
+    /// Clones and configures this host for the dark pass under `dark`.
+    fn apply_dark_pass(&self, dark: Option<&Arc<Theme>>) -> Self;
+
+    /// Renders a single pass (`light` or `dark`), paired with its metadata.
+    fn render_scene(&self) -> Result<(Canvas, Self::Meta)>;
+}
+
+/// Shared host implementation for all 31 [`CoreChartCodec`] chart types.
+pub(crate) trait CoreChartHost:
+    CoreChartCodec + Clone + std::ops::Deref<Target = ChartBase>
+{
+    fn render_canvas(&self) -> Result<Canvas>;
+    fn apply_extra_dark_delta(&mut self, _light: &Theme, _dark: &Arc<Theme>) {}
+}
+
+impl<T: CoreChartHost> AdaptiveSceneHost for T {
+    type Meta = ();
+
+    fn resolved_light_theme(&self) -> Arc<Theme> {
+        (**self).resolved_light_theme()
+    }
+
+    fn adaptive_dark_theme(&self) -> Option<&Arc<Theme>> {
+        self.dark_theme.as_ref()
+    }
+
+    fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    fn prepare_light_pass(&self) -> Self {
+        let mut lc = self.clone();
+        let (base, _) = lc.base_and_y_axis_mut();
+        base.dark_theme = None;
+        base.compact = false;
+        base.frame.retain_transparent = true;
+        lc
+    }
+
+    fn apply_dark_pass(&self, dark: Option<&Arc<Theme>>) -> Self {
+        let Some(dark) = dark else {
+            return self.prepare_light_pass();
+        };
+        let light = self.resolved_light_theme();
+        let mut dc = self.clone();
+        {
+            let (base, y_axis) = dc.base_and_y_axis_mut();
+            base.apply_dark_theme_delta(y_axis, &light, dark);
+            base.dark_theme = None;
+            base.compact = false;
+            base.frame.retain_transparent = true;
+        }
+        dc.apply_extra_dark_delta(&light, dark);
+        dc
+    }
+
+    fn render_scene(&self) -> Result<(Canvas, ())> {
+        Ok((self.render_canvas()?, ()))
     }
 }
 
-/// Runs dual-pass light + dark rendering for a diagram `*Chart` returning
-/// `(svg, width, height)`.
-#[cfg_attr(
-    not(any(
-        feature = "mermaid",
-        feature = "dot",
-        feature = "dbml",
-        feature = "wavedrom",
-        feature = "svgbob",
-        feature = "plantuml",
-        feature = "c4",
-        feature = "d2"
-    )),
-    allow(dead_code)
-)]
-pub(crate) fn render_diagram_svg<C: Clone>(
-    chart: &C,
-    get_base: impl Fn(&C) -> &ChartBase,
-    get_base_mut: impl Fn(&mut C) -> &mut ChartBase,
-    light_theme: impl FnOnce(&C) -> Arc<Theme>,
-    to_dark: impl FnOnce(&C, &Arc<Theme>) -> C,
-    layout_once: impl Fn(&C) -> Result<(Canvas, f32, f32)>,
-) -> Result<(String, f32, f32)> {
-    let base = get_base(chart);
-    let Some(ref dark_theme) = base.dark_theme else {
-        let (canvas, w, h) = layout_once(chart)?;
-        return Ok((canvas.svg()?, w, h));
-    };
-
-    let light = light_theme(chart);
-    check_themes_geometry_compatible(&light, dark_theme)?;
-
-    let compact = base.compact;
-    let mut light_chart = chart.clone();
-    {
-        let b = get_base_mut(&mut light_chart);
-        b.dark_theme = None;
-        b.compact = false;
-        b.retain_transparent = true;
+/// Renders `host` in a single pass when no dark theme is active, or via
+/// mirrored light/dark passes merged into `@media (prefers-color-scheme: dark)`.
+pub(crate) fn render_adaptive<H: AdaptiveSceneHost>(host: &H) -> Result<(String, H::Meta)> {
+    let dark = host.adaptive_dark_theme();
+    if dark.is_none() && !host.has_adaptive_children() {
+        let (canvas, meta) = host.render_scene()?;
+        return Ok((canvas.svg()?, meta));
     }
-    let mut dark_chart = to_dark(chart, dark_theme);
-    {
-        let b = get_base_mut(&mut dark_chart);
-        b.dark_theme = None;
-        b.compact = false;
-        b.retain_transparent = true;
-    }
-
+    host.validate_adaptive_compatibility()?;
+    let light_pass = host.prepare_light_pass();
+    let dark_pass = host.apply_dark_pass(dark);
     let pre_light = super::limits::snapshot_counters();
-    let (light_canvas, w, h) = layout_once(&light_chart)?;
-    let (dark_canvas, _dw, _dh) =
-        super::limits::with_mirrored_pass(pre_light, || layout_once(&dark_chart))?;
+    let (light_canvas, meta) = light_pass.render_scene()?;
+    let (dark_canvas, _) =
+        super::limits::with_mirrored_pass(pre_light, || dark_pass.render_scene())?;
+    let merged = merge_adaptive_canvases(&light_canvas, &dark_canvas, host.is_compact())?;
+    Ok((merged, meta))
+}
 
-    let merged = merge_adaptive_canvases(&light_canvas, &dark_canvas, compact)?;
-    Ok((merged, w, h))
+/// Convenience wrapper for [`render_adaptive`] discarding scene metadata.
+pub(crate) fn render_adaptive_svg<H: AdaptiveSceneHost>(host: &H) -> Result<String> {
+    Ok(render_adaptive(host)?.0)
 }
 
 #[derive(Default)]

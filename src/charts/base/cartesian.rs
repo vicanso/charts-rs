@@ -13,15 +13,14 @@
 use std::collections::BTreeMap;
 
 use super::{
-    AXIS_TITLE_GAP, AxisTitles, CartesianLayout, ChartBase, LabelBoxes, MAX_STACK_LENGTH,
-    XAxisMode, axis_value_params, get_y_axis_config, mark_statistics, overlay_texts,
-    reserved_margin, y_axis_split_number,
+    AXIS_TITLE_GAP, AxisTitles, CartesianLayout, ChartBase, LabelBoxes, MARK_POINT_GAP,
+    MAX_STACK_LENGTH, XAxisMode, axis_value_params, get_y_axis_config, mark_statistics,
+    y_axis_split_number,
 };
 use crate::charts::canvas::Canvas;
 use crate::charts::color::*;
 use crate::charts::common::*;
 use crate::charts::component::*;
-use crate::charts::font::text_ellipsis;
 use crate::charts::measure_text_width_family;
 use crate::charts::theme::DEFAULT_Y_AXIS_WIDTH;
 use crate::charts::util::*;
@@ -121,370 +120,102 @@ impl ChartBase {
             DEFAULT_Y_AXIS_WIDTH
         }
     }
-    /// Renders background for canvas.
-    pub(crate) fn render_background(&self, c: Canvas) {
-        let mut c1 = c;
-        c1.background_rect(self.background_color, self.width, self.height);
+    /// The room on `c` to the left of the plot and to the right of it, made
+    /// more where `grid.left` or `grid.right` want the plot further in.
+    /// `left` and `right` are what the axes take: from the left edge of `c`
+    /// to the plot, and from the plot to the right edge of `c`.
+    pub(crate) fn fit_plot(&self, c: &Canvas, left: f32, right: f32) -> (f32, f32) {
+        let edges = (
+            c.margin.left + left,
+            self.width - (c.margin.left + c.width() - right),
+        );
+        c.plot_edges.set(Some(edges));
+        let more = |wanted: Option<f32>, edge: f32| {
+            wanted
+                .filter(|wanted| wanted.is_finite())
+                .map_or(0.0, |wanted| (wanted - edge).max(0.0))
+        };
+        (
+            left + more(self.grid.left, edges.0),
+            right + more(self.grid.right, edges.1),
+        )
     }
-    /// Renders background, title and legend, returning the top offset
-    /// for the plotting area: the greater of the title and legend heights
-    /// where they share a row, their sum where the legend is below the title.
-    pub(crate) fn render_header(&self, c: &mut Canvas) -> f32 {
-        self.render_background(c.child(Box::default()));
-        let title_height = self.render_title_in_margin(c);
-
-        match self.legend.position {
-            Some(Position::Bottom) => {
-                // Reserve the legend rows at the bottom; the plot sits above.
-                let legend_height = self.legend_height(c.width());
-                if legend_height > 0.0 {
-                    self.render_legend(c.child(Box {
-                        top: c.height() - legend_height,
-                        ..Default::default()
-                    }));
-                    c.margin.bottom += legend_height;
-                }
-                title_height
-            }
-            Some(Position::Left) | Some(Position::Right) => {
-                let right = self.legend.position == Some(Position::Right);
-                let width = self.render_legend_vertical(
-                    c.child(Box {
-                        top: title_height,
-                        ..Default::default()
-                    }),
-                    right,
+    /// The radius of the marker of a point with `text` in it: as large as
+    /// the text needs, its corners 3 pixels inside of the rim, and 15 at
+    /// the least.
+    pub(crate) fn mark_point_radius(&self, text: &str) -> f32 {
+        let font_size = self.series.label.font.size;
+        let width = measure_text_width_family(&self.font_family, font_size, text)
+            .map(|b| b.width())
+            .unwrap_or_default();
+        ((width / 2.0).hypot(font_size * 0.36) + 3.0).max(15.0)
+    }
+    /// How much lower a plot `height` high has to start for the markers of
+    /// `lines` to be on it: a marker reaches `MARK_POINT_GAP` and two and a
+    /// half of its radius above its point. `axes` are the left axis and the
+    /// right one, where there is one.
+    pub(crate) fn mark_point_room(
+        &self,
+        lines: &[&Series],
+        axes: (&AxisValues, Option<&AxisValues>),
+        height: f32,
+    ) -> f32 {
+        let mut room = 0.0_f32;
+        for series in lines.iter().filter(|s| !s.mark_points.is_empty()) {
+            let values = match axes.1 {
+                Some(right) if series.y_axis_index != 0 => right,
+                _ => axes.0,
+            };
+            // The points that are marked: the first of the smallest and of
+            // the largest values, and those with the indexes asked for.
+            let present = || {
+                series
+                    .iter_values()
+                    .enumerate()
+                    .filter(|(_, value)| *value != NIL_VALUE)
+            };
+            let largest = present().fold(
+                None,
+                |found: Option<(usize, f32)>, (i, value)| match found {
+                    Some((_, most)) if most >= value => found,
+                    _ => Some((i, value)),
+                },
+            );
+            let smallest =
+                present().fold(
+                    None,
+                    |found: Option<(usize, f32)>, (i, value)| match found {
+                        Some((_, least)) if least <= value => found,
+                        _ => Some((i, value)),
+                    },
                 );
-                if right {
-                    c.margin.right += width;
-                } else {
-                    c.margin.left += width;
-                }
-                title_height
-            }
-            _ => {
-                // Beside the title where there is room for both on a row;
-                // below it where they would be written over each other.
-                if self.legend_meets_title(c.width(), title_height) {
-                    let legend_height = self.render_legend(c.child(Box {
-                        top: title_height,
-                        ..Default::default()
-                    }));
-                    return title_height + legend_height;
-                }
-                let legend_height = self.render_legend(c.child(Box::default()));
-                // get the max height of title and legend
-                legend_height.max(title_height)
-            }
-        }
-    }
-    /// Height the horizontal legend takes in a canvas `width` wide, without
-    /// drawing it.
-    fn legend_height(&self, width: f32) -> f32 {
-        let entries = self.legend_entries();
-        let legends: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
-        if legends.is_empty() {
-            return 0.0;
-        }
-        let legend_margin = self.legend.margin.unwrap_or_default();
-        let rows = wrap_legends_to_rows(
-            &self.font_family,
-            self.legend.font.size,
-            &legends,
-            width - legend_margin.left - legend_margin.right,
-        );
-        (self.legend.font.size + LEGEND_MARGIN) * rows.len() as f32
-            + legend_margin.top
-            + legend_margin.bottom
-    }
-    /// Draws the legend entries stacked vertically along the left (or right)
-    /// edge and returns the width they take, margins included.
-    fn render_legend_vertical(&self, c: Canvas, right: bool) -> f32 {
-        let entries = self.legend_entries();
-        let legends: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
-        if legends.is_empty() {
-            return 0.0;
-        }
-        let widths = measure_legend_widths(&self.font_family, self.legend.font.size, &legends);
-        let max_width = widths.iter().copied().fold(0.0_f32, f32::max);
-        let legend_margin = self.legend.margin.unwrap_or_default();
-        let margin_width = legend_margin.left + legend_margin.right;
-        let mut legend_canvas = c.child(legend_margin);
-        let left = if right {
-            legend_canvas.width() - max_width
-        } else {
-            0.0
-        };
-        let unit_height = self.legend.font.size + LEGEND_MARGIN;
-        let mut top = 0.0;
-        for (name, color) in entries.iter() {
-            if name.is_empty() {
-                continue;
-            }
-            let color = *color;
-            let fill = if self.is_light {
-                Some(self.background_color)
-            } else {
-                Some(color)
-            };
-            legend_canvas.legend(Legend {
-                text: name.to_string(),
-                font_size: self.legend.font.size,
-                font_family: self.font_family.clone(),
-                font_color: Some(self.legend.font.color),
-                font_weight: self.legend.font.weight.clone(),
-                stroke_color: Some(color),
-                fill,
-                left,
-                top,
-                category: self.legend.category.clone(),
-            });
-            top += unit_height;
-        }
-        max_width + margin_width + LEGEND_MARGIN
-    }
-    /// Computes the height consumed by `title` and `sub_title` including margins
-    /// for auto-sized charts (`StatChart`, `TimelineChart`).
-    pub(crate) fn header_title_height(&self) -> f32 {
-        let mut title_height = 0.0;
-        if !self.title.text.is_empty() {
-            title_height += self.title.height.max(self.title.font.size);
-            if let Some(value) = self.title.margin {
-                title_height += value.top + value.bottom;
-            }
-        }
-        if !self.sub_title.text.is_empty() {
-            if self.title.text.is_empty() {
-                title_height += self.title.height.max(self.title.font.size);
-            }
-            title_height += self.sub_title.height.max(self.sub_title.font.size);
-            if let Some(value) = self.sub_title.margin {
-                title_height += value.top + value.bottom;
-            }
-        }
-        title_height
-    }
-    /// Sets the margin of the canvas of a chart — its own, and around that
-    /// the room its texts reserve — and renders the title within it. The
-    /// height it returns is that of the title in a chart whose texts
-    /// reserve nothing: what is below the title is as far below it then.
-    pub(crate) fn render_title_in_margin(&self, c: &mut Canvas) -> f32 {
-        let reserved = reserved_margin(&self.texts, &self.font_family);
-        c.margin = Box {
-            left: self.margin.left + reserved.left,
-            top: self.margin.top + reserved.top,
-            right: self.margin.right + reserved.right,
-            bottom: self.margin.bottom + reserved.bottom,
-        };
-        let title_height = self.render_title(c.child(Box::default()));
-        // A title counts its height from the top of the canvas, and the
-        // room reserved up there is none of its own.
-        if title_height > 0.0 {
-            title_height - reserved.top
-        } else {
-            title_height
-        }
-    }
-    /// Render title widget for canvas.
-    pub(crate) fn render_title(&self, c: Canvas) -> f32 {
-        let mut title_height = 0.0;
-
-        if !self.title.text.is_empty() {
-            let title_margin = self.title.margin.unwrap_or_default();
-            let (title_text, x, _) = self.title_text(&self.title, c.width());
-            let title_margin_bottom = title_margin.bottom;
-            let b = c.child(title_margin).text(Text {
-                text: title_text,
-                font_family: Some(self.font_family.clone()),
-                font_size: Some(self.title.font.size),
-                font_weight: self.title.font.weight.clone(),
-                font_color: Some(self.title.font.color),
-                line_height: Some(self.title.height),
-                x: Some(x),
-                ..Default::default()
-            });
-            title_height = b.outer_height() + title_margin_bottom;
-        }
-        if !self.sub_title.text.is_empty() {
-            let mut sub_title_margin = self.sub_title.margin.unwrap_or_default();
-            let (sub_title_text, x, _) = self.title_text(&self.sub_title, c.width());
-            let sub_title_margin_bottom = sub_title_margin.bottom;
-            sub_title_margin.top += self.title.height;
-            let b = c.child(sub_title_margin).text(Text {
-                text: sub_title_text,
-                font_family: Some(self.font_family.clone()),
-                font_size: Some(self.sub_title.font.size),
-                font_color: Some(self.sub_title.font.color),
-                line_height: Some(self.sub_title.height),
-                font_weight: self.sub_title.font.weight.clone(),
-                x: Some(x),
-                ..Default::default()
-            });
-            title_height = b.outer_height() + sub_title_margin_bottom;
-        }
-        title_height
-    }
-    /// Where a title or a sub-title is written on a canvas `width` wide: its
-    /// text, cut to fit, the x it starts at and how wide it is.
-    pub(super) fn title_text(&self, title: &TitleConfig, width: f32) -> (String, f32, f32) {
-        let margin = title.margin.unwrap_or_default();
-        // A title wider than the canvas is cut with an ellipsis rather
-        // than pushed to a negative x and clipped.
-        let text = text_ellipsis(
-            &self.font_family,
-            title.font.size,
-            &title.text,
-            width - margin.left - margin.right,
-        );
-        let (mut x, mut text_width) = (0.0, 0.0);
-        if let Ok(b) = measure_text_width_family(&self.font_family, title.font.size, &text) {
-            text_width = b.width();
-            x = match title.align {
-                Align::Center => (width - b.width()) / 2.0,
-                Align::Right => width - b.width(),
-                _ => 0.0,
-            }
-        }
-        (text, x, text_width)
-    }
-    /// Whether a legend across the top of a canvas `width` wide would be
-    /// written over the title or the sub-title, which are `title_height`
-    /// high together: both across and down they have to meet. A legend
-    /// with a top margin has been put where it is wanted, and is left
-    /// there.
-    fn legend_meets_title(&self, width: f32, title_height: f32) -> bool {
-        // Less than this between them is as good as meeting.
-        const GAP: f32 = 10.0;
-        let entries = self.legend_entries();
-        let margin = self.legend.margin.unwrap_or_default();
-        if entries.is_empty() || title_height <= 0.0 || margin.top != 0.0 {
-            return false;
-        }
-        let legends: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
-        let legend_width = width - margin.left - margin.right;
-        let rows = wrap_legends_to_rows(
-            &self.font_family,
-            self.legend.font.size,
-            &legends,
-            legend_width,
-        );
-        let (mut left, mut right) = (f32::MAX, f32::MIN);
-        for (row_width, _) in rows.iter() {
-            let row_left = match self.legend.align {
-                Align::Right => legend_width - row_width,
-                Align::Left => 0.0,
-                Align::Center => (legend_width - row_width) / 2.0,
-            }
-            .max(0.0)
-                + margin.left;
-            left = left.min(row_left);
-            right = right.max(row_left + row_width);
-        }
-        let (top, bottom) = (
-            margin.top,
-            margin.top + (self.legend.font.size + LEGEND_MARGIN) * rows.len() as f32,
-        );
-        // The title on its row, the sub-title on the one below.
-        [
-            (&self.title, 0.0, self.title.height),
-            (&self.sub_title, self.title.height, title_height),
-        ]
-        .into_iter()
-        .filter(|(title, _, _)| !title.text.is_empty())
-        .any(|(title, title_top, title_bottom)| {
-            let (_, x, text_width) = self.title_text(title, width);
-            let title_left = title.margin.unwrap_or_default().left + x;
-            left < title_left + text_width + GAP
-                && right > title_left - GAP
-                && top < title_bottom
-                && bottom > title_top
-        })
-    }
-    /// Renders legend widget for canvas.
-    pub(crate) fn render_legend(&self, c: Canvas) -> f32 {
-        let entries = self.legend_entries();
-        self.render_legend_entries(c, &entries)
-    }
-    /// The legend entries of the series: name and color, in series order.
-    fn legend_entries(&self) -> Vec<(&str, Color)> {
-        if !self.legend.show.unwrap_or(true) {
-            return vec![];
-        }
-        self.series_list
-            .iter()
-            .enumerate()
-            .map(|(index, series)| {
-                let color = get_color(&self.series.colors, series.index.unwrap_or(index));
-                (series.name.as_str(), color)
-            })
-            .collect()
-    }
-    /// Draws the given legend entries in rows across the top of `c` (the
-    /// series legend, or e.g. a graph's categories) and returns the height
-    /// they take, margins included.
-    pub(crate) fn render_legend_entries(&self, c: Canvas, entries: &[(&str, Color)]) -> f32 {
-        if entries.is_empty() {
-            return 0.0;
-        }
-        let legends: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
-        let legend_margin = self.legend.margin.unwrap_or_default();
-        let legend_margin_value = legend_margin.top + legend_margin.bottom;
-        let mut legend_canvas = c.child(legend_margin);
-        let legend_canvas_width = legend_canvas.width();
-        let rows = wrap_legends_to_rows(
-            &self.font_family,
-            self.legend.font.size,
-            &legends,
-            legend_canvas_width,
-        );
-        let mut current_legend_index = 0;
-        let legend_unit_height = self.legend.font.size + LEGEND_MARGIN;
-        let mut legend_top = 0.0;
-        let row_count = rows.len();
-        for (row_index, (legend_width, legend_texts)) in rows.iter().enumerate() {
-            let mut legend_left = match self.legend.align {
-                Align::Right => legend_canvas_width - legend_width,
-                Align::Left => 0.0,
-                Align::Center => (legend_canvas_width - legend_width) / 2.0,
-            };
-            if legend_left < 0.0 {
-                legend_left = 0.0;
-            }
-            for _text in legend_texts.iter() {
-                let index = current_legend_index;
-                current_legend_index += 1;
-                let Some((name, color)) = entries.get(index) else {
+            for mark_point in series.mark_points.iter() {
+                let point = match mark_point.category {
+                    MarkPointCategory::Max => largest,
+                    MarkPointCategory::Min => smallest,
+                    MarkPointCategory::Index(index) => present().find(|(i, _)| *i == index),
+                };
+                let Some((i, value)) = point else {
                     continue;
                 };
-                if name.is_empty() {
-                    continue;
-                }
-                let color = *color;
-                let fill = if self.is_light {
-                    Some(self.background_color)
+                let text =
+                    self.format_series_label(series, i.saturating_add(series.start_index), value);
+                let reach = self.mark_point_radius(&text) * 2.5 + MARK_POINT_GAP;
+                // How far down the plot the point is, as a share of it. A
+                // stacked one is on top of the series below it, wherever
+                // that is: at the very top, for all that is known here.
+                let down = if series.stack.is_some() || height <= 0.0 {
+                    0.0
                 } else {
-                    Some(color)
+                    (values.get_offset_height(value, height) / height).clamp(0.0, 1.0)
                 };
-                let b = legend_canvas.legend(Legend {
-                    text: name.to_string(),
-                    font_size: self.legend.font.size,
-                    font_family: self.font_family.clone(),
-                    font_color: Some(self.legend.font.color),
-                    font_weight: self.legend.font.weight.clone(),
-                    stroke_color: Some(color),
-                    fill,
-                    left: legend_left,
-                    top: legend_top,
-                    category: self.legend.category.clone(),
-                });
-                legend_left += b.width() + LEGEND_MARGIN;
-            }
-            // if not the last row, add the legend unit height
-            if row_index < row_count - 1 {
-                legend_top += legend_unit_height;
+                if down < 1.0 {
+                    room = room.max((reach - down * height) / (1.0 - down));
+                }
             }
         }
-        legend_unit_height + legend_top + legend_margin_value
+        // Not more than half of the plot, however small that is.
+        room.clamp(0.0, (height / 2.0).max(0.0))
     }
     /// Draws the header, grid, y axes and x axis of a cartesian chart whose
     /// value ranges come from `series_list`, and returns the plot frame.
@@ -771,25 +502,6 @@ impl ChartBase {
             x_count,
         }
     }
-    /// The canvas a chart draws on: its size and position, with the
-    /// output options (`compact`) applied.
-    pub(crate) fn new_canvas(&self) -> Canvas {
-        let mut c = Canvas::new_width_xy(self.width, self.height, self.x, self.y);
-        c.compact = self.compact;
-        c.text_as_paths = self.text_as_paths;
-        c.sketch = self.sketch.clone();
-        c.explicit_chrome = true;
-        c.retain_transparent = self.retain_transparent;
-        if !self.font_family.is_empty() {
-            c.default_font_family = Some(std::rc::Rc::from(self.font_family.as_str()));
-        }
-        c.set_texts(overlay_texts(
-            &self.texts,
-            &self.font_family,
-            self.sub_title.font.color,
-        ));
-        c
-    }
     /// Turns the values of the stacked series into their shares of the
     /// stack, in percent, and the value axes into percent axes. This is
     /// what `stack_percent` draws: the chart with these values instead.
@@ -877,36 +589,6 @@ impl ChartBase {
         if self.series.label.formatter.is_empty() {
             self.series.label.formatter = "{c}%".to_string();
         }
-    }
-    /// True when there is nothing to draw: no series, or only empty ones.
-    pub(crate) fn has_no_data(&self) -> bool {
-        self.series_list.iter().all(|s| {
-            s.data.iter().all(Option::is_none)
-                && s.band
-                    .as_ref()
-                    .is_none_or(|band| band.values().next().is_none())
-        })
-    }
-    /// Draws `empty_text` centered in `c` when the chart has no data.
-    pub(crate) fn render_empty_text(&self, c: Canvas) {
-        let Some(text) = self.empty_text.as_deref() else {
-            return;
-        };
-        if text.is_empty() || !self.has_no_data() {
-            return;
-        }
-        let mut c = c;
-        c.text(Text {
-            text: text.to_string(),
-            font_family: Some(self.font_family.clone()),
-            font_size: Some(self.series.label.font.size),
-            font_color: Some(self.series.label.font.color),
-            x: Some(c.width() / 2.0),
-            y: Some(c.height() / 2.0),
-            text_anchor: Some("middle".to_string()),
-            dominant_baseline: Some("central".to_string()),
-            ..Default::default()
-        });
     }
     /// The `data-*` attributes of one data point: its series, x category and
     /// value, for callers that make the SVG interactive.

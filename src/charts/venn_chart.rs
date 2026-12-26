@@ -549,6 +549,12 @@ impl codec::CoreChartCodec for VennChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for VennChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+}
+
 impl VennChart {
     /// Creates a Venn diagram chart with the given theme.
     pub fn new_with_theme(data: Vec<VennData>, theme: &str) -> VennChart {
@@ -594,23 +600,9 @@ impl VennChart {
         acc.charge_nodes("data", self.data.len().max(distinct_sets.len()))
     }
 
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        dc
-    }
-
     /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
 
     fn format_value(&self, value: f32) -> String {

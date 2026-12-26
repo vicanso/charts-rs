@@ -24,19 +24,20 @@ use super::canvas::Canvas;
 use super::color::*;
 use super::common::*;
 use super::component::Line;
-use super::measure_text_width_family;
 use super::theme::{Theme, list_theme_name};
 use super::util::*;
 use super::x_axis::ContinuousX;
 
-mod bar;
+mod bar_plot;
 mod cartesian;
+mod chrome;
+mod frame;
 mod line;
-mod options;
 
+pub(crate) use bar_plot::{BarPlotSpec, Orientation, render_bar_plot};
+pub(crate) use chrome::{overlay_texts, reserved_margin};
+pub(crate) use frame::{ExplicitMask, FrameState};
 pub(crate) use line::LineAnimState;
-#[allow(unused_imports)]
-pub(crate) use options::DiagramState;
 
 /// The options shared by every chart type: canvas size and position, the data
 /// series, font/background, the title, sub-title and legend blocks, the x/y
@@ -73,10 +74,7 @@ pub struct ChartBase {
     /// Optional dark-mode theme for adaptive SVGs emitted with
     /// `@media (prefers-color-scheme: dark)` CSS overrides.
     pub dark_theme: Option<Arc<Theme>>,
-    pub(crate) applied_theme: Option<Arc<Theme>>,
-    /// Retain transparent fills/strokes for structural lockstep during
-    /// light/dark adaptive merging (set internally during adaptive passes).
-    pub(crate) retain_transparent: bool,
+    pub(crate) frame: FrameState,
     /// Text shown in the middle of the plot when there is no data to draw
     /// (every series is empty); nothing is shown when unset.
     pub empty_text: Option<String>,
@@ -88,11 +86,9 @@ pub struct ChartBase {
     /// SVG animation (duration/easing/stagger delay) across chart types
     /// and diagram languages.
     pub animation: Option<AnimationConfig>,
-    pub(crate) explicit_animation: bool,
 
     /// Optional hand-drawn / Excalidraw-style sketch rendering configuration.
     pub sketch: Option<SketchConfig>,
-    pub(crate) explicit_sketch: bool,
 
     /// The data series of the chart.
     pub series_list: Vec<Series>,
@@ -308,95 +304,8 @@ struct BandTip {
     pub(super) upper: f32,
 }
 
-/// The texts over a chart as its canvas writes them: in the font family of
-/// the chart, and where they do not say otherwise 12 pixels high and in
-/// `color` (that of the sub-title, or black where a chart has none).
-pub(crate) fn overlay_texts(
-    texts: &[TextConfig],
-    font_family: &str,
-    color: Color,
-) -> Vec<canvas::OverlayText> {
-    texts
-        .iter()
-        .filter(|text| !text.text.is_empty())
-        .map(|text| {
-            let mut config = text.clone();
-            config.font.size = overlay_font_size(text);
-            if config.font.color.is_zero() {
-                config.font.color = if color.is_zero() {
-                    Color::black()
-                } else {
-                    color
-                };
-            }
-            canvas::OverlayText {
-                config,
-                font_family: font_family.to_string(),
-            }
-        })
-        .collect()
-}
-
 /// How far the tip of the marker of a point is above the point.
-const MARK_POINT_GAP: f32 = 7.5;
-
-/// The font size a text over a chart is written in: 12 where it has none.
-fn overlay_font_size(text: &TextConfig) -> f32 {
-    if text.font.size.is_nan() || text.font.size <= 0.0 {
-        12.0
-    } else {
-        text.font.size
-    }
-}
-
-/// The room the texts that `reserve` it take at the edges of a chart, which
-/// is drawn in what they leave. A text placed from the top or the bottom
-/// takes a band across there, as far in as it reaches; one placed from the
-/// left or the right only, a band down that side. Turned, it reaches as far
-/// as its turned box does. Two at an edge take the room of the one that
-/// reaches further, and a text in the middle takes none.
-pub(crate) fn reserved_margin(texts: &[TextConfig], font_family: &str) -> Box {
-    let mut reserved = Box::default();
-    for text in texts.iter().filter(|text| text.reserve) {
-        let size = overlay_font_size(text);
-        // Neither of these is written.
-        if text.text.is_empty() || !size.is_finite() {
-            continue;
-        }
-        let width = measure_text_width_family(font_family, size, &text.text)
-            .map(|b| b.width())
-            .unwrap_or_default();
-        // The box of the text about the point it is placed by: as high as
-        // its font size, and from that point, up to it or about it.
-        let (start, end) = match (text.left, text.right) {
-            (Some(_), _) => (0.0, width),
-            (None, Some(_)) => (-width, 0.0),
-            (None, None) => (-width / 2.0, width / 2.0),
-        };
-        let half = size / 2.0;
-        let (sin, cos) = if text.rotate.is_finite() {
-            text.rotate.to_radians().sin_cos()
-        } else {
-            (0.0, 1.0)
-        };
-        let corners = [(start, -half), (end, -half), (start, half), (end, half)];
-        let xs = corners.map(|(x, y)| x * cos - y * sin);
-        let ys = corners.map(|(x, y)| x * sin + y * cos);
-        let least = |values: [f32; 4]| values.into_iter().fold(f32::MAX, f32::min);
-        let most = |values: [f32; 4]| values.into_iter().fold(f32::MIN, f32::max);
-        let (edge, room) = match (text.top, text.bottom, text.left, text.right) {
-            (Some(top), ..) => (&mut reserved.top, top + half + most(ys)),
-            (None, Some(bottom), ..) => (&mut reserved.bottom, bottom + half - least(ys)),
-            (None, None, Some(left), _) => (&mut reserved.left, left + most(xs)),
-            (None, None, None, Some(right)) => (&mut reserved.right, right - least(xs)),
-            (None, None, None, None) => continue,
-        };
-        if room.is_finite() && room > *edge {
-            *edge = room;
-        }
-    }
-    reserved
-}
+pub(super) const MARK_POINT_GAP: f32 = 7.5;
 
 /// Draws an error bar on `c`: a line at `x` between the two ends, with a
 /// cap `cap` wide to both sides at each of them. `stroke` is its color and

@@ -54,10 +54,7 @@ pub(crate) fn apply_base_options(
     dst.margin = src.base.margin;
     dst.compact = src.base.compact;
     dst.text_as_paths = src.base.text_as_paths;
-    dst.retain_transparent = src.base.retain_transparent;
-    dst.sketch = src.base.sketch.clone();
-    dst.animation = src.base.animation.clone();
-    dst.explicit_animation = src.base.explicit_animation;
+    dst.copy_frame_modifiers_from(&src.base);
     if src.base.tooltip.show {
         dst.tooltip.show = true;
         dst.tooltip.title_only = true;

@@ -15,7 +15,7 @@
 mod lower;
 mod parser;
 
-use super::base::{ChartBase, DiagramState};
+use super::base::ChartBase;
 use super::diagram_frontend::impl_diagram_chart;
 use super::diagram_lang::DiagramLanguage;
 
@@ -42,7 +42,6 @@ pub struct DbmlChart {
     /// Whether safe hyperlink wrappers are permitted on rendered nodes.
     /// Defaults to `false` for untrusted input safety.
     pub allow_links: bool,
-    state: DiagramState,
 }
 
 impl_diagram_chart!(

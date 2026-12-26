@@ -32,6 +32,7 @@ use super::PlantUmlChart;
 use super::SvgbobChart;
 #[cfg(feature = "wavedrom")]
 use super::WaveDromChart;
+use super::base::{ChartBase, ExplicitMask};
 use super::canvas::Canvas;
 use super::codec::{self, ChartId, ObjectMeta, scalars};
 use super::common::{AnimationConfig, SketchConfig};
@@ -526,42 +527,6 @@ pub(crate) fn lookup_chart_entry(chart_type: &str) -> Result<&'static ChartEntry
         .map_err(|_| unknown_chart_type(chart_type))
 }
 
-/// Read-only universal canvas/frame fields shared across all 40 leaf charts.
-pub(crate) struct FrameView<'a> {
-    pub(crate) x: f32,
-    #[allow(dead_code)]
-    pub(crate) y: f32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-    #[allow(dead_code)]
-    pub(crate) compact: bool,
-    pub(crate) text_as_paths: bool,
-    pub(crate) dark_theme: &'a Option<Arc<Theme>>,
-    pub(crate) sketch: &'a Option<SketchConfig>,
-    pub(crate) explicit_sketch: bool,
-    pub(crate) animation: &'a Option<AnimationConfig>,
-    pub(crate) explicit_animation: bool,
-}
-
-/// Mutable universal canvas/frame fields shared across all 40 leaf charts.
-pub(crate) struct FrameMut<'a> {
-    pub(crate) x: &'a mut f32,
-    pub(crate) y: &'a mut f32,
-    pub(crate) width: &'a mut f32,
-    #[allow(dead_code)]
-    pub(crate) height: &'a mut f32,
-    pub(crate) compact: &'a mut bool,
-    pub(crate) text_as_paths: &'a mut bool,
-    pub(crate) dark_theme: &'a mut Option<Arc<Theme>>,
-    pub(crate) sketch: &'a mut Option<SketchConfig>,
-    #[allow(dead_code)]
-    pub(crate) explicit_sketch: &'a mut bool,
-    pub(crate) animation: &'a mut Option<AnimationConfig>,
-    #[allow(dead_code)]
-    pub(crate) explicit_animation: &'a mut bool,
-    pub(crate) retain_transparent: &'a mut bool,
-}
-
 #[allow(dead_code)]
 pub(crate) struct InheritedMultiOpts<'a> {
     pub(crate) theme: Option<&'a serde_json::Value>,
@@ -747,59 +712,29 @@ impl ChildChart {
         for_each_leaf_pair!(self, pos, _c, *pos)
     }
 
-    pub(crate) fn frame(&self) -> FrameView<'_> {
-        for_each_leaf_chart!(self, c, {
-            FrameView {
-                x: c.x,
-                y: c.y,
-                width: c.width,
-                height: c.height,
-                compact: c.compact,
-                text_as_paths: c.text_as_paths,
-                dark_theme: &c.dark_theme,
-                sketch: &c.sketch,
-                explicit_sketch: c.explicit_sketch,
-                animation: &c.animation,
-                explicit_animation: c.explicit_animation,
-            }
-        })
+    pub(crate) fn base(&self) -> &ChartBase {
+        for_each_leaf_chart!(self, c, &**c)
     }
 
-    pub(crate) fn frame_mut(&mut self) -> FrameMut<'_> {
-        for_each_leaf_chart!(self, c, {
-            let b: &mut super::base::ChartBase = &mut *c;
-            FrameMut {
-                x: &mut b.x,
-                y: &mut b.y,
-                width: &mut b.width,
-                height: &mut b.height,
-                compact: &mut b.compact,
-                text_as_paths: &mut b.text_as_paths,
-                dark_theme: &mut b.dark_theme,
-                sketch: &mut b.sketch,
-                explicit_sketch: &mut b.explicit_sketch,
-                animation: &mut b.animation,
-                explicit_animation: &mut b.explicit_animation,
-                retain_transparent: &mut b.retain_transparent,
-            }
-        })
+    pub(crate) fn base_mut(&mut self) -> &mut ChartBase {
+        for_each_leaf_chart!(self, c, &mut **c)
     }
 
     pub(crate) fn resolved_light_theme(&self) -> Arc<Theme> {
-        for_each_leaf_chart!(self, c, c.resolved_light_theme())
+        self.base().resolved_light_theme()
     }
 
     pub(crate) fn clear_adaptive_and_compact(&mut self) {
-        let f = self.frame_mut();
-        *f.dark_theme = None;
-        *f.compact = false;
+        let b = self.base_mut();
+        b.dark_theme = None;
+        b.compact = false;
     }
 
     pub(crate) fn target_dark_theme<'a>(
         &'a self,
         root_dark: Option<&'a Arc<Theme>>,
     ) -> Option<&'a Arc<Theme>> {
-        self.frame().dark_theme.as_ref().or(root_dark)
+        self.base().dark_theme.as_ref().or(root_dark)
     }
 
     pub(crate) fn check_dark_theme_compatible(&self, root_dark: Option<&Arc<Theme>>) -> Result<()> {
@@ -816,7 +751,12 @@ impl ChildChart {
             cloned.clear_adaptive_and_compact();
             return cloned;
         };
-        let mut out = map_each_leaf!(self, pos, c, c.to_dark_pass(dark));
+        let mut out = map_each_leaf!(
+            self,
+            pos,
+            c,
+            super::adaptive::AdaptiveSceneHost::apply_dark_pass(c, Some(dark))
+        );
         out.clear_adaptive_and_compact();
         out
     }
@@ -827,26 +767,20 @@ impl ChildChart {
         animation: &Option<AnimationConfig>,
         text_as_paths: bool,
     ) -> std::borrow::Cow<'a, Self> {
-        let f = self.frame();
-        let needs_sketch = sketch.is_some() && !f.explicit_sketch && f.sketch.is_none();
-        let needs_animation = animation.is_some() && !f.explicit_animation && f.animation.is_none();
-        let needs_paths = text_as_paths && !f.text_as_paths;
+        let b = self.base();
+        let needs_sketch =
+            sketch.is_some() && !b.frame.has_explicit(ExplicitMask::SKETCH) && b.sketch.is_none();
+        let needs_animation = animation.is_some()
+            && !b.frame.has_explicit(ExplicitMask::ANIMATION)
+            && b.animation.is_none();
+        let needs_paths = text_as_paths && !b.text_as_paths;
         if needs_sketch || needs_animation || needs_paths {
             let mut cloned = self.clone();
-            let cf = cloned.frame_mut();
-            if let Some(sk) = sketch
-                && needs_sketch
-            {
-                *cf.sketch = Some(sk.clone());
-            }
-            if let Some(anim) = animation
-                && needs_animation
-            {
-                *cf.animation = Some(anim.clone());
-            }
-            if needs_paths {
-                *cf.text_as_paths = true;
-            }
+            cloned.base_mut().inherit_from_parent(
+                sketch.as_ref(),
+                animation.as_ref(),
+                text_as_paths,
+            );
             return std::borrow::Cow::Owned(cloned);
         }
         std::borrow::Cow::Borrowed(self)
@@ -881,7 +815,7 @@ impl ChildChart {
         sketch: &Option<SketchConfig>,
     ) -> Result<(f32, Option<(f32, f32)>)> {
         super::limits::with_measurement_pass(|| {
-            let width = self.frame().width;
+            let width = self.base().width;
             if width > 0.0 {
                 return Ok((width, None));
             }
@@ -1024,7 +958,7 @@ impl ChildChart {
                 ChildChart::PlantUml(c, _) => diagram_height!(c, DiagramLanguage::PlantUml),
                 #[cfg(feature = "d2")]
                 ChildChart::D2(c, _) => diagram_height!(c, DiagramLanguage::D2),
-                other => Ok(other.frame().height),
+                other => Ok(other.base().height),
             }
         })
     }
@@ -1045,10 +979,10 @@ impl ChildChart {
             .with_inherited_options(sketch, animation, text_as_paths)
             .into_owned();
         {
-            let f = placed.frame_mut();
-            *f.x = x;
-            *f.y = y;
-            *f.retain_transparent = retain_transparent;
+            let b = placed.base_mut();
+            b.x = x;
+            b.y = y;
+            b.frame.retain_transparent = retain_transparent;
         }
         if let Some(w) = width {
             match &mut placed {
@@ -1060,7 +994,7 @@ impl ChildChart {
                     }
                 }
                 _ => {
-                    *placed.frame_mut().width = w;
+                    placed.base_mut().width = w;
                 }
             }
         }

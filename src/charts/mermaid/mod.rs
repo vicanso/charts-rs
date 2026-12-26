@@ -34,10 +34,11 @@ pub(crate) use super::diagram::{ClickLink, DiagramRenderContext, draw, layout, s
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::base::{ChartBase, DiagramState, check_theme_name};
+use super::base::{ChartBase, ExplicitMask, check_theme_name};
 use super::canvas::Canvas;
 use super::diagram::chrome::flip_theme_text_polarity;
 use super::diagram::{DiagramChrome, DiagramOverrides, PolarityDefaults};
+use super::diagram_frontend::{decode_diagram_value, impl_diagram_adaptive_host};
 use super::diagram_lang::{DiagramLanguage, DiagramRenderOptions};
 use super::error::{Error, Result};
 use super::theme::{THEME_DARK, THEME_LIGHT, Theme, get_default_theme_name};
@@ -74,7 +75,6 @@ pub struct MermaidChart {
     /// Custom Mermaid `themeVariables` color and palette overrides (applied on top
     /// of frontmatter / `%%{init}%%` `themeVariables`).
     pub theme_variables: HashMap<String, String>,
-    state: DiagramState,
     effective_theme_variables: BTreeMap<String, String>,
     effective_theme_is_base: bool,
 }
@@ -86,7 +86,6 @@ impl Default for MermaidChart {
             source: String::new(),
             allow_links: true,
             theme_variables: HashMap::new(),
-            state: DiagramState::default(),
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         }
@@ -115,13 +114,12 @@ impl MermaidChart {
     /// Creates a Mermaid chart with a specific theme and automatic sizing.
     pub fn new_with_theme(source: impl Into<String>, theme: &str) -> Self {
         let mut base = ChartBase::default();
-        let state = DiagramState::with_theme(&mut base, theme);
+        base.init_diagram_theme(theme);
         Self {
             base,
             source: source.into(),
             allow_links: true,
             theme_variables: HashMap::new(),
-            state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         }
@@ -130,13 +128,12 @@ impl MermaidChart {
     #[allow(dead_code)]
     pub(crate) fn new_with_resolved_theme(source: impl Into<String>, theme: Arc<Theme>) -> Self {
         let mut base = ChartBase::default();
-        let state = DiagramState::with_resolved_theme(&mut base, theme);
+        base.init_diagram_resolved_theme(theme);
         Self {
             base,
             source: source.into(),
             allow_links: true,
             theme_variables: HashMap::new(),
-            state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         }
@@ -157,14 +154,12 @@ impl MermaidChart {
         value: &serde_json::Value,
         prevalidated: bool,
     ) -> Result<Self> {
-        let decoded =
-            DiagramState::decode_diagram_value(DiagramLanguage::Mermaid, value, prevalidated)?;
+        let decoded = decode_diagram_value(DiagramLanguage::Mermaid, value, prevalidated)?;
         Ok(Self {
             base: decoded.base,
             source: decoded.source,
             allow_links: decoded.allow_links,
             theme_variables: decoded.theme_variables,
-            state: decoded.state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         })
@@ -175,14 +170,12 @@ impl MermaidChart {
         options: &DiagramRenderOptions,
     ) -> Result<String> {
         let mut base = ChartBase::default();
-        let mut allow_links = true;
-        let state = DiagramState::from_render_options(options, &mut base, &mut allow_links);
+        let allow_links = base.init_from_diagram_options(options);
         let chart = Self {
             base,
             source: source.to_string(),
             allow_links,
             theme_variables: HashMap::new(),
-            state,
             effective_theme_variables: BTreeMap::new(),
             effective_theme_is_base: false,
         };
@@ -195,16 +188,6 @@ impl MermaidChart {
         Ok(svg)
     }
 
-    fn has_custom_sketch(&self) -> bool {
-        self.state.has_custom_sketch(&self.base)
-    }
-
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<Theme>) -> Self {
-        let mut dc = self.clone();
-        dc.state.apply_dark_pass(&mut dc.base, dark);
-        dc
-    }
-
     /// Lays out the diagram as a typed `Canvas` and returns `(canvas, width, height)`.
     pub(crate) fn layout_canvas(&self) -> Result<(Canvas, f32, f32)> {
         self.render_single()
@@ -212,14 +195,8 @@ impl MermaidChart {
 
     /// Renders the diagram and returns `(svg, actual_width, actual_height)`.
     pub(crate) fn render(&self) -> Result<(String, f32, f32)> {
-        super::adaptive::render_diagram_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            Self::initial_theme,
-            Self::to_dark_pass,
-            Self::render_single,
-        )
+        let (svg, (w, h)) = super::adaptive::render_adaptive(self)?;
+        Ok((svg, w, h))
     }
 
     fn render_single(&self) -> Result<(Canvas, f32, f32)> {
@@ -235,16 +212,15 @@ impl MermaidChart {
             merged_vars.insert(k.clone(), v.clone());
         }
 
-        let mut effective_theme = match &self.state.theme_name {
-            Some(name) if !name.is_empty() => name.clone(),
-            _ => prep
+        let mut effective_theme = match self.base.frame.theme.pinned_name() {
+            Some(name) => name.to_string(),
+            None => prep
                 .init_theme
                 .clone()
                 .unwrap_or_else(get_default_theme_name),
         };
-        if self.state.custom_theme.is_none()
-            && (self.state.theme_name.as_deref().unwrap_or("").is_empty()
-                || prep.init_config.theme_is_base)
+        if !self.base.frame.theme.is_inline()
+            && (self.base.frame.theme.pinned_name().is_none() || prep.init_config.theme_is_base)
         {
             if let Some(dm) = style::lookup_theme_var(&merged_vars, "darkMode") {
                 if dm.trim().eq_ignore_ascii_case("true") {
@@ -263,7 +239,7 @@ impl MermaidChart {
                 };
             }
         }
-        if self.state.custom_theme.is_none() {
+        if !self.base.frame.theme.is_inline() {
             check_theme_name(&effective_theme)?;
         }
 
@@ -298,7 +274,7 @@ impl MermaidChart {
                 ..Default::default()
             });
         } else if let Some(ref mut sk) = effective_chart.base.sketch
-            && !self.state.explicit_sketch
+            && !self.base.frame.has_explicit(ExplicitMask::SKETCH)
             && let Some(seed) = prep.init_config.hand_drawn_seed
         {
             sk.seed = seed;
@@ -469,37 +445,8 @@ impl MermaidChart {
         Ok((canvas, w, h))
     }
 
-    pub(crate) fn base_theme(&self, theme_name: &str) -> Arc<Theme> {
-        self.state.base_theme(theme_name)
-    }
-
     fn initial_theme(&self) -> Arc<Theme> {
-        self.state.active_theme()
-    }
-
-    pub(crate) fn has_custom_background(&self) -> bool {
-        self.state.has_custom_background(&self.base)
-    }
-
-    pub(crate) fn has_custom_font_family(&self) -> bool {
-        self.state.has_custom_font_family(&self.base)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn set_explicit_background_color(&mut self, color: super::color::Color) {
-        self.state
-            .set_explicit_background_color(&mut self.base, color);
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn set_explicit_font_family(&mut self, font_family: String) {
-        self.state
-            .set_explicit_font_family(&mut self.base, font_family);
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn set_explicit_sketch(&mut self, sketch: Option<super::common::SketchConfig>) {
-        self.state.set_explicit_sketch(&mut self.base, sketch);
+        self.base.resolved_light_theme()
     }
 
     pub(crate) fn theme_var(&self, key: &str) -> Option<&str> {
@@ -633,6 +580,8 @@ impl MermaidChart {
         (Arc::new(resolved), palette)
     }
 }
+
+impl_diagram_adaptive_host!(MermaidChart);
 
 #[cfg(feature = "c4")]
 fn retag_c4_err_as_mermaid(err: Error) -> Error {

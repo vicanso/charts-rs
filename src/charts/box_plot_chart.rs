@@ -221,6 +221,28 @@ impl codec::CoreChartCodec for BoxPlotChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for BoxPlotChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+    fn apply_extra_dark_delta(
+        &mut self,
+        light: &super::theme::Theme,
+        dark: &std::sync::Arc<super::theme::Theme>,
+    ) {
+        if light.y_axis.stroke_color.is_zero()
+            && let Some(y0) = self.y_axis_configs.first_mut()
+            && y0.stroke_color == light.x_axis.stroke_color
+        {
+            y0.stroke_color = if dark.y_axis.stroke_color.is_zero() {
+                dark.x_axis.stroke_color
+            } else {
+                dark.y_axis.stroke_color
+            };
+        }
+    }
+}
+
 impl std::ops::Deref for BoxPlotChart {
     type Target = ChartBase;
     fn deref(&self) -> &ChartBase {
@@ -1576,32 +1598,8 @@ impl BoxPlotChart {
     }
 
     /// Renders the chart to an SVG string.
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        if light.y_axis.stroke_color.is_zero()
-            && let Some(y0) = dc.y_axis_configs.first_mut()
-            && y0.stroke_color == light.x_axis.stroke_color
-        {
-            y0.stroke_color = if dark.y_axis.stroke_color.is_zero() {
-                dark.x_axis.stroke_color
-            } else {
-                dark.y_axis.stroke_color
-            };
-        }
-        dc
-    }
-    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.

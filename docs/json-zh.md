@@ -597,6 +597,7 @@
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
+| `radius` | 数字 |  | 条形的圆角半径。 |
 | `series_label_position` | `"left"` / `"right"` / `"top"` / `"bottom"` / `"inside"` | `"right"` | 数值标签的位置；默认在条的右侧。 |
 | `bar_style` | `"bar"` / `"lollipop"` / `"dumbbell"` | `"bar"` | 条形系列的绘制形态：`lollipop` 为细茎加圆头；`dumbbell` 将同一类目的各系列画成圆点并用线相连，且忽略 `stack`。 |
 

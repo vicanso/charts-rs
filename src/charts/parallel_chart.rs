@@ -65,6 +65,12 @@ impl codec::CoreChartCodec for ParallelChart {
     }
 }
 
+impl super::adaptive::CoreChartHost for ParallelChart {
+    fn render_canvas(&self) -> canvas::Result<canvas::Canvas> {
+        self.canvas()
+    }
+}
+
 impl ParallelChart {
     /// Creates a parallel-coordinates chart with the default theme.
     pub fn new(series_list: Vec<Series>, x_axis_data: Vec<String>) -> ParallelChart {
@@ -103,22 +109,8 @@ impl ParallelChart {
     }
 
     /// Renders the chart to an SVG string.
-    pub(crate) fn to_dark_pass(&self, dark: &std::sync::Arc<super::theme::Theme>) -> Self {
-        let light = self.resolved_light_theme();
-        let mut dc = self.clone();
-        dc.base
-            .apply_dark_theme_delta(&mut dc.y_axis_configs, &light, dark);
-        dc
-    }
-    /// Renders the chart to an SVG string.
     pub fn svg(&self) -> canvas::Result<String> {
-        super::adaptive::render_chart_svg(
-            self,
-            |c| &c.base,
-            |c| &mut c.base,
-            |c, _light, dark| Ok(c.to_dark_pass(dark)),
-            Self::canvas,
-        )
+        super::adaptive::render_adaptive_svg(self)
     }
     /// Lays the chart out on a canvas, whose components [`svg`](Self::svg)
     /// serialises: a renderer other than SVG draws them from here.
