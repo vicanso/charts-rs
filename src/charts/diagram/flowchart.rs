@@ -2451,54 +2451,56 @@ pub(crate) fn render(
                 #[cfg(not(feature = "d2"))]
                 unreachable!()
             } else {
-                let Some((le_idx, swapped)) = edge_layout_map[edge_idx] else {
-                    continue;
-                };
-                let routed = &layout.edges[le_idx];
-                if routed.waypoints.len() < 2 {
-                    continue;
-                }
-
-                let mut pts = routed.waypoints.clone();
-                if swapped {
-                    pts.reverse();
-                }
-
-                if !routed.self_loop {
-                    let end_of = |ep: &Endpoint| -> Option<EdgeEnd> {
-                        match *ep {
-                            Endpoint::Subgraph(sg) => {
-                                let b = layout.subgraphs[sg];
-                                Some(EdgeEnd::Box {
-                                    x: b.x,
-                                    y: b.y,
-                                    w: b.width,
-                                    h: b.height,
-                                })
-                            }
-                            _ => {
-                                let u = ep.node_idx()?;
-                                let l_idx = node_to_layout[u]?;
-                                let pos = layout.nodes[l_idx];
-                                #[cfg(any(feature = "mermaid", feature = "plantuml"))]
-                                let (w, h) = fc_node_sizes[u];
-                                #[cfg(not(any(feature = "mermaid", feature = "plantuml")))]
-                                let (w, h) = unreachable!();
-                                Some(EdgeEnd::Shape {
-                                    shape: fc.nodes[u].shape.unwrap_or(NodeShape::Rect),
-                                    cx: pos.cx,
-                                    cy: pos.cy,
-                                    w,
-                                    h,
-                                })
-                            }
-                        }
+                #[cfg(any(feature = "mermaid", feature = "plantuml"))]
+                {
+                    let Some((le_idx, swapped)) = edge_layout_map[edge_idx] else {
+                        continue;
                     };
-                    if let (Some(fe), Some(te)) = (end_of(&e.from), end_of(&e.to)) {
-                        attach_edge_ends(&mut pts, routing, fe, te, is_horizontal);
+                    let routed = &layout.edges[le_idx];
+                    if routed.waypoints.len() < 2 {
+                        continue;
                     }
+
+                    let mut pts = routed.waypoints.clone();
+                    if swapped {
+                        pts.reverse();
+                    }
+
+                    if !routed.self_loop {
+                        let end_of = |ep: &Endpoint| -> Option<EdgeEnd> {
+                            match *ep {
+                                Endpoint::Subgraph(sg) => {
+                                    let b = layout.subgraphs[sg];
+                                    Some(EdgeEnd::Box {
+                                        x: b.x,
+                                        y: b.y,
+                                        w: b.width,
+                                        h: b.height,
+                                    })
+                                }
+                                _ => {
+                                    let u = ep.node_idx()?;
+                                    let l_idx = node_to_layout[u]?;
+                                    let pos = layout.nodes[l_idx];
+                                    let (w, h) = fc_node_sizes[u];
+                                    Some(EdgeEnd::Shape {
+                                        shape: fc.nodes[u].shape.unwrap_or(NodeShape::Rect),
+                                        cx: pos.cx,
+                                        cy: pos.cy,
+                                        w,
+                                        h,
+                                    })
+                                }
+                            }
+                        };
+                        if let (Some(fe), Some(te)) = (end_of(&e.from), end_of(&e.to)) {
+                            attach_edge_ends(&mut pts, routing, fe, te, is_horizontal);
+                        }
+                    }
+                    pts
                 }
-                pts
+                #[cfg(not(any(feature = "mermaid", feature = "plantuml")))]
+                unreachable!()
             };
 
             let edge_step = {

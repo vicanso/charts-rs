@@ -1530,7 +1530,11 @@ fn layout_flat(graph: &LayeredGraph) -> LayeredLayout {
                     .label_size
                     .map(|(lw, lh)| (lw * 0.5 + 8.0, lh * 0.5 + 4.0))
                     .unwrap_or((0.0, 0.0));
-                if is_horizontal && graph.routing != EdgeRouting::Polyline {
+                #[cfg(any(feature = "mermaid", feature = "dot"))]
+                let is_polyline = graph.routing == EdgeRouting::Polyline;
+                #[cfg(not(any(feature = "mermaid", feature = "dot")))]
+                let is_polyline = false;
+                if is_horizontal && !is_polyline {
                     global_max_y = global_max_y.max(ny + node.height * 0.5 + loop_out + lbl_half_h);
                     global_min_x = global_min_x.min(nx - lbl_half_w);
                     global_max_x = global_max_x.max(nx + lbl_half_w);

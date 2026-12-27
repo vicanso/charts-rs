@@ -152,6 +152,7 @@ impl PolarityDefaults {
 
 /// Default fallback dark backdrop used when compositing translucent
 /// or transparent backgrounds over a dark theme without a solid background.
+#[cfg(any(feature = "mermaid", feature = "plantuml"))]
 pub(crate) const DEFAULT_DARK_BACKDROP: Color = Color {
     r: 24,
     g: 24,

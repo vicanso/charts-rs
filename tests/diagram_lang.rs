@@ -1609,16 +1609,7 @@ fn repair_diagram_and_with_limits_respect_feature_gates_and_limits() {
     }
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn parse_rgb(raw: &str) -> Color {
     let trimmed = raw.trim();
     if let Some(inner) = trimmed
@@ -1636,16 +1627,7 @@ fn parse_rgb(raw: &str) -> Color {
     Color::from(trimmed)
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn channel_lum(c: u8) -> f32 {
     let s = c as f32 / 255.0;
     if s <= 0.04045 {
@@ -1655,16 +1637,7 @@ fn channel_lum(c: u8) -> f32 {
     }
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn wcag_contrast(a: Color, b: Color) -> f32 {
     let la = 0.2126 * channel_lum(a.r) + 0.7152 * channel_lum(a.g) + 0.0722 * channel_lum(a.b);
     let lb = 0.2126 * channel_lum(b.r) + 0.7152 * channel_lum(b.g) + 0.0722 * channel_lum(b.b);
@@ -1672,16 +1645,7 @@ fn wcag_contrast(a: Color, b: Color) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn find_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     let pat = format!("{key}=\"");
     let mut search_from = 0;
@@ -1697,16 +1661,7 @@ fn find_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-#[cfg(any(
-    feature = "mermaid",
-    feature = "dot",
-    feature = "dbml",
-    feature = "wavedrom",
-    feature = "svgbob",
-    feature = "plantuml",
-    feature = "c4",
-    feature = "d2"
-))]
+#[cfg(any(feature = "mermaid", feature = "plantuml", feature = "d2"))]
 fn extract_text_fill(svg: &str, needle: &str) -> Color {
     let pos = svg
         .find(&format!(">{needle}</text>"))
