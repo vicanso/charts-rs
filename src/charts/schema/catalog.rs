@@ -48,7 +48,7 @@ pub(super) fn chart_schema_meta(chart_type: &str) -> Result<ChartSchemaMeta> {
 /// (`docs/json.md`): a document that renders as is, handy as a few-shot
 /// example for an LLM. `Ok(None)` when the reference has none.
 ///
-/// Returns [`Error::Params`] listing all valid chart types when `chart_type`
+/// Returns [`Error::Params`](crate::Error::Params) listing all valid chart types when `chart_type`
 /// is unknown.
 pub fn chart_example(chart_type: &str) -> Result<Option<serde_json::Value>> {
     chart_schema_meta(chart_type)?;
@@ -63,7 +63,7 @@ pub fn chart_example(chart_type: &str) -> Result<Option<serde_json::Value>> {
 /// Supports every chart type returned by [`list_chart_types`] (including
 /// `"multi"`, `"mermaid"`, `"dot"`, `"dbml"`, `"wavedrom"`, `"svgbob"`,
 /// `"plantuml"`, `"c4"`, and `"d2"` when their optional features are enabled).
-/// Returns [`Error::Params`] listing all valid chart types when `chart_type` is
+/// Returns [`Error::Params`](crate::Error::Params) listing all valid chart types when `chart_type` is
 /// unknown.
 pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
     if !crate::charts::limits::is_active()
@@ -79,7 +79,7 @@ pub fn render_chart_from_json(chart_type: &str, json: &str) -> Result<String> {
 /// Renders a pre-parsed JSON options value for `chart_type` directly to SVG.
 ///
 /// Equivalent to serializing `options` and passing it to
-/// [`render_chart_from_json`]. Returns [`Error::Params`] listing all valid
+/// [`render_chart_from_json`]. Returns [`Error::Params`](crate::Error::Params) listing all valid
 /// chart types when `chart_type` is unknown.
 pub fn render_chart_from_value(chart_type: &str, options: &serde_json::Value) -> Result<String> {
     if !crate::charts::limits::is_active()

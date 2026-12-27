@@ -2094,14 +2094,15 @@ mod tests {
             assert_ne!(fallback_before, registered);
         });
 
-        // Verify crate-root delegation with a unique non-conflicting family name.
-        let root_bytes = renamed_roboto_with_weight("RootTf", 400, 0x0606_0606_0606_0606);
+        // Verify crate-root `add_fonts` invalidates the global TLS slot while
+        // keeping the family name `"Roboto"` so parallel unit tests see the
+        // clean default family list.
+        let root_before = get_font("Roboto").unwrap().id;
+        let root_bytes = roboto_with_modified_tag(0x0606_0606_0606_0606);
         add_fonts(&[&root_bytes]).unwrap();
-        assert_ne!(
-            get_font("Roboto").unwrap().id,
-            get_font("RootTf").unwrap().id
-        );
-        assert!(get_font_families().unwrap().contains(&"RootTf".to_string()));
+        let root_after = get_font("Roboto").unwrap().id;
+        assert_ne!(root_before, root_after);
+        add_fonts(&[DEFAULT_FONT_DATA]).unwrap();
     }
 
     // Mutates only the `modified` timestamp inside the `head` table so the
@@ -2234,10 +2235,6 @@ mod tests {
         assert_eq!(matches.len(), 1);
         let active = registry.fonts.get("ConTst").unwrap();
         assert!(Arc::ptr_eq(&active.data, matches[0]));
-
-        // Non-conflicting crate-root delegation check with an isolated family.
-        add_fonts(&[&bytes]).unwrap();
-        assert!(get_font_families().unwrap().contains(&"ConTst".to_string()));
     }
 
     fn renamed_roboto_with_weight(target_name: &str, weight: u16, tag: u64) -> Vec<u8> {

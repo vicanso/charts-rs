@@ -260,7 +260,12 @@ pub fn worst_case_charts(limits: &RenderLimits) -> Vec<(&'static str, &'static s
 
     // 8. Table with wrapped text cells + sparklines.
     {
-        let rows = 180usize;
+        // Title + header take ~91px and each wrapped 2-line body row takes 70px;
+        // scale row count to stay near (and cleanly within) `max_canvas_side`
+        // and `max_data_points`.
+        let max_rows_by_height = ((limits.max_canvas_side.max(240.0) - 160.0) / 70.0) as usize;
+        let max_rows_by_points = limits.max_data_points.saturating_sub(32) / 24;
+        let rows = max_rows_by_height.min(max_rows_by_points).clamp(1, 180);
         let mut rows_json = String::from(r#"[["Service","Owner","Notes","Region","Trend"]"#);
         for r in 0..rows {
             let mut spark = String::from("[");

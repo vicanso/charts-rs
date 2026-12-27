@@ -63,8 +63,8 @@ pub struct MarkdownOptions {
     /// filename hashes (for example when custom fonts are loaded).
     pub font_salt: Option<String>,
     /// Optional resource bounds enforced on each recognized chart or diagram
-    /// block via [`validate_chart_json_with_limits`] and
-    /// [`render_chart_from_value_with_limits`].
+    /// block via [`validate_chart_json_with_limits`](crate::validate_chart_json_with_limits) and
+    /// [`render_chart_from_value_with_limits`](crate::render_chart_from_value_with_limits).
     pub limits: Option<RenderLimits>,
 }
 

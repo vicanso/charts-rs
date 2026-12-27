@@ -40,7 +40,7 @@ pub enum SchemaLevel {
 /// and read when building a chart; unknown keys are disallowed
 /// (`"additionalProperties": false`).
 ///
-/// Returns [`Error::Params`] listing all valid chart types when `chart_type`
+/// Returns [`Error::Params`](crate::Error::Params) listing all valid chart types when `chart_type`
 /// is unknown.
 ///
 /// For the `inputSchema` of an LLM tool, prefer

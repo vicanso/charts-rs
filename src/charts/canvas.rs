@@ -723,7 +723,7 @@ impl Canvas {
         self
     }
     /// Clones and returns the components of the canvas in paint order: what
-    /// [`svg`](Self::svg) serialises (including any [`Self::sub_canvases`]
+    /// [`svg`](Self::svg) serialises (including any sub-canvases
     /// transformed into root coordinate space), followed by overlay texts
     /// written over the chart. Their coordinates are in the
     /// [`view_box`](Self::view_box) coordinate space.
@@ -750,7 +750,7 @@ impl Canvas {
     /// expanded in place into primitive components, `sketch` lowered to
     /// [`Component::RawPath`] outlines when active, `text_as_paths` converted
     /// to glyph outlines when enabled, `.ct-tip` CSS hover labels stripped,
-    /// and any [`Self::sub_canvases`] flattened into the root coordinate space.
+    /// and any sub-canvases flattened into the root coordinate space.
     pub fn to_primitive_components(&self) -> Result<Vec<Component>> {
         let mut out = Vec::new();
         let fallback_font = self.default_font_family.as_deref();
